@@ -19,6 +19,8 @@ const (
 	// counted against the 1 MiB queue cap, so an unbounded one would 4002 every later join.
 	MaxExtrasBytes = 256 << 10
 	WorldSize      = 512 // 0 ≤ x, z < WorldSize
+	// MaxVoiceDataBytes: a `voice` whose data is larger is dropped. An SDP offer is a few KiB.
+	MaxVoiceDataBytes = 16 << 10
 	// FirstPlayerID: player ids start at 1, so `by,omitempty` never drops a real id.
 	FirstPlayerID = 1
 )
@@ -45,6 +47,8 @@ const (
 	TFx      = "fx"
 	TExtras  = "extras"
 	TLeaving = "leaving"
+	TVoice   = "voice"
+	TVstate  = "vstate"
 	TWelcome = "welcome"
 	TTick    = "tick"
 	TJoin    = "join"
@@ -137,6 +141,39 @@ type Leaving struct {
 	By          int    `json:"by,omitempty"`
 }
 
+// Voice is WebRTC signalling between two players (docs/voice.md). The client sends To (the
+// player it is for); the server relays it to that player only, with By set and To cleared. Kind is
+// one of ValidVoiceKind's; Data is opaque to the server (an SDP or an ICE candidate, with the
+// offerer's session id), capped at MaxVoiceDataBytes.
+type Voice struct {
+	T    string          `json:"t"`
+	To   int             `json:"to,omitempty"`
+	By   int             `json:"by,omitempty"`
+	Kind string          `json:"kind"`
+	Data json.RawMessage `json:"data,omitempty"`
+}
+
+// Voice kinds: req asks the receiver to (re)start the pair with an offer.
+const (
+	VoiceReq    = "req"
+	VoiceOffer  = "offer"
+	VoiceAnswer = "answer"
+	VoiceIce    = "ice"
+)
+
+// ValidVoiceKind reports whether k is one of the four voice kinds.
+func ValidVoiceKind(k string) bool {
+	return k == VoiceReq || k == VoiceOffer || k == VoiceAnswer || k == VoiceIce
+}
+
+// Vstate says whether a player is streaming their microphone (the M key). The server keeps it per
+// player (PlayerInfo.Voice) and relays changes to the others with By set.
+type Vstate struct {
+	T  string `json:"t"`
+	On bool   `json:"on"`
+	By int    `json:"by,omitempty"`
+}
+
 // ── server → client ──
 
 type Welcome struct {
@@ -184,6 +221,8 @@ type PlayerInfo struct {
 	HasPos bool `json:"hasPos"`
 	// Bot marks a bot player (spec §4). Only true is sent.
 	Bot bool `json:"bot,omitempty"`
+	// Voice is true while the player streams their microphone (see Vstate). Only true is sent.
+	Voice bool `json:"voice,omitempty"`
 }
 
 // EditOut is the server-ordered edit sent to everyone, author included.

@@ -39,6 +39,8 @@ type Server struct {
 
 	shutdownOnce sync.Once
 
+	ice *iceCache
+
 	// onKick is a test hook: called on every kick with the player's name key ("" before hello).
 	onKick func(name string, code int)
 }
@@ -55,6 +57,7 @@ func NewServer(cfg config.Config, st *store.Store) *Server {
 	for _, o := range cfg.Origins {
 		s.allowed[o] = true
 	}
+	s.ice = newICECache(cfg.TurnKeyID, cfg.TurnKeyToken, cloudflareTURNURL)
 	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write([]byte("ok"))
@@ -63,6 +66,8 @@ func NewServer(cfg config.Config, st *store.Store) *Server {
 	s.mux.HandleFunc("GET /worlds", s.api(s.listWorlds))
 	s.mux.HandleFunc("POST /worlds", s.api(s.createWorld))
 	s.mux.HandleFunc("DELETE /worlds/{uuid}", s.api(s.deleteWorld))
+	s.mux.HandleFunc("GET /ice", s.api(s.iceServers))
+	s.mux.HandleFunc("OPTIONS /ice", s.preflight)
 	s.mux.HandleFunc("OPTIONS /worlds", s.preflight)
 	s.mux.HandleFunc("OPTIONS /worlds/{uuid}", s.preflight)
 	return s

@@ -798,6 +798,55 @@
 	pointer-events: none;
 }
 
+/* Multiplayer player list (docs/voice.md): stacked on top of the minimap, one row per player. */
+#player-list {
+	position: fixed;
+	right: 16px;
+	bottom: 188px;
+	min-width: 166px;
+	max-width: 240px;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	z-index: 5;
+	pointer-events: none;
+	font: 600 14px sans-serif;
+	color: #fff;
+}
+.player-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 3px 8px 3px 4px;
+	border-radius: 6px;
+	background: rgba(0, 0, 0, 0.5);
+}
+.player-row.self {
+	background: rgba(0, 0, 0, 0.65);
+}
+.player-face {
+	width: 22px;
+	height: 22px;
+	flex: none;
+	image-rendering: pixelated;
+	border-radius: 3px;
+}
+.player-voice {
+	flex: none;
+	width: 18px;
+	text-align: center;
+	font-size: 14px;
+}
+.player-row[data-voice='off'] .player-voice {
+	opacity: 0.6;
+}
+.player-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
 /* Menu screens (multiplayer spec §8): home, Single Player, Parents. */
 .home-buttons {
 	margin: 8px 0 16px;

@@ -39,6 +39,15 @@ export class MpApi {
 		return 'ok';
 	}
 
+	/** ICE servers for voice (`GET /ice`): STUN, plus short-lived TURN credentials when the server has a key. */
+	async iceServers(timeoutMs = 4000): Promise<RTCIceServer[]> {
+		const res = await this.call('GET', '/ice', undefined, timeoutMs);
+		if (!res.ok) throw new Error(`GET /ice: ${res.status}`);
+		const body = (await res.json()) as { iceServers?: unknown };
+		if (!Array.isArray(body.iceServers)) throw new Error('GET /ice: no iceServers');
+		return body.iceServers as RTCIceServer[];
+	}
+
 	/**
 	 * One request, bounded by its own timer. The race does not rely on fetch
 	 * honouring the abort: a stalled tunnel must still time out.

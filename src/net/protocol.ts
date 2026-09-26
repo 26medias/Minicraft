@@ -100,6 +100,17 @@ export type ExtrasMsg = { t: 'extras'; data: ExtrasData };
 /** The sender's play-time countdown (spec §7.4). `by` is set by the server when it relays. */
 export type LeavingMsg = { t: 'leaving'; secondsLeft: number; by?: number };
 
+/**
+ * WebRTC signalling between two players (docs/voice.md). The client sets `to`; the server relays it
+ * to that player only, with `by` set and `to` removed. `data` is opaque to the server: an offer or
+ * answer is `{sid, sdp}`, an ICE candidate `{sid, c}`, a `req` has none.
+ */
+export type VoiceKind = 'req' | 'offer' | 'answer' | 'ice';
+export type VoiceMsg = { t: 'voice'; to?: number; by?: number; kind: VoiceKind; data?: unknown };
+
+/** Whether the sender streams their microphone (the M key). `by` is set by the server when it relays. */
+export type VstateMsg = { t: 'vstate'; on: boolean; by?: number };
+
 // ── server → client ──
 
 export type WorldInfo = {
@@ -135,6 +146,8 @@ export type PlayerInfo = {
 	hasPos: boolean;
 	/** Only `true` marks a bot. */
 	bot?: boolean;
+	/** Only `true`: the player streams their microphone. */
+	voice?: boolean;
 };
 
 /** A welcome player's pose, or null when they have none yet (their first tick places them). */
@@ -169,16 +182,16 @@ export type Left = { t: 'left'; id: number };
 /** Followed by a close with the same code. `min` (the server's minimum client version) is only sent with the "outdated" refusal. */
 export type ErrorMsg = { t: 'error'; code: number; message: string; min?: number };
 
-export type ClientMsg = Hello | Pos | Ping | EditMsg | FxMsg | ExtrasMsg | LeavingMsg;
-export type ServerMsg = Welcome | EditOut | Tick | Join | Left | FxMsg | LeavingMsg | Ping | ErrorMsg;
+export type ClientMsg = Hello | Pos | Ping | EditMsg | FxMsg | ExtrasMsg | LeavingMsg | VoiceMsg | VstateMsg;
+export type ServerMsg = Welcome | EditOut | Tick | Join | Left | FxMsg | LeavingMsg | VoiceMsg | VstateMsg | Ping | ErrorMsg;
 
 /** `true` only when A and B are the same union. */
 type SameUnion<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
 /** Every client → server `t`, at run time. `src/net/protocol-docs.test.ts` checks the docs table against it. */
-export const CLIENT_MSG_TYPES = ['hello', 'pos', 'ping', 'edit', 'fx', 'extras', 'leaving'] as const;
+export const CLIENT_MSG_TYPES = ['hello', 'pos', 'ping', 'edit', 'fx', 'extras', 'leaving', 'voice', 'vstate'] as const;
 /** Every server → client `t` (the binary snapshot frame has none). */
-export const SERVER_MSG_TYPES = ['welcome', 'edit', 'tick', 'join', 'left', 'fx', 'leaving', 'ping', 'error'] as const;
+export const SERVER_MSG_TYPES = ['welcome', 'edit', 'tick', 'join', 'left', 'fx', 'leaving', 'voice', 'vstate', 'ping', 'error'] as const;
 
 /** Compile-time proof that the two lists above name exactly the `t` of each union. */
 export const MSG_TYPES_MATCH: [

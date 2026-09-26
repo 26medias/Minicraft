@@ -73,6 +73,9 @@ import { NEWEST_GEN_VERSION } from './engine/world/generation';
 import { RemotePlayers } from './engine/render/remote-players';
 import { colorTableFromAtlas } from './engine/render/block-colors';
 import { Minimap } from './ui/minimap';
+import { PlayerList } from './ui/player-list';
+import { playerRows } from './ui/player-list-model';
+import { VoiceMesh, browserVoiceDeps, voiceSupported } from './net/voice';
 import { MpOverlays } from './ui/mp-overlays';
 import { CHEAT_TOAST_COLOR, Toasts } from './ui/toasts';
 import { applyCheat, matchCheat } from './game/cheats';
@@ -554,6 +557,8 @@ async function main() {
 		const keyToAction: Record<string, Action> = buildKeyToAction(opts.keybindings);
 		/** Multiplayer: sends one cosmetic `fx` (set below once the session is wired). null in solo. */
 		let mpFx: ((kind: FxKind, x: number, y: number, z: number, tier: number) => void) | null = null;
+		/** Multiplayer: the M key, voice on/off (set once the session is wired). null in solo. */
+		let mpToggleVoice: (() => void) | null = null;
 		/**
 		 * Spec §5: the one equip path (P here; the I screen's pickaxe row in Phase D). An owned tier
 		 * other than the equipped one: equip it, re-arm the mining floor and restart any mine in
@@ -591,6 +596,9 @@ async function main() {
 					break;
 				case 'toggleFly':
 					if (down && !e.repeat) player.toggleFly();
+					break;
+				case 'toggleVoice':
+					if (down && !e.repeat) mpToggleVoice?.();
 					break;
 				case 'flySpeedUp':
 					if (down && !e.repeat) player.adjustFlySpeed(+1);
@@ -874,7 +882,7 @@ async function main() {
 			document.addEventListener('visibilitychange', tickPlaytime);
 		}
 		/** DEV oracle (plan I2): the session's parts, and every server message but `tick`, in arrival order. */
-		let mpDebug: { sync: MpSync; client: MpClient; remote: RemotePlayers; overlay: ChunkOverlay; log: ServerMsg[]; overlayCells: () => number[] } | null = null;
+		let mpDebug: { sync: MpSync; client: MpClient; remote: RemotePlayers; overlay: ChunkOverlay; log: ServerMsg[]; overlayCells: () => number[]; voice: VoiceMesh | null } | null = null;
 		if (mp && mpSync) wireMultiplayer(mp, mpSync);
 
 		/**
@@ -888,17 +896,39 @@ async function main() {
 			loop.mp = { overlay: mp.overlay };
 			const remote = new RemotePlayers(renderer.scene);
 			const minimap = new Minimap(app, colorTableFromAtlas(atlas));
-			const who = new Map<number, { name: string; skin: string }>();
-			const addPlayer = (id: number, name: string, skin: string, bot: boolean) => {
+			const who = new Map<number, { name: string; skin: string; bot: boolean; voice: boolean }>();
+			const addPlayer = (id: number, name: string, skin: string, bot: boolean, voiceOn = false) => {
 				if (id === you) return;
-				who.set(id, { name, skin });
+				who.set(id, { name, skin, bot, voice: voiceOn });
 				remote.upsert(id, name, skin, bot);
 			};
 			for (const p of welcome.players) {
-				addPlayer(p.id, p.name, p.skin, p.bot ?? false);
+				addPlayer(p.id, p.name, p.skin, p.bot ?? false, p.voice ?? false);
 				const pose = welcomePose(p);
 				if (p.id !== you && pose) remote.pushPose(p.id, performance.now(), pose);
 			}
+			// Voice (docs/voice.md): WebRTC between the humans, M to stream the microphone. A browser
+			// without WebRTC, a microphone API or a secure page gets no voice at all.
+			const voice = mpApi && voiceSupported()
+				? new VoiceMesh(you, browserVoiceDeps((m) => void client.send(m), () => mpApi.iceServers()))
+				: null;
+			voice?.start(welcome.players.filter((p) => !p.bot && p.id !== you).map((p) => p.id));
+			const playerList = new PlayerList(app);
+			const me = { id: you, name: mp.args.name.trim(), skin: mp.args.skin, bot: false };
+			const refreshPlayerList = () =>
+				playerList.set(playerRows({ ...me, voice: voice?.isOn() ?? false }, [...who].map(([id, p]) => ({ id, ...p }))));
+			refreshPlayerList();
+			mpToggleVoice = () => {
+				if (!voice) {
+					ui.toast("Talking doesn't work in this browser", skinColor(me.skin));
+					return;
+				}
+				void voice.toggle().then((r) => {
+					if (r === 'denied') ui.toast('The microphone is blocked. Ask a grown-up to allow it.', skinColor(me.skin));
+					refreshPlayerList();
+				});
+			};
+
 			// Extras mined just before a reconnect reload (C4 handoff).
 			sync.resendStashed();
 
@@ -975,13 +1005,27 @@ async function main() {
 					}
 					case 'join':
 						addPlayer(m.id, m.name, m.skin, m.bot ?? false);
+						refreshPlayerList();
 						break;
 					case 'left':
 						// Re-gate I1: a plain `left` shows no toast; "went home" comes only from `leaving 0`.
 						who.delete(m.id);
 						remote.remove(m.id);
 						remoteMining.forget(m.id);
+						voice?.left(m.id);
+						refreshPlayerList();
 						break;
+					case 'voice':
+						voice?.receive(m);
+						break;
+					case 'vstate': {
+						const p = m.by !== undefined ? who.get(m.by) : undefined;
+						if (p) {
+							p.voice = m.on;
+							refreshPlayerList();
+						}
+						break;
+					}
 					case 'fx':
 						onFx(m);
 						break;
@@ -1065,7 +1109,7 @@ async function main() {
 				}).start();
 			}, freezeForNetwork);
 
-			if (import.meta.env.DEV) mpDebug = { sync, client, remote, overlay: mp.overlay, log: debugLog, overlayCells: () => overlayCells(mp.overlay) };
+			if (import.meta.env.DEV) mpDebug = { sync, client, remote, overlay: mp.overlay, log: debugLog, overlayCells: () => overlayCells(mp.overlay), voice };
 		}
 		// Pause menu (spec §3). Return to Game asks for the lock and leaves the menu up: the menu
 		// closes only when the lock is really granted, so a refusal (Chromium's ~1.5 s cooldown after

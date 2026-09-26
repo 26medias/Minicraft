@@ -43,6 +43,8 @@ describe('T1: Go golden messages parse with the TS types, field for field', () =
 		'msg-fx.json',
 		'msg-extras.json',
 		'msg-leaving.json',
+		'msg-voice.json',
+		'msg-vstate.json',
 		'msg-welcome.json',
 		'msg-edit-out.json',
 		'msg-tick.json',

@@ -62,18 +62,22 @@ skins, the minimap, server internals, the running setup) see
 | `fx` | `kind, x, y, z, tier?, dur?, by?, tool?, face?` | cosmetic: `prime`, `boom` or `firework` (`tier` is the explosive's block id); `mine` (a player started mining x,y,z: `tier` is the block id, `dur` the full mining time in ms) and `mine-stop`. `tool` (the miner's pickaxe tier) and `face` (the aimed face) are only sent with a multi-block `tool`. `by` is part of the same wire type both ways but is only ever set by the server on relay (see the Server → client table below) — a client that sends it is ignored |
 | `extras` | `data` | `{inventory, tools, hotbar, selected}`, debounced 5 s and on leave; opaque to the server, capped at `MaxExtrasBytes` (256 KiB) — a larger one is ignored |
 | `leaving` | `secondsLeft, by?` | the play-time countdown; `by` is the same shared type as the server's relay and is set only by the server |
+| `voice` | `to?, by?, kind, data?` | WebRTC signalling for [voice](voice.md), for player `to` only: `kind` is `req` (please send me an offer), `offer`, `answer` or `ice`; `data` is opaque to the server (`{sid, sdp}` or `{sid, c}`), at most `MaxVoiceDataBytes` (16 KiB) of valid JSON. Dropped when `to` is the sender, unknown, or a bot. Bots never send it |
+| `vstate` | `on, by?` | the sender starts (`true`) or stops streaming their microphone (the M key); ignored from a bot |
 
 ### Server → client
 
 | `t` | fields | notes |
 |---|---|---|
-| `welcome` | `you, world{uuid,name,seed,gen,height,mustMine}, spawn{mode,x,y,z,yaw,pitch,target?}, extras, players[{id,name,skin,x,y,z,yaw,pitch,hasPos,bot?}], seq, catalogMax` | then one binary snapshot frame as of `seq` (§5); blocks with ids above `catalogMax` are hidden from the inventory; `spawn.target` is the near-spawn player's id (`near` mode only); a `players[]` entry with `hasPos: false` has meaningless `x`..`pitch` — it hasn't sent `pos` yet |
+| `welcome` | `you, world{uuid,name,seed,gen,height,mustMine}, spawn{mode,x,y,z,yaw,pitch,target?}, extras, players[{id,name,skin,x,y,z,yaw,pitch,hasPos,bot?,voice?}], seq, catalogMax` | then one binary snapshot frame as of `seq` (§5); blocks with ids above `catalogMax` are hidden from the inventory; `spawn.target` is the near-spawn player's id (`near` mode only); a `players[]` entry with `hasPos: false` has meaningless `x`..`pitch` — it hasn't sent `pos` yet; `voice: true` marks a player streaming their microphone |
 | `edit` | `seq, by, cid?, ops` | server order; sent to everyone, author included; `cid` (present only for the author's own echo) lets a client suppress it per the echo rule |
 | `tick` | `poses` | `poses: [[id, x, y, z, yaw, pitch], …]`, one entry per player with a pose; every 100 ms while 2 or more players are online; excludes the recipient's own pose |
 | `join` | `id, name, skin, bot?` | a new player (a same-browser takeover sends none) |
 | `left` | `id` |  the avatar disappears; no toast |
 | `fx` | `by?, kind, x, y, z, tier?, dur?, tool?, face?` | relayed to the others, not echoed; `by` is the sender's player id, set here; the server strips a `face` it doesn't recognise (and `tool` with it) |
 | `leaving` | `by?, secondsLeft` | relayed to the others, not echoed; `by` is the sender's player id |
+| `voice` | `by?, kind, data?, to?` | relayed to its `to` player only, with `by` set and `to` removed |
+| `vstate` | `by?, on` | a change, relayed to the others, not echoed; a takeover (a reload) sends `on: false` for that player if it was on |
 | `ping` |  | every 2 s while fewer than 2 players are online |
 | `error` | `code, message, min?` | followed by a close with the same code; `min` (the server's minimum client build) is present only on the "outdated" refusal (§5, §6) |
 
@@ -186,7 +190,7 @@ These apply to `pos`, `tick`, `welcome.spawn`, `welcome.players`, and to the bot
 
 ## 8. HTTP
 
-`/ws` and `/worlds` take `?token=` or `Authorization: Bearer`, checked with a constant-time
+`/ws`, `/worlds` and `/ice` take `?token=` or `Authorization: Bearer`, checked with a constant-time
 compare. CORS follows the same allowed-origins list as the WebSocket (§1).
 
 | Request | Response |
@@ -196,6 +200,7 @@ compare. CORS follows the same allowed-origins list as the WebSocket (§1).
 | `GET /worlds` | `[{uuid, name, mustMine, createdAt, online[{name, skin}]}]`, busiest first, then newest. **Bots are excluded from `online`** — a companion bot never shows in the "who's playing" list |
 | `POST /worlds {name, seed, mustMine, gen}` | the new world, in the same shape as one row of `GET /worlds` (this request body is not in `fields.json`: it's plain HTTP, checked by hand against `server/internal/net/http.go`'s `createReq`). `name` is trimmed and must be 1–40 characters; `gen` must be one `supportedGen` |
 | `DELETE /worlds/{uuid}` | 204, or 409 while a **human** is online in it; offered only from Parents |
+| `GET /ice` | `{iceServers: [{urls, username?, credential?}]}` for [voice](voice.md): STUN only, plus Cloudflare Realtime TURN credentials (valid ≥ 12 h) when the server has `MC_TURN_KEY_ID` / `MC_TURN_KEY_TOKEN` |
 | — | a world with only bots online is not refused: its bots are kicked first with 4006 `unknownWorld`, then the world is stopped. The kick is submitted to the same per-world command inbox as the stop, and that inbox is FIFO, so the kick has already run — the bot/human counts already updated — by the time the stop runs |
 
 ## 9. Costs, limits and the bot SDK

@@ -813,6 +813,12 @@
 	font: 600 14px sans-serif;
 	color: #fff;
 }
+/* A short window: toasts would cover the list, and the minimap matters more. */
+@media (max-height: 480px) {
+	#player-list {
+		display: none;
+	}
+}
 .player-row {
 	display: flex;
 	align-items: center;

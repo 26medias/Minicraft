@@ -9,6 +9,7 @@
 package hub
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -647,10 +648,8 @@ func (w *World) edit(c CmdEdit) {
 	w.broadcast(enc(proto.EditOut{T: proto.TEdit, Seq: w.seq, By: p.ID, Cid: c.Cid, Ops: c.Ops}), 0)
 }
 
-// broadcast sends msg to every player except the one with id except (0: nobody excepted). A
-// player whose queue is full is kicked 4002, removed, and its left broadcast.
 // voice relays signalling to its one target: never to the sender, a bot, or an unknown id; an
-// unknown kind or an oversized data is dropped.
+// unknown kind, an oversized data, or a data that is not a JSON object is dropped.
 func (w *World) voice(c CmdVoice) {
 	p := w.current(c.ID, c.S)
 	if p == nil || p.Bot {
@@ -661,7 +660,7 @@ func (w *World) voice(c CmdVoice) {
 	if to == nil || to == p || to.Bot || !proto.ValidVoiceKind(v.Kind) || len(v.Data) > proto.MaxVoiceDataBytes {
 		return
 	}
-	if len(v.Data) > 0 && !json.Valid(v.Data) {
+	if d := bytes.TrimSpace(v.Data); len(d) > 0 && (d[0] != '{' || !json.Valid(d)) {
 		return
 	}
 	if !to.sender.Send(enc(proto.Voice{T: proto.TVoice, By: p.ID, Kind: v.Kind, Data: v.Data})) {
@@ -669,6 +668,8 @@ func (w *World) voice(c CmdVoice) {
 	}
 }
 
+// broadcast sends msg to every player except the one with id except (0: nobody excepted). A
+// player whose queue is full is kicked 4002, removed, and its left broadcast.
 func (w *World) broadcast(msg []byte, except int) {
 	var slow []*Player
 	for id, p := range w.players {

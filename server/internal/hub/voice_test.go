@@ -44,11 +44,13 @@ func TestVoiceInvalidDropped(t *testing.T) {
 		big[i] = 'x'
 	}
 	for _, v := range []proto.Voice{
-		{To: bid, Kind: "shout"},                              // unknown kind
-		{To: aid, Kind: proto.VoiceReq},                       // to self
-		{To: 99, Kind: proto.VoiceReq},                        // unknown player
-		{To: bid, Kind: proto.VoiceIce, Data: big},            // oversized
-		{To: bid, Kind: proto.VoiceIce, Data: []byte(`{bad`)}, // not JSON
+		{To: bid, Kind: "shout"},                               // unknown kind
+		{To: aid, Kind: proto.VoiceReq},                        // to self
+		{To: 99, Kind: proto.VoiceReq},                         // unknown player
+		{To: bid, Kind: proto.VoiceIce, Data: big},             // oversized
+		{To: bid, Kind: proto.VoiceIce, Data: []byte(`{bad`)},  // not JSON
+		{To: bid, Kind: proto.VoiceIce, Data: []byte(`[1,2]`)}, // not an object
+		{To: bid, Kind: proto.VoiceIce, Data: []byte(`"hi"`)},  // not an object
 	} {
 		v.T = proto.TVoice
 		w.Submit(CmdVoice{ID: aid, S: a, Voice: v})

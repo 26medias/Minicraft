@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { FALLBACK_ICE, RETRY_MS, VoiceMesh, voiceSupported, type VoiceDeps } from './voice';
+import { FALLBACK_ICE, RETRY_MS, VoiceMesh, micNeedsPrompt, voiceSupported, type VoiceDeps } from './voice';
 import type { VoiceMsg, VstateMsg } from './protocol';
 
 class FakeSender {
@@ -194,6 +194,33 @@ describe('VoiceMesh', () => {
 		expect(h.mesh.isOn()).toBe(false);
 	});
 
+	it('an offer that arrives while streaming is answered with the microphone in it', async () => {
+		const h = harness(2);
+		expect(await h.mesh.toggle()).toBe('on');
+		h.mesh.receive({ t: 'voice', by: 1, kind: 'offer', data: { sid: 'k', sdp: 'o' } });
+		await h.settle();
+		expect(FakePeer.all[0].transceivers[0].sender.track).toBe(h.track);
+	});
+
+	it('dispose hangs up, releases the microphone, and ignores everything after', async () => {
+		const h = harness(1);
+		h.mesh.start([2]);
+		await h.settle();
+		await h.mesh.toggle();
+		FakePeer.all[0].ontrack?.({ track: 'T' });
+		FakePeer.all[0].setState('failed');
+		h.mesh.dispose();
+		expect(h.track.stop).toHaveBeenCalled();
+		expect(FakePeer.all[0].closed).toBe(true);
+		expect(h.played[0].stopped).toBe(true);
+		expect(h.timers[0].cleared).toBe(true);
+		expect(h.mesh.isOn()).toBe(false);
+		expect(await h.mesh.toggle()).toBe('off');
+		h.mesh.receive({ t: 'voice', by: 2, kind: 'req' });
+		await h.settle();
+		expect(FakePeer.all).toHaveLength(1);
+	});
+
 	it('a refused microphone stays off and tells nobody', async () => {
 		const h = harness(1, { micFails: true });
 		expect(await h.mesh.toggle()).toBe('denied');
@@ -255,6 +282,15 @@ describe('VoiceMesh', () => {
 		h.mesh.receive({ t: 'voice', by: 1, kind: 'req' });
 		await h.settle();
 		expect(FakePeer.all).toHaveLength(0);
+	});
+});
+
+describe('micNeedsPrompt', () => {
+	const g = (query: () => Promise<{ state: string }>) => ({ navigator: { permissions: { query } } }) as unknown as typeof globalThis;
+	it('is true only for a "prompt" state, and false when the browser cannot say', async () => {
+		expect(await micNeedsPrompt(g(async () => ({ state: 'prompt' })))).toBe(true);
+		expect(await micNeedsPrompt(g(async () => ({ state: 'granted' })))).toBe(false);
+		expect(await micNeedsPrompt(g(async () => Promise.reject(new TypeError('microphone'))))).toBe(false);
 	});
 });
 

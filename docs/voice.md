@@ -53,15 +53,29 @@ browser", and the player shows 🔇 to everyone. A refused microphone shows "The
 blocked. Ask a grown-up to allow it." Pressing M again while the permission prompt is open cancels
 the request.
 
+The first M, while the browser has not been asked yet, leaves pointer lock so the kid has a cursor
+to click "Allow" (the pause menu opens behind the prompt) and says "Click “Allow” so your friends
+can hear you". Firefox cannot report whether it will ask, so there the kid presses Esc.
+
+## When the game ends on this screen
+
+Time's up, a lost or fatal connection, or the tab being replaced by the same player's new tab: voice
+hangs up at once and the microphone is released (the browser's recording dot goes away). The
+player list is hidden on windows shorter than 480 px, where the toasts would cover it.
+
 ## Testing
 
 - Unit: `src/net/voice.test.ts` (who offers, `req`, `sid` checks, ICE queueing, M, retries) with a
   fake `RTCPeerConnection`; `src/ui/player-list-model.test.ts`; Go
   `server/internal/hub/voice_test.go` (relay to the target only, invalid messages dropped, bots
   excluded, `vstate` relay, welcome flag, takeover reset) and `server/internal/net/ice_test.go`.
-- End to end: `E14` in `scripts/mp-e2e.ts`. Two headless Chromium players with a fake microphone
-  (a beep): they connect, M makes A's audio arrive at B (bytes and audio energy from `getStats`)
-  and shows 🔊 on both lists, and M again stops it.
+- End to end: `E14` in `scripts/mp-e2e.ts`, headless Chromium with a fake microphone (a beep).
+  A and B connect; M makes each one's audio arrive at the other (bytes and audio energy from
+  `getStats`) and shows 🔊 on both lists; a third player joining while both talk sees 🔊 from
+  `welcome` and hears both at once; that player's tab being replaced hangs it up and shows 🔇; its
+  leaving removes its row, connection and `<audio>`; M again stops the audio. Breaking the
+  answerer's send direction, the `left` wiring, the welcome flag or the hang-up on a fatal close
+  each turns E14 red.
 
 ## Not done (on purpose, for now)
 

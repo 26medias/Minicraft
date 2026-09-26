@@ -5,7 +5,8 @@
 // and E12 (the version gate: MC_MIN_CLIENT above the build; the SDK's OutdatedClientError and the
 // browser's one automatic reload; protocol-bots spec §9 rows 7–8, §12a). E13 (cheat codes: a code grants,
 // the stash has it at once, the server keeps it across a rejoin in a fresh context, and a granted Big TNT
-// places for real).
+// places for real). E14 (voice: WebRTC between A and B through a fake microphone; M streams, the player
+// list shows 🔊/🔇, audio bytes and energy arrive at B, M again stops them).
 //
 //   MP_E2E_SCRATCH=<your scratch dir> npx tsx scripts/mp-e2e.ts [--only E2,E6]
 //
@@ -572,12 +573,17 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 	console.log(`world ${WORLD} (seed ${SEED})`);
 
 	// Headless only: a headed window steals the user's focus (standing rule).
-	const browser: Browser = await chromium.launch({ headless: true });
+	// E14 (voice): a fake microphone (a beep) with no permission prompt, and raw host ICE candidates,
+	// since headless Chromium cannot resolve the mDNS names it would otherwise hand out.
+	const browser: Browser = await chromium.launch({
+		headless: true,
+		args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'],
+	});
 	let ctxA = await browser.newContext({ viewport: { width: 960, height: 600 } });
 	const ctxB = await browser.newContext({ viewport: { width: 960, height: 600 } });
 	let A: Page | null = null;
 	let B: Page | null = null;
-	const needMp = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E9', 'E10', 'E11', 'E13', '4009'].some(want);
+	const needMp = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E9', 'E10', 'E11', 'E13', 'E14', '4009'].some(want);
 	try {
 		// ------------------------------------------------------------------ E7 (part 1)
 		if (want('E7')) {
@@ -689,6 +695,117 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				check(seen.air, 'B sees the block turn to air when A finishes');
 				check(seen.clearedAfterAir, "B's crack is gone once the block is air");
 				check(await a.evaluate(() => (window as any).__mc.cracks.keys().includes('local')) === false, "A's own crack is gone after the break");
+			});
+		}
+
+		// ------------------------------------------------------------------ E14
+		if (want('E14') && A && B) {
+			const a = A, b = B;
+			await scenario('E14', 'voice: A and B connect over WebRTC; M streams each way; a third player hears both at once; a replaced tab hangs up; M again stops it', async () => {
+				type Row = { id: string; voice: string; name: string; icon: string };
+				const rows = (pg: Page) => pg.$$eval('#player-list .player-row', (els) => els.map((e) => ({
+					id: (e as HTMLElement).dataset.id!, voice: (e as HTMLElement).dataset.voice!,
+					name: e.querySelector('.player-name')!.textContent!, icon: e.querySelector('.player-voice')!.textContent!,
+				}))) as Promise<Row[]>;
+				const voiceOf = (pg: Page) => pg.evaluate(() => (window as any).__mc.mp.voice !== null);
+				const states = (pg: Page) => pg.evaluate(() => (window as any).__mc.mp.voice.peerStates() as Array<{ id: number; offerer: boolean; state: string }>);
+				const inbound = (pg: Page) => pg.evaluate(() => (window as any).__mc.mp.voice.inboundAudio() as Promise<Array<{ id: number; bytes: number; energy: number }>>);
+				const until = async (what: string, f: () => Promise<boolean>, ms = 15_000) => {
+					const t = Date.now();
+					while (Date.now() - t < ms) {
+						if (await f()) return true;
+						await sleep(100);
+					}
+					return check(false, `timed out: ${what}`);
+				};
+
+				check(await voiceOf(a) && await voiceOf(b), 'both browsers support voice (WebRTC, getUserMedia, secure localhost)');
+				const ra = await rows(a), rb = await rows(b);
+				check(ra.length === 2 && ra[0].name === 'Ana' && ra[1].name === 'Bo', `A's list is Ana then Bo (got ${JSON.stringify(ra)})`);
+				check(rb.length === 2 && rb[0].name === 'Bo' && rb[1].name === 'Ana', `B's list is Bo then Ana (got ${JSON.stringify(rb)})`);
+				check([...ra, ...rb].every((r) => r.voice === 'off' && r.icon === '🔇'), 'everyone starts muted (🔇)');
+				check(await a.locator('#player-list .player-row canvas.player-face').count() === 2, 'each row has a face canvas');
+
+				const connected = await until('both sides connected', async () => {
+					const [sa, sb] = [await states(a), await states(b)];
+					return sa.length === 1 && sb.length === 1 && sa[0].state === 'connected' && sb[0].state === 'connected';
+				});
+				if (connected) {
+					const [sa, sb] = [await states(a), await states(b)];
+					check(sa[0].offerer && !sb[0].offerer, `the lower id (A) offered: A ${JSON.stringify(sa)}, B ${JSON.stringify(sb)}`);
+				}
+				await sleep(1_000);
+				const silent = (await inbound(b))[0]?.bytes ?? -1;
+				check(silent >= 0 && silent < 2_000, `with A's microphone off, B receives (almost) no audio: ${silent} bytes`);
+
+				await a.keyboard.press('KeyM');
+				check(await until("A's own row shows 🔊", async () => (await rows(a))[0].voice === 'on'), "M: A's own row turns 🔊");
+				check(await until("B sees Ana 🔊", async () => (await rows(b)).find((r) => r.name === 'Ana')?.icon === '🔊'), "B's list shows Ana 🔊");
+				const before = (await inbound(b))[0];
+				await sleep(2_000);
+				const after = (await inbound(b))[0];
+				check(after.bytes - before.bytes > 1_000, `B receives A's audio: +${after.bytes - before.bytes} bytes in 2 s`);
+				check(after.energy > 0, `the audio B receives is not silence (totalAudioEnergy ${after.energy.toFixed(4)})`);
+				check(await b.locator('audio[data-voice-peer]').count() === 1, 'B plays it through one <audio> element');
+				await b.screenshot({ path: join(SCRATCH, 'e14-player-list.png') });
+
+				// The other way: the answerer's microphone reaches the offerer.
+				await b.keyboard.press('KeyM');
+				check(await until('A sees Bo 🔊', async () => (await rows(a)).find((r) => r.name === 'Bo')?.icon === '🔊'), "B's M: A's list shows Bo 🔊");
+				const ab0 = (await inbound(a))[0];
+				await sleep(2_000);
+				const ab1 = (await inbound(a))[0];
+				check(ab1.bytes - ab0.bytes > 1_000 && ab1.energy > 0, `A receives B's audio: +${ab1.bytes - ab0.bytes} bytes, energy ${ab1.energy.toFixed(4)}`);
+
+				// A third player joins while both talk: 🔊 comes from welcome, and C hears both without anyone pressing M again.
+				const ctxC = await browser.newContext({ viewport: { width: 960, height: 600 } });
+				const c = await newPage(ctxC, { name: 'Cy', skin: 'mikey' }, 'C');
+				await joinWorld(c, BASE, WORLD, null);
+				const rc = await rows(c);
+				check(rc.map((r) => `${r.name}${r.icon}`).join(' ') === 'Cy🔇 Ana🔊 Bo🔊', `C's list: ${rc.map((r) => `${r.name}${r.icon}`).join(' ')}`);
+				check(await until('C connected to both', async () => {
+					const sc = await states(c);
+					return sc.length === 2 && sc.every((x) => x.state === 'connected');
+				}), 'C connects to A and B');
+				const c0 = await inbound(c);
+				await sleep(2_000);
+				const c1 = await inbound(c);
+				for (const x of c1) {
+					const d = x.bytes - (c0.find((y) => y.id === x.id)?.bytes ?? 0);
+					check(d > 1_000 && x.energy > 0, `C hears player ${x.id} at once: +${d} bytes`);
+				}
+
+				// C's tab is replaced (the same player opens the game again): the old tab lets go of the microphone.
+				await c.keyboard.press('KeyM');
+				check(await until('C streaming', () => c.evaluate(() => (window as any).__mc.mp.voice.isOn())), 'C streams');
+				const ctxC2 = await browser.newContext({ viewport: { width: 960, height: 600 }, storageState: await ctxC.storageState() });
+				const c2 = await newPage(ctxC2, null, 'C2');
+				await joinWorld(c2, BASE, WORLD, null);
+				check(await until('old C tab hung up', () => c.evaluate(() => {
+					const v = (window as any).__mc.mp.voice;
+					return !v.isOn() && v.peerStates().length === 0;
+				})), "the replaced tab hangs up and releases its microphone");
+				check(await until('C back to 🔇 for A', async () => (await rows(a)).find((r) => r.name === 'Cy')?.icon === '🔇'), 'the takeover shows Cy 🔇 to the others');
+
+				// C leaves: its row, connection and <audio> go away on A and B.
+				await ctxC.close();
+				await ctxC2.close();
+				for (const [who, pg] of [['A', a], ['B', b]] as const) {
+					check(await until(`${who} forgets C`, async () => (await rows(pg)).length === 2 && (await states(pg)).length === 1
+						&& await pg.locator('audio[data-voice-peer]').count() === 1), `${who}: C's row, connection and <audio> are gone`);
+				}
+				await b.keyboard.press('KeyM');
+				check(await until('A sees Bo 🔇', async () => (await rows(a)).find((r) => r.name === 'Bo')?.icon === '🔇'), 'B stops');
+
+				await a.keyboard.press('KeyM');
+				check(await until('B sees Ana 🔇 again', async () => (await rows(b)).find((r) => r.name === 'Ana')?.icon === '🔇'), "M again: B's list shows Ana 🔇");
+				check((await rows(a))[0].voice === 'off', "A's own row is 🔇 again");
+				await sleep(500);
+				const s1 = (await inbound(b))[0];
+				await sleep(1_500);
+				const s2 = (await inbound(b))[0];
+				check(s2.bytes - s1.bytes < 1_000, `after M again, A's audio stops reaching B: +${s2.bytes - s1.bytes} bytes in 1.5 s`);
+				check(await a.evaluate(() => (window as any).__mc.mp.voice.isOn()) === false, 'A is no longer streaming');
 			});
 		}
 

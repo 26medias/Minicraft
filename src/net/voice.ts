@@ -63,6 +63,19 @@ function isIce(d: unknown): d is Ice {
 	return typeof o === 'object' && o !== null && typeof o.sid === 'string' && typeof o.c === 'object' && o.c !== null;
 }
 
+/**
+ * True when the browser will show a microphone permission prompt. The game then leaves pointer lock
+ * so the kid has a cursor to click "Allow". False when unknown (Firefox cannot query it).
+ */
+export async function micNeedsPrompt(g: typeof globalThis = globalThis): Promise<boolean> {
+	try {
+		const s = await g.navigator.permissions.query({ name: 'microphone' as PermissionName });
+		return s.state === 'prompt';
+	} catch {
+		return false;
+	}
+}
+
 /** True when this browser can take part: WebRTC, a microphone API, and a secure page. */
 export function voiceSupported(g: typeof globalThis = globalThis): boolean {
 	return (
@@ -138,6 +151,7 @@ export class VoiceMesh {
 
 	/** The M key: starts or stops streaming the microphone to everyone. */
 	async toggle(): Promise<ToggleResult> {
+		if (this.disposed) return 'off';
 		const t = ++this.toggles;
 		if (this.asking) {
 			// A second press while the prompt is open cancels the request.
@@ -183,6 +197,23 @@ export class VoiceMesh {
 	/** Test/debug view: each pair's id, whether we offered, and its connection state. */
 	peerStates(): Array<{ id: number; offerer: boolean; state: RTCPeerConnectionState }> {
 		return [...this.peers.values()].map((p) => ({ id: p.id, offerer: p.offerer, state: p.pc.connectionState }));
+	}
+
+	/** Test/debug view: received audio per pair, from the inbound RTP stats. */
+	async inboundAudio(): Promise<Array<{ id: number; bytes: number; energy: number }>> {
+		const out: Array<{ id: number; bytes: number; energy: number }> = [];
+		for (const p of this.peers.values()) {
+			let bytes = 0;
+			let energy = 0;
+			(await p.pc.getStats()).forEach((r: { type?: string; kind?: string; bytesReceived?: number; totalAudioEnergy?: number }) => {
+				if (r.type === 'inbound-rtp' && r.kind === 'audio') {
+					bytes += r.bytesReceived ?? 0;
+					energy += r.totalAudioEnergy ?? 0;
+				}
+			});
+			out.push({ id: p.id, bytes, energy });
+		}
+		return out;
 	}
 
 	// ── internals ──

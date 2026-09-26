@@ -75,7 +75,7 @@ import { colorTableFromAtlas } from './engine/render/block-colors';
 import { Minimap } from './ui/minimap';
 import { PlayerList } from './ui/player-list';
 import { playerRows } from './ui/player-list-model';
-import { VoiceMesh, browserVoiceDeps, voiceSupported } from './net/voice';
+import { VoiceMesh, browserVoiceDeps, micNeedsPrompt, voiceSupported } from './net/voice';
 import { MpOverlays } from './ui/mp-overlays';
 import { CHEAT_TOAST_COLOR, Toasts } from './ui/toasts';
 import { applyCheat, matchCheat } from './game/cheats';
@@ -559,6 +559,8 @@ async function main() {
 		let mpFx: ((kind: FxKind, x: number, y: number, z: number, tier: number) => void) | null = null;
 		/** Multiplayer: the M key, voice on/off (set once the session is wired). null in solo. */
 		let mpToggleVoice: (() => void) | null = null;
+		/** Multiplayer: hangs up voice and releases the microphone when the game ends on this screen. */
+		let mpStopVoice: (() => void) | null = null;
 		/**
 		 * Spec §5: the one equip path (P here; the I screen's pickaxe row in Phase D). An owned tier
 		 * other than the equipped one: equip it, re-arm the mining floor and restart any mine in
@@ -842,6 +844,7 @@ async function main() {
 					hud.setMiningProgress(0);
 					if (document.pointerLockElement) document.exitPointerLock();
 					if (mp) {
+						mpStopVoice?.();
 						// Spec §7.4 at 0: "went home" for the others, then the extras, then a normal close.
 						// The flag goes first: nothing may rejoin a finished session.
 						clearAutojoin(sessionStorage);
@@ -923,10 +926,23 @@ async function main() {
 					ui.toast("Talking doesn't work in this browser", skinColor(me.skin));
 					return;
 				}
+				if (!voice.isOn()) {
+					void micNeedsPrompt().then((ask) => {
+						if (!ask) return;
+						// The browser's prompt needs a cursor: leave pointer lock (the pause menu opens behind it).
+						if (document.pointerLockElement) document.exitPointerLock();
+						ui.toast('Click “Allow” so your friends can hear you', skinColor(me.skin));
+					});
+				}
 				void voice.toggle().then((r) => {
 					if (r === 'denied') ui.toast('The microphone is blocked. Ask a grown-up to allow it.', skinColor(me.skin));
 					refreshPlayerList();
 				});
+			};
+
+			mpStopVoice = () => {
+				voice?.dispose();
+				refreshPlayerList();
 			};
 
 			// Extras mined just before a reconnect reload (C4 handoff).
@@ -1081,6 +1097,7 @@ async function main() {
 			const freezeForNetwork = () => {
 				if (loop.mpDisconnected) return;
 				loop.mpDisconnected = true;
+				mpStopVoice?.();
 				closeInventory();
 				if (!quitting) closePause();
 				loop.setLeftMouseDown(false);

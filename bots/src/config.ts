@@ -7,7 +7,9 @@
  */
 import defaultBotsConfig from '../bots.config.js';
 import { parseArgs } from './cli-args.js';
-import type { WorldListing } from 'minicraft-bot';
+import { PERSONALITIES } from './brain2/data/personalities.data.js';
+import { PICKAXES, type WorldListing } from 'minicraft-bot';
+import { WHEN_MODES, type WhenMode } from './shared/when.js';
 
 /** Thrown by `loadConfig`, and returned (not thrown) by the other functions here. */
 export class ConfigError extends Error {
@@ -49,16 +51,24 @@ export interface CompanionTuning {
 	minTargetMs: number;
 }
 
+/** The local LLM engine of brain v2 (part 2; spec §3). */
+export interface LlmDef {
+	url: string;
+	model: string;
+	timeoutMs: number;
+}
+
 /** The shape of `bots/bots.config.ts`'s default export. */
 export interface BotsConfigData {
 	targets: Record<string, TargetDef>;
 	brains: Record<string, BrainDef>;
 	companion: CompanionTuning;
+	llm?: LlmDef;
 }
 
 const DEFAULT_BOTS_CONFIG = defaultBotsConfig as BotsConfigData;
 
-export type BrainName = 'laya' | 'clm' | 'scripted';
+export type BrainName = 'laya' | 'clm' | 'scripted' | 'v2' | 'jev';
 
 export interface Config {
 	target: { name: string; url: string; token: string; live: boolean };
@@ -66,11 +76,42 @@ export interface Config {
 	name: string;
 	skin?: string;
 	brain: BrainName;
+	/** Brain v2's personality (a key of PERSONALITIES); `pip` by default. */
+	personality: string;
 	noEdits: boolean;
 	revertOnExit: boolean;
 	ackLive: boolean;
 	companion: CompanionTuning;
 	brains: Record<string, BrainDef>;
+	llm?: LlmDef;
+	/** `revert --builds` (brain v2). */
+	revertBuilds: boolean;
+	/** `--tui` (brain v2): the live terminal view. */
+	tui: boolean;
+	/** `--compare` (builder): ask both engines, act on the primary. */
+	compare: boolean;
+	/** `--rest-sec` (builder): seconds of rest after each finished build (default 30). */
+	restSec: number;
+	/** `--rest-sec` was given (the landscaper's own default, 15 s, applies otherwise). */
+	restSecGiven?: true;
+	/** `--jev` (brain v2, experiment E2). */
+	jev: boolean;
+	/** `--llm-params` (architect, experiment E6). */
+	llmParams: boolean;
+	/** `--max-builds N` (builder, architect, helper): N per rolling hour; undefined = the bot's default (10/h). */
+	maxBuilds?: number;
+	/** `--max-decorations N` (decorator): N per rolling hour; undefined = the default (30/h). */
+	maxDecorations?: number;
+	/** `--max-blasts N` (landscaper): N per rolling hour; undefined = the default (15/h). */
+	maxBlasts?: number;
+	/** `--pickaxe <name>` (landscaper): the pickaxe's tier (0 hand … 7 emerald; default 0). */
+	pickaxe: number;
+	/** `--grant-ores N` (landscaper); undefined = none. */
+	grantOres?: number;
+	/** `--join-plan` (builder, architect): claim the foreman's next open lot first. */
+	joinPlan: boolean;
+	/** `--when always|players` (every bot, default always): with `players`, paused while no non-bot player is online. */
+	when: WhenMode;
 	/** Where `.state` lives for this run (injected, defaulted in cli.ts only). */
 	stateRoot: string;
 	statePath(worldUuid: string): string;
@@ -160,7 +201,7 @@ function resolveToken(targetDef: TargetDef, env: Record<string, string | undefin
 	return new ConfigError(`no live token found for this target: set ${envKey}, put it in bots/${ENV_LIVE_TOKEN_FILE}, or deploy one to ${targetDef.tokenFile ?? '(no token file configured)'}`);
 }
 
-const BRAIN_NAMES: readonly BrainName[] = ['laya', 'clm', 'scripted'];
+const BRAIN_NAMES: readonly BrainName[] = ['laya', 'clm', 'scripted', 'v2', 'jev'];
 
 /** Builds a `Config` from fully injected inputs. Throws `ConfigError` with a human message. */
 export function loadConfig(input: LoadConfigInput): Config {
@@ -186,6 +227,31 @@ export function loadConfig(input: LoadConfigInput): Config {
 		throw new ConfigError(`unknown --brain "${args.brain}"; expected one of ${BRAIN_NAMES.join(', ')}`);
 	}
 
+	const personality = (args.personality ?? 'pip').toLowerCase();
+	if (!Object.hasOwn(PERSONALITIES, personality)) {
+		throw new ConfigError(`unknown --personality "${args.personality}"; expected one of ${Object.keys(PERSONALITIES).join(', ')}`);
+	}
+
+	const restSec = args.restSec === undefined ? 30 : Number(args.restSec);
+	if (args.jev && brain !== 'v2') throw new ConfigError('--jev needs --brain v2');
+	if (!Number.isFinite(restSec) || restSec < 0) throw new ConfigError(`--rest-sec must be a number of seconds >= 0, not "${args.restSec}"`);
+
+	const count = (flag: string, v: string | undefined): number | undefined => {
+		if (v === undefined) return undefined;
+		const n = Number(v);
+		if (!Number.isInteger(n) || n < 0) throw new ConfigError(`${flag} must be a whole number >= 0, not "${v}"`);
+		return n;
+	};
+	const maxBuilds = count('--max-builds', args.maxBuilds);
+	const maxDecorations = count('--max-decorations', args.maxDecorations);
+	const maxBlasts = count('--max-blasts', args.maxBlasts);
+	const grantOres = count('--grant-ores', args.grantOres);
+	const pickaxeName = (args.pickaxe ?? 'hand').toLowerCase();
+	const pickaxe = PICKAXES.find((p) => p.name === pickaxeName)?.tier;
+	if (pickaxe === undefined) throw new ConfigError(`--pickaxe must be one of ${PICKAXES.map((p) => p.name).join(', ')}, not "${args.pickaxe}"`);
+	const when = (args.when ?? 'always') as WhenMode;
+	if (!WHEN_MODES.includes(when)) throw new ConfigError(`--when must be always or players, not "${args.when}"`);
+
 	const targetName = args.target;
 	const name = args.name ?? 'Bot';
 
@@ -195,11 +261,27 @@ export function loadConfig(input: LoadConfigInput): Config {
 		name,
 		skin: args.skin,
 		brain,
+		personality,
 		noEdits: args.noEdits,
 		revertOnExit: args.revertOnExit,
 		ackLive: args.iDeployedTheServer,
 		companion: botsConfig.companion,
 		brains: botsConfig.brains,
+		llm: botsConfig.llm,
+		revertBuilds: args.builds,
+		tui: args.tui,
+		compare: args.compare,
+		restSec,
+		...(args.restSec !== undefined ? { restSecGiven: true as const } : {}),
+		jev: args.jev,
+		llmParams: args.llmParams,
+		maxBuilds,
+		maxDecorations,
+		maxBlasts,
+		pickaxe,
+		grantOres,
+		joinPlan: args.joinPlan,
+		when,
 		stateRoot,
 		statePath(worldUuid: string): string {
 			return `${stateRoot}/${targetName}/${worldUuid}/${name}.json`;

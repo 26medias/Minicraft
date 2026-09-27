@@ -15,6 +15,13 @@
  * - `cli`: the real CLI (`npx tsx src/cli.ts --target local …`) on its own server on the `local`
  *   target's port (18090): after SIGINT the process group exits by itself within 5 s, and
  *   `--revert-on-exit` removed its block.
+ * - `brain2-help`, `brain2-alone`, `brain2-mine`, `brain2-revert`, `brain2-follow-watch`, `brain2-cli`, `brain2-productive`: brain v2,
+ *   code engines only (Task 17b), on one server on the `local` port; see `e2e-brain2.ts`.
+ * - `builder`: the builder bot's CLI in-process on its own free-port server; see `e2e-builder.ts`.
+ * - `decorator`: the decorator bot's CLI in-process on its own free-port server; see `e2e-decorator.ts`.
+ * - `helper`: the helper bot's CLI in-process on its own free-port server; see `e2e-helper.ts`.
+ * - `architect`: the architect bot's CLI in-process on its own free-port server; see `e2e-architect.ts`.
+ * - `landscaper`: the landscaper bot's CLI in-process on its own free-port server; see `e2e-landscaper.ts`.
  *
  * Safety: never port 8080, never `~/minicraft-mp`, never the live URL. Servers are ours, stopped by
  * PID with SIGTERM. Every temp dir is under BOTS_E2E_SCRATCH, and only those are removed.
@@ -37,7 +44,15 @@ import type { Vec3 } from '../src/types.js';
 import { FakeWorld } from './fake-port.js';
 import { Kid } from './kid-client.js';
 import { removeBuild, scratchRoot, startServer, TOKEN } from './mcserver.js';
+import { brain2CliLeg, brain2Legs, brain2ProductiveLeg } from './e2e-brain2.js';
 import type { McServer } from './mcserver.js';
+import { builderLeg } from './e2e-builder.js';
+import { decoratorLeg } from './e2e-decorator.js';
+import { villageLeg } from './e2e-village.js';
+import { helperLeg } from './e2e-helper.js';
+import { architectLeg } from './e2e-architect.js';
+import { foremanLeg } from './e2e-foreman.js';
+import { landscaperLeg } from './e2e-landscaper.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -752,7 +767,32 @@ async function main(): Promise<void> {
 			if (healthy) await leg('laya', 'companion, Laya brain', () => runLeg(server!, 'laya', laya, runDir));
 			else console.log(`\nSKIP laya: ${why} (${def.url}${def.health}); start it with \`npm run brains -- laya\``);
 		}
+		const B2 = ['brain2-help', 'brain2-alone', 'brain2-mine', 'brain2-revert', 'brain2-follow-watch', 'brain2-cli', 'brain2-productive'];
+		if (B2.some(want)) {
+			// On the `local` target's port when a leg runs the real CLI (`revert`, `--brain v2`): it reaches the server by
+			// the committed config. The in-process legs alone take a free port (18090 may be another session's server).
+			const b2 = await startServer(want('brain2-revert') || want('brain2-cli') ? LOCAL_PORT : undefined);
+			console.log(`\nbrain2: mcserver pid ${b2.pid} on ${b2.url}`);
+			try {
+				const ctx = { server: b2, stateRoot: join(runDir, 'state'), botsDir: BOTS_DIR, want, leg, check, info };
+				await brain2Legs(ctx);
+				if (want('brain2-productive')) await leg('brain2-productive', 'the real CLI alone: mines ≥ 8 and finishes a Build, no kid cell touched', () => brain2ProductiveLeg(ctx));
+				if (want('brain2-cli')) {
+					await leg('brain2-cli', 'the real CLI, --brain v2: runs, logs, SIGTERM exits with the brain file flushed', () => brain2CliLeg(ctx, 'SIGTERM'));
+					await leg('brain2-cli-int', 'the same, SIGINT', () => brain2CliLeg(ctx, 'SIGINT', 20_000));
+				}
+			} finally {
+				await b2.stop();
+			}
+		}
 		if (want('cli')) await leg('cli', 'the real CLI: SIGINT exit and --revert-on-exit', cliLeg);
+		if (want('builder')) await leg('builder', 'the builder CLI, engines down: finishes a build (≥ 20 cells), nothing on the kid pillar', () => builderLeg({ check, info }));
+		if (want('village')) await leg('village', 'the village CLI, engines down: ≥ 2 lots and ≥ 1 path, nothing on the kid pillar', () => villageLeg({ check, info }));
+		if (want('architect')) await leg('architect', 'the architect CLI, engines down: one design ≥ 30 cells, nothing within 3 of the kid pillar', () => architectLeg({ check, info }));
+		if (want('helper')) await leg('helper', 'the helper CLI, engines down: a matching build ≥ 6 cells, > 3 from the kid line, his block only', () => helperLeg({ check, info }));
+		if (want('decorator')) await leg('decorator', 'the decorator CLI, engines down: ≥ 10 decoration cells, nothing on the kid pillar', () => decoratorLeg({ check, info }));
+		if (want('foreman')) await leg('foreman', 'the foreman CLI + a builder --join-plan, engines down: roads done and ≥ 1 lot built, nothing on the kid pillar', () => foremanLeg({ check, info }));
+		if (want('landscaper')) await leg('landscaper', 'the landscaper CLI, engines down: mines, crafts one Flattening TNT, blasts an area flat (±1), nothing within 12 of the kid pillar', () => landscaperLeg({ check, info }));
 	} finally {
 		try {
 			await server?.stop();

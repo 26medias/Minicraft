@@ -1,9 +1,14 @@
 import './ui/ui.css';
+import './ui/menu.css';
 import { World } from './engine/world/world';
 import { loadAtlas } from './engine/render/atlas';
 import { Renderer } from './engine/render/renderer';
+import { CLOUD_UNIFORMS, cloudAltitude } from './engine/render/clouds';
 import { FpCamera } from './engine/render/camera';
 import { setupPointerLock } from './engine/input/pointerLock';
+import { GameAudio } from './audio/game-audio';
+import { audioContext, installVisibilityHandling } from './audio/engine';
+import { music, startMusicOnFirstGesture } from './audio/music';
 import { Player, findSafeSpawn, type Keys } from './game/player';
 import { GameLoop } from './game/loop';
 import { ChunkJobs, type WorkerLike } from './engine/world/chunk-jobs';
@@ -33,10 +38,10 @@ import { worldFromSave, applySave } from './game/apply-save';
 import { spawnV3 } from './engine/world/v3/spawn';
 import { resolveContinue, type LoadOutcome } from './game/continue-policy';
 import type { WorldSave } from './persistence/adapter';
-import { PlaytimeController, resolveSession } from './game/playtime-controller';
+import { PlaytimeController } from './game/playtime-controller';
 import { loadSession, saveSession } from './persistence/playtime';
-import { loadSchedule } from './persistence/schedule';
-import { activeLimits, canStartNow, formatStartTime } from './game/schedule';
+import { loadPlan } from './persistence/plan';
+import { planAllows, planDayEnd, planKey, playStatus, resolveSession } from './game/plan';
 import { PlaytimeOverlay } from './ui/playtime-overlay';
 import { TICK_MS } from './data/playtime.data';
 import { Inventory } from './ui/inventory';
@@ -132,6 +137,10 @@ async function main() {
 	const toasts = new Toasts(app);
 
 	const menu = new MainMenu(app, adapter, mpApi);
+	// Music from the main menu on (sound spec §7): browsers allow it after the first click or key.
+	startMusicOnFirstGesture();
+	installVisibilityHandling();
+	if (import.meta.env.DEV) (window as unknown as { __music: typeof music }).__music = music;
 	const options = new OptionsMenu(app);
 	const lights = new LightRegistry(renderer.scene);
 	const colorPicker = new ColorPicker(app, LIGHT_PALETTE);
@@ -144,11 +153,13 @@ async function main() {
 			options.show(() => showMenu());
 			return;
 		}
-		// Belt and braces under the menu model: never enter startGame (which
-		// hides the menu and registers listeners) when the schedule says no.
-		// Applies to 'new' too, so a re-added New World button cannot bypass it.
-		// Multiplayer too: a frozen timer that survives blocks rejoining (spec §7.4).
-		if (!canStartNow(loadSchedule(), loadSession(), Date.now())) {
+		// Belt and braces under the menu: never enter startGame (which hides the
+		// menu and registers listeners) when the parent's plan says no: its phase,
+		// its mode and its world. Applies to 'new' too, so a re-added New World
+		// button cannot bypass it. Multiplayer too: a frozen timer that survives
+		// blocks rejoining (spec §7.4).
+		const target = action.type === 'mp' ? { mode: 'mp' as const, worldId: action.world } : { mode: 'solo' as const, worldId: action.id };
+		if (!canPlayNow(target)) {
 			showMenu();
 			return;
 		}
@@ -166,12 +177,17 @@ async function main() {
 		else if (action.type === 'continue') startGame(action.id, action.seed, action.name, 'continue', false, action.duration);
 	}
 
+	function canPlayNow(target: { mode: 'solo' | 'mp'; worldId: string }): boolean {
+		const now = Date.now();
+		return planAllows(target, { plan: loadPlan(now), session: loadSession(), now });
+	}
+
 	function showMenu(notice?: string) {
 		menu.show(onMenuAction, notice);
 	}
 
 	let mpUi: MpOverlays | null = null;
-	if (booted.kind === 'autojoin' && canStartNow(loadSchedule(), loadSession(), Date.now())) {
+	if (booted.kind === 'autojoin' && canPlayNow({ mode: 'mp', worldId: booted.args.world })) {
 		startMultiplayer(booted.args, true);
 	} else {
 		if (booted.kind === 'autojoin') clearAutojoin(sessionStorage);
@@ -347,6 +363,7 @@ async function main() {
 		} else {
 			world = save ? worldFromSave(save) : World.create(seed);
 		}
+		renderer.setCloudAltitude(cloudAltitude(world.height));
 		// New v3 worlds: the spawn column is searched once, in memory (spec §9). Show the
 		// message and yield TWO frames: the first rAF callback runs before style/layout/paint,
 		// so a single yield lets the synchronous search start before the text is on screen.
@@ -459,8 +476,11 @@ async function main() {
 		let pauseOpen = false;
 		/** Spec §3.6: Quit was clicked; the reload is coming and nothing else may start. */
 		let quitting = false;
+		/** Sound spec: created with the loop below; the pause menu and inventory duck it to half. */
+		let gameAudio: GameAudio | null = null;
 		const updatePaused = () => {
 			loop.paused = frozen || inventoryOpen || pauseOpen;
+			gameAudio?.setPaused(inventoryOpen || pauseOpen);
 		};
 		const resetKeys = () => {
 			keys.forward = keys.back = keys.left = keys.right = keys.jump = keys.sneak = false;
@@ -507,6 +527,7 @@ async function main() {
 			inventoryOpen,
 			pickerOpen: colorPicker.isOpen,
 			frozen,
+			focused: document.hasFocus(),
 		});
 		const openPause = () => {
 			pauseOpen = true;
@@ -781,6 +802,12 @@ async function main() {
 				atlas.uvTable,
 			),
 		);
+		// Sound (docs/sound.md). The Play click already counts as the page's user gesture; any later
+		// click or key also resumes a context the browser kept suspended.
+		const audio = new GameAudio(world, player);
+		gameAudio = audio;
+		audio.begin();
+		for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => void audioContext(), { passive: true });
 		/** Multiplayer per-frame work (flush, avatars, minimap, pos); null in solo. */
 		let mpFrame: ((now: number) => void) | null = null;
 		/** Multiplayer: told the local mining target every frame, to send `fx mine` / `mine-stop`. null in solo. */
@@ -792,6 +819,7 @@ async function main() {
 			else cracks.clearGroup('local');
 			mpMine?.(mi);
 			mpFrame?.(now);
+			audio.frame(now, mi, loop.paused);
 			perfOverlay.tick(now, { t: now, frameMs, tickMs }, () => {
 				const mem = (performance as { memory?: { usedJSHeapSize: number } }).memory;
 				return {
@@ -808,8 +836,17 @@ async function main() {
 			syncHotbar(); // unconditional: the badges change with every count, not only when the bar does
 			autosave.markDirty();
 		};
-		loop.onBlockBroken = (ev) => countRemoved([ev.blockId]);
-		loop.onBlocksRemoved = (removed) => countRemoved(removed.map((r) => r.blockId));
+		loop.onBlockBroken = (ev) => {
+			countRemoved([ev.blockId]);
+			audio.pickup();
+		};
+		loop.onBlocksRemoved = (removed) => {
+			countRemoved(removed.map((r) => r.blockId));
+			audio.pickup();
+		};
+		loop.onDetonate = (x, y, z, effect) => {
+			if (effect !== 'firework') audio.boom(x, y, z);
+		};
 		loop.onWorldMutated = () => autosave.markDirty();
 		loop.onMiningProgress = (p) => hud.setMiningProgress(p);
 		loop.onFlyStateChange = (tier) => hud.setFlySpeed(tier);
@@ -819,21 +856,37 @@ async function main() {
 		// so the interval and listener below need no owner, like the window
 		// listeners above. The first tick runs before loop.start() on purpose:
 		// a session already in its break must freeze before the first frame.
-		const loadedSchedule = loadSchedule();
-		const schedule = loadedSchedule.kind === 'armed' ? loadedSchedule.schedule : null;
-		// Plan I1: the chosen duration (fitted to the parent's maximum) starts a new session unless
-		// one is already in force (P1's rule); a schedule's own duration wins over both.
-		const limits = activeLimits(schedule, clampDuration(duration, opts.maxDurationMin));
-		const session = resolveSession(loadSession(), limits.limitMin, Date.now(), schedule);
+		// Under a plan the plan's session applies and the kid's choice is not asked;
+		// otherwise the chosen duration starts a new session unless one is in force.
+		const planNow = Date.now();
+		const loadedPlan = loadPlan(planNow);
+		const planSession = resolveSession(loadSession(), clampDuration(duration, null), loadedPlan, planNow);
+		const status = playStatus({ plan: loadedPlan, session: planSession, now: planNow });
+		// Free play with No limit still gets a timer, a day long and never saved, so a plan made
+		// in another tab (or its day ending) can stop this game too.
+		const unlimited = planSession === null;
+		const session = planSession ?? { limitMs: 24 * 3_600_000, breakMs: null, playedMs: 0, frozenAt: null, startedAt: planNow, updatedAt: planNow };
+		const startKey = planKey(loadedPlan);
+		const planExpired = (): { title: string; text: string } | null => {
+			const now = Date.now();
+			const cur = loadPlan(now);
+			if (planKey(cur) !== startKey) return { title: 'TIME TO STOP', text: 'A PARENT CHANGED THE PLAN' };
+			if (cur.kind === 'set' && now >= planDayEnd(cur.plan)) return { title: 'ALL DONE!', text: 'GREAT BUILDING · YOUR WORLD IS SAVED' };
+			return null;
+		};
 		// Multiplayer: the leaver's countdown messages (spec §7.4).
 		const leaving = mp ? new LeavingCountdown((secondsLeft) => void mp.client.send({ t: 'leaving', secondsLeft })) : null;
 		let playtime: PlaytimeController | null = null;
-		if (session !== null) {
-			saveSession(session);
+		{
+			if (!unlimited) saveSession(session);
 			playtime = new PlaytimeController(session, {
 				overlay: new PlaytimeOverlay(app),
-				lockedText: schedule ? `PLAY AGAIN AT ${formatStartTime(schedule.startMin, Date.now()).toUpperCase()} TOMORROW` : undefined,
+				lockedText: status.lockedText,
+				freezeTitle: status.freezeTitle,
+				expired: planExpired,
+				load: unlimited ? undefined : loadSession,
 				freeze: () => {
+					gameAudio?.silence();
 					closeInventory();
 					if (!quitting) closePause();
 					loop.setLeftMouseDown(false);
@@ -868,7 +921,7 @@ async function main() {
 					const p = renderer.gl.domElement.requestPointerLock() as unknown;
 					if (p instanceof Promise) p.catch(() => {});
 				},
-				save: saveSession,
+				save: unlimited ? () => {} : saveSession,
 				now: () => Date.now(),
 				visible: () => document.visibilityState === 'visible',
 			});
@@ -1000,10 +1053,16 @@ async function main() {
 				}
 				clearRemotePrime(m.x, m.y, m.z);
 				if (m.kind === 'firework') particles.spawnFirework(m.x + 0.5, m.y + 0.5, m.z + 0.5, true);
-				else particles.spawnBreak(m.x, m.y, m.z, m.tier !== undefined && BLOCKS[m.tier] ? m.tier : TNT_ID);
+				else {
+					particles.spawnBreak(m.x, m.y, m.z, m.tier !== undefined && BLOCKS[m.tier] ? m.tier : TNT_ID);
+					audio.boom(m.x, m.y, m.z);
+				}
 			};
 			mpFx = (kind, x, y, z, tier) => void client.send({ t: 'fx', kind, x, y, z, tier });
-			loop.onDetonate = (x, y, z, effect, blockId) => mpFx?.(effect === 'firework' ? 'firework' : 'boom', x, y, z, blockId);
+			loop.onDetonate = (x, y, z, effect, blockId) => {
+				if (effect !== 'firework') audio.boom(x, y, z);
+				mpFx?.(effect === 'firework' ? 'firework' : 'boom', x, y, z, blockId);
+			};
 
 			const debugLog: ServerMsg[] = [];
 			link.setRoute((m) => {
@@ -1011,7 +1070,10 @@ async function main() {
 				switch (m.t) {
 					case 'edit':
 						// A friend's place or break swings their arm (spec §7); water flow, drains and explosions don't.
-						if (m.by !== you && isHandEdit(m.ops, loadedBlock)) remote.swing(m.by, performance.now());
+						if (m.by !== you && isHandEdit(m.ops, loadedBlock)) {
+							remote.swing(m.by, performance.now());
+							audio.remoteEdit(m.ops);
+						}
 						sync.onEdit(m, you);
 						break;
 					case 'tick': {
@@ -1073,6 +1135,7 @@ async function main() {
 					if (now - (lastPuff.get(a.by) ?? -Infinity) >= PUFF_EVERY_MS) {
 						lastPuff.set(a.by, now);
 						particles.spawnBreak(a.x, a.y, a.z, a.blockId);
+						audio.remoteHit(a.blockId, a.x, a.y, a.z);
 					}
 				}
 				cracks.retain(keep);
@@ -1098,6 +1161,7 @@ async function main() {
 				if (loop.mpDisconnected) return;
 				loop.mpDisconnected = true;
 				mpStopVoice?.();
+				audio.silence();
 				closeInventory();
 				if (!quitting) closePause();
 				loop.setLeftMouseDown(false);
@@ -1136,12 +1200,17 @@ async function main() {
 			const p = canvas.requestPointerLock() as unknown;
 			if (p instanceof Promise) p.catch(() => {});
 		};
+		const UNLOCK_JUDGE_MS = 150;
 		document.addEventListener('pointerlockchange', () => {
 			if (document.pointerLockElement === canvas) {
 				if (!quitting) closePause();
 				return;
 			}
-			if (shouldOpenOnUnlock(pauseState())) openPause();
+			// Judged a moment later: the window's blur (PrintScreen's screenshot tool, alt-tab) may
+			// arrive just after the unlock, and a focus-loss unlock opens nothing.
+			setTimeout(() => {
+				if (document.pointerLockElement !== canvas && shouldOpenOnUnlock(pauseState())) openPause();
+			}, UNLOCK_JUDGE_MS);
 		});
 		// Capture phase (spec §5.2): runs before the I screen's and the colour picker's own Esc
 		// handlers, and still runs when the search box stops propagation — so the Esc that closes
@@ -1160,6 +1229,7 @@ async function main() {
 		pauseMenu.onQuit = () => {
 			if (quitting) return;
 			quitting = true;
+			gameAudio?.silence();
 			pauseMenu.setQuitting();
 			if (mp) {
 				// Spec §3.6, in order: never rejoin, tell the friend, push the last edits.
@@ -1185,8 +1255,8 @@ async function main() {
 			// `playtime.setRemaining(ms)` (plan I1, E5) sets the live session's time left; no fast clock.
 			// `worldHash` and `refReplay` are the two-client suite's oracles (plan I2, scripts/mp-e2e.ts).
 			(window as unknown as { __mc: unknown }).__mc = {
-				world, player, loop, apiUrl, cam, highlight, mustMine, syncHotbar, keys,
-				playtime, mp: mpDebug, cracks, camera: renderer.camera,
+				world, player, loop, apiUrl, cam, highlight, mustMine, syncHotbar, keys, audio,
+				playtime, mp: mpDebug, cracks, camera: renderer.camera, cloudUniforms: CLOUD_UNIFORMS,
 				markDirtyCalls: () => markDirtyCalls,
 				pause: { isOpen: () => pauseOpen, controlsShown: () => pauseMenu.controlsShown, quitting: () => quitting },
 				worldHash: (chunks: Array<[number, number]>) => worldHash(world, chunks),
@@ -1210,8 +1280,12 @@ async function main() {
 				// Shift replaces the aimed block instead of building next to it. tryPlace owns the
 				// count refusal, the world write and the count update; the loop's placeBlock /
 				// replaceBlock fire onWorldMutated, which marks the save dirty.
+				const placing = player.hotbar[player.selected];
 				const placed = tryPlace({ loop, world, player, hit, shift: e.shiftKey, mustMine, lampColor: opts.currentLightColor });
-				if (placed.ok) syncHotbar(); // a place that needed a count spent one; markDirty comes from onWorldMutated
+				if (placed.ok) {
+					syncHotbar();
+					if (placing !== undefined) gameAudio?.placed(placing);
+				} // a place that needed a count spent one; markDirty comes from onWorldMutated
 				else if (placed.reason === 'no-count') playNope(); // spec §3's soft "nope"
 			}
 		});

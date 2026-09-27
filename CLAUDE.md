@@ -31,11 +31,15 @@ liquids, TNT), `src/ui/`, `src/persistence/`, `src/data/` (`*.data.ts` are pure
 data), `src/net/` (multiplayer client: protocol, snapshot codec, socket, sync).
 `api/` holds the Cloud Function for cloud saves and deploys separately. `server/`
 holds `mcserver`, the Go + SQLite multiplayer relay (runbook: `server/README.md`;
-Go is at `~/.local/go/bin`). `bots/` holds local TypeScript bots (a companion
-that joins a world as a player; runbook: `bots/README.md`).
+Go is at `~/.local/go/bin`). `bots/` holds local TypeScript bots that join a
+world as players (brain2 companion, builders, decorator, village, helper,
+architect, foreman, landscaper; overview: `docs/bots.md`; runbook:
+`bots/README.md`). `bots/panel/` is their local control panel
+(http://127.0.0.1:7777, user unit `botpanel`). Building a bot? Read
+`docs/bot-builders-guide.md` first.
 
 Per-subsystem docs live in `docs/`: `lighting.md`, `liquids.md`, `movement.md`, `worldgen.md`, `worldgen-from-seed.md` (rebuild reference), `performance.md`,
-`persistence.md`, `inventory.md`, `crafting.md`, `playtime.md`, `multiplayer.md`, `protocol.md`, `voice.md`. `docs/specs.md` is the source of truth for the tech stack.
+`persistence.md`, `inventory.md`, `crafting.md`, `playtime.md`, `multiplayer.md`, `protocol.md`, `bots.md`, `bot-builders-guide.md`, `voice.md`. `docs/specs.md` is the source of truth for the tech stack.
 
 ⚠ **The kid's real worlds live in the localStorage of
 `https://noah.leap-forward.ca` and in `gs://minicraft-worlds`. Never point tests
@@ -52,12 +56,15 @@ passed to the production build only. Never stop the live server with SIGKILL.
 ⚠ `bots/` holds local bots (never deployed); the live token for bots is
 `bots/.env.live` or `~/minicraft-mp/token` (read by the bot at runtime for
 `--target live` only; tests and agents never read it), never `.env.local`.
+Live bots run as systemd user units `mcbot-<name>`: ⚠ never stop, restart or
+list them with a `minicraft-*` glob — it also matches `minicraft-server` and
+`minicraft-tunnel`, the live server.
 
 ## Assets
 
-Block textures in `src/assets/blocks/` are Mojang's, extracted from the user's own Minecraft install for personal/family use. Do not redistribute, do not commit them to a public fork, and do not treat them as open-source assets. If the project later gains a public face, these need to be replaced with original or properly licensed art.
+Block textures in `src/assets/blocks/` (and the crack stages) are CC BY-SA 4.0 adaptations of Pixel Perfection CE, REFI, Bauniclonia and Mineclonia; see `CREDITS.md`, `src/assets/blocks/LICENSE.md` and `SOURCES.json`. They are written by `npm run import-textures` from `src/data/texture-sources.data.ts` (one row per file, packs pinned by commit). Never hand-edit a PNG there and never add Mojang art: swap a tile by editing its row and re-running the import (`npm run import-textures -- --sheet <name>` shows candidates). `npm run audit-textures` (needs the local Minecraft jar) is the pre-merge provenance check.
 
-The extraction source was `~/.minecraft/versions/1.21.6/1.21.6.jar` under `assets/minecraft/textures/block/`. `.mcmeta` animation files were intentionally skipped.
+Player skins in `src/assets/skins/` and the menu art in `src/assets/menu/` are still not licensed for redistribution.
 
 ## Extensibility Expectations
 

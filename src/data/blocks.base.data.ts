@@ -30,7 +30,12 @@ export type BlockDef = {
 	tnt?: { radius: number; fuse: number; shape?: 'sphere' | 'tunnel' | 'flatten' | 'lake' | 'dome' | 'firework' };
 	// Present exactly on the two pads (toys spec §3.1–3.2): what landing on or standing on it does.
 	pad?: 'slime' | 'launch';
+	// What mining and placing it sounds like (sound spec §2). Absent: resolved by name from
+	// SOUND_RULES (block-sounds.data.ts), else 'stone'.
+	sound?: BlockSound;
 };
+
+export type BlockSound = 'stone' | 'dirt' | 'wood' | 'sand' | 'leaves' | 'glass';
 
 export const AIR: BlockId = 0;
 
@@ -59,7 +64,7 @@ export const BASE_BLOCKS: BlockDef[] = [
 	{ id: 7, name: 'oak_log', label: 'Oak Log', solid: true, transparent: false, translucent: false, group: 'basics', hardness: 0.8,
 		lightLevel: 0, lightFilter: 15, liquid: 'none',
 		textures: { kind: 'columnar', top: 'oak_log_top', bottom: 'oak_log_top', sides: 'oak_log' } },
-	{ id: 8, name: 'glass', label: 'Glass', solid: true, transparent: true, translucent: false, group: 'basics', hardness: 0.2,
+	{ id: 8, name: 'glass', label: 'Glass', solid: true, transparent: true, translucent: true, group: 'basics', hardness: 0.2,
 		lightLevel: 0, lightFilter: 0, liquid: 'none',
 		textures: { kind: 'uniform', all: 'glass' } },
 	{ id: 9, name: 'white_wool', label: 'White Wool', solid: true, transparent: false, translucent: false, group: 'basics', hardness: 0.5,

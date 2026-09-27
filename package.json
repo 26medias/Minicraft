@@ -11,6 +11,8 @@
 		"preview": "vite preview",
 		"build-atlas": "tsx scripts/build-atlas.ts",
 		"gen-catalog": "tsx scripts/gen-catalog.ts",
+		"import-textures": "tsx scripts/import-textures.ts",
+		"audit-textures": "tsx scripts/audit-textures.ts",
 		"gen-server-catalog": "tsx scripts/gen-server-catalog.ts",
 		"worldgen:kid": "tsx scripts/worldgen-kid.ts",
 		"worldgen:check": "tsx scripts/worldgen-check.ts 1,2,3,5,8,13,21,34 && tsx scripts/worldgen-kid.ts 1,2,3,5,8,13,21,34",
@@ -23,11 +25,14 @@
 		"smoke:crafting": "tsx scripts/crafting-smoke.ts",
 		"smoke:menu": "tsx scripts/menu-smoke.ts",
 		"smoke:cheats": "tsx scripts/cheat-smoke.ts",
+		"smoke:sound": "tsx scripts/sound-smoke.ts",
 		"e2e:mp": "tsx scripts/mp-e2e.ts",
 		"format": "prettier --write .",
 		"bots:install": "npm run build:bot && npm --prefix bots install",
 		"bots:test": "npm run build:bot && npm --prefix bots test",
-		"bots:e2e": "npm run build:bot && npm --prefix bots run e2e"
+		"bots:e2e": "npm run build:bot && npm --prefix bots run e2e --",
+		"bot:replay": "npm --prefix bots run replay --",
+		"bot:bench": "npm --prefix bots run bench"
 	},
 	"dependencies": {
 		"alea": "^1.0.1",

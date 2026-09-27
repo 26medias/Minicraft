@@ -679,6 +679,20 @@ describe('mine', () => {
 		expect(ws.of('edit')).toHaveLength(1);
 	});
 
+	it('tool: the pickaxe tier sets dur (iron beats the hand) and a multi-block tier sends tool + face', async () => {
+		const { bot, ws } = await connected({ cells: [[12, 201, 10, STONE, 0, 0], [13, 201, 10, STONE, 0, 0]] });
+		const hand = Math.round(miningDuration(BLOCKS[STONE].hardness, 0, 'none') * 1000);
+		const iron = Math.round(miningDuration(BLOCKS[STONE].hardness, 4, 'armed') * 1000);
+		expect(iron).toBeLessThan(hand);
+		void bot.mine(12, 201, 10, undefined, { tier: 4, face: 'px' });
+		expect(ws.of('fx')[0]).toEqual({ t: 'fx', kind: 'mine', x: 12, y: 201, z: 10, tier: STONE, dur: iron, tool: 4, face: 'px' });
+		await vi.advanceTimersByTimeAsync(iron);
+		await flush();
+		expect(ws.of('edit')).toHaveLength(1);
+		void bot.mine(13, 201, 10, undefined, { tier: 2 });
+		expect(ws.of('fx').at(-1)).toEqual({ t: 'fx', kind: 'mine', x: 13, y: 201, z: 10, tier: STONE, dur: Math.round(miningDuration(BLOCKS[STONE].hardness, 2, 'none') * 1000) });
+	});
+
 	it('refuses bedrock and air (false, no fx)', async () => {
 		const { bot, ws } = await connected({ cells: [[12, 201, 10, BEDROCK, 0, 0]] });
 		await expect(bot.mine(12, 201, 10)).resolves.toBe(false);
@@ -1408,5 +1422,58 @@ describe('walkTo jump and stairs (spec §12b)', () => {
 		for (let dx = 0; dx <= 14; dx++) for (let dz = 0; dz <= 14; dz++) column(bot, dx, dz, Math.max(0, Math.min(5, Math.floor((dx + dz - 2) / 2))));
 		await walkExpect(bot, ws, { x: s.x + 10.5, z: s.z + 10.5 }, s.y + 5);
 		await walkExpect(bot, ws, { x: s.x + 0.5, z: s.z + 0.5 }, s.y);
+	});
+});
+
+describe('walkTo speed (brain2 spec §5.5)', () => {
+	/** Poses sent while walking `dist` blocks on the flat platform, until walkTo resolves 'arrived'. */
+	async function posesToWalk(dist: number, speed: number | undefined): Promise<number> {
+		const s = PLAT;
+		const { bot, ws } = await connected({ spawn: { x: s.x + 0.5, y: s.y, z: s.z + 0.5 } });
+		floorAt(bot, -3, 14, -3, 3);
+		const n0 = ws.of('pos').length;
+		const p = bot.walkTo({ x: s.x + 0.5 + dist, z: s.z + 0.5 }, speed === undefined ? undefined : { speed });
+		let result: string | null = null;
+		void p.then((r) => (result = r));
+		await advance(ws, POS_EVERY_MS * 50);
+		expect(result).toBe('arrived');
+		return ws.of('pos').length - n0;
+	}
+
+	// Red if speed is ignored: a half-speed walk must take about twice the poses of a full-speed one.
+	it('walkTo speed scales the per-pose step (brain2 spec §5.5)', async () => {
+		const full = await posesToWalk(8, undefined);
+		const half = await posesToWalk(8, 0.5);
+		expect(half).toBeGreaterThanOrEqual(full * 2 - 1);
+		expect(half).toBeLessThanOrEqual(full * 2 + 1);
+	});
+
+	// Red if bad speeds are accepted: they would stall (0) or exceed a block per pose (> 1).
+	it('walkTo rejects speed outside (0, 1]', async () => {
+		const { bot: c } = await connected();
+		expect(() => c.walkTo({ x: 5, z: 5 }, { speed: 0 })).toThrow(RangeError);
+		expect(() => c.walkTo({ x: 5, z: 5 }, { speed: 1.5 })).toThrow(RangeError);
+	});
+});
+
+describe('breakMany', () => {
+	it('breaks a batch in one edit message, journaled; skips air, a changed cell and a cell in a kid; revert restores them', async () => {
+		const { bot, ws } = await connected({
+			players: [kid(2, 12.5, 200, 10.5)],
+			cells: [[10, 200, 10, STONE, 0, 0], [11, 200, 10, STONE, 0, 0], [12, 200, 10, STONE, 0, 0], [13, 200, 10, DIRT, 0, 0], [14, 200, 10, AIR, 0, 0]],
+		});
+		const edits0 = ws.of('edit').length;
+		const out = await bot.breakMany([
+			{ x: 10, y: 200, z: 10 }, { x: 11, y: 200, z: 10, expect: STONE }, { x: 12, y: 200, z: 10 }, { x: 13, y: 200, z: 10, expect: STONE }, { x: 14, y: 200, z: 10 },
+		]);
+		expect(out).toEqual([{ x: 10, y: 200, z: 10 }, { x: 11, y: 200, z: 10 }]);
+		const sent = ws.of('edit').slice(edits0);
+		expect(sent).toHaveLength(1);
+		expect(sent[0].ops).toEqual([[10, 200, 10, AIR, 0, 0], [11, 200, 10, AIR, 0, 0]]);
+		expect(bot.world.getBlock(12, 200, 10)).toBe(STONE); // inside the kid
+		expect(bot.world.getBlock(13, 200, 10)).toBe(DIRT); // not what was expected
+		expect(bot.journal().map((e) => [e.x, e.oldId, e.newId])).toEqual([[10, STONE, AIR], [11, STONE, AIR]]);
+		expect(await bot.revert()).toBe(2);
+		expect(bot.world.getBlock(10, 200, 10)).toBe(STONE);
 	});
 });

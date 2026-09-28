@@ -174,6 +174,8 @@ Explicitly out of scope forever:
 
 Block textures in `src/assets/blocks/` are CC BY-SA 4.0 adaptations of free texture packs; authors, sources and changes are in `CREDITS.md` (also served in-game as `CREDITS.txt`). Player skins and menu art are not licensed for redistribution.
 
+The link-preview image (`public/share.jpg`, 1200×630) and the site icons in `public/` are made from the menu art by `python3 scripts/gen-share-images.py` (needs Pillow). The Open Graph tags in `index.html` point at the absolute production URL, because link-preview crawlers need one.
+
 ## License
 
 Source code: TBD. Block textures: CC BY-SA 4.0 (see `CREDITS.md`; the licence covers the images only, not the code). Skins and menu art: not licensed for redistribution.

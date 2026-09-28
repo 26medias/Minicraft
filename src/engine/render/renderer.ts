@@ -6,7 +6,8 @@ import { MESH_RADIUS } from '../world/radii';
 import { installRadialFog } from './radial-fog';
 import { Sun } from './sun';
 import { SkyDome, installSkyFog } from './sky';
-import { Clouds, applyChunkShading } from './clouds';
+import { CLOUD_UNIFORMS, Clouds, applyChunkShading } from './clouds';
+import type { GraphicsSettings } from '../../persistence/graphics-settings';
 import { BLOCK_BY_NAME } from '../../data/blocks.data';
 import {
 	MOTION_UNIFORMS,
@@ -51,6 +52,8 @@ export class Renderer {
 	private sky: SkyDome;
 	private clouds: Clouds;
 	private submerged: Submerged = null;
+	private cloudsOn = true;
+	private resolutionScale = 1;
 	/** The screen tint while the camera is in water or lava, drawn over the world (not the HUD); hidden otherwise. */
 	private submergedOverlay: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
 
@@ -69,7 +72,6 @@ export class Renderer {
 			antialias: false,
 			powerPreference: 'high-performance',
 		});
-		this.gl.setPixelRatio(window.devicePixelRatio);
 		this.gl.outputColorSpace = THREE.SRGBColorSpace;
 		container.appendChild(this.gl.domElement);
 
@@ -169,6 +171,26 @@ export class Renderer {
 		}
 	}
 
+	/**
+	 * The Graphics settings the renderer owns: the shader switches, clouds (with their shadows), and
+	 * the render resolution. Grass tufts and embers belong to the loop. Live; call again on change.
+	 */
+	applyGraphics(s: GraphicsSettings): void {
+		MOTION_UNIFORMS.uSway.value = s.sway ? 1 : 0;
+		MOTION_UNIFORMS.uLiquidMotion.value = s.liquidMotion ? 1 : 0;
+		MOTION_UNIFORMS.uSparkle.value = s.sparkle ? 1 : 0;
+		this.cloudsOn = s.clouds;
+		this.clouds.mesh.visible = s.clouds;
+		CLOUD_UNIFORMS.cloudShadowScale.value = s.clouds ? 1 : 0;
+		const scale = s.resolution === 'half' ? 0.5 : 1;
+		if (scale !== this.resolutionScale) {
+			this.resolutionScale = scale;
+			// Half: the browser scales the canvas up; pixelated keeps it blocky instead of blurred.
+			this.gl.domElement.style.imageRendering = scale < 1 ? 'pixelated' : '';
+			this.resize();
+		}
+	}
+
 	/** Put the cloud layer at `y` (cloudAltitude of the world being played). */
 	setCloudAltitude(y: number): void {
 		this.clouds.setAltitude(y);
@@ -258,6 +280,7 @@ export class Renderer {
 	private resize() {
 		const w = window.innerWidth,
 			h = window.innerHeight;
+		this.gl.setPixelRatio(window.devicePixelRatio * this.resolutionScale);
 		this.gl.setSize(w, h);
 		this.camera.aspect = w / h;
 		this.camera.updateProjectionMatrix();
@@ -287,7 +310,7 @@ export class Renderer {
 		this.tickFn?.(dt);
 		this.sky.update(this.camera);
 		this.sun.update(this.camera);
-		this.clouds.update(this.camera, Date.now());
+		if (this.cloudsOn) this.clouds.update(this.camera, Date.now());
 		MOTION_UNIFORMS.uTime.value = (now / 1000) % TIME_WRAP_S;
 		this.gl.render(this.scene, this.camera);
 		requestAnimationFrame(this.frame);

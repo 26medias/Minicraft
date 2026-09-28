@@ -4,7 +4,7 @@ import type { FpCamera } from '../engine/render/camera';
 import type { Renderer } from '../engine/render/renderer';
 import { EmberSpawner } from './embers';
 import type { Player, Keys } from './player';
-import { meshChunk, type ChunkMeshResult, type UvFn } from '../engine/world/mesher';
+import { meshChunk, withoutTufts, type ChunkMeshResult, type UvFn } from '../engine/world/mesher';
 import { computeChunkShadows, ensureShadowNeighbourhood, hashSunlit } from '../engine/world/shadows';
 import type { ChunkJobs } from '../engine/world/chunk-jobs';
 import { raycastVoxel, type VoxelHit } from '../engine/input/raycast';
@@ -166,6 +166,9 @@ export class GameLoop {
 	onDetonate: ((x: number, y: number, z: number, effect: 'firework' | null, blockId: BlockId) => void) | null = null;
 	private lastFrameAt = -1;
 	private embers = new EmberSpawner();
+	private embersOn = true;
+	/** What the main thread meshes with: baseUvFor, or withoutTufts(baseUvFor) while tufts are off. */
+	private uvFor: UvFn;
 	/** A block read that never generates a chunk (air where none is loaded): the per-frame effects use it. */
 	private peek = (x: number, y: number, z: number): BlockId => {
 		if (y < 0 || y >= this.world.height) return 0;
@@ -179,13 +182,14 @@ export class GameLoop {
 		private cam: FpCamera,
 		private player: Player,
 		private keys: Keys,
-		private uvFor: UvFn,
+		private readonly baseUvFor: UvFn,
 		private particles: ParticleSystem | null = null,
 		private overlay: PrimedOverlay | null = null,
 		private lights: LightRegistry | null = null,
 		private highlight: FaceHighlight | null = null,
 		private jobs: ChunkJobs | null = null,
 	) {
+		this.uvFor = baseUvFor;
 		this.scheduler = new LiquidScheduler(
 			this.world,
 			(cx, cz) => this.markChunkDirty(cx, cz),
@@ -246,6 +250,19 @@ export class GameLoop {
 		this.inFlightIndex.delete(idx);
 		if (this.bulkLane.has(idx)) return;
 		if (this.wanted(idx)) this.streamSet.add(idx);
+	}
+
+	/**
+	 * The Graphics settings the loop owns. Tufts on/off re-meshes every mounted chunk through the bulk
+	 * lane (spread over frames, on the worker when there is one); embers just stop or start.
+	 */
+	setGraphics(s: { tufts: boolean; embers: boolean }): void {
+		this.embersOn = s.embers;
+		const tufts = this.uvFor === this.baseUvFor;
+		if (s.tufts === tufts) return;
+		this.uvFor = s.tufts ? this.baseUvFor : withoutTufts(this.baseUvFor);
+		this.jobs?.setTufts(s.tufts);
+		for (const i of this.mountedChunks) this.markChunkBulk(Math.floor(i / WORLD_CHUNKS_Z), i % WORLD_CHUNKS_Z);
 	}
 
 	/**
@@ -677,7 +694,7 @@ export class GameLoop {
 		this.cam.sync(this.renderer.camera);
 		const medium = BLOCKS[this.peek(Math.floor(eye[0]), Math.floor(eye[1]), Math.floor(eye[2]))]?.liquid ?? 'none';
 		this.renderer.setSubmerged(medium === 'none' ? null : medium);
-		if (this.particles) this.embers.tick(dt, this.peek, eye, (x, y, z) => this.particles?.spawnEmber(x, y, z));
+		if (this.particles && this.embersOn) this.embers.tick(dt, this.peek, eye, (x, y, z) => this.particles?.spawnEmber(x, y, z));
 
 		// One raycast per tick, shared by the highlight and mining. Must run after
 		// the camera sync so it sees this frame's eye position. `fwd` is this

@@ -91,6 +91,8 @@ export class ChunkJobs {
 	private readonly worker: WorkerLike;
 	private readonly pending = new Map<number, PendingJob>();
 	private nextId = 1;
+	/** Jobs posted before the last setTufts: their meshes have the old tufts, so their replies are dropped. */
+	private staleBelow = 0;
 	/** Called only when all 9 slots of the job's 3×3 hold the same chunk objects at the same revs (neighbourhoodFresh). */
 	onReply: ((job: ChunkJob, sunlit: Uint8Array, mesh: ChunkMeshResult) => void) | null = null;
 	/** Stale reply (a rev moved or a chunk was replaced anywhere in the 3×3): the loop re-dirties the chunk. */
@@ -113,6 +115,15 @@ export class ChunkJobs {
 		return true;
 	}
 
+	/**
+	 * Grass tufts on or off for every job posted from now on (the worker handles messages in order).
+	 * Replies still owed were meshed the old way: they are dropped, and the loop re-dirties them.
+	 */
+	setTufts(on: boolean): void {
+		this.worker.postMessage({ tufts: on });
+		this.staleBelow = this.nextId;
+	}
+
 	inFlight(): number {
 		return this.pending.size;
 	}
@@ -126,7 +137,7 @@ export class ChunkJobs {
 		const job = this.pending.get(reply.id);
 		if (!job) return;
 		this.pending.delete(reply.id); // before the callbacks: a re-dirty in onDropped may post again
-		if (neighbourhoodFresh(job)) this.onReply?.(job, reply.sunlit, reply.mesh);
+		if (job.id >= this.staleBelow && neighbourhoodFresh(job)) this.onReply?.(job, reply.sunlit, reply.mesh);
 		else this.onDropped?.(job);
 	}
 }

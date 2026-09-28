@@ -34,6 +34,11 @@ export type UvFn = ((id: BlockId, face: Face) => [number, number, number, number
 	tuft?: [number, number, number, number];
 };
 
+/** The same UVs with no tuft sprite: the mesher then draws no tufts (Graphics setting off). */
+export function withoutTufts(uvFor: UvFn): UvFn {
+	return (id, face) => uvFor(id, face);
+}
+
 export type Neighbors = { px?: Chunk; nx?: Chunk; pz?: Chunk; nz?: Chunk };
 
 /**

@@ -6,11 +6,15 @@ const f = (n: number) => n.toFixed(5);
 
 /**
  * Shared by the chunk materials. `uTime` drives the grass sway and the liquids (seconds, wrapped so
- * float precision holds); `uFogTint` is rgb + amount, the colour fog fades to instead of the sky
+ * float precision holds); `uSway`, `uLiquidMotion` and `uSparkle` switch the effects; `uFogTint` is rgb + amount, the colour fog fades to instead of the sky
  * while the camera is under water or lava (0 amount: the sky, as before).
  */
 export const MOTION_UNIFORMS = {
 	uTime: { value: 0 },
+	/** Graphics settings switches, 1 on and 0 off: uniforms, so a toggle recompiles nothing. */
+	uSway: { value: 1 },
+	uLiquidMotion: { value: 1 },
+	uSparkle: { value: 1 },
 	uFogTint: { value: new THREE.Vector4(0, 0, 0, 0) },
 };
 
@@ -46,12 +50,12 @@ export function applyMotionUniforms(material: THREE.Material): void {
 export function applyFoliageSway(material: THREE.Material): void {
 	chain(material, 'chunk-foliage', (shader) => {
 		shader.vertexShader = shader.vertexShader
-			.replace('#include <common>', '#include <common>\nuniform float uTime;')
+			.replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uSway;')
 			.replace(
 				'#include <begin_vertex>',
 				/* glsl */ `#include <begin_vertex>
 	{
-		float sway = max( normal.y - 1.0, 0.0 );
+		float sway = max( normal.y - 1.0, 0.0 ) * uSway;
 		if ( sway > 0.0 ) {
 			vec3 wp = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
 			float ph = wp.x * 0.35 + wp.z * 0.23;
@@ -87,7 +91,7 @@ export function applyLiquidMotion(
 			.replace('#include <common>', '#include <common>\nvarying vec3 vLiqN;')
 			.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvLiqN = normal;');
 		shader.fragmentShader = shader.fragmentShader
-			.replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform vec4 uWaterRect;\nuniform vec4 uLavaRect;\nvarying vec3 vLiqN;')
+			.replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uLiquidMotion;\nuniform float uSparkle;\nuniform vec4 uWaterRect;\nuniform vec4 uLavaRect;\nvarying vec3 vLiqN;')
 			.replace(
 				'#include <map_fragment>',
 				/* glsl */ `
@@ -98,21 +102,24 @@ export function applyLiquidMotion(
 		lava = 1.0;
 	}
 	vec3 liqPos = vCloudPos;
-	float liqT = uTime * mix( 1.0, 0.33, lava );
-	vec2 st;
-	if ( abs( vLiqN.y ) > 0.5 ) st = liqPos.xz + vec2( 0.11, 0.07 ) * liqT;
-	else st = vec2( abs( vLiqN.x ) > 0.5 ? liqPos.z : liqPos.x, liqPos.y + 0.9 * liqT );
-	st += 0.06 * vec2( sin( st.y * 2.1 + liqT * 1.3 ), sin( st.x * 1.9 - liqT * 1.1 ) );
-	vec2 span = liqRect.zw - liqRect.xy;
-	// Gradients of the unwrapped coordinate: fract() would otherwise pick the smallest mip along the seam.
-	diffuseColor *= textureGrad( map, liqRect.xy + fract( st ) * span, dFdx( st ) * span, dFdy( st ) * span );
-	if ( lava > 0.5 ) diffuseColor.rgb *= 1.0 + 0.15 * sin( uTime * 1.7 + liqPos.x * 0.9 + liqPos.z * 1.3 );
+	if ( uLiquidMotion < 0.5 ) diffuseColor *= texture2D( map, vMapUv );
+	else {
+		float liqT = uTime * mix( 1.0, 0.33, lava );
+		vec2 st;
+		if ( abs( vLiqN.y ) > 0.5 ) st = liqPos.xz + vec2( 0.11, 0.07 ) * liqT;
+		else st = vec2( abs( vLiqN.x ) > 0.5 ? liqPos.z : liqPos.x, liqPos.y + 0.9 * liqT );
+		st += 0.06 * vec2( sin( st.y * 2.1 + liqT * 1.3 ), sin( st.x * 1.9 - liqT * 1.1 ) );
+		vec2 span = liqRect.zw - liqRect.xy;
+		// Gradients of the unwrapped coordinate: fract() would otherwise pick the smallest mip along the seam.
+		diffuseColor *= textureGrad( map, liqRect.xy + fract( st ) * span, dFdx( st ) * span, dFdy( st ) * span );
+		if ( lava > 0.5 ) diffuseColor.rgb *= 1.0 + 0.15 * sin( uTime * 1.7 + liqPos.x * 0.9 + liqPos.z * 1.3 );
+	}
 `,
 			)
 			.replace(
 				'#include <opaque_fragment>',
 				/* glsl */ `#include <opaque_fragment>
-	if ( lava < 0.5 && vLiqN.y > 0.5 ) {
+	if ( uSparkle > 0.5 && lava < 0.5 && vLiqN.y > 0.5 ) {
 		// Ripples per texture pixel (16 a block), so the glint is a scatter of sparkling pixels, not a smooth highlight.
 		vec2 cell = floor( liqPos.xz * 16.0 );
 		vec2 q = ( cell + 0.5 ) / 16.0 * 3.1;

@@ -1,5 +1,4 @@
 import { buildAudioPanel } from './audio-panel';
-import { buildGraphicsPanel } from './graphics-panel';
 import type { PersistenceAdapter, WorldSummary } from '../persistence/adapter';
 import { newWorldId } from '../persistence/uuid';
 import { clearSession, loadSession } from '../persistence/playtime';
@@ -290,7 +289,6 @@ export class MainMenu {
 		small.className = 'home-small';
 		this.button(small, 'Options', 'home-options', () => this.onAction?.({ type: 'options' }), 'menu-small');
 		this.button(small, 'Audio', 'home-audio', () => this.renderAudio(), 'menu-small');
-		this.button(small, 'Graphics', 'home-graphics', () => this.renderGraphics(), 'menu-small');
 		card.appendChild(small);
 		// "Play at 7:00 AM" turns into "45 minutes left today" without a reload.
 		this.refresh = setInterval(paintLine, 30_000);
@@ -475,14 +473,6 @@ export class MainMenu {
 		this.renderGen++;
 		const card = this.newCard('Audio', 'audio');
 		buildAudioPanel(card);
-		this.button(card, 'Back', 'menu-back', () => void this.renderHome(), 'menu-back');
-	}
-
-	/** The Graphics screen: the same switches as the Esc menu's Graphics view. */
-	private renderGraphics() {
-		this.renderGen++;
-		const card = this.newCard('Graphics', 'graphics');
-		buildGraphicsPanel(card);
 		this.button(card, 'Back', 'menu-back', () => void this.renderHome(), 'menu-back');
 	}
 

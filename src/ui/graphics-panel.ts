@@ -12,7 +12,7 @@ const ROWS: { key: Switch; label: string }[] = [
 ];
 
 /**
- * The Graphics screen's switches, shared by the Esc menu and the main menu (like the Audio panel).
+ * The Esc menu's Graphics view: its switches.
  * Each one applies live and is saved at once. Turning things off makes the game faster.
  */
 export function buildGraphicsPanel(card: HTMLElement): void {

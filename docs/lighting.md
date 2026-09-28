@@ -169,7 +169,7 @@ Cheap touches, all on the chunk materials' existing draw calls (`src/engine/rend
 
 **Lava embers.** `EmberSpawner` (`src/game/embers.ts`) samples 6 random columns within 14 blocks of the eye every 0.1 s, finds open lava surfaces, and sometimes pops a small orange spark out of one (`ParticleSystem.spawnEmber`, at most 24 alive, one shared geometry and material). Its cost does not depend on how much lava there is.
 
-**Graphics settings.** The Graphics screen (Esc menu and main menu, `src/ui/graphics-panel.ts`) switches each effect above except the underwater tint, plus clouds (with their shadows) and half resolution. Per device, under `minicraft:v1:graphics` (`src/persistence/graphics-settings.ts`), applied live: sway, liquid motion and sparkle are uniforms (no recompile); clouds off hides the layer and zeroes cloud shadows; half resolution halves the pixel ratio with `image-rendering: pixelated`. Tufts off re-meshes every mounted chunk through the bulk lane, and `ChunkJobs.setTufts` drops replies meshed before the switch.
+**Graphics settings.** The Graphics view of the Esc menu (`src/ui/graphics-panel.ts`) switches each effect above except the underwater tint, plus clouds (with their shadows) and half resolution. Per device, under `minicraft:v1:graphics` (`src/persistence/graphics-settings.ts`), applied live: sway, liquid motion and sparkle are uniforms (no recompile); clouds off hides the layer and zeroes cloud shadows; half resolution halves the pixel ratio with `image-rendering: pixelated`. Tufts off re-meshes every mounted chunk through the bulk lane, and `ChunkJobs.setTufts` drops replies meshed before the switch.
 
 ## Code map
 

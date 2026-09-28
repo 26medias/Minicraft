@@ -7,7 +7,7 @@ import { chunkIndex, indexOf } from '../engine/world/coords';
 import { ChunkJobs } from '../engine/world/chunk-jobs';
 import { manualWorkerFactory } from '../engine/world/chunk-jobs.test-utils';
 import { meshChunk } from '../engine/world/mesher';
-import { buildUvTable, type AtlasJson } from '../engine/render/uv-table';
+import { buildUvTable, uvFromTable, type AtlasJson } from '../engine/render/uv-table';
 import { spawnV3 } from '../engine/world/v3/spawn';
 import { TNT_PRIME_FUSE } from './tnt';
 import type { GameLoop } from './loop';
@@ -36,7 +36,7 @@ type Harness = ReturnType<typeof makeLoop>;
 function seededManual(): { h: Harness; mw: Manual; jobs: ChunkJobs; pcx: number; pcz: number } {
 	const mw = manualWorkerFactory();
 	const jobs = new ChunkJobs(mw.factory, table, 2);
-	const h = makeLoop({ seed: 3, jobs });
+	const h = makeLoop({ seed: 3, jobs, uvFor: uvFromTable(table) });
 	const s = spawnV3(3);
 	h.player.position = [s.x + 0.5, s.h + 2, s.z + 0.5];
 	drainManual(h, mw);
@@ -86,7 +86,7 @@ describe('neighbourhood freshness through the loop (crafting spec §7)', () => {
 		jobs.onDropped = (j) => { dropped.push(chunkIndex(j.cx, j.cz)); orig?.(j); };
 		mw.deliver(); // B's reply, meshed from the snapshot taken BEFORE the edit
 		drainManual(h, mw);
-		const want = meshChunk(B, world.neighbors(B), () => [0, 0, 1, 1]);
+		const want = meshChunk(B, world.neighbors(B), uvFromTable(table));
 		expect(fnvBytes(h.meshes().get(chunkIndex(B.cx, B.cz))!.opaque.positions)).toBe(fnvBytes(want.opaque.positions));
 		expect(dropped).toContain(chunkIndex(B.cx, B.cz));
 	}, 60_000);
@@ -162,7 +162,7 @@ describe('spread re-meshing (crafting spec §7)', () => {
 
 	it('single-block mining at lx = 15 still mounts both chunks in the frame the block breaks (catches the bulk lane leaking into single edits)', () => {
 		const mw = manualWorkerFactory();
-		const h = makeLoop({ jobs: new ChunkJobs(mw.factory, table, 2) });
+		const h = makeLoop({ jobs: new ChunkJobs(mw.factory, table, 2), uvFor: uvFromTable(table) });
 		// makeLoop() clears chunk (16,16); x = 271 is its lx = 15, so (17,16) must re-mesh too. Yaw 0 looks −z.
 		h.player.flying = true;
 		h.player.position = [271.5, 40, 270.5];

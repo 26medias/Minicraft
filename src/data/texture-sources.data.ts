@@ -918,6 +918,7 @@ export const TEXTURE_SOURCES: Record<string, TextureSource> = {
 	sculk_catalyst_side: { pack: 'refi', file: 'textures/mcl_sculk/mcl_sculk_catalyst_side.png' },
 	sculk_catalyst_top: { pack: 'refi', file: 'textures/mcl_sculk/mcl_sculk_catalyst_top.png' },
 	sea_lantern: { pack: 'ppce', file: 'assets/minecraft/textures/block/sea_lantern.png' },
+	short_grass: { pack: 'ppce', file: 'assets/minecraft/textures/block/grass.png' },
 	shroomlight: { pack: 'ppce', file: 'assets/minecraft/textures/block/shroomlight.png' },
 	slime_block: { pack: 'ppce', file: 'assets/minecraft/textures/block/slime_block.png' },
 	smithing_table_bottom: {

@@ -45,6 +45,9 @@ export const PACKS: Record<Pack, { title: string; repo: string; commit: string; 
 
 export const CRACK_STAGES = Array.from({ length: 10 }, (_, i) => `destroy_stage_${i}`);
 
+/** Tiles no block uses, drawn by the mesher as decoration (grass tufts on grass tops). Alpha-cutout sprites. */
+export const DECOR_TEXTURES = ['short_grass'];
+
 /** Pixel Perfection CE files that trace Mojang's (spec §3, trace score ≥ 0.81). Never a row's pack+file. */
 export const TRACED_SOURCES: Array<{ pack: Pack; file: string }> = [
 	'green_glazed_terracotta', 'light_blue_glazed_terracotta', 'red_glazed_terracotta', 'lime_glazed_terracotta',
@@ -55,12 +58,12 @@ export const TRACED_SOURCES: Array<{ pack: Pack; file: string }> = [
 ].map((n) => ({ pack: 'ppce' as const, file: `assets/minecraft/textures/block/${n}.png` }));
 
 /** Grey masks the atlas tints (spec §5.2). build-atlas's TEXTURE_TINTS keys must equal this list. */
-export const TEXTURE_TINTED = ['grass_block_top', 'oak_leaves', 'jungle_leaves', 'mangrove_leaves', 'birch_leaves'];
+export const TEXTURE_TINTED = ['grass_block_top', 'short_grass', 'oak_leaves', 'jungle_leaves', 'mangrove_leaves', 'birch_leaves'];
 export const HUE_EXEMPT = ['pale_oak_leaves', 'cherry_leaves'];
 export const UNTINTED_GREY = ['pale_oak_leaves'];
 
 export function requiredTextureNames(): string[] {
-	const names = new Set<string>(CRACK_STAGES);
+	const names = new Set<string>([...CRACK_STAGES, ...DECOR_TEXTURES]);
 	for (const b of BLOCKS) {
 		if (b.retired || !b.textures) continue;
 		for (const t of textureNames(b.textures)) if (!DERIVED_TEXTURES[t]) names.add(t);
@@ -70,6 +73,7 @@ export function requiredTextureNames(): string[] {
 
 export function alphaModeFor(name: string, blocks: readonly BlockDef[] = BLOCKS): AlphaMode {
 	if (CRACK_STAGES.includes(name)) return 'keep';
+	if (DECOR_TEXTURES.includes(name)) return 'cutout';
 	const modes = new Set<AlphaMode>();
 	for (const b of blocks) {
 		if (b.retired || !b.textures || !textureNames(b.textures).includes(name)) continue;

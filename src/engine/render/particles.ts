@@ -32,6 +32,16 @@ const SPARK_SPEED_MAX = 7;
 const SPARK_GRAVITY = 4;
 const SPARK_TTL_MIN = 1.2;
 const SPARK_TTL_MAX = 2;
+/** Lava embers: tiny orange sparks that rise, slow down and wink out. At most EMBER_MAX alive at once. */
+export const EMBER_MAX = 24;
+const EMBER_SIZE = 0.07;
+const EMBER_COLOUR = 0xffa030;
+const EMBER_UP_MIN = 1.2;
+const EMBER_UP_MAX = 2.4;
+const EMBER_LATERAL = 0.4;
+const EMBER_GRAVITY = 1.5;
+const EMBER_TTL_MIN = 0.7;
+const EMBER_TTL_MAX = 1.4;
 const FIREWORK_COLOURS = [0xff3b3b, 0xffd93b, 0x3bff6b, 0x3bc8ff, 0xc83bff, 0xff3bc8, 0xffffff];
 
 type Burst = { rocket: THREE.Mesh | null; x: number; y: number; z: number; age: number; sparks: number; alive: number };
@@ -50,6 +60,7 @@ type Particle = {
 	gravity?: number;
 	shared?: true;
 	burst?: Burst;
+	ember?: true;
 };
 
 export class ParticleSystem {
@@ -57,6 +68,8 @@ export class ParticleSystem {
 	private bursts: Burst[] = [];
 	private sparkGeometry: THREE.BoxGeometry | null = null;
 	private sparkMaterials = new Map<number, THREE.MeshBasicMaterial>();
+	private emberGeometry: THREE.BoxGeometry | null = null;
+	private embers = 0;
 
 	constructor(
 		private scene: THREE.Scene,
@@ -118,6 +131,30 @@ export class ParticleSystem {
 		this.bursts.push({ rocket, x, y, z, age: 0, sparks, alive: 0 });
 	}
 
+	/** One lava ember at (x, y, z); dropped while EMBER_MAX are alive. */
+	spawnEmber(x: number, y: number, z: number): void {
+		if (this.embers >= EMBER_MAX) return;
+		const geo = (this.emberGeometry ??= new THREE.BoxGeometry(EMBER_SIZE, EMBER_SIZE, EMBER_SIZE));
+		const mesh = new THREE.Mesh(geo, this.sparkMaterial(EMBER_COLOUR));
+		mesh.position.set(x, y, z);
+		this.scene.add(mesh);
+		this.particles.push({
+			mesh,
+			vx: (Math.random() - 0.5) * 2 * EMBER_LATERAL,
+			vy: EMBER_UP_MIN + Math.random() * (EMBER_UP_MAX - EMBER_UP_MIN),
+			vz: (Math.random() - 0.5) * 2 * EMBER_LATERAL,
+			rx: 0,
+			ry: 0,
+			rz: 0,
+			age: 0,
+			ttl: EMBER_TTL_MIN + Math.random() * (EMBER_TTL_MAX - EMBER_TTL_MIN),
+			gravity: EMBER_GRAVITY,
+			shared: true,
+			ember: true,
+		});
+		this.embers++;
+	}
+
 	private sparks(): THREE.BoxGeometry {
 		return (this.sparkGeometry ??= new THREE.BoxGeometry(SPARK_SIZE, SPARK_SIZE, SPARK_SIZE));
 	}
@@ -153,6 +190,7 @@ export class ParticleSystem {
 				this.scene.remove(p.mesh);
 				if (!p.shared) p.mesh.geometry.dispose();
 				if (p.burst) p.burst.alive--;
+				if (p.ember) this.embers--;
 				this.particles.splice(i, 1);
 				continue;
 			}

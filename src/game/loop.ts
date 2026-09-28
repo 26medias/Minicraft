@@ -2,6 +2,7 @@ import type { World } from '../engine/world/world';
 import type { Chunk } from '../engine/world/chunk';
 import type { FpCamera } from '../engine/render/camera';
 import type { Renderer } from '../engine/render/renderer';
+import { EmberSpawner } from './embers';
 import type { Player, Keys } from './player';
 import { meshChunk, type ChunkMeshResult, type UvFn } from '../engine/world/mesher';
 import { computeChunkShadows, ensureShadowNeighbourhood, hashSunlit } from '../engine/world/shadows';
@@ -164,6 +165,13 @@ export class GameLoop {
 	/** Multiplayer (plan I1): a local TNT detonated at (x, y, z); main.ts sends `fx:boom`/`fx:firework`. null in solo. */
 	onDetonate: ((x: number, y: number, z: number, effect: 'firework' | null, blockId: BlockId) => void) | null = null;
 	private lastFrameAt = -1;
+	private embers = new EmberSpawner();
+	/** A block read that never generates a chunk (air where none is loaded): the per-frame effects use it. */
+	private peek = (x: number, y: number, z: number): BlockId => {
+		if (y < 0 || y >= this.world.height) return 0;
+		const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
+		return this.world.getChunk(cx, cz)?.get(x - cx * 16, y, z - cz * 16) ?? 0;
+	};
 
 	constructor(
 		private world: World,
@@ -667,6 +675,9 @@ export class GameLoop {
 		const eye = this.player.eyePosition();
 		this.cam.position.set(eye[0], eye[1], eye[2]);
 		this.cam.sync(this.renderer.camera);
+		const medium = BLOCKS[this.peek(Math.floor(eye[0]), Math.floor(eye[1]), Math.floor(eye[2]))]?.liquid ?? 'none';
+		this.renderer.setSubmerged(medium === 'none' ? null : medium);
+		if (this.particles) this.embers.tick(dt, this.peek, eye, (x, y, z) => this.particles?.spawnEmber(x, y, z));
 
 		// One raycast per tick, shared by the highlight and mining. Must run after
 		// the camera sync so it sees this frame's eye position. `fwd` is this

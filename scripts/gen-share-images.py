@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes the link-preview image and the site icons into public/.
 
-Sources are the menu art (src/assets/menu/background.webp and logo.webp).
+Sources are the menu art in src/assets/menu: background.webp, logo.webp, and
+icon.webp (the logo stacked on two lines, for the square icons).
 Re-run after changing either: python3 scripts/gen-share-images.py
 Needs Pillow.
 """
@@ -12,12 +13,6 @@ from PIL import Image, ImageFilter
 ROOT = Path(__file__).resolve().parent.parent
 MENU = ROOT / 'src' / 'assets' / 'menu'
 OUT = ROOT / 'public'
-
-# The "N" of the logo, used alone for the square icons. The "o" touches its
-# lower right, so O_CUT (logo coords) is cleared before cropping.
-N_BOX = (20, 70, 250, 400)
-O_CUT = (226, 172, 250, 400)
-
 
 def cover(img: Image.Image, w: int, h: int, focus_y: float = 0.5) -> Image.Image:
 	"""Scale img to fill w x h and crop the overflow (focus_y picks the vertical slice)."""
@@ -56,28 +51,27 @@ def card(bg: Image.Image, logo: Image.Image, w: int, h: int, logo_w: int, cy: fl
 	return canvas.convert('RGB')
 
 
-def icon(bg: Image.Image, logo: Image.Image, size: int) -> Image.Image:
-	letter = logo.crop(N_BOX)
-	letter.paste((0, 0, 0, 0), (O_CUT[0] - N_BOX[0], O_CUT[1] - N_BOX[1], O_CUT[2] - N_BOX[0], O_CUT[3] - N_BOX[1]))
-	letter = letter.crop(letter.split()[3].getbbox())
-	# Sky from the top-middle of the background, so the stone letter stands out.
+def icon(bg: Image.Image, art: Image.Image, size: int) -> Image.Image:
+	"""The stacked logo (icon.webp) over sky; opaque, since iOS fills transparency with black."""
+	art = art.crop(art.split()[3].getbbox())
+	# Sky from the top-middle of the background.
 	sky = bg.crop((560, 0, 560 + 420, 420)).resize((size, size), Image.LANCZOS).convert('RGBA')
-	inner = round(size * 0.86)
-	s = inner / max(letter.width, letter.height)
-	letter = letter.resize((round(letter.width * s), round(letter.height * s)), Image.LANCZOS)
-	x = (size - letter.width) // 2
-	y = (size - letter.height) // 2
-	halo = shadow(letter, blur=max(2, size // 40), opacity=0.6)
-	pad = (halo.width - letter.width) // 2
+	inner = round(size * 0.9)
+	s = inner / max(art.width, art.height)
+	art = art.resize((round(art.width * s), round(art.height * s)), Image.LANCZOS)
+	x = (size - art.width) // 2
+	y = (size - art.height) // 2
+	halo = shadow(art, blur=max(2, size // 50), opacity=0.6)
+	pad = (halo.width - art.width) // 2
 	sky.alpha_composite(halo, (x - pad, y - pad))
-	sky.alpha_composite(letter, (x, y))
+	sky.alpha_composite(art, (x, y))
 	return sky
 
 
 def main() -> None:
 	bg = Image.open(MENU / 'background.webp').convert('RGB')
-	raw = Image.open(MENU / 'logo.webp').convert('RGBA')
-	logo = raw.crop(raw.split()[3].getbbox())
+	logo = Image.open(MENU / 'logo.webp').convert('RGBA')
+	logo = logo.crop(logo.split()[3].getbbox())
 
 	# 1200x630 (1.91:1) is the size Facebook, Messenger, WhatsApp, Reddit,
 	# Discord, Slack, LinkedIn and X all use for a large preview.
@@ -86,7 +80,7 @@ def main() -> None:
 		OUT / 'share.jpg', quality=82, optimize=True, progressive=True
 	)
 
-	big = icon(bg, raw, 512)
+	big = icon(bg, Image.open(MENU / 'icon.webp').convert('RGBA'), 512)
 	big.save(OUT / 'icon-512.png', optimize=True)
 	big.resize((192, 192), Image.LANCZOS).save(OUT / 'icon-192.png', optimize=True)
 	# iOS home screen: no transparency, it would be filled black.

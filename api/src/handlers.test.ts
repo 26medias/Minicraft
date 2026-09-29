@@ -187,7 +187,7 @@ describe('worlds API', () => {
 	});
 
 	it('health check responds', async () => {
-		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1 });
+		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, playLog: 0, geo: 0 });
 	});
 });
 
@@ -409,6 +409,6 @@ describe('old-client guard (crafting spec §10)', () => {
 
 	it('health reports the crafting build', async () => {
 		// Catches: deploying an API without the guard; deploy.sh --verify greps this.
-		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1 });
+		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, playLog: 0, geo: 0 });
 	});
 });

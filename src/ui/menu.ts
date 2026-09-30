@@ -359,7 +359,7 @@ export class MainMenu {
 		const plan = loaded.kind === 'set' && loaded.plan.mode === 'solo' ? loaded.plan : null;
 		const locked = loaded.kind !== 'none';
 		const all = singleModel({ worlds, created: locked ? null : this.created, state, max: null });
-		// Under a plan: only the plan's world when it is locked; no New World, no Delete.
+		// Under a plan: only the plan's world when it is locked; no New World. (No Delete at all: worlds are never deleted from the site.)
 		const lockedRow = plan?.worldId ? findWorld(all.worlds, plan.worldId) : null;
 		const m = plan?.worldId ? { ...all, worlds: lockedRow ? [lockedRow] : [], selectedId: lockedRow?.id ?? null } : all;
 		let selectedId = m.selectedId;
@@ -398,7 +398,6 @@ export class MainMenu {
 			badge.textContent = BADGE_TEXT[w.badge];
 			row.append(label, badge);
 			row.onclick = () => { selectedId = w.id; remember(); paintSelection(); };
-			if (!locked) row.appendChild(this.deleteButton(w, row));
 			list.appendChild(row);
 		}
 		if (m.worlds.length === 0) {
@@ -436,36 +435,6 @@ export class MainMenu {
 			}, 'menu-small');
 		}
 		this.backButton(card);
-	}
-
-	private deleteButton(w: SingleRow, row: HTMLElement): HTMLButtonElement {
-		const del = document.createElement('button');
-		del.className = 'delete';
-		del.textContent = 'Delete';
-		del.onclick = async (e) => {
-			e.stopPropagation();
-			if (w.badge === 'new') {
-				// Never saved: dropping it is enough.
-				this.created = null;
-				void this.renderSingle();
-				return;
-			}
-			const where = w.badge === 'cloud' ? 'the cloud' : 'this device';
-			if (!confirm(`Delete "${w.name}" from ${where}?`)) return;
-			del.disabled = true;
-			try {
-				await this.adapter.deleteWorld(w.id);
-				await this.renderSingle();
-			} catch {
-				// Without this the row would vanish as though the delete worked.
-				del.disabled = false;
-				const err = document.createElement('div');
-				err.className = 'menu-warning';
-				err.textContent = `Could not delete "${w.name}". It is still there.`;
-				row.appendChild(err);
-			}
-		};
-		return del;
 	}
 
 	/** The Audio screen (sound spec §8): the same sliders as the Esc menu's Audio view. */

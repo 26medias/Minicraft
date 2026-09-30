@@ -31,14 +31,6 @@ export class MpApi {
 		return (await res.json()) as MpWorldRow;
 	}
 
-	/** `'occupied'` is the server's 409: someone is online in that world. */
-	async deleteWorld(uuid: string, timeoutMs = 8000): Promise<'ok' | 'occupied'> {
-		const res = await this.call('DELETE', `/worlds/${encodeURIComponent(uuid)}`, undefined, timeoutMs);
-		if (res.status === 409) return 'occupied';
-		if (!res.ok) throw new Error(`DELETE /worlds: ${res.status}`);
-		return 'ok';
-	}
-
 	/**
 	 * One request, bounded by its own timer. The race does not rely on fetch
 	 * honouring the abort: a stalled tunnel must still time out.

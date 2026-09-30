@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"log"
 	"net/http"
 	"sort"
@@ -62,7 +61,6 @@ func NewServer(cfg config.Config, st *store.Store) *Server {
 	s.mux.HandleFunc("GET /ws", s.handleWS)
 	s.mux.HandleFunc("GET /worlds", s.api(s.listWorlds))
 	s.mux.HandleFunc("POST /worlds", s.api(s.createWorld))
-	s.mux.HandleFunc("DELETE /worlds/{uuid}", s.api(s.deleteWorld))
 	s.mux.HandleFunc("OPTIONS /worlds", s.preflight)
 	s.mux.HandleFunc("OPTIONS /worlds/{uuid}", s.preflight)
 	return s
@@ -119,7 +117,7 @@ func (s *Server) cors(w http.ResponseWriter, r *http.Request) {
 	if o := r.Header.Get("Origin"); o != "" && s.allowed[o] {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", o)
-		h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		h.Add("Vary", "Origin")
 	}
@@ -206,23 +204,6 @@ func (s *Server) createWorld(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, listing(row, nil))
-}
-
-func (s *Server) deleteWorld(w http.ResponseWriter, r *http.Request) {
-	err := s.reg.Delete(r.PathValue("uuid"))
-	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, errOccupied):
-		http.Error(w, "players online", http.StatusConflict)
-	case errors.Is(err, errUnknownWorld):
-		http.Error(w, "no such world", http.StatusNotFound)
-	case errors.Is(err, errClosed):
-		http.Error(w, "shutting down", http.StatusServiceUnavailable)
-	default:
-		log.Printf("DELETE /worlds: %v", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
-	}
 }
 
 // ── /ws ──

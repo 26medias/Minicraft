@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -454,7 +455,7 @@ func TestG10Origins(t *testing.T) {
 	}
 	want := map[string]string{
 		"Access-Control-Allow-Origin":  "http://localhost:5173",
-		"Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+		"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 		"Access-Control-Allow-Headers": "Authorization, Content-Type",
 	}
 	for k, v := range want {
@@ -788,18 +789,13 @@ func TestG13Worlds(t *testing.T) {
 		t.Fatalf("empty online must marshal as []: %s", b)
 	}
 
-	if res, _ := h.do(http.MethodDelete, "/worlds/"+made[0].UUID, nil); res.StatusCode != http.StatusConflict {
-		t.Fatalf("DELETE occupied = %d, want 409", res.StatusCode)
-	}
-	if res, _ := h.do(http.MethodDelete, "/worlds/"+made[1].UUID, nil); res.StatusCode != http.StatusNoContent {
-		t.Fatalf("DELETE empty = %d, want 204", res.StatusCode)
-	}
-	if res, _ := h.do(http.MethodDelete, "/worlds/"+made[1].UUID, nil); res.StatusCode != http.StatusNotFound {
-		t.Fatalf("DELETE again = %d, want 404", res.StatusCode)
+	// No delete over HTTP: the token is in the public bundle, so anyone could call it.
+	if res, _ := h.do(http.MethodDelete, "/worlds/"+made[1].UUID, nil); res.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE = %d, want 405", res.StatusCode)
 	}
 	_, b = h.do(http.MethodGet, "/worlds", nil)
-	if strings.Contains(string(b), made[1].UUID) {
-		t.Fatalf("deleted world still listed: %s", b)
+	if !strings.Contains(string(b), made[1].UUID) {
+		t.Fatalf("world gone after a refused DELETE: %s", b)
 	}
 
 	// Without the token: 401. The query form of the token works too.
@@ -833,8 +829,8 @@ func TestDeleteLoadedEmptyWorld(t *testing.T) {
 	cl.c.Close(websocket.StatusNormalClosure, "")
 	waitEmpty(t, h.srv.reg, w.UUID)
 
-	if res, _ := h.do(http.MethodDelete, "/worlds/"+w.UUID, nil); res.StatusCode != http.StatusNoContent {
-		t.Fatalf("DELETE = %d", res.StatusCode)
+	if err := h.srv.reg.Delete(w.UUID); err != nil {
+		t.Fatalf("Delete = %v", err)
 	}
 	db, err := sql.Open("sqlite", h.db)
 	if err != nil {
@@ -1517,8 +1513,8 @@ func TestDeleteBotRules(t *testing.T) {
 	bot := h.dial()
 	bot.join(botHello(w.UUID, "Robo", "bb"))
 
-	if res, _ := h.do(http.MethodDelete, "/worlds/"+w.UUID, nil); res.StatusCode != http.StatusConflict {
-		t.Fatalf("DELETE with a human and a bot online = %d, want 409", res.StatusCode)
+	if err := h.srv.reg.Delete(w.UUID); !errors.Is(err, errOccupied) {
+		t.Fatalf("Delete with a human and a bot online = %v, want errOccupied", err)
 	}
 	select {
 	case <-bot.done:
@@ -1535,8 +1531,8 @@ func TestDeleteBotRules(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	if res, _ := h.do(http.MethodDelete, "/worlds/"+w.UUID, nil); res.StatusCode != http.StatusNoContent {
-		t.Fatalf("DELETE with only a bot online = %d, want 204", res.StatusCode)
+	if err := h.srv.reg.Delete(w.UUID); err != nil {
+		t.Fatalf("Delete with only a bot online = %v", err)
 	}
 	if code := bot.closeCode(3 * time.Second); code != websocket.StatusCode(proto.CloseUnknownWorld) {
 		t.Fatalf("bot close code = %v, want 4006", code)

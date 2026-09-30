@@ -127,7 +127,7 @@ export function createApp(bucket: BucketLike, playLog?: PlayLogDeps): Express {
 					: ALLOWED_ORIGINS[0];
 		res.setHeader('Access-Control-Allow-Origin', allow);
 		res.setHeader('Vary', 'Origin');
-		res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, POST, DELETE, OPTIONS');
+		res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, POST, OPTIONS');
 		res.setHeader('Access-Control-Allow-Headers', 'Content-Type, If-Match, If-None-Match');
 		res.setHeader('Access-Control-Expose-Headers', 'X-Generation');
 		if (req.method === 'OPTIONS') {
@@ -363,35 +363,7 @@ function registerWorldRoutes<W extends WireBase>(
 			fail(res, 500, 'SERVER', (err as Error).message);
 		}
 	});
-
-	app.delete(`${ns.routePrefix}/:id`, async (req, res) => {
-		const id = req.params.id;
-		if (!WORLD_ID_RE.test(id)) {
-			fail(res, 400, 'BAD_ID', 'id must be a uuid');
-			return;
-		}
-		const ifMatch = req.headers['if-match'];
-		try {
-			// A plain delete of the live object leaves a recoverable noncurrent
-			// version. A generation-TARGETED delete would destroy permanently.
-			await bucket.file(objectName(id)).delete(
-				typeof ifMatch === 'string' && ifMatch.length > 0
-					? { ifGenerationMatch: ifMatch }
-					: {},
-			);
-			res.status(204).end();
-		} catch (err) {
-			if (isNotFound(err)) {
-				fail(res, 404, 'NOT_FOUND', 'no such world');
-				return;
-			}
-			if (isPreconditionFailure(err)) {
-				fail(res, 409, 'CONFLICT', 'world was changed elsewhere');
-				return;
-			}
-			fail(res, 500, 'SERVER', (err as Error).message);
-		}
-	});
+	// No DELETE: the API has no login, so anyone could call it. Worlds are removed by hand (gcloud).
 }
 
 /** The stored object as read back, trusted for nothing until each field is checked. */

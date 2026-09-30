@@ -253,38 +253,16 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 		check(await text(page, '#duration-value') === '2 h', 'No limit − → 2 h');
 		await page.click('#menu-back');
 
-		// 4. Parents (no PIN): how to schedule, the PIN form, the multiplayer worlds.
+		// 4. Parents (no PIN): how to schedule, the PIN form; no world list, no Delete.
 		await page.click('#home-parents');
 		await page.waitForSelector('#parents-how');
-		for (const sel of ['#parents-how', '#pin-set-input', '#pin-set-again', '#pin-save', '#parents-mp-worlds']) {
+		for (const sel of ['#parents-how', '#pin-set-input', '#pin-set-again', '#pin-save']) {
 			check(await page.locator(sel).count() === 1, `Parents has ${sel}`);
 		}
 		check(await page.locator('#reset-play').count() === 0, 'no free-play timer running: no Reset play time');
 		await page.waitForTimeout(1_000);
-		check(await page.locator('#parents-mp-worlds .world-row').count() === 0, 'Parents lists no multiplayer worlds while the server is asleep');
+		check(await page.locator('#parents-mp-worlds').count() === 0 && await page.locator('.delete').count() === 0, 'Parents has no world list and no Delete');
 		await page.click('#menu-back');
-
-		if (MP_URL !== '') {
-			// 4b. Parents with the server awake: the multiplayer worlds, Delete (409 while occupied).
-			mpRows = [
-				{ uuid: 'w-busy', name: 'Busy World', mustMine: true, createdAt: 1, online: [{ name: 'Léo', skin: 'green' }] },
-				{ uuid: 'w-empty', name: 'Empty World', mustMine: false, createdAt: 2, online: [] },
-			];
-			const dialogs: string[] = [];
-			page.on('dialog', (d) => dialogs.push(d.message()));
-			await page.click('#home-parents');
-			await page.waitForSelector('#parents-mp-worlds .world-row');
-			check(await page.locator('#parents-mp-worlds .world-row').count() === 2, 'Parents lists the multiplayer worlds when the server is reachable');
-			await page.locator('#parents-mp-worlds .world-row[data-id="w-busy"] .delete').click();
-			await page.waitForSelector('text=Someone is playing in it right now.');
-			check(dialogs.includes('Delete "Busy World" for everyone?'), `Delete confirms with the world's name (got ${JSON.stringify(dialogs)})`);
-			check(mpRows.length === 2, 'an occupied world is not deleted');
-			await page.locator('#parents-mp-worlds .world-row[data-id="w-empty"] .delete').click();
-			await page.waitForFunction(() => document.querySelectorAll('#parents-mp-worlds .world-row').length === 1);
-			check(mpRows.length === 1 && mpRows[0].uuid === 'w-busy', 'an empty world is deleted');
-			mpRows = null;
-			await page.click('#menu-back');
-		}
 
 		// 5. Single Player, free play: the duration control, down to its 10-minute floor.
 		await page.click('#home-single');

@@ -41,6 +41,7 @@ import { resolveContinue, type LoadOutcome } from './game/continue-policy';
 import type { WorldSave } from './persistence/adapter';
 import { PlaytimeController } from './game/playtime-controller';
 import { loadSession, saveSession } from './persistence/playtime';
+import { isLocalHost, PlayLog } from './persistence/play-log';
 import { loadPlan } from './persistence/plan';
 import { planAllows, planDayEnd, planKey, playStatus, resolveSession } from './game/plan';
 import { PlaytimeOverlay } from './ui/playtime-overlay';
@@ -873,6 +874,19 @@ async function main() {
 		};
 		// Multiplayer: the leaver's countdown messages (spec §7.4).
 		const leaving = mp ? new LeavingCountdown((secondsLeft) => void mp.client.send({ t: 'leaving', secondsLeft })) : null;
+		// The play log (docs/play-log.md): production builds on a real host only, so dev and tests never write to it.
+		const prefs = loadMpPrefs();
+		const playLog = apiUrl && import.meta.env.PROD && !isLocalHost(location.hostname)
+			? new PlayLog(apiUrl, {
+				mode: mp ? 'mp' : 'solo',
+				worldId: activeId,
+				worldName,
+				// Solo has no name or skin of its own: the ones remembered from Multiplayer, if any.
+				name: mp ? mp.args.name : prefs.name,
+				skin: mp ? mp.args.skin : prefs.skin,
+				bid: prefs.bid,
+			})
+			: null;
 		let playtime: PlaytimeController | null = null;
 		{
 			if (!unlimited) saveSession(session);
@@ -883,6 +897,7 @@ async function main() {
 				expired: planExpired,
 				load: unlimited ? undefined : loadSession,
 				freeze: () => {
+					playLog?.end('timeup');
 					gameAudio?.silence();
 					closeInventory();
 					if (!quitting) closePause();
@@ -907,6 +922,8 @@ async function main() {
 					void autosave.flush();
 				},
 				resume: () => {
+					// PLAY AGAIN after the time was up: a new game in the play log.
+					playLog?.start();
 					resetKeys();
 					frozen = false;
 					loop.frozenByTimer = false;
@@ -1175,6 +1192,7 @@ async function main() {
 		pauseMenu.onQuit = () => {
 			if (quitting) return;
 			quitting = true;
+			playLog?.end('quit');
 			gameAudio?.silence();
 			pauseMenu.setQuitting();
 			if (mp) {
@@ -1195,6 +1213,16 @@ async function main() {
 		};
 		// ----------------------------------------------------------------------
 		loop.start();
+		// A game frozen by its first tick (time already up) never started.
+		if (playLog) {
+			if (!frozen) playLog.start();
+			document.addEventListener('visibilitychange', () => playLog.visibilityChanged());
+			window.addEventListener('pagehide', () => playLog.end('closed'));
+			// Back from the back/forward cache: pagehide ended the game, so this is a new one.
+			window.addEventListener('pageshow', (e) => {
+				if (e.persisted && !frozen && !quitting) playLog.start();
+			});
+		}
 		if (import.meta.env.DEV) {
 			// Debug oracle for manual checks at localhost only; tree-shaken from the build.
 			// `apiUrl` lets the bench log which save API the page is wired to (never production).

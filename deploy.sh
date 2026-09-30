@@ -11,6 +11,10 @@ set -euo pipefail
 PROJECT="qs-trading"
 REGION="us-central1"
 BUCKET="minicraft-worlds"
+# The play log (docs/play-log.md): one object per game. No versioning: every
+# heartbeat rewrites the object, and old copies of a log line are worth nothing.
+SESSIONS_BUCKET="minicraft-sessions"
+GEO_DB="api/geo/dbip-country-lite.mmdb"
 FUNCTION="minicraft-api"
 
 function_uri() {
@@ -117,6 +121,22 @@ assert c.get("numNewerVersions")==10, c
 		fi
 	fi
 
+	echo "==> Verifying the play log"
+	if gcloud storage buckets describe "gs://${SESSIONS_BUCKET}" --project="${PROJECT}" >/dev/null 2>&1; then
+		echo "  ok: gs://${SESSIONS_BUCKET} exists"
+	else
+		echo "  FAIL: gs://${SESSIONS_BUCKET} does not exist"
+		failures=$((failures + 1))
+	fi
+	if [[ -n "${uri}" ]]; then
+		if echo "${body}" | grep -q '"playLog":1' && echo "${body}" | grep -q '"geo":1'; then
+			echo "  ok: ${uri}/health -> playLog 1, geo 1"
+		else
+			echo "  FAIL: ${uri}/health -> '${body}' (expected \"playLog\":1 and \"geo\":1)"
+			failures=$((failures + 1))
+		fi
+	fi
+
 	if [[ ${failures} -gt 0 ]]; then
 		echo "==> ${failures} check(s) failed"
 		return 1
@@ -156,13 +176,41 @@ gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
 	--project="${PROJECT}" --member="serviceAccount:${SA}" \
 	--role=roles/storage.objectAdmin >/dev/null
 
+echo "==> Ensuring the play-log bucket gs://${SESSIONS_BUCKET}"
+if ! gcloud storage buckets describe "gs://${SESSIONS_BUCKET}" --project="${PROJECT}" >/dev/null 2>&1; then
+	gcloud storage buckets create "gs://${SESSIONS_BUCKET}" \
+		--project="${PROJECT}" --location="${REGION}" --uniform-bucket-level-access \
+		--public-access-prevention
+else
+	echo "    already exists"
+fi
+gcloud storage buckets add-iam-policy-binding "gs://${SESSIONS_BUCKET}" \
+	--project="${PROJECT}" --member="serviceAccount:${SA}" \
+	--role=roles/storage.objectAdmin >/dev/null
+
+echo "==> Fetching the DB-IP Lite country database (CC BY 4.0, https://db-ip.com)"
+# Published monthly; early in a month this month's file may not be out yet.
+mkdir -p "$(dirname "${GEO_DB}")"
+GEO_TMP=$(mktemp)
+if curl -sSfL "https://download.db-ip.com/free/dbip-country-lite-$(date -u +%Y-%m).mmdb.gz" -o "${GEO_TMP}" \
+	|| curl -sSfL "https://download.db-ip.com/free/dbip-country-lite-$(date -u -d '-1 month' +%Y-%m).mmdb.gz" -o "${GEO_TMP}"; then
+	# Unzipped beside the old copy and moved into place, so a failure never leaves half a file.
+	gunzip -c "${GEO_TMP}" > "${GEO_DB}.new" && mv "${GEO_DB}.new" "${GEO_DB}"
+	echo "    $(du -h "${GEO_DB}" | cut -f1) ${GEO_DB}"
+elif [[ -f "${GEO_DB}" ]]; then
+	echo "    download failed; deploying the copy already in ${GEO_DB}"
+else
+	echo "    download failed and no copy: the play log will record IPs without countries"
+fi
+rm -f "${GEO_TMP}"
+
 echo "==> Deploying ${FUNCTION}"
 gcloud functions deploy "${FUNCTION}" \
 	--project="${PROJECT}" --region="${REGION}" --gen2 \
 	--runtime=nodejs22 --source=api --entry-point=minicraftApi \
 	--trigger-http --allow-unauthenticated \
 	--memory=512Mi --timeout=60s --max-instances=3 \
-	--set-env-vars="WORLDS_BUCKET=${BUCKET}"
+	--set-env-vars="WORLDS_BUCKET=${BUCKET},SESSIONS_BUCKET=${SESSIONS_BUCKET}"
 
 URL=$(function_uri)
 echo "==> Deployed: ${URL}"

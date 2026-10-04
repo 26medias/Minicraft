@@ -247,7 +247,7 @@ savanna, picked from the land's blocks and trees). The bot builds the plaza, the
 the buildings, each as a list of edits computed when it starts (clear natural cells top down, then place bottom up),
 every edit judged (`judgeSafety` break / `checkPlace`) and counted by the Tripwire; a building whose lot changed is
 abandoned. It flies to a spot within reach of each cell and falls back to the navigator when boxed in. State:
-`bots/.state/town/<target>/<world>/<name>.json` (a restart resumes). One town at a time; a new one 90 min after the
+`bots/.state/town/<target>/<world>/<name>.json` (a restart resumes). One town at a time; a new one 15 min after the
 last, away from the old ones. e2e leg: `town`. Preview a plan or an isometric picture of a finished town on the test
 world: `npx tsx bots/test/town/preview.ts [x z]`, `npx tsx scripts/town-render.ts out.png [x z] [style]`.
 

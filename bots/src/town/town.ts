@@ -50,7 +50,7 @@ export interface Town { id: string; style: string; plan: TownPlan; elements: Tow
 export interface TownFile { v: 1; town: Town | null; past: Box[]; owned: Record<string, number> }
 
 /** A new town may start this long after the last one finished. */
-export const TOWN_COOLDOWN_MS = 90 * 60_000;
+export const TOWN_COOLDOWN_MS = 15 * 60_000;
 /** Reach used to decide whether to move: a little under PLACE_MAX. */
 const REACH = 4.4;
 const WAIT_LIMIT = 40;

@@ -6,7 +6,7 @@ import { blockNames, worldSpawn } from 'minicraft-bot';
 import { Ownership } from '../../src/brain2/ownership.js';
 import { drive, Slicer } from '../../src/shared/slice.js';
 import { anyBlueprint, CITY_KINDS } from '../../src/town/city-blueprints.js';
-import { avenueOps, blockBox, citySegments, searchCity, segmentCells, segmentPaving, waterTop } from '../../src/town/city-plan.js';
+import { avenueOps, blockBox, cityWishes, citySegments, connectorPath, ONE_PER_CITY, roadOps, searchCity, segmentCells, segmentPaving, waterTop } from '../../src/town/city-plan.js';
 import { KidMap, Terrain, type TownPlan } from '../../src/town/plan.js';
 import { CITY_STYLES, cityStyleBlocks } from '../../src/town/styles.data.js';
 import { BLAST_CLEAR, runTown } from '../../src/town/town.js';
@@ -46,7 +46,7 @@ describe('city blueprints', () => {
 				expect(bp.cells.has(`${bp.doorX},0,-1`), `${kind} path`).toBe(true);
 			}
 		}
-	});
+	}, 60_000);
 
 	it('skyscrapers are really tall', () => {
 		const tops = [1, 2, 3, 4, 5, 6].map((seed) => anyBlueprint('skyscraper', CITY_STYLES[0], seed).box.y1);
@@ -55,13 +55,44 @@ describe('city blueprints', () => {
 });
 
 describe('city plan', () => {
+	it('a 4 x 4 city mixes kinds, the tallest in the middle, each landmark at most once', () => {
+		for (const seed of [1, 2, 3, 4, 5]) {
+			const w = cityWishes(4, lcg(seed));
+			const firsts = w.map((x) => x.kinds[0]);
+			expect(firsts[0], `seed ${seed}`).toBe('supertall');
+			for (const k of ONE_PER_CITY) expect(firsts.filter((x) => x === k).length, `${k} seed ${seed}`).toBeLessThanOrEqual(1);
+			expect(new Set(firsts).size, `seed ${seed}`).toBeGreaterThanOrEqual(8);
+		}
+	});
+
+	it('a road joins a new district to an older one', async () => {
+		const world = new FakeWorld();
+		const own = new Ownership(world, () => ({}));
+		const p = await cityOn(world, own);
+		// An older district 30 out to the west.
+		const span = p.box.x1 - p.box.x0;
+		const old = { x0: p.box.x0 - 30 - span, x1: p.box.x0 - 30, z0: p.box.z0, z1: p.box.z1 };
+		const ter = new Terrain({ world, own, spawn: SPAWN, kids: new KidMap(world, own, ANCHOR, 220), avoid: [] });
+		const road = connectorPath(p, old, ter, CITY_STYLES[0]);
+		expect(road).toBeTruthy();
+		const inBox = (b: typeof old, c: { x: number; z: number }) => c.x >= b.x0 && c.x <= b.x1 && c.z >= b.z0 && c.z <= b.z1;
+		expect(road!.some((c) => inBox(old, c))).toBe(true);
+		expect(road!.some((c) => inBox(p.box, c))).toBe(true);
+		// Over water it is a bridge: one deck block above the water, nothing into it.
+		for (const op of roadOps(world, own, road!, 'gray_concrete')) {
+			expect(world.isLiquid(world.getBlock(op.x, op.y, op.z)), `${op.x},${op.y},${op.z}`).toBe(false);
+			const wt = waterTop(world, op.x, op.z);
+			if (wt !== null) expect(op.y).toBe(wt + 1);
+		}
+	});
+
 	it('a grid of avenues, buildings inside their blocks, all at the city level', async () => {
 		const world = new FakeWorld();
 		const own = new Ownership(world, () => ({}));
 		const p = await cityOn(world, own);
 		expect(p.grid).toBeTruthy();
 		expect(p.buildings.length).toBeGreaterThanOrEqual(3);
-		expect(p.buildings.some((b) => b.kind === 'skyscraper')).toBe(true);
+		expect(p.buildings.some((b) => ['skyscraper', 'supertall', 'round_tower', 'hotel'].includes(b.kind)), p.buildings.map((b) => b.kind).join()).toBe(true);
 		const road = new Set(citySegments(p.grid!).flatMap(segmentCells).map((c) => `${c.x},${c.z}`));
 		for (const b of p.buildings) {
 			expect(b.floorY).toBe(p.plazaY);
@@ -214,7 +245,7 @@ describe('city bot', () => {
 		const statePath = join(mkdtempSync(join(tmpdir(), 'city-')), 'Mayor.json');
 		const h1 = startCity(world, new FakeBody(), log, calls, statePath);
 		const big = () => h1.file.town?.elements.find((e) => (e.blast?.length ?? 0) > 520);
-		await waitFor(() => big() !== undefined, 60_000);
+		await waitFor(() => big() !== undefined, 120_000);
 		await h1.stop();
 		const el = big()!;
 		// 24 blocks of his among the cells after the first blast (not a build yet), and the cell for his 25th.
@@ -233,7 +264,7 @@ describe('city bot', () => {
 		await waitFor(() => !h2.file.town!.elements.some((e) => e.id === el.id && (e.blast?.length ?? 0) > 0), 60_000);
 		await h2.stop();
 		for (const q of lump) expect(world.blockName(world.getBlock(q.x, q.y, q.z)), `${q.x},${q.y},${q.z}`).toBe('red_wool');
-	}, 150_000);
+	}, 240_000);
 
 	it('never blasts with a player close by', async () => {
 		const world = new FakeWorld();
@@ -269,7 +300,11 @@ describe('city bot', () => {
 		await h.stop();
 		const els = h.file.town!.elements;
 		expect(els[0].kind).toBe('street');
-		expect(els.find((e) => e.kind === 'building')!.building!.kind).toBe('skyscraper');
+		// The first building is the one nearest the middle.
+		const c = h.file.town!.plan.centre;
+		const dist = (b: { box: { x0: number; x1: number; z0: number; z1: number } }) => Math.hypot((b.box.x0 + b.box.x1) / 2 - c.x, (b.box.z0 + b.box.z1) / 2 - c.z);
+		const first = els.find((e) => e.kind === 'building')!.building!;
+		expect(dist(first)).toBe(Math.min(...h.file.town!.plan.buildings.map(dist)));
 		expect(els.some((e) => e.kind === 'building' && e.placed > 50)).toBe(true);
 		expect(log.filter((e) => e.k === 'EDITS-HALTED')).toEqual([]);
 	}, 60_000);

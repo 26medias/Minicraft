@@ -7,7 +7,8 @@
 import { FURNITURE as F, type TownStyle } from './styles.data.js';
 
 export type BuildingKind = 'house' | 'house_big' | 'blacksmith' | 'library' | 'church' | 'farm' | 'stall' | 'well'
-	| 'skyscraper' | 'office' | 'apartment' | 'mansion' | 'park';
+	| 'skyscraper' | 'office' | 'apartment' | 'mansion' | 'park'
+	| 'supertall' | 'round_tower' | 'hotel' | 'hospital' | 'fire_station' | 'school' | 'city_hall' | 'mall' | 'stadium';
 
 export interface Blueprint {
 	kind: BuildingKind;
@@ -23,6 +24,8 @@ export const BUILDING_NAMES: Readonly<Record<BuildingKind, string>> = {
 	house: 'a cottage', house_big: 'a family house', blacksmith: "the blacksmith's forge", library: 'the library',
 	church: 'the church with its bell tower', farm: 'a farm field', stall: 'a market stall', well: 'the village well',
 	skyscraper: 'a skyscraper', office: 'an office tower', apartment: 'an apartment building', mansion: 'a big mansion', park: 'a city park',
+	supertall: 'a supertall tower', round_tower: 'a round glass tower', hotel: 'a hotel with a rooftop pool', hospital: 'the hospital',
+	fire_station: 'the fire station', school: 'the school', city_hall: 'the city hall', mall: 'a shopping mall', stadium: 'the stadium',
 };
 
 const k3 = (x: number, y: number, z: number) => `${x},${y},${z}`;

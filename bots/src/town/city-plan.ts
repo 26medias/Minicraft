@@ -11,7 +11,7 @@ import { LIMITS } from '../brain2/data/limits.data.js';
 import { groundTop } from '../brain2/behaviours/site-search.js';
 import type { WorldView } from '../port.js';
 import { anyBlueprint, type CityKind } from './city-blueprints.js';
-import { lotProblem, treeCells, worldBox, type Box, type Col, type LotLimits, type Op, type PlacedBuilding, type Segment, type Terrain, type TownPlan } from './plan.js';
+import { lotProblem, pavingOps, treeCells, worldBox, type Box, type Col, type LotLimits, type Op, type PlacedBuilding, type Segment, type Terrain, type TownPlan } from './plan.js';
 import type { CityStyle } from './styles.data.js';
 import { planPath } from '../village/plan.js';
 
@@ -157,18 +157,48 @@ export function placeInBlock(g: CityGrid, bi: number, bj: number, kind: CityKind
 	return { kind, seed, origin, front, floorY: y, box, streets };
 }
 
-/** What each block would like: the middle block a skyscraper, the ring around it taller buildings, the corners parks and mansions. */
+/** Each city has at most one of these. */
+export const ONE_PER_CITY: readonly CityKind[] = ['supertall', 'city_hall', 'hospital', 'stadium', 'fire_station', 'school', 'mall'];
+
+/**
+ * What each block would like, by its distance from the middle: the tallest towers in the middle third, offices, shops
+ * and the civic buildings around them, homes, parks, the stadium and the fire station on the outside (each pool in a
+ * random order, landmarks at most once). A smaller kind is tried when the first does not fit the ground.
+ */
 export function cityWishes(n: number, rng: () => number): Array<{ bi: number; bj: number; kinds: CityKind[] }> {
 	const mid = (n - 1) / 2;
 	const blocks: Array<{ bi: number; bj: number; d: number }> = [];
 	for (let bi = 0; bi < n; bi++) for (let bj = 0; bj < n; bj++) blocks.push({ bi, bj, d: Math.hypot(bi - mid, bj - mid) + rng() * 0.01 });
 	blocks.sort((a, b) => a.d - b.d);
-	const order: CityKind[] = n >= 3
-		? ['skyscraper', 'skyscraper', 'office', 'apartment', 'office', 'park', 'mansion', 'apartment', 'mansion']
-		: ['skyscraper', 'office', 'apartment', 'park'];
+	const shuffle = <T>(xs: T[]): T[] => {
+		for (let i = xs.length - 1; i > 0; i--) {
+			const j = Math.floor(rng() * (i + 1));
+			[xs[i], xs[j]] = [xs[j], xs[i]];
+		}
+		return xs;
+	};
+	const pools: CityKind[][] = [
+		['supertall', ...shuffle<CityKind>(['skyscraper', 'round_tower', 'skyscraper', 'hotel', 'round_tower'])],
+		shuffle<CityKind>(['city_hall', 'office', 'hospital', 'mall', 'hotel', 'office', 'school', 'apartment', 'skyscraper']),
+		shuffle<CityKind>(['park', 'apartment', 'stadium', 'mansion', 'fire_station', 'apartment', 'park', 'mansion', 'school', 'apartment']),
+	];
+	const used = new Set<CityKind>();
+	const take = (tier: number): CityKind => {
+		for (let t = tier; t < pools.length + tier; t++) {
+			const pool = pools[t % pools.length];
+			const i = pool.findIndex((k) => !(ONE_PER_CITY.includes(k) && used.has(k)));
+			if (i >= 0) {
+				const k = pool.splice(i, 1)[0];
+				pool.push(k);
+				used.add(k);
+				return k;
+			}
+		}
+		return 'apartment';
+	};
+	const inner = Math.max(1, Math.round(blocks.length * 0.2)), middle = Math.max(inner + 1, Math.round(blocks.length * 0.6));
 	return blocks.map((b, i) => {
-		const first = order[i % order.length];
-		// If the first choice does not fit the ground, something smaller may.
+		const first = take(i < inner ? 0 : i < middle ? 1 : 2);
 		const rest = (['office', 'apartment', 'mansion', 'park'] as CityKind[]).filter((k) => k !== first);
 		return { bi: b.bi, bj: b.bj, kinds: [first, ...rest] };
 	});
@@ -189,7 +219,7 @@ export function* searchCity(t: Terrain, q: CitySearchQ): Generator<void, { plan:
 	}
 	centres.sort((a, b) => Math.hypot(a.x - q.anchor.x, a.z - q.anchor.z) - Math.hypot(b.x - q.anchor.x, b.z - q.anchor.z));
 	let tried = 0;
-	for (const n of q.sizes ?? [3, 2]) {
+	for (const n of q.sizes ?? [4, 3, 2]) {
 		for (const c of centres) {
 			tried++;
 			const g: CityGrid = { x0: c.x - Math.floor(span(n) / 2), z0: c.z - Math.floor(span(n) / 2), n };
@@ -310,6 +340,50 @@ export function linkPath(plan: TownPlan, build: { box: Box }, others: ReadonlyAr
 		if (have.has(ck(n.x, n.z)) || blocked(n)) continue;
 		have.add(ck(n.x, n.z));
 		out.push(n);
+	}
+	return out;
+}
+
+/** A road's edits: paving on the ground, and over water a deck one above the water (a bridge), never into it. */
+export function roadOps(world: WorldView, own: Ownership, cols: ReadonlyArray<Col & { b?: string }>, block: string): Op[] {
+	const out: Op[] = [];
+	for (const c of cols) {
+		const wt = waterTop(world, c.x, c.z);
+		if (wt === null) {
+			out.push(...pavingOps(world, own, [c], block, { trees: true }));
+			continue;
+		}
+		if (world.getBlock(c.x, wt + 1, c.z) === 0) out.push({ x: c.x, y: wt + 1, z: c.z, b: c.b ?? block });
+	}
+	return out;
+}
+
+/**
+ * A road from a new district to an older one (`old`: its box, whose edges are its outer avenues): from the new box's
+ * edge nearest the old one, round anything in the way, onto the old box's edge. 3 wide (asphalt, a dashed centre
+ * line), following the ground; null when there is none within 300 steps.
+ */
+export function connectorPath(plan: TownPlan, old: Box, t: Terrain, st: CityStyle): Array<Col & { b: string }> | null {
+	const nb = plan.box;
+	const inBox = (b: Box, c: Col) => c.x >= b.x0 && c.x <= b.x1 && c.z >= b.z0 && c.z <= b.z1;
+	const oc = { x: (old.x0 + old.x1) / 2, z: (old.z0 + old.z1) / 2 };
+	const rim: Col[] = [];
+	for (let x = nb.x0; x <= nb.x1; x++) for (const z of [nb.z0, nb.z1]) rim.push({ x, z });
+	for (let z = nb.z0; z <= nb.z1; z++) for (const x of [nb.x0, nb.x1]) rim.push({ x, z });
+	rim.sort((a, b) => Math.hypot(a.x - oc.x, a.z - oc.z) - Math.hypot(b.x - oc.x, b.z - oc.z));
+	const from = rim[0];
+	// Water is crossed on a bridge (roadOps); only the world's edge and the new district itself are in the way.
+	const blocked = (c: Col) => (inBox(nb, c) && !(c.x === from.x && c.z === from.z)) || t.top(c.x, c.z) < 1;
+	const bounds = { x0: Math.min(nb.x0, old.x0) - 20, x1: Math.max(nb.x1, old.x1) + 20, z0: Math.min(nb.z0, old.z0) - 20, z1: Math.max(nb.z1, old.z1) + 20 };
+	const line = planPath(from, (c) => inBox(old, c), blocked, bounds, 300);
+	if (!line) return null;
+	const out: Array<Col & { b: string }> = line.map((c, i) => ({ ...c, b: i % 4 < 2 ? st.stripe : st.asphalt }));
+	const have = new Set(line.map((c) => ck(c.x, c.z)));
+	for (const c of line) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+		const n2 = { x: c.x + dx, z: c.z + dz };
+		if (have.has(ck(n2.x, n2.z)) || blocked(n2) || inBox(old, n2)) continue;
+		have.add(ck(n2.x, n2.z));
+		out.push({ ...n2, b: st.asphalt });
 	}
 	return out;
 }

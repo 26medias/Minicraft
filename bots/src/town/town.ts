@@ -31,7 +31,7 @@ import { drive, LagMonitor, Slicer } from '../shared/slice.js';
 import { idlePaused, PresenceGate, type WhenMode } from '../shared/when.js';
 import { BUILDING_NAMES } from './blueprints.js';
 import { anyBlueprint } from './city-blueprints.js';
-import { avenueOps, BLAST_LIMITS, CITY_LIMITS, linkPath, searchCity, segmentPaving } from './city-plan.js';
+import { avenueOps, BLAST_LIMITS, CITY_LIMITS, connectorPath, linkPath, roadOps, searchCity, segmentPaving } from './city-plan.js';
 import { KID_BUILD_GAP, LenientOwnership, nearBuild, type KidBuild } from './kid-builds.js';
 import {
 	buildingOps, KidMap, lampOps, landCounts, lotProblem, pavingOps, plazaCols, searchTown, segmentCols, Terrain, wellPlacement,
@@ -39,7 +39,7 @@ import {
 } from './plan.js';
 import { CITY_STYLES, cityStyleBlocks, STYLES, styleBlocks, styleForLand, type CityStyle, type TownStyle } from './styles.data.js';
 
-export type ElementKind = 'plaza' | 'well' | 'street' | 'lamps' | 'building' | 'link';
+export type ElementKind = 'plaza' | 'well' | 'street' | 'lamps' | 'building' | 'link' | 'road';
 export interface TownElement {
 	id: string; kind: ElementKind; label: string;
 	building?: PlacedBuilding; segment?: Segment; cols?: Col[];
@@ -274,17 +274,24 @@ export function runTown(o: TownOpts): TownHandle {
 		const kids = kidsNow();
 		const p = o.body.pose();
 		const kid = kids.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
-		const anchor = kid ? { x: Math.round(kid.x), z: Math.round(kid.z) } : { x: Math.round(o.spawn.x), z: Math.round(o.spawn.z) };
+		// A city grows district by district: the next one next to the last (joined to it by a road).
+		const olderCities = city ? [...file.past, ...otherTowns()] : [];
+		const last = olderCities.length ? (file.past.at(-1) ?? olderCities[0]) : null;
+		const anchor = last
+			? { x: Math.round((last.x0 + last.x1) / 2), z: Math.round((last.z0 + last.z1) / 2) }
+			: kid ? { x: Math.round(kid.x), z: Math.round(kid.z) } : { x: Math.round(o.spawn.x), z: Math.round(o.spawn.z) };
 		const maxR = o.maxRadius ?? 90;
+		let lastTer: Terrain | null = null;
 		stats.current = `looking for a place for a ${what}`;
 		const pickStyle = (c: Col): TownStyle => (o.style ? styles.find((s) => s.name === o.style) : null) ?? styleForLand(landCounts(o.world, c));
 		// Near the kid first; when other towns and the land leave no room, farther out (as brain2's LEASH_STEPS).
 		let r: Awaited<ReturnType<typeof drive<{ plan: TownPlan | null; counts: Record<string, number>; tried: number }>>> = null;
-		let minR = o.minRadius ?? 20;
+		let minR = last ? Math.round(Math.hypot(last.x1 - last.x0, last.z1 - last.z0) / 2) + 20 : o.minRadius ?? 20;
 		for (const R of [maxR, Math.round(maxR * 1.7), Math.round(maxR * 2.5)]) {
 			refreshBuilds(anchor, R + 60, true);
 			const kidMap = new KidMap(o.world, own, anchor, R + 60);
 			const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: kidMap, avoid: avoidBoxes(), kidDist });
+			lastTer = ter;
 			const cityStyle = (styles.find((s) => s.name === o.style) ?? styles[Math.floor(o.rng() * styles.length) % styles.length]) as CityStyle;
 			const search = city
 				? searchCity(ter, { anchor, minR, maxR: R, step: 10, style: cityStyle, rng: o.rng, blasting })
@@ -298,6 +305,17 @@ export function runTown(o: TownOpts): TownHandle {
 		if (!r?.plan) return null;
 		const id = clock().toString(36);
 		const town: Town = { id, style: r.plan.style, plan: r.plan, elements: city ? cityElements(r.plan) : townElements(r.plan, Math.floor(o.rng() * 2 ** 31)), status: 'building', t: clock() };
+		if (city && olderCities.length && lastTer) {
+			// The road to the nearest older district, built right after the first building.
+			const c = r.plan.centre;
+			const old = [...olderCities].sort((a, b) => Math.hypot((a.x0 + a.x1) / 2 - c.x, (a.z0 + a.z1) / 2 - c.z) - Math.hypot((b.x0 + b.x1) / 2 - c.x, (b.z0 + b.z1) / 2 - c.z))[0];
+			const road = connectorPath(r.plan, old, lastTer, styles.find((s) => s.name === r!.plan!.style) as CityStyle);
+			o.log({ k: 'connector', t: clock(), to: old, cells: road?.length ?? null });
+			if (road) {
+				const at = town.elements.findIndex((e) => e.kind === 'building') + 1;
+				town.elements.splice(at, 0, { id: 'road-to-old', kind: 'road', label: 'a road to the next district', cols: road, status: 'todo', next: 0, placed: 0, cleared: 0, skipped: 0 });
+			}
+		}
 		file.town = town;
 		save();
 		o.log({
@@ -314,6 +332,7 @@ export function runTown(o: TownOpts): TownHandle {
 		if (e.kind === 'street' && t.plan.grid) return avenueOps(o.world, own, segmentPaving(e.segment!, t.plan.grid, s as CityStyle), t.plan.plazaY, s.foundation);
 		if (e.kind === 'street') return pavingOps(o.world, own, segmentCols(e.segment!), s.road);
 		if (e.kind === 'lamps') return e.cols!.flatMap((c) => lampOps(o.world, c, s.post, s.light));
+		if (e.kind === 'road') return roadOps(o.world, own, e.cols!, s.road);
 		if (e.kind === 'link') return [...pavingOps(o.world, own, e.cols!, (s as CityStyle).sidewalk ?? s.road, { trees: true }), ...lampOps(o.world, e.cols![0], s.post, s.light)];
 		const b = e.building!;
 		return buildingOps(o.world, own, anyBlueprint(b.kind, s, b.seed), b, s.foundation, t.plan.grid ? CITY_LIMITS.maxFill : undefined);

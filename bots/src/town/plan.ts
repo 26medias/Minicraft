@@ -264,6 +264,7 @@ export function lotProblem(t: Terrain, bp: Blueprint, p: PlacedBuilding, taken: 
 	if (Math.hypot(cx - t.c.spawn.x, cz - t.c.spawn.z) < LIMITS.SITE_SPAWN_DIST + (b.x1 - b.x0) / 2) return 'spawn';
 	if (t.c.kids.near(cx, cz, (t.c.kidDist ?? LIMITS.SITE_KID_DIST) + Math.max(b.x1 - b.x0, b.z1 - b.z0) / 2)) return 'kid-cells';
 	const top = p.floorY + bp.box.y1 + 1;
+	if (top > 252) return 'too tall';
 	for (let x = b.x0; x <= b.x1; x++) for (let z = b.z0; z <= b.z1; z++) {
 		if (t.avoided(x, z)) return 'builds';
 		const g = t.top(x, z);

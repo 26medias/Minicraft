@@ -278,6 +278,16 @@ blocks a kid placed (cells within 2 of each other join) is a protected build: ne
 path (sidewalk, a street light at his end) from his build to the nearest avenue (`linkPath`). Smaller kid edits and
 dug cells count as natural: they may be cleared or built over. No stop signal for this bot. Builds are re-scanned every
 minute while it works.
+Buildings (`city-blueprints.ts`, `city-landmarks.ts`): skyscraper, office, apartment, mansion, park, and the big ones:
+supertall (podium, shaft, crown, spire, up to ~100 high), round tower (spiral band, dome), hotel (balconies, rooftop
+pool), hospital (red cross, helipad), fire station (garages with trucks, hose tower), school (clock, flag), city hall
+(portico, copper dome), mall (four shops, billboard), stadium (pitch, three tiers, floodlights). Every multi-storey
+one has an `interior`: a corridor with rooms (walls with doorways, furniture by kind) on every floor, a lobby on the
+ground floor, and stairs of full blocks (one jump each; zig-zagging on 3-high floors) with the floor above cut open;
+`test/town/walk.test.ts` walks every building from its door and fails when a floor cannot be reached. `cityWishes`
+fills a 4 × 4 grid (then 3 × 3, 2 × 2): the tallest in the middle, civic and shops around, homes, parks, the stadium
+outside, each landmark once per city. A city's next district is planned next to its last one and joined to the nearest
+older district by a 3-wide road (`connectorPath`, bridges over water: `roadOps`).
 Preview: `CITY=1 npx tsx scripts/town-render.ts out.png [x z] [style]`.
 
 ```bash

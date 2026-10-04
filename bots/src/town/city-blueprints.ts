@@ -6,9 +6,10 @@
  */
 import { blueprint, door, Draft, gableX, pick, roofTop, chimney, seeded, windowAt, type Blueprint, type BuildingKind } from './blueprints.js';
 import { FURNITURE as F, type CityStyle, type TownStyle } from './styles.data.js';
+import { interior, landmark, LANDMARK_KINDS, type LandmarkKind } from './city-landmarks.js';
 
-export type CityKind = 'skyscraper' | 'office' | 'apartment' | 'mansion' | 'park';
-export const CITY_KINDS: readonly CityKind[] = ['skyscraper', 'office', 'apartment', 'mansion', 'park'];
+export type CityKind = 'skyscraper' | 'office' | 'apartment' | 'mansion' | 'park' | LandmarkKind;
+export const CITY_KINDS: readonly CityKind[] = ['skyscraper', 'office', 'apartment', 'mansion', 'park', ...LANDMARK_KINDS];
 export const isCityKind = (k: BuildingKind): k is CityKind => (CITY_KINDS as readonly string[]).includes(k);
 
 /** A wide entrance: `n` cells cleared on the front wall from x, and the path to the street in front of them. */
@@ -55,6 +56,12 @@ export function skyscraper(s: CityStyle, seed: number): Blueprint {
 	const setback = w >= 11 && rng() < 0.6;
 	const low = setback ? floors - 3 : floors;
 	glassTier(dr, s, 0, 0, w, d, 0, low, fh, glass, wall);
+	// Offices on every floor, stairs where the setback tier (if any) can take them on.
+	const stair = setback ? { x: 3, z: 6 } : undefined;
+	const rooms = () => {
+		interior(dr, { x0: 0, z0: 0, w, d, base: 0, n: low, fh, rooms: 'office', stair, up: setback });
+		if (setback) interior(dr, { x0: 2, z0: 2, w: w - 4, d: d - 4, base: low * fh, n: 3, fh, rooms: 'office', roomsFrom: 0, stair });
+	};
 	const cx = Math.floor(w / 2), cz = Math.floor(d / 2);
 	let top = low * fh, tw = w;
 	if (setback) {
@@ -84,6 +91,7 @@ export function skyscraper(s: CityStyle, seed: number): Blueprint {
 	dr.set(cx - 2, 3, -1, s.trim);
 	dr.set(cx + 2, 3, -1, s.trim);
 	for (let x = cx - 1; x <= cx + 1; x++) dr.set(x, 4, -1, s.trim); // a canopy over the door
+	rooms();
 	dr.set(2, 1, 2, F.chest);
 	dr.set(w - 3, 1, 2, 'pink_wool'); // a lobby sofa
 	return dr.finish('skyscraper', w, d, cx);
@@ -109,9 +117,8 @@ export function office(s: CityStyle, seed: number): Blueprint {
 		}
 		dr.set(3, yb + 3, 4, F.lamp);
 		dr.set(9, yb + 3, 4, F.lamp);
-		dr.set(2, yb + 1, 6, F.table);
-		dr.set(10, yb + 1, 6, F.shelf);
 	}
+	interior(dr, { x0: 0, z0: 0, w, d, base: 0, n: floors, fh, rooms: 'office' });
 	const top = floors * fh;
 	dr.box(0, top, 0, w - 1, top, d - 1, wall);
 	for (let x = 0; x < w; x++) for (let z = 0; z < d; z++) if (x === 0 || z === 0 || x === w - 1 || z === d - 1) dr.set(x, top + 1, z, s.trim);
@@ -141,10 +148,7 @@ export function apartment(s: CityStyle, seed: number): Blueprint {
 				dr.set(x, y, z, corner ? s.trim : win ? glass : brick);
 			}
 		}
-		dr.set(4, yb + fh, 4, F.lamp);
-		dr.set(2, yb + 1, 6, F.bedFoot);
-		dr.set(2, yb + 1, 7, F.bedHead);
-		dr.set(6, yb + 1, 7, F.stove);
+		dr.set(4, yb + fh - 1, 4, F.lamp);
 		// A balcony on each upper floor: a floor and a rail sticking out of the front.
 		if (f > 0) for (const bx of [2, 6]) {
 			dr.set(bx, yb, -1, s.trim);
@@ -153,6 +157,7 @@ export function apartment(s: CityStyle, seed: number): Blueprint {
 			dr.clear(bx, yb + 2, 0);
 		}
 	}
+	interior(dr, { x0: 0, z0: 0, w, d, base: 0, n: floors, fh, rooms: 'apartment' });
 	const top = floors * fh;
 	dr.box(0, top, 0, w - 1, top, d - 1, s.trim);
 	// The water tower: four posts and a wooden tank.
@@ -179,9 +184,6 @@ export function mansion(s: CityStyle, seed: number): Blueprint {
 		const corner = (x === 0 || x === w - 1) && (z === 0 || z === d - 1);
 		for (let y = 1; y <= h; y++) dr.set(x, y, z, corner ? s.trim : y === 4 ? s.trim : wall);
 	}
-	// The stairwell: a hole in the upper floor.
-	dr.clear(10, 4, 8);
-	dr.clear(10, 4, 9);
 	for (const z of [2, 5, 8]) for (const x of [0, w - 1]) {
 		windowAt(dr, s, x, 2, z, 2, 'glass');
 		windowAt(dr, s, x, 6, z, 2, 'glass');
@@ -206,10 +208,8 @@ export function mansion(s: CityStyle, seed: number): Blueprint {
 	dr.set(3, 1, 2, F.shelf);
 	dr.set(9, 1, 2, F.table);
 	dr.set(10, 1, 2, F.stove);
-	dr.set(2, 5, 8, F.bedHead);
-	dr.set(2, 5, 7, F.bedFoot);
-	dr.set(5, 5, 8, F.bedHead);
-	dr.set(5, 5, 7, F.bedFoot);
+	// Bedrooms upstairs, and the stairs up to them.
+	interior(dr, { x0: 0, z0: 0, w, d, base: 0, n: 2, fh: 4, rooms: 'apartment', roomsFrom: 1, stair: { x: 8, z: 8 } });
 	dr.set(6, 3, 5, F.lamp);
 	dr.set(6, 7, 5, F.lamp);
 	const top = roofTop(dr);
@@ -263,5 +263,6 @@ export function anyBlueprint(kind: BuildingKind, s: TownStyle, seed: number): Bl
 		case 'apartment': return apartment(c, seed);
 		case 'mansion': return mansion(c, seed);
 		case 'park': return park(c, seed);
+		default: return landmark(kind, c, seed);
 	}
 }

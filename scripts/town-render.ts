@@ -7,7 +7,7 @@ import { worldSpawn } from '../packages/minicraft-bot/src/index.js';
 import { Ownership } from '../bots/src/brain2/ownership.js';
 import { drive, Slicer } from '../bots/src/shared/slice.js';
 import { anyBlueprint } from '../bots/src/town/city-blueprints.js';
-import { avenueOps, CITY_LIMITS, searchCity, segmentPaving } from '../bots/src/town/city-plan.js';
+import { avenueOps, BLAST_LIMITS, searchCity, segmentPaving } from '../bots/src/town/city-plan.js';
 import { buildingOps, KidMap, lampOps, landCounts, pavingOps, searchTown, segmentCols, Terrain, type Op } from '../bots/src/town/plan.js';
 import { CITY_STYLES, STYLES, styleForLand, type CityStyle } from '../bots/src/town/styles.data.js';
 import { cityElements, townElements } from '../bots/src/town/town.js';
@@ -25,7 +25,7 @@ let seed = 7;
 const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const ter = new Terrain({ world, own, spawn: { x: sp.x, y: 0, z: sp.z }, kids: new KidMap(world, own, anchor, 150), avoid: [] });
 const r = await drive(city
-	? searchCity(ter, { anchor, minR: 20, maxR: 150, step: 10, style: (forced ?? CITY_STYLES[0]) as CityStyle, rng })
+	? searchCity(ter, { anchor, minR: 20, maxR: 150, step: 10, style: (forced ?? CITY_STYLES[0]) as CityStyle, rng, blasting: true })
 	: searchTown(ter, { anchor, minR: 20, maxR: 90, step: 6, style: (c) => forced ?? styleForLand(landCounts(world, c)), rng }), new Slicer());
 const plan = r!.plan;
 if (!plan) {
@@ -40,7 +40,7 @@ for (const e of city ? cityElements(plan) : townElements(plan, 99)) {
 	else if (e.kind === 'street' && plan.grid) ops = avenueOps(world, own, segmentPaving(e.segment!, plan.grid, style as CityStyle), plan.plazaY, style.foundation);
 	else if (e.kind === 'street') ops = pavingOps(world, own, segmentCols(e.segment!), style.road);
 	else if (e.kind === 'lamps') ops = e.cols!.flatMap((c) => lampOps(world, c, style.post, style.light));
-	else ops = buildingOps(world, own, anyBlueprint(e.building!.kind, style, e.building!.seed), e.building!, style.foundation, plan.grid ? CITY_LIMITS.maxFill : undefined);
+	else ops = buildingOps(world, own, anyBlueprint(e.building!.kind, style, e.building!.seed), e.building!, style.foundation, plan.grid ? BLAST_LIMITS.maxFill : undefined);
 	for (const op of ops) {
 		const cur = world.getBlock(op.x, op.y, op.z);
 		if (op.b === null ? cur === 0 || own.classify(op.x, op.y, op.z) !== 'natural' : cur !== 0) {
@@ -87,7 +87,7 @@ async function colour(name: string, face: 'top' | 'side'): Promise<[number, numb
 }
 const m = 8;
 const bx0 = plan.box.x0 - m, bx1 = plan.box.x1 + m, bz0 = plan.box.z0 - m, bz1 = plan.box.z1 + m;
-const yMin = plan.plazaY - 8, yMax = plan.plazaY + (city ? 70 : 26);
+const yMin = plan.plazaY - 8, yMax = plan.plazaY + (city ? 105 : 26);
 const A = 8, H = 9;
 const W = (bx1 - bx0 + bz1 - bz0 + 4) * A, Ht = Math.ceil((bx1 - bx0 + bz1 - bz0 + 4) * A / 2 + (yMax - yMin + 4) * H);
 const img = Buffer.alloc(W * Ht * 3, 255);

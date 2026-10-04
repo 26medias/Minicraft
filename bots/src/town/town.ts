@@ -284,6 +284,8 @@ export function runTown(o: TownOpts): TownHandle {
 	/** done / skip (never to be done) / wait (a kid in the way: put off) / pause (stop signal, --no-edits: leave the element as it is) / retry. */
 	type OpResult = 'done' | 'skip' | 'wait' | 'pause' | 'retry' | 'unreachable';
 	let ownBodyTries = 0;
+	/** The last element and position a 'lot' line was logged for (a paused element resumes silently). */
+	let lastLot = '';
 
 	async function doOp(op: Op, pending: ReadonlySet<string>, e: TownElement): Promise<OpResult> {
 		const cell = { x: op.x, y: op.y, z: op.z };
@@ -406,7 +408,8 @@ export function runTown(o: TownOpts): TownHandle {
 			save();
 		}
 		const ops = e.ops ?? [];
-		o.log({ k: 'lot', t: clock(), id: e.id, kind: e.kind, label: e.label, ops: ops.length, from: e.next, at: e.building?.box ?? e.segment?.start ?? e.cols?.[0] });
+		if (lastLot !== `${e.id}:${e.next}`) o.log({ k: 'lot', t: clock(), id: e.id, kind: e.kind, label: e.label, ops: ops.length, from: e.next, at: e.building?.box ?? e.segment?.start ?? e.cols?.[0] });
+		lastLot = `${e.id}:${e.next}`;
 		trip.resetPlan(Math.max(1, ops.length - e.next));
 		const pending = new Set(ops.slice(e.next).filter((op) => op.b !== null).map((op) => `${op.x},${op.y},${op.z}`));
 		let unreachable = 0, sinceSave = 0;

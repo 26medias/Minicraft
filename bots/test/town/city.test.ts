@@ -128,28 +128,78 @@ const waitFor = async (ok: () => boolean, ms: number) => {
 };
 
 describe('city bot', () => {
-	it('flattens with blasts: only natural cells, never water, never a kid block that appeared after the plan', async () => {
+	it("flattens with blasts: never water, never Noah's real build (25+ blocks), but his few stray blocks may go", async () => {
 		const world = new FakeWorld();
 		const body = new FakeBody();
 		const log: Array<Record<string, unknown>> = [];
 		const calls: Array<Array<{ x: number; y: number; z: number }>> = [];
 		const statePath = join(mkdtempSync(join(tmpdir(), 'city-')), 'Mayor.json');
 		const h1 = startCity(world, body, log, calls, statePath);
-		await waitFor(() => (h1.file.town?.elements.find((e) => (e.blast?.length ?? 0) > 20) !== undefined), 40_000);
+		await waitFor(() => (h1.file.town?.elements.find((e) => (e.blast?.length ?? 0) > 200) !== undefined), 40_000);
 		await h1.stop();
-		const el = h1.file.town!.elements.find((e) => (e.blast?.length ?? 0) > 20)!;
-		// A kid puts blocks into cells the next blasts would clear.
-		const kidCells = el.blast!.slice(-10);
-		for (const q of kidCells) world.set(q.x, q.y, q.z, 'red_wool');
+		const el = h1.file.town!.elements.find((e) => (e.blast?.length ?? 0) > 200)!;
+		// Noah's build: every cell still to be blasted within 3 of one of them (a solid lump of 25+).
+		const q0 = el.blast![Math.floor(el.blast!.length / 2)];
+		const build = el.blast!.filter((q) => Math.max(Math.abs(q.x - q0.x), Math.abs(q.y - q0.y), Math.abs(q.z - q0.z)) <= 2);
+		expect(build.length).toBeGreaterThanOrEqual(25);
+		for (const q of build) world.set(q.x, q.y, q.z, 'red_wool');
+		// And three stray blocks of his, far from the lump and from each other.
+		const far = (q: { x: number; y: number; z: number }) => Math.max(Math.abs(q.x - q0.x), Math.abs(q.z - q0.z)) > 8;
+		const strays: Array<{ x: number; y: number; z: number }> = [];
+		for (const q of el.blast!) if (far(q) && strays.every((p) => Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y), Math.abs(p.z - q.z)) > 4) && strays.length < 3) strays.push(q);
+		for (const q of strays) world.set(q.x, q.y, q.z, 'yellow_wool');
 		const water = el.blast!.filter((q) => world.isLiquid(world.getBlock(q.x, q.y, q.z)));
 		const h2 = startCity(world, new FakeBody(), log, calls, statePath);
 		await waitFor(() => !h2.file.town!.elements.some((e) => e.id === el.id && (e.blast?.length ?? 0) > 0), 40_000);
+		// The next piece of the city starts by looking for his builds.
+		await waitFor(() => log.some((e) => e.k === 'kid-build'), 40_000);
 		await h2.stop();
 		expect(log.some((e) => e.k === 'blast')).toBe(true);
-		for (const q of kidCells) expect(world.blockName(world.getBlock(q.x, q.y, q.z))).toBe('red_wool');
+		for (const q of build) expect(world.blockName(world.getBlock(q.x, q.y, q.z)), 'his build').toBe('red_wool');
+		expect(strays.filter((q) => world.getBlock(q.x, q.y, q.z) === 0).length, 'his stray blocks').toBe(strays.length);
 		for (const q of water) expect(world.isLiquid(world.getBlock(q.x, q.y, q.z))).toBe(true);
 		expect(log.filter((e) => e.k === 'EDITS-HALTED')).toEqual([]);
+		// His build is joined to the city by a path.
+		expect(log.some((e) => e.k === 'kid-build')).toBe(true);
 	}, 90_000);
+
+	it("paves a path from the nearest avenue to Noah's build beside the city", async () => {
+		const world = new FakeWorld();
+		const log: Array<Record<string, unknown>> = [];
+		const calls: Array<Array<{ x: number; y: number; z: number }>> = [];
+		const statePath = join(mkdtempSync(join(tmpdir(), 'city-')), 'Mayor.json');
+		const h1 = startCity(world, new FakeBody(), log, calls, statePath);
+		await waitFor(() => !!h1.file.town, 40_000);
+		await h1.stop();
+		const p = h1.file.town!.plan;
+		// A 3 x 3 x 4 tower of his (36 blocks), 8 out from the city's box on dry ground.
+		let tower: { x: number; z: number } | null = null;
+		for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+			const c = dx === 0 ? { x: Math.round((p.box.x0 + p.box.x1) / 2), z: dz < 0 ? p.box.z0 - 9 : p.box.z1 + 9 } : { x: dx < 0 ? p.box.x0 - 9 : p.box.x1 + 9, z: Math.round((p.box.z0 + p.box.z1) / 2) };
+			let dry = true;
+			for (let x = c.x - 3; x <= c.x + 3; x++) for (let z = c.z - 3; z <= c.z + 3; z++) {
+				const g = world.surfaceY(x, z);
+				if (world.isLiquid(world.getBlock(x, g, z)) || world.isLiquid(world.getBlock(x, g + 1, z))) dry = false;
+			}
+			if (dry) {
+				tower = c;
+				break;
+			}
+		}
+		expect(tower).toBeTruthy();
+		const g = world.surfaceY(tower!.x, tower!.z);
+		for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) for (let y = 1; y <= 4; y++) world.set(tower!.x + x, g + y, tower!.z + z, 'red_wool');
+		const h2 = startCity(world, new FakeBody(), log, calls, statePath);
+		await waitFor(() => h2.file.town!.elements.some((e) => e.kind === 'link' && e.status === 'done'), 60_000);
+		await h2.stop();
+		const link = h2.file.town!.elements.find((e) => e.kind === 'link');
+		expect(link, JSON.stringify(log.filter((e) => e.k === 'kid-build'))).toBeTruthy();
+		expect(link!.status).toBe('done');
+		// It starts 2 from his tower and ends beside an avenue; his tower is untouched.
+		const first = link!.cols![0];
+		expect(Math.max(Math.abs(first.x - tower!.x), Math.abs(first.z - tower!.z))).toBeLessThanOrEqual(4);
+		for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) for (let y = 1; y <= 4; y++) expect(world.blockName(world.getBlock(tower!.x + x, g + y, tower!.z + z))).toBe('red_wool');
+	}, 120_000);
 
 	it('never blasts with a player close by', async () => {
 		const world = new FakeWorld();

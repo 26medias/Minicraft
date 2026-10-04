@@ -13,6 +13,7 @@ import type { WorldView } from '../port.js';
 import { anyBlueprint, type CityKind } from './city-blueprints.js';
 import { lotProblem, treeCells, worldBox, type Box, type Col, type LotLimits, type Op, type PlacedBuilding, type Segment, type Terrain, type TownPlan } from './plan.js';
 import type { CityStyle } from './styles.data.js';
+import { planPath } from '../village/plan.js';
 
 export const CITY_ROAD_HALF = 2;
 export const BLOCK = 19;
@@ -116,7 +117,7 @@ export function cityLevel(t: Terrain, g: CityGrid, cut = AVENUE_CUT): number | s
 	for (const c of water) {
 		const top = waterTop(t.c.world, c.x, c.z);
 		if (top === null || top >= y) return 'avenue: water too high for a bridge';
-		if (t.c.kids.near(c.x, c.z, LIMITS.SITE_KID_DIST)) return 'avenue: kid-cells';
+		if (t.c.kids.near(c.x, c.z, t.c.kidDist ?? LIMITS.SITE_KID_DIST)) return 'avenue: kid-cells';
 		if (t.avoided(c.x, c.z)) return 'avenue: builds';
 	}
 	return y;
@@ -277,6 +278,38 @@ export function avenueOps(world: WorldView, own: Ownership, cells: ReadonlyArray
 			push({ x: c.x, y, z: c.z, b: null });
 		}
 		push({ x: c.x, y, z: c.z, b: c.b });
+	}
+	return out;
+}
+
+/**
+ * A 3-wide path from a kid's build to the nearest avenue (the city takes his build in): from the ring 2 out from the
+ * build's box, nearest the city's centre, to a column beside an avenue; never through a building's lot, another build,
+ * an avenue or water. Null when there is none within 80 steps. The first column is where its lamp stands.
+ */
+export function linkPath(plan: TownPlan, build: { box: Box }, others: ReadonlyArray<{ box: Box }>, t: Terrain): Col[] | null {
+	const avenue = new Set(plan.segments.flatMap(segmentCells).map((c) => ck(c.x, c.z)));
+	const inBox = (b: Box, c: Col, m: number) => c.x >= b.x0 - m && c.x <= b.x1 + m && c.z >= b.z0 - m && c.z <= b.z1 + m;
+	const blocked = (c: Col) => avenue.has(ck(c.x, c.z)) || plan.buildings.some((b) => inBox(b.box, c, 0)) || inBox(build.box, c, 1)
+		|| others.some((o) => inBox(o.box, c, 1)) || t.top(c.x, c.z) < 1 || waterTop(t.c.world, c.x, c.z) !== null;
+	const b = build.box;
+	const ring: Col[] = [];
+	for (let x = b.x0 - 2; x <= b.x1 + 2; x++) for (let z = b.z0 - 2; z <= b.z1 + 2; z++) if (!inBox(b, { x, z }, 1)) ring.push({ x, z });
+	ring.sort((p, q) => Math.hypot(p.x - plan.centre.x, p.z - plan.centre.z) - Math.hypot(q.x - plan.centre.x, q.z - plan.centre.z));
+	const from = ring.find((c) => !blocked(c));
+	if (!from) return null;
+	const nextToAvenue = (c: Col) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => avenue.has(ck(c.x + dx, c.z + dz)));
+	const all = [plan.box, b];
+	const bounds = { x0: Math.min(...all.map((q) => q.x0)) - 6, x1: Math.max(...all.map((q) => q.x1)) + 6, z0: Math.min(...all.map((q) => q.z0)) - 6, z1: Math.max(...all.map((q) => q.z1)) + 6 };
+	const line = planPath(from, nextToAvenue, blocked, bounds, 80);
+	if (!line) return null;
+	const out: Col[] = [...line];
+	const have = new Set(line.map((c) => ck(c.x, c.z)));
+	for (const c of line) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+		const n = { x: c.x + dx, z: c.z + dz };
+		if (have.has(ck(n.x, n.z)) || blocked(n)) continue;
+		have.add(ck(n.x, n.z));
+		out.push(n);
 	}
 	return out;
 }

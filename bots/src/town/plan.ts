@@ -107,6 +107,8 @@ export interface TerrainCtx {
 	world: WorldView; own: Ownership; spawn: Vec3; kids: KidMap;
 	/** Boxes to keep off: other bots' builds, the foreman's plan, this bot's earlier towns. */
 	avoid: ReadonlyArray<{ min: Vec3; max: Vec3 }>;
+	/** How far plans keep from the KidMap's cells (default LIMITS.SITE_KID_DIST, 12; a city keeps KID_BUILD_GAP from protected builds). */
+	kidDist?: number;
 }
 
 export const isTree = (name: string | null) => !!name && (name.endsWith('_log') || name.endsWith('_wood') || name.endsWith('_stem'));
@@ -158,7 +160,7 @@ export class Terrain {
 			if (b !== 0 && own.classify(x, y, z) !== 'natural') return 'not-natural';
 			if (isTree(world.blockName(b))) return 'tree';
 		}
-		if (this.c.kids.near(x, z, LIMITS.SITE_KID_DIST)) return 'kid-cells';
+		if (this.c.kids.near(x, z, this.c.kidDist ?? LIMITS.SITE_KID_DIST)) return 'kid-cells';
 		return g;
 	}
 }
@@ -260,7 +262,7 @@ export function lotProblem(t: Terrain, bp: Blueprint, p: PlacedBuilding, taken: 
 	for (let x = b.x0; x <= b.x1; x++) for (let z = b.z0; z <= b.z1; z++) if (taken.has(ck(x, z))) return 'taken';
 	const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
 	if (Math.hypot(cx - t.c.spawn.x, cz - t.c.spawn.z) < LIMITS.SITE_SPAWN_DIST + (b.x1 - b.x0) / 2) return 'spawn';
-	if (t.c.kids.near(cx, cz, LIMITS.SITE_KID_DIST + Math.max(b.x1 - b.x0, b.z1 - b.z0) / 2)) return 'kid-cells';
+	if (t.c.kids.near(cx, cz, (t.c.kidDist ?? LIMITS.SITE_KID_DIST) + Math.max(b.x1 - b.x0, b.z1 - b.z0) / 2)) return 'kid-cells';
 	const top = p.floorY + bp.box.y1 + 1;
 	for (let x = b.x0; x <= b.x1; x++) for (let z = b.z0; z <= b.z1; z++) {
 		if (t.avoided(x, z)) return 'builds';

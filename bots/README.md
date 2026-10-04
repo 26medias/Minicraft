@@ -271,6 +271,13 @@ Flattening blasts: the CLI hands the city bot `client.breakMany`, so each elemen
 to 400 cells (a TNT fuse fx, 1.5 s, one batched edit, a boom fx), every cell judged as a single break (natural only,
 never water, kid cells and their buffer, the stop signal); no blast while any player is within 16 of any of its
 cells, checked before and after the fuse. With blasts the search allows avenues cut 10 deep and lots cut 12.
+
+Noah helping (Julien's rule): the city bot classifies with `LenientOwnership` (`kid-builds.ts`). A cluster of ≥ 25
+blocks a kid placed (cells within 2 of each other join) is a protected build: never touched, plans keep 3 from it
+(`kidDist`), and before each new piece of the city the bot looks for builds within 40 of its box and inserts a 3-wide
+path (sidewalk, a street light at his end) from his build to the nearest avenue (`linkPath`). Smaller kid edits and
+dug cells count as natural: they may be cleared or built over. No stop signal for this bot. Builds are re-scanned every
+minute while it works.
 Preview: `CITY=1 npx tsx scripts/town-render.ts out.png [x z] [style]`.
 
 ```bash

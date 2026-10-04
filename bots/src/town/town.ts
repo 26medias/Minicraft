@@ -1,0 +1,607 @@
+/**
+ * The town bot: builds real Minecraft-style villages from patterns, with no model at all. It plans one town near the
+ * nearest kid (town/plan.ts: a plaza with a well, streets following the ground, a church, a blacksmith, houses, a
+ * library, farms and stalls facing the streets, lamps), then builds it piece by piece: the plaza and the well, the
+ * streets and their lamps, then each building with its foundation and door path. Unlimited blocks, never mines into
+ * an inventory: it clears natural cells in a building's way (instant breaks) and places only into air.
+ *
+ * Every edit is judged first (checkPlace / judgeSafety: kid cells and their buffer, kid bodies, the stop signal,
+ * --no-edits, liquids) and counted by a Tripwire; only natural cells are ever cleared. The plan and the progress
+ * persist, so a restart resumes where it stopped.
+ */
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { blockId } from 'minicraft-bot';
+import { inBodyBox } from '../body/guard.js';
+import { StopSignal } from '../body/stop-signal.js';
+import type { Body, WorldView } from '../port.js';
+import type { Vec3 } from '../types.js';
+import type { Action } from '../brain2/types.js';
+import { Ownership } from '../brain2/ownership.js';
+import { judgeSafety, Tripwire, type KidPos, type Verdict } from '../brain2/safety.js';
+import { LIMITS } from '../brain2/data/limits.data.js';
+import { routeTop } from '../brain2/behaviours/site-search.js';
+import { checkPlace, eyeDist, PLACE_MAX } from '../builder/builder.js';
+import { readBuilderRecords } from '../decorator/decor.js';
+import { planAvoidBoxes } from '../foreman/plan-file.js';
+import { ascend, bodyFits, flyLeg, landingFor, navigate, openSky, StuckWatchdog } from '../nav/navigate.js';
+import { pickWanderSpot, wanderer } from '../nav/wander.js';
+import type { SharedCells } from '../shared/bot-cells.js';
+import { drive, LagMonitor, Slicer } from '../shared/slice.js';
+import { idlePaused, PresenceGate, type WhenMode } from '../shared/when.js';
+import { blueprint, BUILDING_NAMES } from './blueprints.js';
+import {
+	buildingOps, KidMap, lampOps, landCounts, lotProblem, pavingOps, plazaCols, searchTown, segmentCols, Terrain, wellPlacement,
+	type Box, type Col, type Op, type PlacedBuilding, type Segment, type TownPlan,
+} from './plan.js';
+import { STYLES, styleBlocks, styleForLand, type TownStyle } from './styles.data.js';
+
+export type ElementKind = 'plaza' | 'well' | 'street' | 'lamps' | 'building';
+export interface TownElement {
+	id: string; kind: ElementKind; label: string;
+	building?: PlacedBuilding; segment?: Segment; cols?: Col[];
+	status: 'todo' | 'building' | 'done' | 'abandoned'; why?: string;
+	/** Computed when the element starts, from the world as it is then; `next` is the first op not yet done. */
+	ops?: Op[]; next: number; placed: number; cleared: number; skipped: number; t?: number;
+	/** Ops put off while a kid stood in the way: tried again after the rest. */
+	deferred?: number[];
+}
+export interface Town { id: string; style: string; plan: TownPlan; elements: TownElement[]; status: 'building' | 'done'; t: number; doneAt?: number }
+export interface TownFile { v: 1; town: Town | null; past: Box[]; owned: Record<string, number> }
+
+/** A new town may start this long after the last one finished. */
+export const TOWN_COOLDOWN_MS = 90 * 60_000;
+/** Reach used to decide whether to move: a little under PLACE_MAX. */
+const REACH = 4.4;
+const WAIT_LIMIT = 40;
+const UNREACHABLE_LIMIT = 12;
+
+export function townStatePath(stateRoot: string, target: string, world: string, name: string): string {
+	return join(stateRoot, 'town', target, world, `${name}.json`);
+}
+export function loadTownFile(path: string): TownFile {
+	try {
+		const f = JSON.parse(readFileSync(path, 'utf8')) as TownFile;
+		if (f && f.v === 1 && f.owned && 'town' in f) return { ...f, past: f.past ?? [] };
+	} catch {
+		// missing or unreadable: a fresh file
+	}
+	return { v: 1, town: null, past: [], owned: {} };
+}
+export function saveTownFile(path: string, f: TownFile): void {
+	mkdirSync(dirname(path), { recursive: true });
+	const tmp = `${path}.tmp-${process.pid}`;
+	writeFileSync(tmp, JSON.stringify(f));
+	renameSync(tmp, path);
+}
+
+/**
+ * The elements of a plan, in build order: the plaza, the well and the plaza's lamps; then street by street (the one
+ * with the most important building first), the street and the buildings along it; the street lamps last.
+ */
+export function townElements(plan: TownPlan, seed: number): TownElement[] {
+	const el = (id: string, kind: ElementKind, label: string, extra: Partial<TownElement>): TownElement => ({ id, kind, label, status: 'todo', next: 0, placed: 0, cleared: 0, skipped: 0, ...extra });
+	const out: TownElement[] = [
+		// The well's square is left for the well (its water replaces the ground, not the paving).
+		el('plaza', 'plaza', 'the plaza', { cols: plazaCols(plan.centre).filter((c) => Math.abs(c.x - plan.centre.x) > 2 || Math.abs(c.z - plan.centre.z) > 2) }),
+		el('well', 'well', BUILDING_NAMES.well, { building: wellPlacement(plan.centre, plan.plazaY, seed) }),
+		el('plaza-lamps', 'lamps', 'the plaza lamps', { cols: plan.lamps.slice(0, 4) }),
+	];
+	const firstWish = (s: Segment) => {
+		const i = plan.buildings.findIndex((b) => b.street === s.id);
+		return i < 0 ? Infinity : i;
+	};
+	const streets = [...plan.segments].sort((a, b) => firstWish(a) - firstWish(b));
+	for (const s of streets) {
+		out.push(el(`street-${s.id}`, 'street', `the ${s.id.endsWith('side') ? 'side street' : 'main street'}`, { segment: s }));
+		plan.buildings.forEach((b, i) => {
+			if (b.street === s.id) out.push(el(`b${i}-${b.kind}`, 'building', BUILDING_NAMES[b.kind], { building: b }));
+		});
+	}
+	plan.buildings.forEach((b, i) => {
+		if (!b.street || !plan.segments.some((s) => s.id === b.street)) out.push(el(`b${i}-${b.kind}`, 'building', BUILDING_NAMES[b.kind], { building: b }));
+	});
+	if (plan.lamps.length > 4) out.push(el('street-lamps', 'lamps', 'the street lamps', { cols: plan.lamps.slice(4) }));
+	return out;
+}
+
+export interface TownOpts {
+	when?: WhenMode;
+	name: string; body: Body; world: WorldView; spawn: Vec3;
+	noEdits: boolean; statePath: string;
+	/** The builder bots' records of this world: their builds are avoided. */
+	builderDir?: string;
+	/** The foreman's shared plan: its area is avoided. */
+	planPath?: string;
+	log: (o: Record<string, unknown>) => void; status?: (line: string) => void;
+	rng: () => number; clock?: () => number; paceMs?: number; statusEveryMs?: number;
+	known: ReadonlySet<string>;
+	shared?: SharedCells | null;
+	/** The plaza search's radii around the anchor (defaults 20..90). */
+	minRadius?: number; maxRadius?: number;
+	/** A style by name instead of the land's (tests). */
+	style?: string;
+}
+export interface TownStats { placed: number; cleared: number; refused: number; failed: number; built: number; abandoned: number; current: string }
+export interface TownHandle { stop(): Promise<void>; stats: TownStats; file: TownFile; done: Promise<void> }
+
+export function runTown(o: TownOpts): TownHandle {
+	const clock = o.clock ?? (() => Date.now());
+	const wd = StuckWatchdog.for(o.body, o.world);
+	wd.log = (e) => o.log({ ...e, t: clock() });
+	const wand = wanderer(o.body, o.world, { rng: o.rng, clock, log: o.log });
+	const gate = new PresenceGate({ mode: o.when ?? 'always', players: () => o.body.players(), clock, log: (e) => o.log({ ...e, t: clock() }) });
+	const paused = () => gate.paused();
+	const pace = o.paceMs ?? 650;
+	const file = loadTownFile(o.statePath);
+	const own = new Ownership(o.world, () => file.owned, o.shared ? () => o.shared!.cells() : undefined);
+	const stop = new StopSignal(LIMITS.STOP_SIGNAL_MS);
+	const trip = new Tripwire();
+	const stats: TownStats = { placed: 0, cleared: 0, refused: 0, failed: 0, built: 0, abandoned: 0, current: 'starting' };
+	const styles = STYLES.filter((s) => styleBlocks(s).every((b) => o.known.has(b)));
+	if (styles.length === 0) throw new Error('no town style has only known blocks');
+	let stopped = false;
+	let lastEditT: number | null = null;
+	const wakers = new Set<() => void>();
+	const sleep = (ms: number) => new Promise<void>((res) => {
+		if (stopped) return res();
+		const done = () => {
+			clearTimeout(t);
+			wakers.delete(done);
+			res();
+		};
+		const t = setTimeout(done, Math.max(0, ms));
+		wakers.add(done);
+	});
+	const save = () => saveTownFile(o.statePath, file);
+	const alive = () => !stopped && !paused() && !trip.halted;
+	const lag = new LagMonitor((ms) => o.log({ k: 'lag', t: clock(), ms, doing: stats.current }));
+
+	const unsubs = [
+		o.body.onEdit((e) => {
+			const who = stop.onEdit(e, o.body.journal(), clock());
+			if (who) o.log({ k: 'stop-signal', kid: who, t: clock() });
+			for (const op of own.onEdit(e, o.body.you)) if (op.value === undefined) delete file.owned[op.path[1] as string];
+		}),
+		o.body.onReconnect(() => own.reset()),
+	];
+	const kidsNow = (): KidPos[] => o.body.players().filter((p) => !p.bot && p.hasPos).map((p) => ({ name: p.name, x: p.x, y: p.y, z: p.z }));
+	const styleOf = (t: Town): TownStyle => styles.find((s) => s.name === t.style) ?? styles[0];
+
+	function avoidBoxes(): Array<{ min: Vec3; max: Vec3 }> {
+		const box = (b: Box, m: number) => ({ min: { x: b.x0 - m, y: 0, z: b.z0 - m }, max: { x: b.x1 + m, y: 255, z: b.z1 + m } });
+		return [
+			...(o.builderDir ? readBuilderRecords(o.builderDir).builds.map(({ build: b }) => ({ min: b.origin, max: { x: b.origin.x + b.w - 1, y: b.origin.y + b.h - 1, z: b.origin.z + b.d - 1 } })) : []),
+			...planAvoidBoxes(o.planPath),
+			...file.past.map((b) => box(b, 8)),
+		];
+	}
+
+	async function plan(): Promise<Town | null> {
+		const kids = kidsNow();
+		const p = o.body.pose();
+		const kid = kids.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+		const anchor = kid ? { x: Math.round(kid.x), z: Math.round(kid.z) } : { x: Math.round(o.spawn.x), z: Math.round(o.spawn.z) };
+		const maxR = o.maxRadius ?? 90;
+		stats.current = 'looking for a place for a village';
+		const kidMap = new KidMap(o.world, own, anchor, maxR + 60);
+		const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: kidMap, avoid: avoidBoxes() });
+		const pickStyle = (c: Col): TownStyle => (o.style ? styles.find((s) => s.name === o.style) : null) ?? styleForLand(landCounts(o.world, c));
+		const r = await drive(searchTown(ter, { anchor, minR: o.minRadius ?? 20, maxR, step: 6, style: pickStyle, rng: o.rng }), new Slicer(), () => !stopped);
+		if (!r) return null;
+		if (!r.plan) {
+			o.log({ k: 'search-failed', t: clock(), anchor, tried: r.tried, rejections: r.counts });
+			return null;
+		}
+		const id = clock().toString(36);
+		const town: Town = { id, style: r.plan.style, plan: r.plan, elements: townElements(r.plan, Math.floor(o.rng() * 2 ** 31)), status: 'building', t: clock() };
+		file.town = town;
+		save();
+		o.log({
+			k: 'village', t: clock(), id, style: town.style, centre: r.plan.centre, anchor, streets: r.plan.segments.length,
+			buildings: r.plan.buildings.map((b) => b.kind), lamps: r.plan.lamps.length, box: r.plan.box, kidCells: kidMap.size,
+		});
+		return town;
+	}
+
+	/** Ops for an element, from the world as it is now. */
+	function opsFor(t: Town, e: TownElement): Op[] {
+		const s = styleOf(t);
+		if (e.kind === 'plaza') return pavingOps(o.world, own, e.cols!, s.plaza);
+		if (e.kind === 'street') return pavingOps(o.world, own, segmentCols(e.segment!), s.road);
+		if (e.kind === 'lamps') return e.cols!.flatMap((c) => lampOps(o.world, c, s.post, s.light));
+		const b = e.building!;
+		return buildingOps(o.world, own, blueprint(b.kind, s, b.seed), b, s.foundation);
+	}
+
+	/** A spot to hover at, within reach of `cell`, clear of the body and of cells still to be placed; nearest first. */
+	function hoverSpot(cell: Vec3, pending: ReadonlySet<string>): Vec3 | null {
+		const p = o.body.pose();
+		let best: Vec3 | null = null, bestD = Infinity;
+		for (const dy of [2, 3, 1, 0, 4]) {
+			for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+				const fx = cell.x + dx, fy = cell.y + dy, fz = cell.z + dz;
+				if (!bodyFits(o.world, fx, fy, fz)) continue;
+				if (o.world.isLiquid(o.world.getBlock(fx, fy, fz)) || o.world.isLiquid(o.world.getBlock(fx, fy + 1, fz))) continue;
+				if (pending.has(`${fx},${fy},${fz}`) || pending.has(`${fx},${fy + 1},${fz}`)) continue;
+				const s = { x: fx + 0.5, y: fy, z: fz + 0.5 };
+				if (eyeDist(s, cell) > REACH || inBodyBox(cell, [s])) continue;
+				const d = Math.hypot(s.x - p.x, s.y - p.y, s.z - p.z) + (dy === 0 ? 2 : 0);
+				if (d < bestD) {
+					best = s;
+					bestD = d;
+				}
+			}
+		}
+		return best;
+	}
+
+	async function reach(cell: Vec3, pending: ReadonlySet<string>): Promise<boolean> {
+		const p = o.body.pose();
+		if (eyeDist(p, cell) <= REACH && !inBodyBox(cell, [p])) return true;
+		const spot = hoverSpot(cell, pending);
+		if (!spot) return false;
+		const log = (e: Record<string, unknown>) => o.log({ ...e, t: clock() });
+		if (Math.hypot(spot.x - p.x, spot.z - p.z) > 14) {
+			const nav = await navigate(o.body, o.world, landingFor(o.world, { x: spot.x, y: spot.y, z: spot.z }), { log, watchdog: wd, alive });
+			if (!nav.ok) log({ k: 'nav-failed', to: spot, why: nav.reason });
+			if (!alive()) return false;
+		}
+		try {
+			if ((await flyLeg(o.body, spot, { alive })) === 'arrived') {
+				wd.reached();
+				return eyeDist(o.body.pose(), cell) <= PLACE_MAX;
+			}
+		} catch {
+			// a wall in the way: over the top
+		}
+		try {
+			const q = o.body.pose();
+			const top = Math.max(routeTop(o.world, q, spot), Math.floor(q.y), spot.y) + 2;
+			if (openSky(o.world, Math.floor(q.x), Math.floor(q.z), Math.floor(q.y))) {
+				await ascend(o.body, top, { alive });
+				await flyLeg(o.body, { x: spot.x, y: top, z: spot.z }, { alive });
+				if ((await flyLeg(o.body, spot, { alive })) === 'arrived') {
+					wd.reached();
+					return eyeDist(o.body.pose(), cell) <= PLACE_MAX && !inBodyBox(cell, [o.body.pose()]);
+				}
+			}
+		} catch (err) {
+			log({ k: 'fly-blocked', to: spot, err: err instanceof Error ? err.message : String(err) });
+		}
+		// Boxed in (under a roof it just built, in a room): the navigator gets out (fly high, air path, teleport up).
+		const nav = await navigate(o.body, o.world, landingFor(o.world, { x: spot.x, y: spot.y, z: spot.z }), { log, watchdog: wd, alive });
+		if (!nav.ok) log({ k: 'nav-failed', to: spot, why: nav.reason });
+		try {
+			await flyLeg(o.body, spot, { alive });
+		} catch (err) {
+			log({ k: 'fly-blocked', to: spot, err: err instanceof Error ? err.message : String(err) });
+		}
+		wd.reached();
+		return eyeDist(o.body.pose(), cell) <= PLACE_MAX && !inBodyBox(cell, [o.body.pose()]);
+	}
+
+	/** done / skip (never to be done) / wait (a kid in the way: put off) / pause (stop signal, --no-edits: leave the element as it is) / retry. */
+	type OpResult = 'done' | 'skip' | 'wait' | 'pause' | 'retry' | 'unreachable';
+	let ownBodyTries = 0;
+
+	async function doOp(op: Op, pending: ReadonlySet<string>, e: TownElement): Promise<OpResult> {
+		const cell = { x: op.x, y: op.y, z: op.z };
+		const cur = o.world.getBlock(op.x, op.y, op.z);
+		const verdict = (): Verdict => op.b === null
+			? (own.classify(op.x, op.y, op.z) !== 'natural'
+				? { ok: false, tier: 'safety', reason: 'not natural', planVeto: false }
+				: judgeSafety({ kind: 'break', cell } as Action, {
+					world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT, noEdits: o.noEdits, inventory: {}, halted: trip.halted,
+					helpBuild: false, planOwns: () => true, allowFree: true,
+				}))
+			: checkPlace(cell, op.b, { world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose() });
+		if (op.b === null) {
+			if (cur === 0) return 'done';
+			if (own.classify(op.x, op.y, op.z) !== 'natural') return 'skip';
+		} else if (cur !== 0) {
+			return o.world.blockName(cur) === op.b ? 'done' : 'skip';
+		}
+		let v = verdict();
+		if (!v.ok) {
+			if (v.reason === 'edit gap') return 'retry';
+			if (v.reason === 'own body') {
+				if (++ownBodyTries > 5) return 'skip';
+				await o.body.flyTo({ x: o.body.pose().x, y: o.body.pose().y + 2, z: o.body.pose().z }).catch(() => undefined);
+				return 'retry';
+			}
+			stats.refused++;
+			o.log({ k: 'refused', t: clock(), cell, b: op.b, reason: v.reason });
+			if (v.reason.startsWith('stop signal') || v.reason === '--no-edits' || v.reason.startsWith('edits halted')) return 'pause';
+			if (v.reason === 'kid body buffer') return 'wait';
+			return 'skip';
+		}
+		wd.clear();
+		if (!(await reach(cell, pending))) {
+			stats.failed++;
+			o.log({ k: 'unreachable', t: clock(), cell, el: e.id });
+			return 'unreachable';
+		}
+		if (!alive()) return 'retry';
+		v = verdict();
+		if (!v.ok) {
+			if (v.reason === 'edit gap' || (v.reason === 'own body' && ++ownBodyTries <= 5)) return 'retry';
+			if (v.reason.startsWith('stop signal') || v.reason === '--no-edits' || v.reason.startsWith('edits halted')) return 'pause';
+			return v.reason === 'kid body buffer' ? 'wait' : 'skip';
+		}
+		ownBodyTries = 0;
+		o.body.lookAt(op.x + 0.5, op.y + 0.5, op.z + 0.5);
+		let ok = false;
+		try {
+			ok = op.b === null ? await o.body.break(op.x, op.y, op.z) : await o.body.place(op.x, op.y, op.z, op.b);
+		} catch (err) {
+			o.log({ k: 'edit-error', t: clock(), err: err instanceof Error ? err.message : String(err) });
+		}
+		const t = clock();
+		lastEditT = t;
+		trip.recordEdit(cell, t);
+		const id = op.b === null ? 0 : blockId(op.b);
+		if (ok && id !== null) {
+			const k = `${op.x},${op.y},${op.z}`;
+			file.owned[k] = id;
+			own.ownWrite(op.x, op.y, op.z, id);
+			o.shared?.append(cell, id);
+			if (op.b === null) {
+				stats.cleared++;
+				e.cleared++;
+			} else {
+				stats.placed++;
+				e.placed++;
+			}
+		}
+		o.log({ k: op.b === null ? 'clear' : 'place', t, cell, block: op.b ?? undefined, ok, el: e.id });
+		return ok ? 'done' : 'skip';
+	}
+
+	function elementCols(e: TownElement): Col[] {
+		if (e.cols) return e.cols;
+		if (e.segment) return segmentCols(e.segment);
+		const b = e.building?.box;
+		if (!b) return [];
+		const out: Col[] = [];
+		for (let x = b.x0; x <= b.x1; x++) for (let z = b.z0; z <= b.z1; z++) out.push({ x, z });
+		return out;
+	}
+
+	/** Runs an element's remaining ops; returns when it is finished or interrupted (stopped, paused, halted). */
+	async function buildElement(t: Town, e: TownElement): Promise<void> {
+		if (e.status === 'todo') {
+			// The 12-from-a-kid's-cell rule, again: a kid may have built nearby since the plan.
+			const cols = elementCols(e);
+			if (cols.length) {
+				const kids = new KidMap(o.world, own, cols[0], 80);
+				const near = (c: Col) => kids.near(c.x, c.z, LIMITS.SITE_KID_DIST);
+				if (e.kind === 'lamps') e.cols = e.cols!.filter((c) => !near(c));
+				else if (cols.some(near)) {
+					e.status = 'abandoned';
+					e.why = 'kid cells near it';
+					stats.abandoned++;
+					save();
+					o.log({ k: 'build-end', t: clock(), id: e.id, status: 'abandoned', why: e.why });
+					return;
+				}
+			}
+			if (e.kind === 'building') {
+				const b = e.building!;
+				const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: new KidMap(o.world, own, { x: b.box.x0, z: b.box.z0 }, 40), avoid: avoidBoxes() });
+				const why = lotProblem(ter, blueprint(b.kind, styleOf(t), b.seed), b, new Set());
+				if (why) {
+					e.status = 'abandoned';
+					e.why = why;
+					stats.abandoned++;
+					save();
+					o.log({ k: 'build-end', t: clock(), id: e.id, status: 'abandoned', why });
+					return;
+				}
+			}
+			e.ops = opsFor(t, e);
+			e.next = 0;
+			e.status = 'building';
+			e.t = clock();
+			save();
+		}
+		const ops = e.ops ?? [];
+		o.log({ k: 'lot', t: clock(), id: e.id, kind: e.kind, label: e.label, ops: ops.length, from: e.next, at: e.building?.box ?? e.segment?.start ?? e.cols?.[0] });
+		trip.resetPlan(Math.max(1, ops.length - e.next));
+		const pending = new Set(ops.slice(e.next).filter((op) => op.b !== null).map((op) => `${op.x},${op.y},${op.z}`));
+		let unreachable = 0, sinceSave = 0;
+		e.deferred ??= [];
+		const pause = async () => {
+			save();
+			stats.current = `waiting to build ${e.label} (stop signal or --no-edits)`;
+			await sleep(5000);
+		};
+		while (e.next < ops.length) {
+			if (!alive()) {
+				save();
+				return;
+			}
+			const op = ops[e.next];
+			stats.current = `building ${e.label} (${e.next}/${ops.length})`;
+			const r = await doOp(op, pending, e);
+			if (r === 'retry') {
+				await sleep(150);
+				continue;
+			}
+			if (r === 'pause') return pause();
+			if (r === 'wait') e.deferred.push(e.next);
+			else if (r === 'done') unreachable = 0;
+			else e.skipped++;
+			if (r === 'unreachable') unreachable++;
+			if (r !== 'wait') pending.delete(`${op.x},${op.y},${op.z}`);
+			e.next++;
+			if (++sinceSave >= 5) {
+				save();
+				sinceSave = 0;
+			}
+			if (r === 'done') await sleep(pace);
+			if (unreachable >= UNREACHABLE_LIMIT) {
+				o.log({ k: 'unreachable-streak', t: clock(), el: e.id, at: e.next });
+				e.skipped += ops.length - e.next;
+				e.next = ops.length;
+				e.deferred = [];
+			}
+		}
+		// The ops a kid stood in the way of, until he moves; the element stays unfinished meanwhile.
+		for (let round = 0; e.deferred.length; round++) {
+			if (!alive()) {
+				save();
+				return;
+			}
+			if (round >= WAIT_LIMIT) {
+				save();
+				return;
+			}
+			const still: number[] = [];
+			for (const i of e.deferred) {
+				if (!alive()) {
+					still.push(i);
+					continue;
+				}
+				const op = ops[i];
+				let r = await doOp(op, pending, e);
+				while (r === 'retry' && alive()) {
+					await sleep(150);
+					r = await doOp(op, pending, e);
+				}
+				if (r === 'pause') {
+					e.deferred = [...still, ...e.deferred.slice(e.deferred.indexOf(i))];
+					return pause();
+				}
+				if (r === 'wait' || r === 'retry') still.push(i);
+				else {
+					pending.delete(`${op.x},${op.y},${op.z}`);
+					if (r !== 'done') e.skipped++;
+					else await sleep(pace);
+				}
+			}
+			e.deferred = still;
+			save();
+			if (still.length) {
+				stats.current = `waiting for a kid to step away from ${e.label}`;
+				await sleep(3000);
+			}
+		}
+		e.status = e.placed + e.cleared > 0 || ops.length === 0 ? 'done' : 'abandoned';
+		if (e.status === 'abandoned') e.why = 'nothing could be built';
+		if (e.status === 'done') stats.built++;
+		else stats.abandoned++;
+		save();
+		o.log({ k: 'build-end', t: clock(), id: e.id, status: e.status, placed: e.placed, cleared: e.cleared, skipped: e.skipped, ops: ops.length });
+		if (e.kind === 'building' && e.status === 'done') {
+			const b = e.building!;
+			o.body.fx({ kind: 'firework', x: (b.box.x0 + b.box.x1) / 2, y: b.floorY + 12, z: (b.box.z0 + b.box.z1) / 2 });
+		}
+	}
+
+	async function land(): Promise<void> {
+		const p = o.body.pose();
+		const reachY = o.world.groundY(p.x, p.z, p.y);
+		if (reachY !== null && p.y - reachY <= 0.25) return;
+		const spot = landingFor(o.world, { x: p.x, z: p.z });
+		await flyLeg(o.body, spot, { alive: () => !stopped }).catch(() => undefined);
+	}
+
+	async function restNear(c: Col, y: number, ms: number): Promise<void> {
+		await land();
+		const until = clock() + ms;
+		while (!stopped && !paused() && clock() < until) {
+			if (o.rng() < 0.6) {
+				const a = o.rng() * Math.PI * 2;
+				o.body.lookAt(c.x + Math.cos(a) * 8, y + 2 + o.rng() * 3, c.z + Math.sin(a) * 8);
+			} else {
+				await wand.go(pickWanderSpot(o.world, { x: c.x + 0.5, z: c.z + 0.5 }, o.rng, 2, 8), () => !stopped && !paused() && clock() < until + 5000);
+			}
+			await sleep(Math.min(until - clock(), 2500 + o.rng() * 2500));
+		}
+	}
+
+	async function once(): Promise<void> {
+		const prev = file.town;
+		if (prev?.status === 'done' && prev.doneAt !== undefined && clock() - prev.doneAt >= TOWN_COOLDOWN_MS) {
+			file.past.push(prev.plan.box);
+			file.town = null;
+			save();
+		}
+		const t = file.town ?? (await plan());
+		if (!t) {
+			stats.current = 'no place for a village found; waiting';
+			await sleep(60_000);
+			return;
+		}
+		for (const e of t.elements) {
+			if (!alive()) return;
+			if (e.status === 'done' || e.status === 'abandoned') continue;
+			await buildElement(t, e);
+			if (e.status === 'building') return;
+		}
+		if (!alive()) return;
+		if (t.status !== 'done') {
+			t.status = 'done';
+			t.doneAt = clock();
+			save();
+			o.log({ k: 'village-end', t: clock(), id: t.id, elements: t.elements.map((e) => `${e.id} ${e.status}`) });
+			o.body.fx({ kind: 'firework', x: t.plan.centre.x, y: t.plan.plazaY + 14, z: t.plan.centre.z });
+		}
+		const nextMin = Math.max(0, Math.ceil((TOWN_COOLDOWN_MS - (clock() - (t.doneAt ?? clock()))) / 60_000));
+		stats.current = `the ${t.style} village is finished; resting in the plaza (next village in ${nextMin} min)`;
+		await restNear(t.plan.centre, t.plan.plazaY, 60_000);
+	}
+
+	async function loop(): Promise<void> {
+		let haltedLogged = false;
+		while (!stopped) {
+			if (trip.halted) {
+				if (!haltedLogged) o.log({ k: 'EDITS-HALTED', t: clock(), why: trip.halted });
+				haltedLogged = true;
+				stats.current = `EDITS HALTED (${trip.halted})`;
+				await sleep(5000);
+				continue;
+			}
+			if (paused()) {
+				stats.current = 'paused: no player online';
+				await idlePaused(o.body, sleep, o.rng);
+				continue;
+			}
+			try {
+				await once();
+			} catch (err) {
+				o.log({ k: 'error', t: clock(), err: err instanceof Error ? (err.stack ?? err.message) : String(err) });
+				await sleep(5000);
+			}
+		}
+	}
+
+	const statusTimer = o.status
+		? setInterval(() => {
+			const t = file.town;
+			const n = t ? t.elements.filter((e) => e.kind === 'building').length : 0;
+			const d = t ? t.elements.filter((e) => e.kind === 'building' && e.status === 'done').length : 0;
+			const sp = stop.active(clock()).map((s) => ` | paused near ${s.name} ${Math.ceil(s.remainingMs / 60_000)}m`).join('');
+			o.status!(`${o.name}: ${stats.current} | buildings ${d}/${n} | placed ${stats.placed}, cleared ${stats.cleared}${sp}${trip.halted ? ' | EDITS HALTED' : ''}`);
+		}, o.statusEveryMs ?? 30_000)
+		: null;
+
+	o.log({ k: 'start', t: clock(), bot: 'town', name: o.name, noEdits: o.noEdits, resume: file.town?.id ?? null });
+	const done = loop();
+	return {
+		stats,
+		file,
+		done,
+		async stop() {
+			stopped = true;
+			for (const w of [...wakers]) w();
+			if (statusTimer) clearInterval(statusTimer);
+			await done;
+			lag.stop();
+			for (const u of unsubs) u();
+			if (existsSync(dirname(o.statePath)) || file.town) save();
+			o.log({ k: 'stop', t: clock(), stats });
+		},
+	};
+}

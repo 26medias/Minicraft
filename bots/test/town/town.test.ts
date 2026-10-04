@@ -1,0 +1,205 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { blockNames, worldSpawn } from 'minicraft-bot';
+import { Ownership } from '../../src/brain2/ownership.js';
+import { drive, Slicer } from '../../src/shared/slice.js';
+import { blueprint, type BuildingKind } from '../../src/town/blueprints.js';
+import {
+	buildingOps, KidMap, lotProblem, pavingOps, plazaCols, searchTown, segmentCols, Terrain, toWorld, type TownPlan,
+} from '../../src/town/plan.js';
+import { STYLES, styleBlocks, styleForLand } from '../../src/town/styles.data.js';
+import { runTown } from '../../src/town/town.js';
+import { FakeBody, FakeWorld, FAKE_GEN, FAKE_SEED } from '../fake-port.js';
+
+const known = new Set(blockNames());
+const KINDS: BuildingKind[] = ['house', 'house_big', 'blacksmith', 'library', 'church', 'farm', 'stall', 'well'];
+const sp = worldSpawn(FAKE_SEED, FAKE_GEN);
+const SPAWN = { x: sp.x, y: 0, z: sp.z };
+const ANCHOR = { x: sp.x + 40, z: sp.z };
+
+function lcg(seed: number): () => number {
+	let s = seed;
+	return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+async function planOn(world: FakeWorld, own: Ownership): Promise<TownPlan> {
+	const ter = new Terrain({ world, own, spawn: SPAWN, kids: new KidMap(world, own, ANCHOR, 150), avoid: [] });
+	const r = await drive(searchTown(ter, { anchor: ANCHOR, minR: 20, maxR: 90, step: 6, style: () => STYLES[0], rng: lcg(7) }), new Slicer());
+	expect(r?.plan, JSON.stringify(r?.counts)).toBeTruthy();
+	return r!.plan!;
+}
+
+describe('town styles and blueprints', () => {
+	it('every style uses real catalog blocks, never a liquid or TNT', () => {
+		for (const s of STYLES) for (const b of styleBlocks(s)) {
+			expect(known.has(b), `${s.name}: ${b}`).toBe(true);
+			expect(['water', 'lava', 'tnt', 'sand', 'red_sand'].includes(b), `${s.name}: ${b}`).toBe(false);
+		}
+	});
+
+	it('every blueprint uses known blocks, has a walkable door and a path to the street', () => {
+		for (const s of STYLES) for (const kind of KINDS) for (const seed of [1, 2, 3]) {
+			const bp = blueprint(kind, s, seed);
+			for (const b of bp.cells.values()) expect(known.has(b), `${kind} ${b}`).toBe(true);
+			if (bp.doorX === null) continue;
+			expect(bp.cells.has(`${bp.doorX},1,0`), `${kind} door bottom`).toBe(false);
+			expect(bp.cells.has(`${bp.doorX},2,0`), `${kind} door top`).toBe(false);
+			expect(bp.cells.has(`${bp.doorX},1,1`), `${kind} inside the door`).toBe(false);
+			expect(bp.cells.get(`${bp.doorX},0,-1`)).toBe(s.road);
+			expect(bp.cells.get(`${bp.doorX},0,-2`)).toBe(s.road);
+		}
+	});
+
+	it('the same seed draws the same building, another seed may differ', () => {
+		const a = blueprint('house', STYLES[0], 5), b = blueprint('house', STYLES[0], 5);
+		expect([...a.cells]).toEqual([...b.cells]);
+	});
+
+	it('picks the style from the land', () => {
+		expect(styleForLand({ sand: 50, grass_block: 10 }).name).toBe('desert');
+		expect(styleForLand({ snow_block: 40, grass_block: 20 }).name).toBe('snowy');
+		expect(styleForLand({ grass_block: 50, spruce_log: 8, oak_log: 1 }).name).toBe('taiga');
+		expect(styleForLand({ grass_block: 50, acacia_log: 5 }).name).toBe('savanna');
+		expect(styleForLand({ grass_block: 50, oak_log: 5 }).name).toBe('plains');
+	});
+});
+
+describe('town plan', () => {
+	it('lays a real village: a plaza, streets, at least 5 buildings facing a street, nothing overlapping', async () => {
+		const world = new FakeWorld();
+		const own = new Ownership(world, () => ({}));
+		const p = await planOn(world, own);
+		expect(p.buildings.length).toBeGreaterThanOrEqual(5);
+		expect(new Set(p.buildings.map((b) => b.kind)).size).toBeGreaterThanOrEqual(4);
+		const road = new Set([...plazaCols(p.centre), ...p.segments.flatMap(segmentCols)].map((c) => `${c.x},${c.z}`));
+		const seen = new Set<string>();
+		for (const b of p.buildings) {
+			const bp = blueprint(b.kind, STYLES[0], b.seed);
+			for (let x = b.box.x0; x <= b.box.x1; x++) for (let z = b.box.z0; z <= b.box.z1; z++) {
+				expect(road.has(`${x},${z}`), `${b.kind} on the street`).toBe(false);
+				expect(seen.has(`${x},${z}`), `${b.kind} overlaps`).toBe(false);
+				seen.add(`${x},${z}`);
+			}
+			// The cell past the door path is street: the door faces it.
+			const lx = bp.doorX ?? Math.floor(bp.w / 2);
+			const c = toWorld(b, lx, -3);
+			expect(road.has(`${c.x},${c.z}`), `${b.kind} faces its street`).toBe(true);
+		}
+	});
+
+	it('never plans a lot within 12 of a kid cell, and refuses a lot holding one', async () => {
+		const world = new FakeWorld();
+		const own = new Ownership(world, () => ({}));
+		const p = await planOn(world, own);
+		const b = p.buildings[0];
+		const bp = blueprint(b.kind, STYLES[0], b.seed);
+		const kx = b.box.x0 + 1, kz = b.box.z0 + 1;
+		world.set(kx, b.floorY + 3, kz, 'dirt'); // an edited cell nobody owns: a kid's
+		const kids = new KidMap(world, own, { x: kx, z: kz }, 40);
+		const ter = new Terrain({ world, own, spawn: SPAWN, kids, avoid: [] });
+		expect(lotProblem(ter, bp, b, new Set())).toBe('kid-cells');
+		const p2 = await planOn(world, own);
+		for (const q of p2.buildings) {
+			const cx = (q.box.x0 + q.box.x1) / 2, cz = (q.box.z0 + q.box.z1) / 2;
+			expect(Math.hypot(cx - kx, cz - kz)).toBeGreaterThan(12);
+		}
+		for (const c of p2.segments.flatMap(segmentCols)) expect(Math.hypot(c.x - kx, c.z - kz)).toBeGreaterThan(12);
+	});
+
+	it('edits never clear a cell that is not natural', async () => {
+		const world = new FakeWorld();
+		const own = new Ownership(world, () => ({}));
+		const p = await planOn(world, own);
+		const b = p.buildings[0];
+		const bp = blueprint(b.kind, STYLES[0], b.seed);
+		const c = toWorld(b, 2, 2);
+		world.set(c.x, b.floorY + 2, c.z, 'dirt'); // someone else's block inside the house
+		const ops = buildingOps(world, own, bp, b, STYLES[0].foundation);
+		expect(ops.some((o) => o.b === null && o.x === c.x && o.y === b.floorY + 2 && o.z === c.z)).toBe(false);
+		const cols = segmentCols(p.segments[0]);
+		const k = cols[4];
+		const g = world.surfaceY(k.x, k.z);
+		world.set(k.x, g, k.z, 'dirt'); // a kid's block as the street's top
+		const street = pavingOps(world, own, cols, 'gravel');
+		expect(street.some((o) => o.x === k.x && o.z === k.z && o.y === g)).toBe(false);
+		for (const o of street.filter((q) => q.b === null)) expect(own.classify(o.x, o.y, o.z)).toBe('natural');
+	});
+});
+
+function startBot(world: FakeWorld, statePath: string, log: Array<Record<string, unknown>>, noEdits = false) {
+	const body = new FakeBody();
+	body.world = world;
+	body.current = { x: ANCHOR.x + 0.5, y: world.surfaceY(ANCHOR.x, ANCHOR.z) + 1, z: ANCHOR.z + 0.5, yaw: 0, pitch: 0 };
+	let t = 1_000_000;
+	return runTown({
+		name: 'Mason', body, world, spawn: SPAWN, noEdits, statePath, log: (e) => log.push(e), rng: lcg(3), clock: () => (t += 700), paceMs: 0, known, style: 'plains',
+	});
+}
+const until = async (ok: () => boolean, ms: number) => {
+	const end = Date.now() + ms;
+	while (Date.now() < end && !ok()) await new Promise((r) => setTimeout(r, 50));
+};
+
+describe('town bot', () => {
+	it('judges every edit again when it happens: a kid block that appears after the plan is never broken', async () => {
+		const world = new FakeWorld();
+		const statePath = join(mkdtempSync(join(tmpdir(), 'town-')), 'Mason.json');
+		const log: Array<Record<string, unknown>> = [];
+		const h1 = startBot(world, statePath, log);
+		await until(() => (h1.file.town?.elements[0].ops?.length ?? 0) > 0, 20_000);
+		await h1.stop();
+		const plaza = h1.file.town!.elements[0];
+		// The plaza's remaining clears: a kid puts his own block in each of those cells.
+		const later = plaza.ops!.slice(plaza.next + 2).filter((o) => o.b === null).slice(0, 15);
+		expect(later.length).toBeGreaterThan(5);
+		for (const o of later) world.set(o.x, o.y, o.z, 'red_wool');
+		const h2 = startBot(world, statePath, log);
+		await until(() => h2.file.town?.elements[0].status !== 'building', 20_000);
+		await h2.stop();
+		expect(h2.file.town!.elements[0].status).toBe('done');
+		for (const o of later) expect(world.blockName(world.getBlock(o.x, o.y, o.z))).toBe('red_wool');
+	}, 45_000);
+
+	it('with --no-edits it waits: nothing is skipped, abandoned or marked done', async () => {
+		const world = new FakeWorld();
+		const log: Array<Record<string, unknown>> = [];
+		const h = startBot(world, join(mkdtempSync(join(tmpdir(), 'town-')), 'Mason.json'), log, true);
+		await until(() => (h.file.town?.elements[0].ops?.length ?? 0) > 0, 20_000);
+		await new Promise((r) => setTimeout(r, 1500));
+		await h.stop();
+		const els = h.file.town!.elements;
+		expect(els[0].next).toBe(0);
+		expect(els.every((e) => e.status === 'todo' || e.status === 'building')).toBe(true);
+		expect(h.stats.placed + h.stats.cleared).toBe(0);
+	}, 30_000);
+
+	it('plans and builds on the fake port, owning what it places and clears', async () => {
+		const world = new FakeWorld();
+		const body = new FakeBody();
+		body.world = world;
+		body.current = { x: ANCHOR.x + 0.5, y: world.surfaceY(ANCHOR.x, ANCHOR.z) + 1, z: ANCHOR.z + 0.5, yaw: 0, pitch: 0 };
+		let t = 1_000_000;
+		const log: Array<Record<string, unknown>> = [];
+		const h = runTown({
+			name: 'Mason', body, world, spawn: SPAWN, noEdits: false, statePath: join(mkdtempSync(join(tmpdir(), 'town-')), 'Mason.json'),
+			log: (e) => log.push(e), rng: lcg(3), clock: () => (t += 700), paceMs: 0, known, style: 'plains',
+		});
+		const until = Date.now() + 20_000;
+		while (Date.now() < until && h.stats.placed < 150) await new Promise((r) => setTimeout(r, 50));
+		await h.stop();
+		expect(log.find((e) => e.k === 'village')).toBeTruthy();
+		expect(h.stats.placed).toBeGreaterThanOrEqual(150);
+		expect(log.filter((e) => e.k === 'EDITS-HALTED')).toEqual([]);
+		// Everything it wrote is recorded as its own (so no bot takes it for a kid's).
+		for (const e of log.filter((q) => (q.k === 'place' || q.k === 'clear') && q.ok)) {
+			const c = e.cell as { x: number; y: number; z: number };
+			expect(h.file.owned[`${c.x},${c.y},${c.z}`]).toBeDefined();
+		}
+		// The plaza was paved first.
+		const plaza = h.file.town!.elements[0];
+		expect(plaza.kind).toBe('plaza');
+		expect(plaza.status).toBe('done');
+	}, 30_000);
+});

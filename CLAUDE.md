@@ -32,7 +32,7 @@ data), `src/net/` (multiplayer client: protocol, snapshot codec, socket, sync).
 `api/` holds the Cloud Function for cloud saves and deploys separately. `server/`
 holds `mcserver`, the Go + SQLite multiplayer relay (runbook: `server/README.md`;
 Go is at `~/.local/go/bin`). `bots/` holds local TypeScript bots that join a
-world as players (brain2 companion, builders, decorator, village, helper,
+world as players (brain2 companion, builders, decorator, village, town, helper,
 architect, foreman, landscaper; overview: `docs/bots.md`; runbook:
 `bots/README.md`). `bots/panel/` is their local control panel
 (http://127.0.0.1:7777, user unit `botpanel`). Building a bot? Read

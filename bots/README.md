@@ -55,7 +55,7 @@ npm --prefix bots run bot -- <command> --target local|live [--world <uuid|name>]
 ```
 
 Commands: `companion` (the default when the first argument is a flag), `builder`, `decorator`,
-`village`, `helper`, `architect`, `foreman`, `landscaper`, `revert`. Without `--world` a command lists
+`village`, `town`, `helper`, `architect`, `foreman`, `landscaper`, `revert`. Without `--world` a command lists
 the target's worlds and exits.
 
 | Flag | Commands | Meaning |
@@ -230,6 +230,30 @@ later. Same flags, engines and safety as the builder; e2e leg: `village`.
 ```bash
 npm --prefix bots run bot -- village --target local|live --world <uuid|name> --name <n> [--skin <s>] \
 	[--brain laya|jev] [--compare] [--rest-sec N] [--when always|players] [--no-edits] [--i-deployed-the-server]
+```
+
+## The town bot
+
+`bots/src/town/`: real Minecraft-style villages from patterns, no model. `plan.ts` searches plaza centres 20–90 from
+the nearest kid (else spawn) by a quick score (the plaza fits: pavable, no water or ice, no trees, nothing a kid or a
+bot made, ≤ 2 high across, ≥ 12 from kid cells; how far four streets can run), lays out the best few in full and keeps
+the one with the most buildings (at least 5). Streets are 3 wide, follow the ground (≤ 1 up or down per step) and
+stop at water, trees, steep ground, other builds or kid cells; a long arm gets a side street. Each wish in `WISHES`
+(church, blacksmith, family house, cottage, library, farm, stall, …) takes the free lot nearest the plaza that fits,
+facing its street 4 from the centre line with a door path. A lot's floor is the street's height at its door; the
+ground under it may be up to 4 lower (a foundation) or 3 higher (a cut); logs, water and anything not natural refuse
+the lot. `blueprints.ts` draws each building from a style and a seed (`styles.data.ts`: plains, taiga, snowy, desert,
+savanna, picked from the land's blocks and trees). The bot builds the plaza, the well, the lamps, the streets, then
+the buildings, each as a list of edits computed when it starts (clear natural cells top down, then place bottom up),
+every edit judged (`judgeSafety` break / `checkPlace`) and counted by the Tripwire; a building whose lot changed is
+abandoned. It flies to a spot within reach of each cell and falls back to the navigator when boxed in. State:
+`bots/.state/town/<target>/<world>/<name>.json` (a restart resumes). One town at a time; a new one 90 min after the
+last, away from the old ones. e2e leg: `town`. Preview a plan or an isometric picture of a finished town on the test
+world: `npx tsx bots/test/town/preview.ts [x z]`, `npx tsx scripts/town-render.ts out.png [x z] [style]`.
+
+```bash
+npm --prefix bots run bot -- town --target local|live --world <uuid|name> --name <n> [--skin <s>] \
+	[--when always|players] [--no-edits] [--i-deployed-the-server]
 ```
 
 ## The helper bot (experiment E5)
@@ -625,6 +649,6 @@ It needs `BOTS_E2E_SCRATCH` — there's no default — for the server build, its
 logs. A Laya leg runs automatically if Laya's health check passes at `127.0.0.1:8000`; otherwise
 it prints a clear `SKIP` line rather than failing. `-- --only <legs>` runs a comma-separated subset:
 `companion`, `idle`, `laya`, `cli`, `brain2-help`, `brain2-alone`, `brain2-mine`, `brain2-revert`,
-`brain2-follow-watch`, `brain2-cli`, `brain2-productive`, `builder`, `village`, `architect`,
+`brain2-follow-watch`, `brain2-cli`, `brain2-productive`, `builder`, `village`, `town`, `architect`,
 `helper`, `decorator`, `foreman`, `landscaper`. The navigation leg runs alone:
 `BOTS_E2E_SCRATCH=<dir> node_modules/.bin/tsx bots/test/e2e-nav.ts`.

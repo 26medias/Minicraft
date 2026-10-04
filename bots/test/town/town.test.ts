@@ -11,7 +11,7 @@ import {
 } from '../../src/town/plan.js';
 import { STYLES, styleBlocks, styleForLand } from '../../src/town/styles.data.js';
 import { runTown } from '../../src/town/town.js';
-import { FakeBody, FakeWorld, FAKE_GEN, FAKE_SEED } from '../fake-port.js';
+import { FakeBody, FakeWorld, FAKE_GEN, FAKE_SEED, player } from '../fake-port.js';
 
 const known = new Set(blockNames());
 const KINDS: BuildingKind[] = ['house', 'house_big', 'blacksmith', 'library', 'church', 'farm', 'stall', 'well'];
@@ -142,6 +142,41 @@ const until = async (ok: () => boolean, ms: number) => {
 };
 
 describe('town bot', () => {
+	it('a kid standing in the way: it builds around him, then the rest, without tripping the tripwire', async () => {
+		const world = new FakeWorld();
+		const body = new FakeBody();
+		const log: Array<Record<string, unknown>> = [];
+		const statePath = join(mkdtempSync(join(tmpdir(), 'town-')), 'Mason.json');
+		const h = startBot(world, statePath, log, false, body);
+		await until(() => (h.file.town?.elements[0].ops?.length ?? 0) > 0, 20_000);
+		// Noah stands on the plaza, on a cell still to be paved.
+		const plaza = h.file.town!.elements[0];
+		const op = plaza.ops![plaza.ops!.length - 1];
+		body.list = [player({ id: 1, name: 'Noah', x: op.x + 0.5, y: op.y + 1, z: op.z + 0.5 })];
+		await until(() => (h.file.town!.elements[0].deferred?.length ?? 0) > 0, 20_000);
+		body.list = [];
+		await until(() => h.file.town!.elements[0].status === 'done', 20_000);
+		await h.stop();
+		expect(log.filter((e) => e.k === 'EDITS-HALTED')).toEqual([]);
+		expect(h.file.town!.elements[0].status).toBe('done');
+		expect(world.blockName(world.getBlock(op.x, op.y, op.z))).toBe(op.b ?? 'air');
+	}, 60_000);
+
+	it('keeps clear of the town another town bot in the same world planned', async () => {
+		const world = new FakeWorld();
+		const dir = mkdtempSync(join(tmpdir(), 'town-'));
+		const log: Array<Record<string, unknown>> = [];
+		const a = startBot(world, join(dir, 'Mason.json'), log);
+		await until(() => !!a.file.town, 20_000);
+		await a.stop();
+		const b = startBot(world, join(dir, 'Bricks.json'), log);
+		await until(() => !!b.file.town, 30_000);
+		await b.stop();
+		const A = a.file.town!.plan.box, B = b.file.town!.plan.box;
+		const apart = B.x0 > A.x1 + 8 || B.x1 < A.x0 - 8 || B.z0 > A.z1 + 8 || B.z1 < A.z0 - 8;
+		expect(apart, `${JSON.stringify(A)} vs ${JSON.stringify(B)}`).toBe(true);
+	}, 60_000);
+
 	it('never places a block over its own head (how it shut itself in under a roof live)', async () => {
 		const world = new FakeWorld();
 		const body = new FakeBody();
@@ -164,11 +199,12 @@ describe('town bot', () => {
 		const world = new FakeWorld();
 		const body = new FakeBody();
 		let shut = true;
-		body.flyImpl = async () => {
+		const blocked = async (): Promise<'arrived'> => {
 			if (shut) throw Object.assign(new Error('flyTo blocked (wall)'), { name: 'BlockedError', kind: 'wall' });
 			return 'arrived';
 		};
-		body.walkImpl = body.flyImpl;
+		body.flyImpl = blocked;
+		body.walkImpl = blocked;
 		const move = body.move.bind(body);
 		body.move = (p) => {
 			shut = false;

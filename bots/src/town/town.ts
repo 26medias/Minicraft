@@ -9,7 +9,7 @@
  * --no-edits, liquids) and counted by a Tripwire; only natural cells are ever cleared. The plan and the progress
  * persist, so a restart resumes where it stopped.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { blockId } from 'minicraft-bot';
 import { inBodyBox } from '../body/guard.js';
@@ -174,7 +174,26 @@ export function runTown(o: TownOpts): TownHandle {
 			...(o.builderDir ? readBuilderRecords(o.builderDir).builds.map(({ build: b }) => ({ min: b.origin, max: { x: b.origin.x + b.w - 1, y: b.origin.y + b.h - 1, z: b.origin.z + b.d - 1 } })) : []),
 			...planAvoidBoxes(o.planPath),
 			...file.past.map((b) => box(b, 8)),
+			...otherTowns().map((b) => box(b, 8)),
 		];
+	}
+
+	/** The towns other town bots in this world have planned or built (their state files sit beside this one). */
+	function otherTowns(): Box[] {
+		const dir = dirname(o.statePath);
+		const out: Box[] = [];
+		let names: string[] = [];
+		try {
+			names = readdirSync(dir).filter((f) => f.endsWith('.json') && join(dir, f) !== o.statePath);
+		} catch {
+			return out;
+		}
+		for (const f of names) {
+			const other = loadTownFile(join(dir, f));
+			if (other.town) out.push(other.town.plan.box);
+			out.push(...other.past);
+		}
+		return out;
 	}
 
 	async function plan(): Promise<Town | null> {
@@ -432,7 +451,7 @@ export function runTown(o: TownOpts): TownHandle {
 		const ops = e.ops ?? [];
 		if (lastLot !== `${e.id}:${e.next}`) o.log({ k: 'lot', t: clock(), id: e.id, kind: e.kind, label: e.label, ops: ops.length, from: e.next, at: e.building?.box ?? e.segment?.start ?? e.cols?.[0] });
 		lastLot = `${e.id}:${e.next}`;
-		trip.resetPlan(Math.max(1, ops.length - e.next));
+		trip.resetPlan(Math.max(1, ops.length - e.next + (e.deferred?.length ?? 0)));
 		const pending = new Set(ops.slice(e.next).filter((op) => op.b !== null).map((op) => `${op.x},${op.y},${op.z}`));
 		let unreachable = 0, sinceSave = 0, escapedAt = -1;
 		e.deferred ??= [];
@@ -481,6 +500,7 @@ export function runTown(o: TownOpts): TownHandle {
 			}
 		}
 		// The ops a kid stood in the way of, until he moves; the element stays unfinished meanwhile.
+		if (e.deferred.length) trip.resetPlan(e.deferred.length);
 		for (let round = 0; e.deferred.length; round++) {
 			if (!alive()) {
 				save();

@@ -203,22 +203,27 @@ export function runTown(o: TownOpts): TownHandle {
 		const anchor = kid ? { x: Math.round(kid.x), z: Math.round(kid.z) } : { x: Math.round(o.spawn.x), z: Math.round(o.spawn.z) };
 		const maxR = o.maxRadius ?? 90;
 		stats.current = 'looking for a place for a village';
-		const kidMap = new KidMap(o.world, own, anchor, maxR + 60);
-		const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: kidMap, avoid: avoidBoxes() });
 		const pickStyle = (c: Col): TownStyle => (o.style ? styles.find((s) => s.name === o.style) : null) ?? styleForLand(landCounts(o.world, c));
-		const r = await drive(searchTown(ter, { anchor, minR: o.minRadius ?? 20, maxR, step: 6, style: pickStyle, rng: o.rng }), new Slicer(), () => !stopped);
-		if (!r) return null;
-		if (!r.plan) {
-			o.log({ k: 'search-failed', t: clock(), anchor, tried: r.tried, rejections: r.counts });
-			return null;
+		// Near the kid first; when other towns and the land leave no room, farther out (as brain2's LEASH_STEPS).
+		let r: Awaited<ReturnType<typeof drive<{ plan: TownPlan | null; counts: Record<string, number>; tried: number }>>> = null;
+		let minR = o.minRadius ?? 20;
+		for (const R of [maxR, Math.round(maxR * 1.7), Math.round(maxR * 2.5)]) {
+			const kidMap = new KidMap(o.world, own, anchor, R + 60);
+			const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: kidMap, avoid: avoidBoxes() });
+			r = await drive(searchTown(ter, { anchor, minR, maxR: R, step: 6, style: pickStyle, rng: o.rng }), new Slicer(), () => !stopped);
+			if (!r) return null;
+			if (r.plan) break;
+			o.log({ k: 'search-failed', t: clock(), anchor, radius: R, tried: r.tried, rejections: r.counts });
+			minR = R;
 		}
+		if (!r?.plan) return null;
 		const id = clock().toString(36);
 		const town: Town = { id, style: r.plan.style, plan: r.plan, elements: townElements(r.plan, Math.floor(o.rng() * 2 ** 31)), status: 'building', t: clock() };
 		file.town = town;
 		save();
 		o.log({
 			k: 'village', t: clock(), id, style: town.style, centre: r.plan.centre, anchor, streets: r.plan.segments.length,
-			buildings: r.plan.buildings.map((b) => b.kind), lamps: r.plan.lamps.length, box: r.plan.box, kidCells: kidMap.size,
+			buildings: r.plan.buildings.map((b) => b.kind), lamps: r.plan.lamps.length, box: r.plan.box,
 		});
 		return town;
 	}

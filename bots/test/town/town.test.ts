@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -177,6 +177,21 @@ describe('town bot', () => {
 		const apart = B.x0 > A.x1 + 8 || B.x1 < A.x0 - 8 || B.z0 > A.z1 + 8 || B.z1 < A.z0 - 8;
 		expect(apart, `${JSON.stringify(A)} vs ${JSON.stringify(B)}`).toBe(true);
 	}, 60_000);
+
+	it('when other towns fill the land near the kid, it looks farther out', async () => {
+		const world = new FakeWorld();
+		const dir = mkdtempSync(join(tmpdir(), 'town-'));
+		// Another town bot's town covers everything within 95 of the anchor.
+		const big = { x0: ANCHOR.x - 95, x1: ANCHOR.x + 95, z0: ANCHOR.z - 95, z1: ANCHOR.z + 95 };
+		writeFileSync(join(dir, 'Other.json'), JSON.stringify({ v: 1, town: null, past: [big], owned: {} }));
+		const log: Array<Record<string, unknown>> = [];
+		const h = startBot(world, join(dir, 'Mason.json'), log);
+		await until(() => !!h.file.town || log.filter((e) => e.k === 'search-failed').length >= 3, 50_000);
+		await h.stop();
+		expect(h.file.town, JSON.stringify(log.filter((e) => e.k === 'search-failed').map((e) => e.radius))).toBeTruthy();
+		const B = h.file.town!.plan.box;
+		expect(B.x0 > big.x1 + 8 || B.x1 < big.x0 - 8 || B.z0 > big.z1 + 8 || B.z1 < big.z0 - 8).toBe(true);
+	}, 70_000);
 
 	it('never places a block over its own head (how it shut itself in under a roof live)', async () => {
 		const world = new FakeWorld();

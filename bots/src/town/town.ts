@@ -24,7 +24,7 @@ import { routeTop } from '../brain2/behaviours/site-search.js';
 import { checkPlace, eyeDist, PLACE_MAX } from '../builder/builder.js';
 import { readBuilderRecords } from '../decorator/decor.js';
 import { planAvoidBoxes } from '../foreman/plan-file.js';
-import { ascend, bodyFits, flyLeg, landingFor, navigate, openSky, StuckWatchdog } from '../nav/navigate.js';
+import { ascend, bodyFits, flyLeg, landingFor, navigate, nearestOpenSky, openSky, StuckWatchdog } from '../nav/navigate.js';
 import { pickWanderSpot, wanderer } from '../nav/wander.js';
 import type { SharedCells } from '../shared/bot-cells.js';
 import { drive, LagMonitor, Slicer } from '../shared/slice.js';
@@ -214,6 +214,22 @@ export function runTown(o: TownOpts): TownHandle {
 		return buildingOps(o.world, own, blueprint(b.kind, s, b.seed), b, s.foundation);
 	}
 
+	/** A cell in the body's own columns above its feet: placing it would put a lid over the bot. */
+	const overHead = (cell: Vec3, p: Vec3) => cell.y >= Math.floor(p.y) && Math.abs(cell.x + 0.5 - p.x) < 0.8 && Math.abs(cell.z + 0.5 - p.z) < 0.8;
+
+	/**
+	 * Out of a pocket it cannot fly out of (the watchdog's last resort, done here because a long build never gives the
+	 * watchdog its 15 s): a teleport straight up onto the top of its own column, or the nearest open sky within 8.
+	 */
+	function escape(why: string): void {
+		const p = o.body.pose();
+		const sky = nearestOpenSky(o.world, p.x, Math.floor(p.y), p.z, 8);
+		const to = sky ? { x: sky.x, y: Math.floor(p.y), z: sky.z } : landingFor(o.world, { x: p.x, z: p.z });
+		const up = sky ? to : { ...to, y: to.y + 1 };
+		o.body.move({ x: up.x, y: up.y, z: up.z });
+		o.log({ k: 'unstick', t: clock(), level: 3, how: sky ? 'teleport to open sky' : 'teleport up', at: { x: p.x, y: p.y, z: p.z }, to: up, why });
+	}
+
 	/** A spot to hover at, within reach of `cell`, clear of the body and of cells still to be placed; nearest first. */
 	function hoverSpot(cell: Vec3, pending: ReadonlySet<string>): Vec3 | null {
 		const p = o.body.pose();
@@ -225,7 +241,9 @@ export function runTown(o: TownOpts): TownHandle {
 				if (o.world.isLiquid(o.world.getBlock(fx, fy, fz)) || o.world.isLiquid(o.world.getBlock(fx, fy + 1, fz))) continue;
 				if (pending.has(`${fx},${fy},${fz}`) || pending.has(`${fx},${fy + 1},${fz}`)) continue;
 				const s = { x: fx + 0.5, y: fy, z: fz + 0.5 };
-				if (eyeDist(s, cell) > REACH || inBodyBox(cell, [s])) continue;
+				if (eyeDist(s, cell) > REACH || inBodyBox(cell, [s]) || overHead(cell, s)) continue;
+				// Only under open sky: a spot under the roof being built is how a bot gets shut in.
+				if (!openSky(o.world, fx, fz, fy)) continue;
 				const d = Math.hypot(s.x - p.x, s.y - p.y, s.z - p.z) + (dy === 0 ? 2 : 0);
 				if (d < bestD) {
 					best = s;
@@ -238,7 +256,7 @@ export function runTown(o: TownOpts): TownHandle {
 
 	async function reach(cell: Vec3, pending: ReadonlySet<string>): Promise<boolean> {
 		const p = o.body.pose();
-		if (eyeDist(p, cell) <= REACH && !inBodyBox(cell, [p])) return true;
+		if (eyeDist(p, cell) <= REACH && !inBodyBox(cell, [p]) && !overHead(cell, p)) return true;
 		const spot = hoverSpot(cell, pending);
 		if (!spot) return false;
 		const log = (e: Record<string, unknown>) => o.log({ ...e, t: clock() });
@@ -318,7 +336,6 @@ export function runTown(o: TownOpts): TownHandle {
 			if (v.reason === 'kid body buffer') return 'wait';
 			return 'skip';
 		}
-		wd.clear();
 		if (!(await reach(cell, pending))) {
 			stats.failed++;
 			o.log({ k: 'unreachable', t: clock(), cell, el: e.id });
@@ -330,6 +347,11 @@ export function runTown(o: TownOpts): TownHandle {
 			if (v.reason === 'edit gap' || (v.reason === 'own body' && ++ownBodyTries <= 5)) return 'retry';
 			if (v.reason.startsWith('stop signal') || v.reason === '--no-edits' || v.reason.startsWith('edits halted')) return 'pause';
 			return v.reason === 'kid body buffer' ? 'wait' : 'skip';
+		}
+		if (op.b !== null && overHead(cell, o.body.pose())) {
+			if (++ownBodyTries > 5) return 'skip';
+			await o.body.flyTo({ x: o.body.pose().x, y: cell.y + 1, z: o.body.pose().z }).catch(() => undefined);
+			return 'retry';
 		}
 		ownBodyTries = 0;
 		o.body.lookAt(op.x + 0.5, op.y + 0.5, op.z + 0.5);
@@ -412,7 +434,7 @@ export function runTown(o: TownOpts): TownHandle {
 		lastLot = `${e.id}:${e.next}`;
 		trip.resetPlan(Math.max(1, ops.length - e.next));
 		const pending = new Set(ops.slice(e.next).filter((op) => op.b !== null).map((op) => `${op.x},${op.y},${op.z}`));
-		let unreachable = 0, sinceSave = 0;
+		let unreachable = 0, sinceSave = 0, escapedAt = -1;
 		e.deferred ??= [];
 		const pause = async () => {
 			save();
@@ -426,7 +448,15 @@ export function runTown(o: TownOpts): TownHandle {
 			}
 			const op = ops[e.next];
 			stats.current = `building ${e.label} (${e.next}/${ops.length})`;
+			const before = o.body.pose();
 			const r = await doOp(op, pending, e);
+			if (r === 'unreachable' && escapedAt !== e.next && Math.hypot(o.body.pose().x - before.x, o.body.pose().y - before.y, o.body.pose().z - before.z) < 0.5) {
+				// It could not move at all: shut in. Out, then the same op again.
+				escapedAt = e.next;
+				escape('could not move toward the next cell');
+				await sleep(1000);
+				continue;
+			}
 			if (r === 'retry') {
 				await sleep(150);
 				continue;

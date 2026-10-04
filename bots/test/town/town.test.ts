@@ -128,8 +128,7 @@ describe('town plan', () => {
 	});
 });
 
-function startBot(world: FakeWorld, statePath: string, log: Array<Record<string, unknown>>, noEdits = false) {
-	const body = new FakeBody();
+function startBot(world: FakeWorld, statePath: string, log: Array<Record<string, unknown>>, noEdits = false, body = new FakeBody()) {
 	body.world = world;
 	body.current = { x: ANCHOR.x + 0.5, y: world.surfaceY(ANCHOR.x, ANCHOR.z) + 1, z: ANCHOR.z + 0.5, yaw: 0, pitch: 0 };
 	let t = 1_000_000;
@@ -143,6 +142,47 @@ const until = async (ok: () => boolean, ms: number) => {
 };
 
 describe('town bot', () => {
+	it('never places a block over its own head (how it shut itself in under a roof live)', async () => {
+		const world = new FakeWorld();
+		const body = new FakeBody();
+		const over: string[] = [];
+		const place = body.place.bind(body);
+		body.place = (x, y, z, name) => {
+			const p = body.pose();
+			if (y >= Math.floor(p.y) && Math.abs(x + 0.5 - p.x) < 0.8 && Math.abs(z + 0.5 - p.z) < 0.8) over.push(`${x},${y},${z}`);
+			return place(x, y, z, name);
+		};
+		const log: Array<Record<string, unknown>> = [];
+		const h = startBot(world, join(mkdtempSync(join(tmpdir(), 'town-')), 'Mason.json'), log, false, body);
+		await until(() => h.stats.placed >= 600, 25_000);
+		await h.stop();
+		expect(h.stats.placed).toBeGreaterThanOrEqual(600);
+		expect(over).toEqual([]);
+	}, 40_000);
+
+	it('shut in a pocket it cannot fly out of, it gets itself out and keeps building', async () => {
+		const world = new FakeWorld();
+		const body = new FakeBody();
+		let shut = true;
+		body.flyImpl = async () => {
+			if (shut) throw Object.assign(new Error('flyTo blocked (wall)'), { name: 'BlockedError', kind: 'wall' });
+			return 'arrived';
+		};
+		body.walkImpl = body.flyImpl;
+		const move = body.move.bind(body);
+		body.move = (p) => {
+			shut = false;
+			move(p);
+		};
+		const log: Array<Record<string, unknown>> = [];
+		const h = startBot(world, join(mkdtempSync(join(tmpdir(), 'town-')), 'Mason.json'), log, false, body);
+		await until(() => h.stats.placed >= 30, 25_000);
+		await h.stop();
+		expect(log.some((e) => e.k === 'unstick')).toBe(true);
+		expect(h.stats.placed).toBeGreaterThanOrEqual(30);
+		expect(h.file.town!.elements.filter((e) => e.status === 'abandoned')).toEqual([]);
+	}, 40_000);
+
 	it('judges every edit again when it happens: a kid block that appears after the plan is never broken', async () => {
 		const world = new FakeWorld();
 		const statePath = join(mkdtempSync(join(tmpdir(), 'town-')), 'Mason.json');

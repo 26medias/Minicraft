@@ -159,7 +159,8 @@ describe('town bot', () => {
 		await h.stop();
 		expect(log.filter((e) => e.k === 'EDITS-HALTED')).toEqual([]);
 		expect(h.file.town!.elements[0].status).toBe('done');
-		expect(world.blockName(world.getBlock(op.x, op.y, op.z))).toBe(op.b ?? 'air');
+		const about = log.filter((e) => { const c = e.cell as { x: number; y: number; z: number } | undefined; return c && c.x === op.x && c.z === op.z; });
+		expect(world.blockName(world.getBlock(op.x, op.y, op.z)), JSON.stringify({ op, about, deferred: h.file.town!.elements[0].deferred })).toBe(op.b ?? 'air');
 	}, 60_000);
 
 	it('keeps clear of the town another town bot in the same world planned', async () => {

@@ -467,6 +467,11 @@ export function runTown(o: TownOpts): TownHandle {
 			}
 			const op = ops[e.next];
 			stats.current = `building ${e.label} (${e.next}/${ops.length})`;
+			// A later op on a cell whose earlier op was put off waits with it (a clear, then its place, in order).
+			if (e.deferred.some((i) => ops[i].x === op.x && ops[i].y === op.y && ops[i].z === op.z)) {
+				e.deferred.push(e.next++);
+				continue;
+			}
 			const before = o.body.pose();
 			const r = await doOp(op, pending, e);
 			if (r === 'unreachable' && escapedAt !== e.next && Math.hypot(o.body.pose().x - before.x, o.body.pose().y - before.y, o.body.pose().z - before.z) < 0.5) {
@@ -517,6 +522,10 @@ export function runTown(o: TownOpts): TownHandle {
 					continue;
 				}
 				const op = ops[i];
+				if (still.some((j) => ops[j].x === op.x && ops[j].y === op.y && ops[j].z === op.z)) {
+					still.push(i);
+					continue;
+				}
 				let r = await doOp(op, pending, e);
 				while (r === 'retry' && alive()) {
 					await sleep(150);

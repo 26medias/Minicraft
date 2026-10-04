@@ -1117,6 +1117,8 @@ async function townCommand(cfg: Config, deps: CliDeps, kind: 'village' | 'city' 
 		name: cfg.name, body: port.body, world: port.world, spawn: { x: sp.x, y: 0, z: sp.z },
 		noEdits: cfg.noEdits, statePath, builderDir: builderDir(deps.stateRoot, cfg.target.name, uuid), rng: seededRng(seed),
 		planPath: planFilePath(deps.stateRoot, cfg.target.name, uuid), known: new Set(blockNames()), kind,
+		// A city flattens its lots in blasts (one batched edit each), as the landscaper's Flattening TNT does.
+		breakMany: kind === 'city' ? (cells) => client.breakMany(cells) : undefined,
 		paceMs: deps.foremanPaceMs, shared: new SharedCells(sharedCellsPath(deps.stateRoot, cfg.target.name, uuid), cfg.name),
 		log: (o) => {
 			try {

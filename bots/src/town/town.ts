@@ -31,7 +31,7 @@ import { drive, LagMonitor, Slicer } from '../shared/slice.js';
 import { idlePaused, PresenceGate, type WhenMode } from '../shared/when.js';
 import { BUILDING_NAMES } from './blueprints.js';
 import { anyBlueprint } from './city-blueprints.js';
-import { avenueOps, CITY_LIMITS, searchCity, segmentPaving } from './city-plan.js';
+import { avenueOps, BLAST_LIMITS, CITY_LIMITS, searchCity, segmentPaving } from './city-plan.js';
 import {
 	buildingOps, KidMap, lampOps, landCounts, lotProblem, pavingOps, plazaCols, searchTown, segmentCols, Terrain, wellPlacement,
 	type Box, type Col, type Op, type PlacedBuilding, type Segment, type TownPlan,
@@ -47,6 +47,8 @@ export interface TownElement {
 	ops?: Op[]; next: number; placed: number; cleared: number; skipped: number; t?: number;
 	/** Ops put off while a kid stood in the way: tried again after the rest. */
 	deferred?: number[];
+	/** Clears still to blast away in batches (cities with flattening blasts), before `ops`. */
+	blast?: Op[];
 }
 export interface Town { id: string; style: string; plan: TownPlan; elements: TownElement[]; status: 'building' | 'done'; t: number; doneAt?: number }
 export interface TownFile { v: 1; town: Town | null; past: Box[]; owned: Record<string, number> }
@@ -56,6 +58,10 @@ export const TOWN_COOLDOWN_MS = 15 * 60_000;
 /** Reach used to decide whether to move: a little under PLACE_MAX. */
 const REACH = 4.4;
 const WAIT_LIMIT = 40;
+/** At most this many cells per flattening blast, its fuse, and how far every player must be from it. */
+export const BLAST_BATCH = 400;
+export const BLAST_FUSE_MS = 1500;
+export const BLAST_CLEAR = 16;
 const UNREACHABLE_LIMIT = 12;
 
 export function townStatePath(stateRoot: string, target: string, world: string, name: string, dir: 'town' | 'city' = 'town'): string {
@@ -150,6 +156,11 @@ export interface TownOpts {
 	shared?: SharedCells | null;
 	/** The plaza search's radii around the anchor (defaults 20..90). */
 	minRadius?: number; maxRadius?: number;
+	/**
+	 * Breaks many cells as one edit (BotClient.breakMany, injected by the CLI): with it, a city clears each lot in
+	 * flattening blasts instead of block by block, and may cut far deeper hills.
+	 */
+	breakMany?: (cells: ReadonlyArray<{ x: number; y: number; z: number; expect?: number }>) => Promise<Array<{ x: number; y: number; z: number }>>;
 	/** A style by name instead of the land's (tests). */
 	style?: string;
 }
@@ -170,6 +181,8 @@ export function runTown(o: TownOpts): TownHandle {
 	const trip = new Tripwire();
 	const stats: TownStats = { placed: 0, cleared: 0, refused: 0, failed: 0, built: 0, abandoned: 0, current: 'starting' };
 	const city = o.kind === 'city';
+	const blasting = city && !!o.breakMany;
+	const lotLimits = blasting ? BLAST_LIMITS : CITY_LIMITS;
 	const styles: TownStyle[] = city
 		? CITY_STYLES.filter((s) => cityStyleBlocks(s).every((b) => o.known.has(b)))
 		: STYLES.filter((s) => styleBlocks(s).every((b) => o.known.has(b)));
@@ -246,7 +259,7 @@ export function runTown(o: TownOpts): TownHandle {
 			const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: kidMap, avoid: avoidBoxes() });
 			const cityStyle = (styles.find((s) => s.name === o.style) ?? styles[Math.floor(o.rng() * styles.length) % styles.length]) as CityStyle;
 			const search = city
-				? searchCity(ter, { anchor, minR, maxR: R, step: 10, style: cityStyle, rng: o.rng })
+				? searchCity(ter, { anchor, minR, maxR: R, step: 10, style: cityStyle, rng: o.rng, blasting })
 				: searchTown(ter, { anchor, minR, maxR: R, step: 6, style: pickStyle, rng: o.rng });
 			r = await drive(search, new Slicer(), () => !stopped);
 			if (!r) return null;
@@ -456,6 +469,74 @@ export function runTown(o: TownOpts): TownHandle {
 		return out;
 	}
 
+	/**
+	 * The flattening blasts: an element's clears in batches of up to BLAST_BATCH, each one a TNT (the fuse, the boom)
+	 * and one batched edit. Every cell is judged first as a single break would be (natural only, never water, kid cells
+	 * and their buffer, the stop signal); a cell a kid stands by waits for the block-by-block pass. No blast with a
+	 * player within BLAST_CLEAR of it.
+	 */
+	/** A player (not a bot) within BLAST_CLEAR of any of the cells. */
+	const playerNear = (cells: ReadonlyArray<{ x: number; z: number }>) => {
+		const ps = o.body.players().filter((p) => p.hasPos && !p.bot);
+		return ps.some((p) => cells.some((q) => Math.hypot(p.x - (q.x + 0.5), p.z - (q.z + 0.5)) < BLAST_CLEAR));
+	};
+
+	async function blastAway(e: TownElement): Promise<'done' | 'pause' | 'stopped'> {
+		const tnt = blockId('flatten_tnt') ?? 0;
+		while (e.blast!.length) {
+			if (!alive()) return 'stopped';
+			const batch = e.blast!.slice(0, BLAST_BATCH);
+			const c = batch.reduce((a, q) => ({ x: a.x + q.x / batch.length, y: Math.max(a.y, q.y), z: a.z + q.z / batch.length }), { x: 0, y: 0, z: 0 });
+			if (playerNear(batch)) return 'pause';
+			const ok: Array<{ x: number; y: number; z: number; expect: number }> = [];
+			const later: Op[] = [];
+			for (const q of batch) {
+				const v = o.world.getBlock(q.x, q.y, q.z);
+				if (v === 0 || o.world.isLiquid(v) || own.classify(q.x, q.y, q.z) !== 'natural') continue;
+				const verdict = judgeSafety({ kind: 'break', cell: { x: q.x, y: q.y, z: q.z } } as Action, {
+					world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT: null, noEdits: o.noEdits, inventory: {}, halted: trip.halted,
+					helpBuild: false, planOwns: () => true, allowFree: true,
+				});
+				if (verdict.ok) ok.push({ x: q.x, y: q.y, z: q.z, expect: v });
+				else if (verdict.reason.startsWith('stop signal') || verdict.reason === '--no-edits' || verdict.reason.startsWith('edits halted')) return 'pause';
+				else if (verdict.reason === 'kid body buffer') later.push(q);
+			}
+			if (ok.length) {
+				const tx = Math.round(c.x), tz = Math.round(c.z), ty = c.y + 1;
+				o.body.lookAt(tx + 0.5, ty + 0.5, tz + 0.5);
+				o.body.fx({ kind: 'prime', x: tx, y: ty, z: tz, tier: tnt });
+				stats.current = `blasting ${e.label} flat (${e.blast!.length} blocks to go)`;
+				await sleep(BLAST_FUSE_MS);
+				if (!alive()) return 'stopped';
+				// Someone walked up during the fuse: no blast.
+				if (playerNear(ok)) {
+					o.log({ k: 'blast-dropped', t: clock(), el: e.id, why: 'a player came near' });
+					return 'pause';
+				}
+				const removed = await o.breakMany!(ok);
+				const now = clock();
+				lastEditT = now;
+				trip.recordBatch(removed, now);
+				for (const r of removed) {
+					file.owned[`${r.x},${r.y},${r.z}`] = 0;
+					own.ownWrite(r.x, r.y, r.z, 0);
+				}
+				o.shared?.appendMany(removed, 0);
+				stats.cleared += removed.length;
+				e.cleared += removed.length;
+				o.body.fx({ kind: 'boom', x: tx, y: ty, z: tz, tier: tnt });
+				o.log({ k: 'blast', t: now, el: e.id, at: { x: tx, y: ty, z: tz }, planned: ok.length, removed: removed.length });
+			}
+			// What a kid stood by goes to the block-by-block pass (judged again there).
+			e.blast = e.blast!.slice(batch.length);
+			if (later.length) e.ops = [...later, ...(e.ops ?? [])];
+			save();
+			if (trip.halted) return 'stopped';
+			await sleep(pace);
+		}
+		return 'done';
+	}
+
 	/** Runs an element's remaining ops; returns when it is finished or interrupted (stopped, paused, halted). */
 	async function buildElement(t: Town, e: TownElement): Promise<void> {
 		if (e.status === 'todo') {
@@ -477,7 +558,7 @@ export function runTown(o: TownOpts): TownHandle {
 			if (e.kind === 'building') {
 				const b = e.building!;
 				const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: new KidMap(o.world, own, { x: b.box.x0, z: b.box.z0 }, 40), avoid: avoidBoxes() });
-				const why = lotProblem(ter, anyBlueprint(b.kind, styleOf(t), b.seed), b, new Set(), t.plan.grid ? CITY_LIMITS : undefined);
+				const why = lotProblem(ter, anyBlueprint(b.kind, styleOf(t), b.seed), b, new Set(), t.plan.grid ? lotLimits : undefined);
 				if (why) {
 					e.status = 'abandoned';
 					e.why = why;
@@ -488,10 +569,26 @@ export function runTown(o: TownOpts): TownHandle {
 				}
 			}
 			e.ops = opsFor(t, e);
+			if (blasting && t.plan.grid) {
+				// Every clear goes in the flattening blasts first; then the placements, block by block.
+				e.blast = e.ops.filter((op) => op.b === null);
+				e.ops = e.ops.filter((op) => op.b !== null);
+			}
 			e.next = 0;
 			e.status = 'building';
 			e.t = clock();
 			save();
+		}
+		if (e.blast?.length) {
+			const r = await blastAway(e);
+			if (r !== 'done') {
+				if (r === 'pause') {
+					save();
+					stats.current = `waiting to blast ${e.label} (a player near, a stop signal or --no-edits)`;
+					await sleep(5000);
+				}
+				return;
+			}
 		}
 		const ops = e.ops ?? [];
 		if (lastLot !== `${e.id}:${e.next}`) o.log({ k: 'lot', t: clock(), id: e.id, kind: e.kind, label: e.label, ops: ops.length, from: e.next, at: e.building?.box ?? e.segment?.start ?? e.cols?.[0] });

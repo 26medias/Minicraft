@@ -10,7 +10,7 @@ import { avenueOps, blockBox, citySegments, searchCity, segmentCells, segmentPav
 import { KidMap, Terrain, type TownPlan } from '../../src/town/plan.js';
 import { CITY_STYLES, cityStyleBlocks } from '../../src/town/styles.data.js';
 import { runTown } from '../../src/town/town.js';
-import { FakeBody, FakeWorld, FAKE_GEN, FAKE_SEED } from '../fake-port.js';
+import { FakeBody, FakeWorld, FAKE_GEN, FAKE_SEED, player } from '../fake-port.js';
 
 const known = new Set(blockNames());
 const sp = worldSpawn(FAKE_SEED, FAKE_GEN);
@@ -103,7 +103,72 @@ describe('city plan', () => {
 	});
 });
 
+/** BotClient.breakMany on the fake world: every cell still holding `expect` becomes air. */
+function fakeBreakMany(world: FakeWorld, calls: Array<Array<{ x: number; y: number; z: number }>>) {
+	return async (cells: ReadonlyArray<{ x: number; y: number; z: number; expect?: number }>) => {
+		const out = cells.filter((c) => c.expect === undefined || world.getBlock(c.x, c.y, c.z) === c.expect).map((c) => ({ x: c.x, y: c.y, z: c.z }));
+		for (const c of out) world.set(c.x, c.y, c.z, 0);
+		calls.push(out);
+		return out;
+	};
+}
+
+function startCity(world: FakeWorld, body: FakeBody, log: Array<Record<string, unknown>>, calls: Array<Array<{ x: number; y: number; z: number }>>, statePath = join(mkdtempSync(join(tmpdir(), 'city-')), 'Mayor.json')) {
+	body.world = world;
+	body.current = { x: ANCHOR.x + 0.5, y: world.surfaceY(ANCHOR.x, ANCHOR.z) + 1, z: ANCHOR.z + 0.5, yaw: 0, pitch: 0 };
+	let t = 1_000_000;
+	return runTown({
+		name: 'Mayor', body, world, spawn: SPAWN, noEdits: false, statePath, log: (e) => log.push(e), rng: lcg(3), clock: () => (t += 700), paceMs: 0,
+		known, kind: 'city', style: 'glass city', maxRadius: 150, breakMany: fakeBreakMany(world, calls),
+	});
+}
+const waitFor = async (ok: () => boolean, ms: number) => {
+	const end = Date.now() + ms;
+	while (Date.now() < end && !ok()) await new Promise((r) => setTimeout(r, 50));
+};
+
 describe('city bot', () => {
+	it('flattens with blasts: only natural cells, never water, never a kid block that appeared after the plan', async () => {
+		const world = new FakeWorld();
+		const body = new FakeBody();
+		const log: Array<Record<string, unknown>> = [];
+		const calls: Array<Array<{ x: number; y: number; z: number }>> = [];
+		const statePath = join(mkdtempSync(join(tmpdir(), 'city-')), 'Mayor.json');
+		const h1 = startCity(world, body, log, calls, statePath);
+		await waitFor(() => (h1.file.town?.elements.find((e) => (e.blast?.length ?? 0) > 20) !== undefined), 40_000);
+		await h1.stop();
+		const el = h1.file.town!.elements.find((e) => (e.blast?.length ?? 0) > 20)!;
+		// A kid puts blocks into cells the next blasts would clear.
+		const kidCells = el.blast!.slice(-10);
+		for (const q of kidCells) world.set(q.x, q.y, q.z, 'red_wool');
+		const water = el.blast!.filter((q) => world.isLiquid(world.getBlock(q.x, q.y, q.z)));
+		const h2 = startCity(world, new FakeBody(), log, calls, statePath);
+		await waitFor(() => !h2.file.town!.elements.some((e) => e.id === el.id && (e.blast?.length ?? 0) > 0), 40_000);
+		await h2.stop();
+		expect(log.some((e) => e.k === 'blast')).toBe(true);
+		for (const q of kidCells) expect(world.blockName(world.getBlock(q.x, q.y, q.z))).toBe('red_wool');
+		for (const q of water) expect(world.isLiquid(world.getBlock(q.x, q.y, q.z))).toBe(true);
+		expect(log.filter((e) => e.k === 'EDITS-HALTED')).toEqual([]);
+	}, 90_000);
+
+	it('never blasts with a player close by', async () => {
+		const world = new FakeWorld();
+		const body = new FakeBody();
+		const log: Array<Record<string, unknown>> = [];
+		const calls: Array<Array<{ x: number; y: number; z: number }>> = [];
+		const h = startCity(world, body, log, calls);
+		await waitFor(() => (h.file.town?.elements.some((e) => (e.blast?.length ?? 0) > 0) ?? false), 40_000);
+		// Noah stands in the middle of what is about to be blasted.
+		const el = h.file.town!.elements.find((e) => (e.blast?.length ?? 0) > 0)!;
+		const q = el.blast![0];
+		body.list = [player({ id: 1, name: 'Noah', x: q.x + 0.5, y: q.y + 1, z: q.z + 0.5 })];
+		const before = calls.length;
+		await new Promise((r) => setTimeout(r, 2500));
+		await h.stop();
+		const near = calls.slice(before).flat().filter((c) => Math.hypot(c.x - q.x, c.z - q.z) < 12);
+		expect(near).toEqual([]);
+	}, 60_000);
+
 	it('lays an avenue then builds, on the fake port', async () => {
 		const world = new FakeWorld();
 		const body = new FakeBody();

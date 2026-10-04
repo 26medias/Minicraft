@@ -267,6 +267,10 @@ Each block gets one building at the city's level (`cityWishes`: a skyscraper in 
 offices and apartments, then parks and mansions; a smaller kind when the first does not fit), lots allowing a cut of 5
 and a fill of 6, and trees cut. Build order: building by building from the middle out, each after the avenue pieces
 round its block; then the other avenues, then the street lights. State: `bots/.state/city/<target>/<world>/<name>.json`.
+Flattening blasts: the CLI hands the city bot `client.breakMany`, so each element's clears go first, in blasts of up
+to 400 cells (a TNT fuse fx, 1.5 s, one batched edit, a boom fx), every cell judged as a single break (natural only,
+never water, kid cells and their buffer, the stop signal); no blast while any player is within 16 of any of its
+cells, checked before and after the fuse. With blasts the search allows avenues cut 10 deep and lots cut 12.
 Preview: `CITY=1 npx tsx scripts/town-render.ts out.png [x z] [style]`.
 
 ```bash

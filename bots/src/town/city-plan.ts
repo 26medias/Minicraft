@@ -18,6 +18,9 @@ export const CITY_ROAD_HALF = 2;
 export const BLOCK = 19;
 export const PITCH = BLOCK + 2 * CITY_ROAD_HALF + 1;
 export const CITY_LIMITS: LotLimits = { maxCut: 5, maxFill: 6, trees: true };
+/** With flattening blasts (the bot clears whole lots in one batch, like a Flattening TNT), hills can be cut much deeper. */
+export const BLAST_LIMITS: LotLimits = { maxCut: 12, maxFill: 6, trees: true };
+export const BLAST_AVENUE_CUT = 10;
 export const MIN_CITY_BUILDINGS = 3;
 export const LAMP_SPOTS = [6, 18];
 
@@ -86,7 +89,7 @@ export const AVENUE_CUT = 3;
  * The city's level for grid `g` (the median ground under its avenues), or why the avenues cannot be laid: a cell not
  * pavable (water, a kid's cell near, someone's build), or ground too far below or above that level.
  */
-export function cityLevel(t: Terrain, g: CityGrid): number | string {
+export function cityLevel(t: Terrain, g: CityGrid, cut = AVENUE_CUT): number | string {
 	const ys: number[] = [];
 	const cells = citySegments(g).flatMap(segmentCells);
 	const water: Col[] = [];
@@ -106,7 +109,7 @@ export function cityLevel(t: Terrain, g: CityGrid): number | string {
 		const v = cityGround(t, c.x, c.z);
 		if (typeof v === 'number') {
 			if (y - v > AVENUE_FILL) return 'avenue: too low';
-			if (v - y > AVENUE_CUT) return 'avenue: too high';
+			if (v - y > cut) return 'avenue: too high';
 		}
 	}
 	// Over water: a bridge deck at the city's level, so the water must lie below it (and no kid build near).
@@ -170,7 +173,7 @@ export function cityWishes(n: number, rng: () => number): Array<{ bi: number; bj
 	});
 }
 
-export interface CitySearchQ { anchor: Col; minR: number; maxR: number; step: number; style: CityStyle; rng: () => number; sizes?: readonly number[] }
+export interface CitySearchQ { anchor: Col; minR: number; maxR: number; step: number; style: CityStyle; rng: () => number; sizes?: readonly number[]; /** The bot can blast lots flat. */ blasting?: boolean }
 
 /**
  * The city search, as a generator: grid centres around the anchor (nearest first), 3 × 3 blocks, then 2 × 2; the
@@ -189,7 +192,7 @@ export function* searchCity(t: Terrain, q: CitySearchQ): Generator<void, { plan:
 		for (const c of centres) {
 			tried++;
 			const g: CityGrid = { x0: c.x - Math.floor(span(n) / 2), z0: c.z - Math.floor(span(n) / 2), n };
-			const level = cityLevel(t, g);
+			const level = cityLevel(t, g, q.blasting ? BLAST_AVENUE_CUT : AVENUE_CUT);
 			yield;
 			if (typeof level === 'string') {
 				counts[level] = (counts[level] ?? 0) + 1;
@@ -200,7 +203,7 @@ export function* searchCity(t: Terrain, q: CitySearchQ): Generator<void, { plan:
 			for (const w of cityWishes(n, q.rng)) {
 				for (const kind of w.kinds) {
 					const pl = placeInBlock(g, w.bi, w.bj, kind, Math.floor(q.rng() * 2 ** 31), q.style, level);
-					if (lotProblem(t, anyBlueprint(kind, q.style, pl.seed), pl, taken, CITY_LIMITS)) continue;
+					if (lotProblem(t, anyBlueprint(kind, q.style, pl.seed), pl, taken, q.blasting ? BLAST_LIMITS : CITY_LIMITS)) continue;
 					buildings.push(pl);
 					break;
 				}

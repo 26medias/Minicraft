@@ -55,7 +55,7 @@ npm --prefix bots run bot -- <command> --target local|live [--world <uuid|name>]
 ```
 
 Commands: `companion` (the default when the first argument is a flag), `builder`, `decorator`,
-`village`, `town`, `helper`, `architect`, `foreman`, `landscaper`, `revert`. Without `--world` a command lists
+`village`, `town`, `city`, `helper`, `architect`, `foreman`, `landscaper`, `revert`. Without `--world` a command lists
 the target's worlds and exits.
 
 | Flag | Commands | Meaning |
@@ -253,6 +253,24 @@ world: `npx tsx bots/test/town/preview.ts [x z]`, `npx tsx scripts/town-render.t
 
 ```bash
 npm --prefix bots run bot -- town --target local|live --world <uuid|name> --name <n> [--skin <s>] \
+	[--when always|players] [--no-edits] [--i-deployed-the-server]
+```
+
+## The city bot
+
+`city` is the town bot in city mode (`bots/src/town/city-plan.ts`, `city-blueprints.ts`, `CITY_STYLES` in
+`styles.data.ts`). The search tries grid centres around the nearest kid, 3 × 3 blocks then 2 × 2 (blocks of 19,
+avenues of 5). The whole grid sits on one level, the median ground under its avenues: an avenue may cut 3 into higher
+ground or stand on an embankment 5 over lower ground (a foundation under its outer edges only), and crosses water as a
+bridge deck when the water lies below the level (at most 35 % of it). A tree in an avenue's way is taken down whole.
+Each block gets one building at the city's level (`cityWishes`: a skyscraper in the middle, then a second skyscraper,
+offices and apartments, then parks and mansions; a smaller kind when the first does not fit), lots allowing a cut of 5
+and a fill of 6, and trees cut. Build order: building by building from the middle out, each after the avenue pieces
+round its block; then the other avenues, then the street lights. State: `bots/.state/city/<target>/<world>/<name>.json`.
+Preview: `CITY=1 npx tsx scripts/town-render.ts out.png [x z] [style]`.
+
+```bash
+npm --prefix bots run bot -- city --target local|live --world <uuid|name> --name <n> [--skin <s>] \
 	[--when always|players] [--no-edits] [--i-deployed-the-server]
 ```
 

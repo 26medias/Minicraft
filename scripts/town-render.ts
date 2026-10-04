@@ -6,10 +6,11 @@ import sharp from 'sharp';
 import { worldSpawn } from '../packages/minicraft-bot/src/index.js';
 import { Ownership } from '../bots/src/brain2/ownership.js';
 import { drive, Slicer } from '../bots/src/shared/slice.js';
-import { blueprint } from '../bots/src/town/blueprints.js';
+import { anyBlueprint } from '../bots/src/town/city-blueprints.js';
+import { avenueOps, CITY_LIMITS, searchCity, segmentPaving } from '../bots/src/town/city-plan.js';
 import { buildingOps, KidMap, lampOps, landCounts, pavingOps, searchTown, segmentCols, Terrain, type Op } from '../bots/src/town/plan.js';
-import { STYLES, styleForLand } from '../bots/src/town/styles.data.js';
-import { townElements } from '../bots/src/town/town.js';
+import { CITY_STYLES, STYLES, styleForLand, type CityStyle } from '../bots/src/town/styles.data.js';
+import { cityElements, townElements } from '../bots/src/town/town.js';
 import { FakeWorld, FAKE_GEN, FAKE_SEED, id } from '../bots/test/fake-port.js';
 
 const out = process.argv[2] ?? 'town.png';
@@ -18,24 +19,28 @@ const owned: Record<string, number> = {};
 const own = new Ownership(world, () => owned);
 const sp = worldSpawn(FAKE_SEED, FAKE_GEN);
 const anchor = process.argv[3] ? { x: Number(process.argv[3]), z: Number(process.argv[4]) } : { x: sp.x + 40, z: sp.z };
-const forced = process.argv[5] ? STYLES.find((s) => s.name === process.argv[5]) : undefined;
+const city = process.env.CITY === '1';
+const forced = process.argv[5] ? [...STYLES, ...CITY_STYLES].find((s) => s.name === process.argv[5]) : undefined;
 let seed = 7;
 const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const ter = new Terrain({ world, own, spawn: { x: sp.x, y: 0, z: sp.z }, kids: new KidMap(world, own, anchor, 150), avoid: [] });
-const r = await drive(searchTown(ter, { anchor, minR: 20, maxR: 90, step: 6, style: (c) => forced ?? styleForLand(landCounts(world, c)), rng }), new Slicer());
+const r = await drive(city
+	? searchCity(ter, { anchor, minR: 20, maxR: 150, step: 10, style: (forced ?? CITY_STYLES[0]) as CityStyle, rng })
+	: searchTown(ter, { anchor, minR: 20, maxR: 90, step: 6, style: (c) => forced ?? styleForLand(landCounts(world, c)), rng }), new Slicer());
 const plan = r!.plan;
 if (!plan) {
 	console.log('no plan', r!.counts);
 	process.exit(1);
 }
-const style = STYLES.find((s) => s.name === plan.style)!;
+const style = [...STYLES, ...CITY_STYLES].find((s) => s.name === plan.style)!;
 let edits = 0, skipped = 0;
-for (const e of townElements(plan, 99)) {
+for (const e of city ? cityElements(plan) : townElements(plan, 99)) {
 	let ops: Op[];
 	if (e.kind === 'plaza') ops = pavingOps(world, own, e.cols!, style.plaza);
+	else if (e.kind === 'street' && plan.grid) ops = avenueOps(world, own, segmentPaving(e.segment!, plan.grid, style as CityStyle), plan.plazaY, style.foundation);
 	else if (e.kind === 'street') ops = pavingOps(world, own, segmentCols(e.segment!), style.road);
 	else if (e.kind === 'lamps') ops = e.cols!.flatMap((c) => lampOps(world, c, style.post, style.light));
-	else ops = buildingOps(world, own, blueprint(e.building!.kind, style, e.building!.seed), e.building!, style.foundation);
+	else ops = buildingOps(world, own, anyBlueprint(e.building!.kind, style, e.building!.seed), e.building!, style.foundation, plan.grid ? CITY_LIMITS.maxFill : undefined);
 	for (const op of ops) {
 		const cur = world.getBlock(op.x, op.y, op.z);
 		if (op.b === null ? cur === 0 || own.classify(op.x, op.y, op.z) !== 'natural' : cur !== 0) {
@@ -48,7 +53,7 @@ for (const e of townElements(plan, 99)) {
 		edits++;
 	}
 }
-console.log(plan.style, 'buildings', plan.buildings.length, 'edits', edits, 'skipped', skipped);
+console.log(plan.style, 'buildings', plan.buildings.map((b) => b.kind).join(','), 'edits', edits, 'skipped', skipped);
 
 // ---- isometric render ----
 const texDir = join(import.meta.dirname, '../src/assets/blocks');
@@ -82,7 +87,7 @@ async function colour(name: string, face: 'top' | 'side'): Promise<[number, numb
 }
 const m = 8;
 const bx0 = plan.box.x0 - m, bx1 = plan.box.x1 + m, bz0 = plan.box.z0 - m, bz1 = plan.box.z1 + m;
-const yMin = plan.plazaY - 8, yMax = plan.plazaY + 26;
+const yMin = plan.plazaY - 8, yMax = plan.plazaY + (city ? 70 : 26);
 const A = 8, H = 9;
 const W = (bx1 - bx0 + bz1 - bz0 + 4) * A, Ht = Math.ceil((bx1 - bx0 + bz1 - bz0 + 4) * A / 2 + (yMax - yMin + 4) * H);
 const img = Buffer.alloc(W * Ht * 3, 255);

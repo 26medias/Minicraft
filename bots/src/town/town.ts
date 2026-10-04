@@ -29,12 +29,14 @@ import { pickWanderSpot, wanderer } from '../nav/wander.js';
 import type { SharedCells } from '../shared/bot-cells.js';
 import { drive, LagMonitor, Slicer } from '../shared/slice.js';
 import { idlePaused, PresenceGate, type WhenMode } from '../shared/when.js';
-import { blueprint, BUILDING_NAMES } from './blueprints.js';
+import { BUILDING_NAMES } from './blueprints.js';
+import { anyBlueprint } from './city-blueprints.js';
+import { avenueOps, CITY_LIMITS, searchCity, segmentPaving } from './city-plan.js';
 import {
 	buildingOps, KidMap, lampOps, landCounts, lotProblem, pavingOps, plazaCols, searchTown, segmentCols, Terrain, wellPlacement,
 	type Box, type Col, type Op, type PlacedBuilding, type Segment, type TownPlan,
 } from './plan.js';
-import { STYLES, styleBlocks, styleForLand, type TownStyle } from './styles.data.js';
+import { CITY_STYLES, cityStyleBlocks, STYLES, styleBlocks, styleForLand, type CityStyle, type TownStyle } from './styles.data.js';
 
 export type ElementKind = 'plaza' | 'well' | 'street' | 'lamps' | 'building';
 export interface TownElement {
@@ -56,8 +58,8 @@ const REACH = 4.4;
 const WAIT_LIMIT = 40;
 const UNREACHABLE_LIMIT = 12;
 
-export function townStatePath(stateRoot: string, target: string, world: string, name: string): string {
-	return join(stateRoot, 'town', target, world, `${name}.json`);
+export function townStatePath(stateRoot: string, target: string, world: string, name: string, dir: 'town' | 'city' = 'town'): string {
+	return join(stateRoot, dir, target, world, `${name}.json`);
 }
 export function loadTownFile(path: string): TownFile {
 	try {
@@ -105,6 +107,33 @@ export function townElements(plan: TownPlan, seed: number): TownElement[] {
 	return out;
 }
 
+/**
+ * A city's elements, in build order: building by building from the middle out (the skyscraper first), each after the
+ * avenue pieces around its block; then the other avenues, then the lamps.
+ */
+export function cityElements(plan: TownPlan): TownElement[] {
+	const el = (id: string, kind: ElementKind, label: string, extra: Partial<TownElement>): TownElement => ({ id, kind, label, status: 'todo', next: 0, placed: 0, cleared: 0, skipped: 0, ...extra });
+	const out: TownElement[] = [];
+	const done = new Set<string>();
+	const street = (s: Segment) => {
+		if (done.has(s.id)) return;
+		done.add(s.id);
+		out.push(el(`street-${s.id}`, 'street', 'an avenue', { segment: s }));
+	};
+	const c = plan.centre;
+	const order = plan.buildings.map((b, i) => ({ b, i })).sort((p, q) => Math.hypot((p.b.box.x0 + p.b.box.x1) / 2 - c.x, (p.b.box.z0 + p.b.box.z1) / 2 - c.z) - Math.hypot((q.b.box.x0 + q.b.box.x1) / 2 - c.x, (q.b.box.z0 + q.b.box.z1) / 2 - c.z));
+	for (const { b, i } of order) {
+		for (const id of b.streets ?? []) {
+			const s = plan.segments.find((x) => x.id === id);
+			if (s) street(s);
+		}
+		out.push(el(`b${i}-${b.kind}`, 'building', BUILDING_NAMES[b.kind], { building: b }));
+	}
+	for (const s of plan.segments) street(s);
+	if (plan.lamps.length) out.push(el('street-lamps', 'lamps', 'the street lights', { cols: plan.lamps }));
+	return out;
+}
+
 export interface TownOpts {
 	when?: WhenMode;
 	name: string; body: Body; world: WorldView; spawn: Vec3;
@@ -116,6 +145,8 @@ export interface TownOpts {
 	log: (o: Record<string, unknown>) => void; status?: (line: string) => void;
 	rng: () => number; clock?: () => number; paceMs?: number; statusEveryMs?: number;
 	known: ReadonlySet<string>;
+	/** 'village' (default) or 'city': avenues around blocks of skyscrapers, offices, apartments, mansions and parks. */
+	kind?: 'village' | 'city';
 	shared?: SharedCells | null;
 	/** The plaza search's radii around the anchor (defaults 20..90). */
 	minRadius?: number; maxRadius?: number;
@@ -138,7 +169,10 @@ export function runTown(o: TownOpts): TownHandle {
 	const stop = new StopSignal(LIMITS.STOP_SIGNAL_MS);
 	const trip = new Tripwire();
 	const stats: TownStats = { placed: 0, cleared: 0, refused: 0, failed: 0, built: 0, abandoned: 0, current: 'starting' };
-	const styles = STYLES.filter((s) => styleBlocks(s).every((b) => o.known.has(b)));
+	const city = o.kind === 'city';
+	const styles: TownStyle[] = city
+		? CITY_STYLES.filter((s) => cityStyleBlocks(s).every((b) => o.known.has(b)))
+		: STYLES.filter((s) => styleBlocks(s).every((b) => o.known.has(b)));
 	if (styles.length === 0) throw new Error('no town style has only known blocks');
 	let stopped = false;
 	let lastEditT: number | null = null;
@@ -210,7 +244,11 @@ export function runTown(o: TownOpts): TownHandle {
 		for (const R of [maxR, Math.round(maxR * 1.7), Math.round(maxR * 2.5)]) {
 			const kidMap = new KidMap(o.world, own, anchor, R + 60);
 			const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: kidMap, avoid: avoidBoxes() });
-			r = await drive(searchTown(ter, { anchor, minR, maxR: R, step: 6, style: pickStyle, rng: o.rng }), new Slicer(), () => !stopped);
+			const cityStyle = (styles.find((s) => s.name === o.style) ?? styles[Math.floor(o.rng() * styles.length) % styles.length]) as CityStyle;
+			const search = city
+				? searchCity(ter, { anchor, minR, maxR: R, step: 10, style: cityStyle, rng: o.rng })
+				: searchTown(ter, { anchor, minR, maxR: R, step: 6, style: pickStyle, rng: o.rng });
+			r = await drive(search, new Slicer(), () => !stopped);
 			if (!r) return null;
 			if (r.plan) break;
 			o.log({ k: 'search-failed', t: clock(), anchor, radius: R, tried: r.tried, rejections: r.counts });
@@ -218,7 +256,7 @@ export function runTown(o: TownOpts): TownHandle {
 		}
 		if (!r?.plan) return null;
 		const id = clock().toString(36);
-		const town: Town = { id, style: r.plan.style, plan: r.plan, elements: townElements(r.plan, Math.floor(o.rng() * 2 ** 31)), status: 'building', t: clock() };
+		const town: Town = { id, style: r.plan.style, plan: r.plan, elements: city ? cityElements(r.plan) : townElements(r.plan, Math.floor(o.rng() * 2 ** 31)), status: 'building', t: clock() };
 		file.town = town;
 		save();
 		o.log({
@@ -232,10 +270,11 @@ export function runTown(o: TownOpts): TownHandle {
 	function opsFor(t: Town, e: TownElement): Op[] {
 		const s = styleOf(t);
 		if (e.kind === 'plaza') return pavingOps(o.world, own, e.cols!, s.plaza);
+		if (e.kind === 'street' && t.plan.grid) return avenueOps(o.world, own, segmentPaving(e.segment!, t.plan.grid, s as CityStyle), t.plan.plazaY, s.foundation);
 		if (e.kind === 'street') return pavingOps(o.world, own, segmentCols(e.segment!), s.road);
 		if (e.kind === 'lamps') return e.cols!.flatMap((c) => lampOps(o.world, c, s.post, s.light));
 		const b = e.building!;
-		return buildingOps(o.world, own, blueprint(b.kind, s, b.seed), b, s.foundation);
+		return buildingOps(o.world, own, anyBlueprint(b.kind, s, b.seed), b, s.foundation, t.plan.grid ? CITY_LIMITS.maxFill : undefined);
 	}
 
 	/** A cell in the body's own columns above its feet: placing it would put a lid over the bot. */
@@ -342,6 +381,7 @@ export function runTown(o: TownOpts): TownHandle {
 			: checkPlace(cell, op.b, { world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose() });
 		if (op.b === null) {
 			if (cur === 0) return 'done';
+			if (o.world.isLiquid(cur)) return 'skip'; // never water or lava
 			if (own.classify(op.x, op.y, op.z) !== 'natural') return 'skip';
 		} else if (cur !== 0) {
 			return o.world.blockName(cur) === op.b ? 'done' : 'skip';
@@ -437,7 +477,7 @@ export function runTown(o: TownOpts): TownHandle {
 			if (e.kind === 'building') {
 				const b = e.building!;
 				const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: new KidMap(o.world, own, { x: b.box.x0, z: b.box.z0 }, 40), avoid: avoidBoxes() });
-				const why = lotProblem(ter, blueprint(b.kind, styleOf(t), b.seed), b, new Set());
+				const why = lotProblem(ter, anyBlueprint(b.kind, styleOf(t), b.seed), b, new Set(), t.plan.grid ? CITY_LIMITS : undefined);
 				if (why) {
 					e.status = 'abandoned';
 					e.why = why;

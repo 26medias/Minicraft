@@ -22,13 +22,15 @@ export interface Dir { x: number; z: number }
 export interface Box { x0: number; x1: number; z0: number; z1: number }
 
 /** A street: centre-line cells `start + dir·k` for k in [0, len), 3 wide. */
-export interface Segment { id: string; start: Col; dir: Dir; len: number }
-export interface PlacedBuilding { kind: BuildingKind; seed: number; origin: Col; front: Dir; floorY: number; box: Box; street?: string }
+export interface Segment { id: string; start: Col; dir: Dir; len: number; /** Cells each side of the centre line (default ROAD_HALF). */ half?: number }
+export interface PlacedBuilding { kind: BuildingKind; seed: number; origin: Col; front: Dir; floorY: number; box: Box; street?: string; /** A city building: the avenue pieces around its block. */ streets?: string[] }
 export interface TownPlan {
 	centre: Col; plazaY: number; style: string;
 	segments: Segment[]; buildings: PlacedBuilding[]; lamps: Col[];
 	/** The whole town's footprint (for the next town to keep clear of). */
 	box: Box;
+	/** A city: its grid of blocks (absent for a village). */
+	grid?: { x0: number; z0: number; n: number };
 }
 
 export const PLAZA_HALF = 5;
@@ -107,7 +109,7 @@ export interface TerrainCtx {
 	avoid: ReadonlyArray<{ min: Vec3; max: Vec3 }>;
 }
 
-const isTree = (name: string | null) => !!name && (name.endsWith('_log') || name.endsWith('_wood') || name.endsWith('_stem'));
+export const isTree = (name: string | null) => !!name && (name.endsWith('_log') || name.endsWith('_wood') || name.endsWith('_stem'));
 
 const isIce = (name: string | null) => name === 'ice' || name === 'packed_ice' || name === 'blue_ice';
 
@@ -248,7 +250,11 @@ export function layStreets(t: Terrain, c: Col, plazaY: number, rng: () => number
 }
 
 /** Why a building cannot stand at this placement (null: it can). */
-export function lotProblem(t: Terrain, bp: Blueprint, p: PlacedBuilding, taken: ReadonlySet<string>): string | null {
+/** How much a lot's ground may differ from its floor, and whether trees in it may be cut (cities) or refuse it (villages). */
+export interface LotLimits { maxCut: number; maxFill: number; trees: boolean }
+export const VILLAGE_LIMITS: LotLimits = { maxCut: MAX_CUT, maxFill: MAX_FILL, trees: false };
+
+export function lotProblem(t: Terrain, bp: Blueprint, p: PlacedBuilding, taken: ReadonlySet<string>, lim: LotLimits = VILLAGE_LIMITS): string | null {
 	const { world, own } = t.c;
 	const b = p.box;
 	for (let x = b.x0; x <= b.x1; x++) for (let z = b.z0; z <= b.z1; z++) if (taken.has(ck(x, z))) return 'taken';
@@ -261,14 +267,14 @@ export function lotProblem(t: Terrain, bp: Blueprint, p: PlacedBuilding, taken: 
 		const g = t.top(x, z);
 		if (g < 0) return 'no ground';
 		if (isIce(world.blockName(world.getBlock(x, g, z))) || world.isLiquid(world.getBlock(x, g - 1, z))) return 'liquid';
-		if (g - p.floorY > MAX_CUT) return 'too steep (cut)';
-		if (p.floorY - g > MAX_FILL) return 'too steep (fill)';
+		if (g - p.floorY > lim.maxCut) return 'too steep (cut)';
+		if (p.floorY - g > lim.maxFill) return 'too steep (fill)';
 		for (let y = Math.min(g, p.floorY); y <= top; y++) {
 			const v = world.getBlock(x, y, z);
 			if (world.isLiquid(v)) return 'liquid';
 			if (v === 0) continue;
 			if (own.classify(x, y, z) !== 'natural') return 'not-natural';
-			if (y > g && isTree(world.blockName(v))) return 'tree';
+			if (y > g && !lim.trees && isTree(world.blockName(v))) return 'tree';
 		}
 	}
 	return null;
@@ -478,7 +484,7 @@ const snake = (a: { x: number; y: number; z: number }, b: { x: number; y: number
  * place bottom up (a foundation under the outer ring where the ground is lower, the floor, the walls, the roof).
  * Cells that already hold the right block are left alone; cells that are not natural are never cleared.
  */
-export function buildingOps(world: WorldView, own: Ownership, bp: Blueprint, p: PlacedBuilding, foundation: string): Op[] {
+export function buildingOps(world: WorldView, own: Ownership, bp: Blueprint, p: PlacedBuilding, foundation: string, maxFill = MAX_FILL): Op[] {
 	const cells = worldCells(bp, p);
 	const top = p.floorY + bp.box.y1 + 1;
 	const clears: Op[] = [];
@@ -501,7 +507,7 @@ export function buildingOps(world: WorldView, own: Ownership, bp: Blueprint, p: 
 			if (!floorCols.has(ck(x, z))) continue;
 			const g = groundTop(world, x, z);
 			const fill: Op[] = [];
-			if (g < p.floorY && ring(x, z)) for (let y = Math.max(g + 1, p.floorY - MAX_FILL - 1); y < p.floorY; y++) fill.push({ x, y, z, b: foundation });
+			if (g < p.floorY && ring(x, z)) for (let y = Math.max(g + 1, p.floorY - maxFill - 1); y < p.floorY; y++) fill.push({ x, y, z, b: foundation });
 			for (const f of fill) {
 				if (world.getBlock(f.x, f.y, f.z) !== 0) {
 					if (nameAt(f.x, f.y, f.z) === foundation || !natural(f.x, f.y, f.z)) continue;
@@ -525,32 +531,58 @@ export function buildingOps(world: WorldView, own: Ownership, bp: Blueprint, p: 
 	return [...clears, ...places];
 }
 
-/** Paving: each column's top ground block replaced by `block`, plants and leaves on it cleared (never a trunk). */
-export function pavingOps(world: WorldView, own: Ownership, cols: readonly Col[], block: string): Op[] {
-	const clears: Op[] = [];
-	const places: Op[] = [];
+/**
+ * The natural log and leaf cells of a tree standing on column (x, z) above ground g (connected, within 4 across and 20
+ * up, at most 300 cells), top down: a street through a wood takes the whole tree, never just its foot.
+ */
+export function treeCells(world: WorldView, own: Ownership, x: number, g: number, z: number): Op[] {
+	const leafy = (n: string | null) => isTree(n) || (!!n && n.endsWith('_leaves'));
+	const seen = new Set<string>();
+	const out: Op[] = [];
+	const queue: Array<[number, number, number]> = [];
+	for (let y = g + 1; y <= g + 3; y++) if (isTree(world.blockName(world.getBlock(x, y, z)))) queue.push([x, y, z]);
+	while (queue.length && out.length < 300) {
+		const [cx, cy, cz] = queue.shift()!;
+		const k = `${cx},${cy},${cz}`;
+		if (seen.has(k)) continue;
+		seen.add(k);
+		if (Math.abs(cx - x) > 4 || Math.abs(cz - z) > 4 || cy <= g || cy > g + 20) continue;
+		if (!leafy(world.blockName(world.getBlock(cx, cy, cz))) || own.classify(cx, cy, cz) !== 'natural') continue;
+		out.push({ x: cx, y: cy, z: cz, b: null });
+		for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) queue.push([cx + dx, cy + dy, cz + dz]);
+	}
+	return out.sort((a, b) => b.y - a.y);
+}
+
+/**
+ * Paving: each column's top ground block replaced by its block (`c.b`, else `block`), plants and leaves on it
+ * cleared (never a trunk; with `trees`, a tree standing on it is taken down whole first).
+ */
+export function pavingOps(world: WorldView, own: Ownership, cols: ReadonlyArray<Col & { b?: string }>, block: string, opts: { trees?: boolean } = {}): Op[] {
+	const out: Op[] = [];
+	const done = new Set<string>();
 	for (const c of cols) {
 		const g = groundTop(world, c.x, c.z);
 		if (g < 1) continue;
+		const want = c.b ?? block;
+		if (opts.trees) for (const t of treeCells(world, own, c.x, g, c.z)) {
+			const k = `${t.x},${t.y},${t.z}`;
+			if (!done.has(k)) {
+				done.add(k);
+				out.push(t);
+			}
+		}
 		for (let y = g + 2; y > g; y--) {
 			const v = world.getBlock(c.x, y, c.z);
-			if (v === 0) continue;
+			if (v === 0 || done.has(`${c.x},${y},${c.z}`)) continue;
 			if (isTree(world.blockName(v)) || own.classify(c.x, y, c.z) !== 'natural') continue;
-			clears.push({ x: c.x, y, z: c.z, b: null });
+			out.push({ x: c.x, y, z: c.z, b: null });
 		}
-		if (world.blockName(world.getBlock(c.x, g, c.z)) === block) continue;
+		if (world.blockName(world.getBlock(c.x, g, c.z)) === want) continue;
 		if (own.classify(c.x, g, c.z) !== 'natural') continue;
-		clears.push({ x: c.x, y: g, z: c.z, b: null });
-		places.push({ x: c.x, y: g, z: c.z, b: block });
+		// Column by column: clear then pave, so the street never has a hole for long.
+		out.push({ x: c.x, y: g, z: c.z, b: null }, { x: c.x, y: g, z: c.z, b: want });
 	}
-	// Column by column: clear then pave, so the street never has a hole for long.
-	const out: Op[] = [];
-	const byCol = new Map<string, Op[]>();
-	for (const o of [...clears, ...places]) {
-		const k = ck(o.x, o.z);
-		byCol.set(k, [...(byCol.get(k) ?? []), o]);
-	}
-	for (const c of cols) out.push(...(byCol.get(ck(c.x, c.z)) ?? []));
 	return out;
 }
 

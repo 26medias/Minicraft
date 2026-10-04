@@ -6,7 +6,8 @@
  */
 import { FURNITURE as F, type TownStyle } from './styles.data.js';
 
-export type BuildingKind = 'house' | 'house_big' | 'blacksmith' | 'library' | 'church' | 'farm' | 'stall' | 'well';
+export type BuildingKind = 'house' | 'house_big' | 'blacksmith' | 'library' | 'church' | 'farm' | 'stall' | 'well'
+	| 'skyscraper' | 'office' | 'apartment' | 'mansion' | 'park';
 
 export interface Blueprint {
 	kind: BuildingKind;
@@ -21,6 +22,7 @@ export interface Blueprint {
 export const BUILDING_NAMES: Readonly<Record<BuildingKind, string>> = {
 	house: 'a cottage', house_big: 'a family house', blacksmith: "the blacksmith's forge", library: 'the library',
 	church: 'the church with its bell tower', farm: 'a farm field', stall: 'a market stall', well: 'the village well',
+	skyscraper: 'a skyscraper', office: 'an office tower', apartment: 'an apartment building', mansion: 'a big mansion', park: 'a city park',
 };
 
 const k3 = (x: number, y: number, z: number) => `${x},${y},${z}`;
@@ -37,7 +39,7 @@ export function seeded(seed: number): () => number {
 	};
 }
 
-class Draft {
+export class Draft {
 	readonly cells = new Map<string, string>();
 	set(x: number, y: number, z: number, b: string): void {
 		this.cells.set(k3(x, y, z), b);
@@ -61,10 +63,10 @@ class Draft {
 	}
 }
 
-const pick = <T>(rng: () => number, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length) % xs.length];
+export const pick = <T>(rng: () => number, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length) % xs.length];
 
 /** Floor (foundation ring, floor inside) and walls with log corners, from y = 1 to `h`. */
-function shell(dr: Draft, s: TownStyle, w: number, d: number, h: number, wall: string, beam: boolean): void {
+export function shell(dr: Draft, s: TownStyle, w: number, d: number, h: number, wall: string, beam: boolean): void {
 	for (let x = 0; x < w; x++) {
 		for (let z = 0; z < d; z++) {
 			const edge = x === 0 || z === 0 || x === w - 1 || z === d - 1;
@@ -77,7 +79,7 @@ function shell(dr: Draft, s: TownStyle, w: number, d: number, h: number, wall: s
 }
 
 /** A door two blocks high on the front wall, and the path from it to the street (z = −1, −2). */
-function door(dr: Draft, s: TownStyle, x: number): void {
+export function door(dr: Draft, s: TownStyle, x: number): void {
 	dr.clear(x, 1, 0);
 	dr.clear(x, 2, 0);
 	dr.set(x, 0, 0, s.floor);
@@ -86,7 +88,7 @@ function door(dr: Draft, s: TownStyle, x: number): void {
 }
 
 /** A window `tall` blocks high at (x, y, z) on a wall. */
-function windowAt(dr: Draft, s: TownStyle, x: number, y: number, z: number, tall = 1, glass = s.window): void {
+export function windowAt(dr: Draft, s: TownStyle, x: number, y: number, z: number, tall = 1, glass = s.window): void {
 	for (let i = 0; i < tall; i++) dr.set(x, y + i, z, glass);
 }
 
@@ -94,7 +96,7 @@ function windowAt(dr: Draft, s: TownStyle, x: number, y: number, z: number, tall
  * A pitched roof over walls of height `h`, the ridge along x (eaves over the front and the back): rows of roof
  * blocks stepping up one per row, one block of overhang all round, the gable ends filled with `gableWall`.
  */
-function gableX(dr: Draft, w: number, d: number, h: number, roof: string, gableWall: string): void {
+export function gableX(dr: Draft, w: number, d: number, h: number, roof: string, gableWall: string): void {
 	for (let i = 0; ; i++) {
 		const zf = -1 + i, zb = d - i;
 		if (zf > zb) break;
@@ -128,7 +130,7 @@ function gableZ(dr: Draft, w: number, d: number, h: number, roof: string, gableW
 }
 
 /** A flat roof with a low parapet (desert houses). */
-function flatRoof(dr: Draft, w: number, d: number, h: number, roof: string, rim: string): void {
+export function flatRoof(dr: Draft, w: number, d: number, h: number, roof: string, rim: string): void {
 	dr.box(0, h + 1, 0, w - 1, h + 1, d - 1, roof);
 	for (let x = 0; x < w; x++) for (let z = 0; z < d; z++) {
 		const edge = x === 0 || z === 0 || x === w - 1 || z === d - 1;
@@ -142,7 +144,7 @@ function roofFor(dr: Draft, s: TownStyle, rng: () => number, w: number, d: numbe
 }
 
 /** A chimney from y = 1 at (x, z) to two above the roof's top. */
-function chimney(dr: Draft, x: number, z: number, top: number, b: string): void {
+export function chimney(dr: Draft, x: number, z: number, top: number, b: string): void {
 	for (let y = 1; y <= top + 2; y++) dr.set(x, y, z, b);
 }
 
@@ -151,7 +153,7 @@ function flowerBoxes(dr: Draft, xs: readonly number[]): void {
 	for (const x of xs) dr.set(x, 1, -1, 'flowering_azalea_leaves');
 }
 
-function roofTop(dr: Draft): number {
+export function roofTop(dr: Draft): number {
 	let top = 0;
 	for (const k of dr.cells.keys()) top = Math.max(top, Number(k.split(',')[1]));
 	return top;
@@ -404,5 +406,6 @@ export function blueprint(kind: BuildingKind, s: TownStyle, seed: number): Bluep
 		case 'farm': return farm(s, seed);
 		case 'stall': return stall(s, seed);
 		case 'well': return well(s, seed);
+		default: throw new Error(`${kind} is a city building: use cityBlueprint`);
 	}
 }

@@ -1,0 +1,279 @@
+/**
+ * The city planner (pure given a world view): a grid of avenues 5 wide (a sidewalk each side, asphalt, a dashed
+ * centre line) around square blocks of 19, one building per block: skyscrapers in the middle, office towers and
+ * apartment buildings around them, parks and mansions at the corners. The avenues follow the ground (at most 1 up or
+ * down per step, at most 1 across); each building's floor is the avenue's height at its door, with a foundation or a
+ * cut (deeper than a village's). Trees in the way of an avenue or a lot are taken down whole. Same rules otherwise
+ * as the village planner: only natural cells cleared, nothing within 12 of a kid's cell, never on water.
+ */
+import type { Ownership } from '../brain2/ownership.js';
+import { LIMITS } from '../brain2/data/limits.data.js';
+import { groundTop } from '../brain2/behaviours/site-search.js';
+import type { WorldView } from '../port.js';
+import { anyBlueprint, type CityKind } from './city-blueprints.js';
+import { lotProblem, treeCells, worldBox, type Box, type Col, type LotLimits, type Op, type PlacedBuilding, type Segment, type Terrain, type TownPlan } from './plan.js';
+import type { CityStyle } from './styles.data.js';
+
+export const CITY_ROAD_HALF = 2;
+export const BLOCK = 19;
+export const PITCH = BLOCK + 2 * CITY_ROAD_HALF + 1;
+export const CITY_LIMITS: LotLimits = { maxCut: 5, maxFill: 6, trees: true };
+export const MIN_CITY_BUILDINGS = 3;
+export const LAMP_SPOTS = [6, 18];
+
+export interface CityGrid { x0: number; z0: number; n: number }
+
+const ck = (x: number, z: number) => `${x},${z}`;
+const span = (n: number) => n * PITCH + 2 * CITY_ROAD_HALF + 1;
+
+/** The ground of a column an avenue may pave (a tree on it is fine: it will be taken down), or why not. */
+export function cityGround(t: Terrain, x: number, z: number): number | string {
+	const v = t.surface(x, z);
+	return v === 'tree' ? t.top(x, z) : v;
+}
+
+/** The avenue pieces: horizontal ones (with their crossings) and vertical ones between crossings. */
+export function citySegments(g: CityGrid): Segment[] {
+	const out: Segment[] = [];
+	const full = span(g.n);
+	for (let i = 0; i <= g.n; i++) {
+		const c = i * PITCH + CITY_ROAD_HALF;
+		for (let j = 0; j < g.n; j++) {
+			const last = j === g.n - 1;
+			out.push({ id: `h${i}-${j}`, start: { x: g.x0 + j * PITCH, z: g.z0 + c }, dir: { x: 1, z: 0 }, len: last ? full - j * PITCH : PITCH, half: CITY_ROAD_HALF });
+			out.push({ id: `v${i}-${j}`, start: { x: g.x0 + c, z: g.z0 + j * PITCH + 2 * CITY_ROAD_HALF + 1 }, dir: { x: 0, z: 1 }, len: BLOCK, half: CITY_ROAD_HALF });
+		}
+	}
+	return out;
+}
+
+/** Whether (x, z) is in a crossing of two avenues. */
+function inCrossing(g: CityGrid, x: number, z: number): boolean {
+	const lx = x - g.x0, lz = z - g.z0;
+	const road = (v: number) => v >= 0 && v < span(g.n) && v % PITCH < 2 * CITY_ROAD_HALF + 1;
+	return road(lx) && road(lz);
+}
+
+/** An avenue piece's cells with their blocks: sidewalks on the edges, asphalt, a dashed centre line (none in crossings). */
+export function segmentPaving(s: Segment, g: CityGrid, st: CityStyle): Array<Col & { b: string; edge: boolean }> {
+	const p = { x: -s.dir.z, z: s.dir.x };
+	const h = s.half ?? CITY_ROAD_HALF;
+	const out: Array<Col & { b: string; edge: boolean }> = [];
+	for (let k = 0; k < s.len; k++) {
+		for (let o = -h; o <= h; o++) {
+			const x = s.start.x + s.dir.x * k + p.x * o, z = s.start.z + s.dir.z * k + p.z * o;
+			const cross = inCrossing(g, x, z);
+			const b = Math.abs(o) === h && !cross ? st.sidewalk : o === 0 && !cross && (x + z) % 4 < 2 ? st.stripe : st.asphalt;
+			out.push({ x, z, b, edge: Math.abs(o) === h && !cross });
+		}
+	}
+	return out;
+}
+
+export const segmentCells = (s: Segment): Col[] => {
+	const p = { x: -s.dir.z, z: s.dir.x };
+	const h = s.half ?? CITY_ROAD_HALF;
+	const out: Col[] = [];
+	for (let k = 0; k < s.len; k++) for (let o = -h; o <= h; o++) out.push({ x: s.start.x + s.dir.x * k + p.x * o, z: s.start.z + s.dir.z * k + p.z * o });
+	return out;
+};
+
+/** How far the ground under an avenue may sit below (an embankment) or above (a cut) the city's level. */
+export const AVENUE_FILL = 5;
+export const AVENUE_CUT = 3;
+
+/**
+ * The city's level for grid `g` (the median ground under its avenues), or why the avenues cannot be laid: a cell not
+ * pavable (water, a kid's cell near, someone's build), or ground too far below or above that level.
+ */
+export function cityLevel(t: Terrain, g: CityGrid): number | string {
+	const ys: number[] = [];
+	const cells = citySegments(g).flatMap(segmentCells);
+	const water: Col[] = [];
+	for (const c of cells) {
+		const v = cityGround(t, c.x, c.z);
+		if (v === 'liquid') {
+			water.push(c);
+			continue;
+		}
+		if (typeof v === 'string') return `avenue: ${v}`;
+		ys.push(v);
+	}
+	if (ys.length === 0 || water.length > cells.length * MAX_BRIDGE) return 'avenue: liquid';
+	ys.sort((a, b) => a - b);
+	const y = ys[Math.floor(ys.length / 2)];
+	for (const c of cells) {
+		const v = cityGround(t, c.x, c.z);
+		if (typeof v === 'number') {
+			if (y - v > AVENUE_FILL) return 'avenue: too low';
+			if (v - y > AVENUE_CUT) return 'avenue: too high';
+		}
+	}
+	// Over water: a bridge deck at the city's level, so the water must lie below it (and no kid build near).
+	for (const c of water) {
+		const top = waterTop(t.c.world, c.x, c.z);
+		if (top === null || top >= y) return 'avenue: water too high for a bridge';
+		if (t.c.kids.near(c.x, c.z, LIMITS.SITE_KID_DIST)) return 'avenue: kid-cells';
+		if (t.avoided(c.x, c.z)) return 'avenue: builds';
+	}
+	return y;
+}
+
+/** At most this share of a city's avenues may be bridges. */
+export const MAX_BRIDGE = 0.35;
+
+/** The y of the highest liquid (or ice) cell in a column of water, or null when its top is not water. */
+export function waterTop(world: WorldView, x: number, z: number): number | null {
+	for (let y = 255; y > 0; y--) {
+		const v = world.getBlock(x, y, z);
+		if (v === 0) continue;
+		const n = world.blockName(v);
+		return world.isLiquid(v) || n === 'ice' || n === 'packed_ice' || n === 'blue_ice' ? y : null;
+	}
+	return null;
+}
+
+/** The interior box of block (bi, bj). */
+export const blockBox = (g: CityGrid, bi: number, bj: number): Box => {
+	const x0 = g.x0 + bi * PITCH + 2 * CITY_ROAD_HALF + 1, z0 = g.z0 + bj * PITCH + 2 * CITY_ROAD_HALF + 1;
+	return { x0, x1: x0 + BLOCK - 1, z0, z1: z0 + BLOCK - 1 };
+};
+
+/** A building in block (bi, bj), centred across, its front 2 in from the avenue it faces (north or south). */
+export function placeInBlock(g: CityGrid, bi: number, bj: number, kind: CityKind, seed: number, st: CityStyle, y: number): PlacedBuilding {
+	const bp = anyBlueprint(kind, st, seed);
+	const b = blockBox(g, bi, bj);
+	const north = bj * 2 + 1 >= g.n; // the middle and southern rows face north (−z), the northern ones south
+	const side = Math.floor((BLOCK - bp.w) / 2);
+	const front = north ? { x: 0, z: -1 } : { x: 0, z: 1 };
+	const origin = north ? { x: b.x0 + side, z: b.z0 + 2 } : { x: b.x1 - side, z: b.z1 - 2 };
+	const pl = { origin, front };
+	const box = worldBox(bp, pl);
+	const streets = [`h${bj}-${bi}`, `h${bj + 1}-${bi}`, `v${bi}-${bj}`, `v${bi + 1}-${bj}`];
+	return { kind, seed, origin, front, floorY: y, box, streets };
+}
+
+/** What each block would like: the middle block a skyscraper, the ring around it taller buildings, the corners parks and mansions. */
+export function cityWishes(n: number, rng: () => number): Array<{ bi: number; bj: number; kinds: CityKind[] }> {
+	const mid = (n - 1) / 2;
+	const blocks: Array<{ bi: number; bj: number; d: number }> = [];
+	for (let bi = 0; bi < n; bi++) for (let bj = 0; bj < n; bj++) blocks.push({ bi, bj, d: Math.hypot(bi - mid, bj - mid) + rng() * 0.01 });
+	blocks.sort((a, b) => a.d - b.d);
+	const order: CityKind[] = n >= 3
+		? ['skyscraper', 'skyscraper', 'office', 'apartment', 'office', 'park', 'mansion', 'apartment', 'mansion']
+		: ['skyscraper', 'office', 'apartment', 'park'];
+	return blocks.map((b, i) => {
+		const first = order[i % order.length];
+		// If the first choice does not fit the ground, something smaller may.
+		const rest = (['office', 'apartment', 'mansion', 'park'] as CityKind[]).filter((k) => k !== first);
+		return { bi: b.bi, bj: b.bj, kinds: [first, ...rest] };
+	});
+}
+
+export interface CitySearchQ { anchor: Col; minR: number; maxR: number; step: number; style: CityStyle; rng: () => number; sizes?: readonly number[] }
+
+/**
+ * The city search, as a generator: grid centres around the anchor (nearest first), 3 × 3 blocks, then 2 × 2; the
+ * first grid whose avenues can all be laid and that takes at least MIN_CITY_BUILDINGS buildings.
+ */
+export function* searchCity(t: Terrain, q: CitySearchQ): Generator<void, { plan: TownPlan | null; counts: Record<string, number>; tried: number }> {
+	const counts: Record<string, number> = {};
+	const centres: Col[] = [];
+	for (let dx = -q.maxR; dx <= q.maxR; dx += q.step) for (let dz = -q.maxR; dz <= q.maxR; dz += q.step) {
+		const r = Math.hypot(dx, dz);
+		if (r >= q.minR && r <= q.maxR) centres.push({ x: Math.round(q.anchor.x + dx), z: Math.round(q.anchor.z + dz) });
+	}
+	centres.sort((a, b) => Math.hypot(a.x - q.anchor.x, a.z - q.anchor.z) - Math.hypot(b.x - q.anchor.x, b.z - q.anchor.z));
+	let tried = 0;
+	for (const n of q.sizes ?? [3, 2]) {
+		for (const c of centres) {
+			tried++;
+			const g: CityGrid = { x0: c.x - Math.floor(span(n) / 2), z0: c.z - Math.floor(span(n) / 2), n };
+			const level = cityLevel(t, g);
+			yield;
+			if (typeof level === 'string') {
+				counts[level] = (counts[level] ?? 0) + 1;
+				continue;
+			}
+			const taken = new Set(citySegments(g).flatMap(segmentCells).map((q2) => ck(q2.x, q2.z)));
+			const buildings: PlacedBuilding[] = [];
+			for (const w of cityWishes(n, q.rng)) {
+				for (const kind of w.kinds) {
+					const pl = placeInBlock(g, w.bi, w.bj, kind, Math.floor(q.rng() * 2 ** 31), q.style, level);
+					if (lotProblem(t, anyBlueprint(kind, q.style, pl.seed), pl, taken, CITY_LIMITS)) continue;
+					buildings.push(pl);
+					break;
+				}
+				yield;
+			}
+			if (buildings.length < MIN_CITY_BUILDINGS) {
+				counts['few lots'] = (counts['few lots'] ?? 0) + 1;
+				continue;
+			}
+			const segs = citySegments(g);
+			const lamps: Col[] = [];
+			for (const s of segs) {
+				if (s.dir.x === 0) continue;
+				for (const k of LAMP_SPOTS) for (const o of [-CITY_ROAD_HALF, CITY_ROAD_HALF]) {
+					if (k >= s.len) continue;
+					const x = s.start.x + k, z = s.start.z + o;
+					if (!inCrossing(g, x, z)) lamps.push({ x, z });
+				}
+			}
+			const S = span(n);
+			const box: Box = { x0: g.x0, x1: g.x0 + S - 1, z0: g.z0, z1: g.z0 + S - 1 };
+			return {
+				plan: { centre: c, plazaY: level, style: q.style.name, segments: segs, buildings, lamps, box, grid: g },
+				counts, tried,
+			};
+		}
+	}
+	return { plan: null, counts, tried };
+}
+
+/**
+ * An avenue's edits at the city's level `y`: per column, natural cells above the level cleared (a whole tree first),
+ * the cell at the level replaced by its block, and where the ground is lower, a foundation under the outer edge only
+ * (`edge`): an embankment, hollow inside where nobody can see.
+ */
+export function avenueOps(world: WorldView, own: Ownership, cells: ReadonlyArray<Col & { b: string; edge?: boolean }>, y: number, foundation: string): Op[] {
+	const out: Op[] = [];
+	const done = new Set<string>();
+	const push = (o: Op) => {
+		const k = `${o.x},${o.y},${o.z},${o.b}`;
+		if (!done.has(k)) {
+			done.add(k);
+			out.push(o);
+		}
+	};
+	const natural = (x: number, yy: number, z: number) => own.classify(x, yy, z) === 'natural';
+	for (const c of cells) {
+		const g = groundTop(world, c.x, c.z);
+		if (g < 1) continue;
+		for (const t of treeCells(world, own, c.x, g, c.z)) push(t);
+		for (let yy = Math.max(g, y) + 2; yy > y; yy--) {
+			const v = world.getBlock(c.x, yy, c.z);
+			if (v !== 0 && !world.isLiquid(v) && natural(c.x, yy, c.z)) push({ x: c.x, y: yy, z: c.z, b: null });
+		}
+		// Over water the deck is a bridge: nothing under it.
+		const wet = waterTop(world, c.x, c.z) !== null;
+		if (c.edge && g < y && !wet) for (let yy = g + 1; yy < y; yy++) {
+			const v = world.getBlock(c.x, yy, c.z);
+			if (v !== 0 && world.blockName(v) === foundation) continue;
+			if (v !== 0) {
+				if (!natural(c.x, yy, c.z)) continue;
+				push({ x: c.x, y: yy, z: c.z, b: null });
+			}
+			push({ x: c.x, y: yy, z: c.z, b: foundation });
+		}
+		const top = world.getBlock(c.x, y, c.z);
+		if (world.isLiquid(top)) continue;
+		if (top !== 0 && world.blockName(top) === c.b) continue;
+		if (top !== 0) {
+			if (!natural(c.x, y, c.z)) continue;
+			push({ x: c.x, y, z: c.z, b: null });
+		}
+		push({ x: c.x, y, z: c.z, b: c.b });
+	}
+	return out;
+}

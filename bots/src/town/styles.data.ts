@@ -97,3 +97,48 @@ export function styleForLand(counts: Readonly<Record<string, number>>): TownStyl
 	if (logs > 0 && n('acacia_log') > logs * 0.5) return by('savanna');
 	return by('plains');
 }
+
+/** A city's look: towers of concrete or stone with glass, asphalt streets with sidewalks and a centre line. */
+export interface CityStyle extends TownStyle {
+	/** Curtain-wall glass, one picked per tower. */
+	glass: readonly string[];
+	/** Main walls of towers and offices, one picked per building. */
+	concrete: readonly string[];
+	/** Columns, floor edges, parapets. */
+	trim: string;
+	asphalt: string; stripe: string; sidewalk: string;
+	/** Apartment brick, one picked per building. */
+	brick: readonly string[];
+	/** The light on top of an antenna. */
+	beacon: string;
+	/** Hedges and tree tops in parks and gardens. */
+	leaves: string;
+}
+
+const cityBase = {
+	foundation: 'stone_bricks', frame: 'oak_log', wall: 'white_concrete', floor: 'polished_andesite', roofs: ['dark_oak_planks', 'bricks'],
+	roofKind: 'gable' as const, window: 'glass', stone: 'stone_bricks', road: 'gray_concrete', plaza: 'smooth_stone', post: 'iron_block',
+	light: 'sea_lantern', soil: 'coarse_dirt', crops: ['oak_leaves'], water: 'blue_stained_glass', awnings: ['red_wool', 'white_wool'],
+	asphalt: 'gray_concrete', stripe: 'yellow_concrete', sidewalk: 'smooth_stone', beacon: 'redstone_lamp', leaves: 'oak_leaves',
+};
+
+export const CITY_STYLES: readonly CityStyle[] = [
+	{
+		...cityBase, name: 'glass city', glass: ['light_blue_stained_glass', 'cyan_stained_glass', 'glass'],
+		concrete: ['white_concrete', 'light_gray_concrete'], trim: 'quartz_block', brick: ['bricks', 'terracotta'],
+	},
+	{
+		...cityBase, name: 'downtown', glass: ['light_blue_stained_glass', 'gray_stained_glass', 'blue_stained_glass'],
+		concrete: ['stone_bricks', 'polished_andesite', 'smooth_stone'], trim: 'polished_blackstone', brick: ['bricks', 'red_terracotta'],
+		stripe: 'white_concrete', asphalt: 'black_concrete',
+	},
+	{
+		...cityBase, name: 'sunny city', glass: ['yellow_stained_glass', 'orange_stained_glass', 'light_blue_stained_glass'],
+		concrete: ['smooth_sandstone', 'white_terracotta', 'cut_sandstone'], trim: 'chiseled_quartz_block', brick: ['orange_terracotta', 'bricks'],
+		sidewalk: 'cut_sandstone',
+	},
+];
+
+export function cityStyleBlocks(s: CityStyle): string[] {
+	return [...styleBlocks(s), ...s.glass, ...s.concrete, s.trim, s.asphalt, s.stripe, s.sidewalk, ...s.brick, s.beacon, s.leaves];
+}

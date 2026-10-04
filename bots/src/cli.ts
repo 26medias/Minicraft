@@ -54,14 +54,14 @@ import { boardPath } from './board/board.js';
 const BOTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STATE_ROOT = resolve(BOTS_DIR, '.state');
 
-export type Command = 'companion' | 'revert' | 'builder' | 'decorator' | 'village' | 'helper' | 'architect' | 'foreman' | 'landscaper' | 'town';
+export type Command = 'companion' | 'revert' | 'builder' | 'decorator' | 'village' | 'helper' | 'architect' | 'foreman' | 'landscaper' | 'town' | 'city';
 
 /** Splits `<companion|revert> [flags]`; flags alone mean `companion`. */
 export function parseCommand(argv: readonly string[]): { command: Command; flags: string[] } {
 	const [first, ...rest] = argv;
-	if (first === 'companion' || first === 'revert' || first === 'builder' || first === 'decorator' || first === 'village' || first === 'helper' || first === 'architect' || first === 'foreman' || first === 'landscaper' || first === 'town') return { command: first, flags: rest };
+	if (first === 'companion' || first === 'revert' || first === 'builder' || first === 'decorator' || first === 'village' || first === 'helper' || first === 'architect' || first === 'foreman' || first === 'landscaper' || first === 'town' || first === 'city') return { command: first, flags: rest };
 	if (first === undefined || first.startsWith('--')) return { command: 'companion', flags: [...argv] };
-	throw new ConfigError(`unknown bot "${first}"; expected companion, revert, builder, decorator, village, helper, architect, foreman, landscaper or town`);
+	throw new ConfigError(`unknown bot "${first}"; expected companion, revert, builder, decorator, village, helper, architect, foreman, landscaper, town or city`);
 }
 
 /** Builds the real brain for `--brain laya|clm` (Task 6), or `null` for `--brain scripted` (the loop
@@ -1099,7 +1099,7 @@ async function foremanCommand(cfg: Config, deps: CliDeps): Promise<void> {
  * the ground, a church, a blacksmith, houses, a library, farms, stalls and lamps) near the nearest kid. No engine;
  * same safety and signals as `builder`.
  */
-async function townCommand(cfg: Config, deps: CliDeps): Promise<void> {
+async function townCommand(cfg: Config, deps: CliDeps, kind: 'village' | 'city' = 'village'): Promise<void> {
 	const prepared = await prepare(cfg, deps);
 	if (!prepared) return;
 	const client = await connect(cfg, prepared.listing, prepared.skin, deps);
@@ -1108,15 +1108,15 @@ async function townCommand(cfg: Config, deps: CliDeps): Promise<void> {
 	const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 	const logPath = resolve(deps.stateRoot, 'logs', cfg.target.name, uuid, `${cfg.name}-${stamp}.jsonl`);
 	mkdirSync(dirname(logPath), { recursive: true });
-	const statePath = townStatePath(deps.stateRoot, cfg.target.name, uuid, cfg.name);
+	const statePath = townStatePath(deps.stateRoot, cfg.target.name, uuid, cfg.name, kind === 'city' ? 'city' : 'town');
 	const sp = worldSpawn(client.world.seed, client.world.gen);
 	const seed = (Date.now() ^ (process.pid << 16)) >>> 0;
-	deps.print(`${cfg.name} joined "${prepared.listing.name}" as ${prepared.skin}; town${cfg.noEdits ? ' --no-edits' : ''}; log ${logPath}; state ${statePath}`);
+	deps.print(`${cfg.name} joined "${prepared.listing.name}" as ${prepared.skin}; ${kind === 'city' ? 'city' : 'town'}${cfg.noEdits ? ' --no-edits' : ''}; log ${logPath}; state ${statePath}`);
 	const handle = runTown({
 		when: cfg.when,
 		name: cfg.name, body: port.body, world: port.world, spawn: { x: sp.x, y: 0, z: sp.z },
 		noEdits: cfg.noEdits, statePath, builderDir: builderDir(deps.stateRoot, cfg.target.name, uuid), rng: seededRng(seed),
-		planPath: planFilePath(deps.stateRoot, cfg.target.name, uuid), known: new Set(blockNames()),
+		planPath: planFilePath(deps.stateRoot, cfg.target.name, uuid), known: new Set(blockNames()), kind,
 		paceMs: deps.foremanPaceMs, shared: new SharedCells(sharedCellsPath(deps.stateRoot, cfg.target.name, uuid), cfg.name),
 		log: (o) => {
 			try {
@@ -1177,6 +1177,7 @@ export async function main(argv: readonly string[], deps: CliDeps = DEFAULT_DEPS
 	else if (command === 'foreman') await foremanCommand(cfg, deps);
 	else if (command === 'landscaper') await landscaperCommand(cfg, deps);
 	else if (command === 'town') await townCommand(cfg, deps);
+	else if (command === 'city') await townCommand(cfg, deps, 'city');
 	else await companionCommand(cfg, deps);
 }
 

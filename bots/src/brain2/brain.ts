@@ -39,6 +39,8 @@ export interface Brain2Deps {
 	manual?: boolean;
 	/** `--when` (default 'always'): with 'players', paused while no non-bot player is online (shared/when.ts). */
 	when?: WhenMode;
+	/** The shared bot-cell registry (shared/bot-cells.ts): its edits are recorded there, as every builder-family bot's are. */
+	shared?: { append(cell: { x: number; y: number; z: number }, id: number): void } | null;
 }
 export interface Brain2Handle {
 	/** One 100 ms beat: scheduler.tick(), runner.tick() (not awaited, its rejection logged as `runner-error`), expression.tick(), saver.tick(). */
@@ -161,7 +163,7 @@ export function runBrain2(d: Brain2Deps): Brain2Handle {
 	const tripwire = new Tripwire();
 	const runner = new BehaviourRunner({
 		store, body, world, own, perceiver, tripwire, stop, clock, noEdits: () => d.noEdits, fit: async () => 'yes',
-		log: (kind, data) => event(kind, data), rng: d.rng, spawn,
+		log: (kind, data) => event(kind, data), rng: d.rng, spawn, shared: d.shared,
 	});
 	const selection = new SelectionController({
 		store, clock, kidsNow: () => perceiver.kids(), stop, noEdits: () => d.noEdits, runner, log: (l: LogLine) => log.write(l),

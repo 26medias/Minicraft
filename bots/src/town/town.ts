@@ -32,7 +32,7 @@ import { idlePaused, PresenceGate, type WhenMode } from '../shared/when.js';
 import { BUILDING_NAMES } from './blueprints.js';
 import { anyBlueprint } from './city-blueprints.js';
 import { avenueOps, BLAST_LIMITS, CITY_LIMITS, linkPath, searchCity, segmentPaving } from './city-plan.js';
-import { KID_BUILD_GAP, LenientOwnership, type KidBuild } from './kid-builds.js';
+import { KID_BUILD_GAP, LenientOwnership, nearBuild, type KidBuild } from './kid-builds.js';
 import {
 	buildingOps, KidMap, lampOps, landCounts, lotProblem, pavingOps, plazaCols, searchTown, segmentCols, Terrain, wellPlacement,
 	type Box, type Col, type Op, type PlacedBuilding, type Segment, type TownPlan,
@@ -53,8 +53,9 @@ export interface TownElement {
 }
 export interface Town {
 	id: string; style: string; plan: TownPlan; elements: TownElement[]; status: 'building' | 'done'; t: number; doneAt?: number;
-	/** The kid builds (by key) a path was planned to, or found unreachable. */
+	/** The kid builds (by key, and by box) a path was planned to, or found unreachable. */
 	linked?: string[];
+	linkedBoxes?: Box[];
 }
 export interface TownFile { v: 1; town: Town | null; past: Box[]; owned: Record<string, number> }
 
@@ -192,7 +193,7 @@ export function runTown(o: TownOpts): TownHandle {
 	let builtAt = -Infinity;
 	/** Finds Noah's builds again (at most every REFRESH_MS unless forced), around `centre`. */
 	const refreshBuilds = (centre: Col, r: number, force = false) => {
-		if (!lenient || (!force && clock() - builtAt < REFRESH_MS)) return;
+		if (!lenient || (!force && builtAt !== -Infinity && clock() - builtAt < REFRESH_MS)) return;
 		kidBuilds = lenient.refresh(o.world, centre, r);
 		builtAt = clock();
 	};
@@ -219,7 +220,11 @@ export function runTown(o: TownOpts): TownHandle {
 		const t = setTimeout(done, Math.max(0, ms));
 		wakers.add(done);
 	});
-	const save = () => saveTownFile(o.statePath, file);
+	const save = () => {
+		// Owned cells found stale (someone changed them) leave the file, so it does not grow forever.
+		for (const op of own.drainPending()) if (op.value === undefined) delete file.owned[op.path[1] as string];
+		saveTownFile(o.statePath, file);
+	};
 	const alive = () => !stopped && !paused() && !trip.halted;
 	const lag = new LagMonitor((ms) => o.log({ k: 'lag', t: clock(), ms, doing: stats.current }));
 
@@ -228,7 +233,7 @@ export function runTown(o: TownOpts): TownHandle {
 			if (!lenient) {
 				const who = stop.onEdit(e, o.body.journal(), clock());
 				if (who) o.log({ k: 'stop-signal', kid: who, t: clock() });
-			}
+			} else if (!e.byBot) builtAt = -Infinity; // a player changed something: look at his builds again before the next edit
 			for (const op of own.onEdit(e, o.body.you)) if (op.value === undefined) delete file.owned[op.path[1] as string];
 		}),
 		o.body.onReconnect(() => own.reset()),
@@ -415,6 +420,8 @@ export function runTown(o: TownOpts): TownHandle {
 					helpBuild: false, planOwns: () => true, allowFree: true,
 				}))
 			: checkPlace(cell, op.b, { world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose() });
+		// A city keeps KID_BUILD_GAP from Noah's builds while it builds, not only when it plans.
+		if (lenient && e.kind !== 'link' && nearBuild(kidBuilds, op.x, op.y, op.z)) return 'skip';
 		if (op.b === null) {
 			if (cur === 0) return 'done';
 			if (o.world.isLiquid(cur)) return 'skip'; // never water or lava
@@ -504,10 +511,11 @@ export function runTown(o: TownOpts): TownHandle {
 		return ps.some((p) => cells.some((q) => Math.hypot(p.x - (q.x + 0.5), p.z - (q.z + 0.5)) < BLAST_CLEAR));
 	};
 
-	async function blastAway(e: TownElement): Promise<'done' | 'pause' | 'stopped'> {
+	async function blastAway(t: Town, e: TownElement, cityR: number): Promise<'done' | 'pause' | 'stopped'> {
 		const tnt = blockId('flatten_tnt') ?? 0;
 		while (e.blast!.length) {
 			if (!alive()) return 'stopped';
+			refreshBuilds(t.plan.centre, cityR);
 			const batch = e.blast!.slice(0, BLAST_BATCH);
 			const c = batch.reduce((a, q) => ({ x: a.x + q.x / batch.length, y: Math.max(a.y, q.y), z: a.z + q.z / batch.length }), { x: 0, y: 0, z: 0 });
 			if (playerNear(batch)) return 'pause';
@@ -515,7 +523,7 @@ export function runTown(o: TownOpts): TownHandle {
 			const later: Op[] = [];
 			for (const q of batch) {
 				const v = o.world.getBlock(q.x, q.y, q.z);
-				if (v === 0 || o.world.isLiquid(v) || own.classify(q.x, q.y, q.z) !== 'natural') continue;
+				if (v === 0 || o.world.isLiquid(v) || own.classify(q.x, q.y, q.z) !== 'natural' || nearBuild(kidBuilds, q.x, q.y, q.z)) continue;
 				const verdict = judgeSafety({ kind: 'break', cell: { x: q.x, y: q.y, z: q.z } } as Action, {
 					world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT: null, noEdits: o.noEdits, inventory: {}, halted: trip.halted,
 					helpBuild: false, planOwns: () => true, allowFree: true,
@@ -536,7 +544,10 @@ export function runTown(o: TownOpts): TownHandle {
 					o.log({ k: 'blast-dropped', t: clock(), el: e.id, why: 'a player came near' });
 					return 'pause';
 				}
-				const removed = await o.breakMany!(ok);
+				// His builds as they are now (one may have just reached its 25th block): never in a blast.
+				refreshBuilds(t.plan.centre, cityR, true);
+				const sure = ok.filter((q) => own.classify(q.x, q.y, q.z) === 'natural' && !nearBuild(kidBuilds, q.x, q.y, q.z));
+				const removed = sure.length ? await o.breakMany!(sure) : [];
 				const now = clock();
 				lastEditT = now;
 				trip.recordBatch(removed, now);
@@ -571,9 +582,13 @@ export function runTown(o: TownOpts): TownHandle {
 		t.linked ??= [];
 		const near = (k: KidBuild) => k.box.x1 >= b.x0 - LINK_RANGE && k.box.x0 <= b.x1 + LINK_RANGE && k.box.z1 >= b.z0 - LINK_RANGE && k.box.z0 <= b.z1 + LINK_RANGE;
 		const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: new KidMap(o.world, own, t.plan.centre, r), avoid: [], kidDist });
+		t.linkedBoxes ??= [];
+		const overlaps = (a: Box, b: Box) => a.x0 <= b.x1 + 2 && a.x1 >= b.x0 - 2 && a.z0 <= b.z1 + 2 && a.z1 >= b.z0 - 2;
 		for (const k of kidBuilds) {
-			if (t.linked.includes(k.key) || !near(k)) continue;
+			// One path per build, even as he makes it bigger (its box grows, its key moves).
+			if (t.linked.includes(k.key) || t.linkedBoxes.some((b) => overlaps(b, k.box)) || !near(k)) continue;
 			t.linked.push(k.key);
+			t.linkedBoxes.push({ x0: k.box.x0, x1: k.box.x1, z0: k.box.z0, z1: k.box.z1 });
 			const path = linkPath(t.plan, k, kidBuilds.filter((x) => x !== k), ter);
 			o.log({ k: 'kid-build', t: clock(), key: k.key, cells: k.cells, box: k.box, path: path?.length ?? null });
 			if (!path) continue;
@@ -627,7 +642,7 @@ export function runTown(o: TownOpts): TownHandle {
 			save();
 		}
 		if (e.blast?.length) {
-			const r = await blastAway(e);
+			const r = await blastAway(t, e, cityR);
 			if (r !== 'done') {
 				if (r === 'pause') {
 					save();

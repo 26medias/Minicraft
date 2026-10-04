@@ -69,6 +69,11 @@ export function findKidBuilds(world: WorldView, isKid: (x: number, y: number, z:
 	return { builds, cells };
 }
 
+/** Whether (x, z) is within `gap` (across) of a build's box, at a height near it. */
+export function nearBuild(builds: readonly KidBuild[], x: number, y: number, z: number, gap = KID_BUILD_GAP): boolean {
+	return builds.some((b) => x >= b.box.x0 - gap && x <= b.box.x1 + gap && z >= b.box.z0 - gap && z <= b.box.z1 + gap && y >= b.box.y0 - gap && y <= b.box.y1 + gap);
+}
+
 /** Ownership for the city bot: a kid cell outside every protected build counts as natural. */
 export class LenientOwnership extends Ownership {
 	private protectedCells = new Set<string>();
@@ -92,7 +97,9 @@ export class LenientOwnership extends Ownership {
 	refresh(world: WorldView, centre: Col, r: number): KidBuild[] {
 		const { builds, cells } = findKidBuilds(world, (x, y, z) => super.classify(x, y, z) === 'kid', centre, r);
 		this.protectedCells = cells;
-		this.reset();
+		// Only the kid-cell sets depend on what is protected; the ownership checks per chunk stay valid (clearing those
+		// made every refresh re-check every owned cell: seconds for a big city).
+		this.forgetKids();
 		return builds;
 	}
 }

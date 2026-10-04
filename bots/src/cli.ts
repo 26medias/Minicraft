@@ -389,6 +389,7 @@ async function companionV2(cfg: Config, deps: CliDeps): Promise<void> {
 		personality: PERSONALITIES[cfg.personality], statePaths: { brainFile, logDir },
 		meta: { ...meta, target: cfg.target.name, live: cfg.target.live }, world: { seed: client.world.seed, gen: client.world.gen },
 		engines: () => ({ laya: null, llm: null, jev }), jev: !!jev, noEdits: cfg.noEdits,
+		shared: new SharedCells(sharedCellsPath(deps.stateRoot, cfg.target.name, uuid), cfg.name),
 		logWrite: (line) => {
 			logFile.write(line);
 			if (cfg.tui && (line.startsWith('{"k":"select"') || line.startsWith('{"k":"call"'))) {

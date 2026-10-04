@@ -9,8 +9,8 @@ import { anyBlueprint, CITY_KINDS } from '../../src/town/city-blueprints.js';
 import { avenueOps, blockBox, citySegments, searchCity, segmentCells, segmentPaving, waterTop } from '../../src/town/city-plan.js';
 import { KidMap, Terrain, type TownPlan } from '../../src/town/plan.js';
 import { CITY_STYLES, cityStyleBlocks } from '../../src/town/styles.data.js';
-import { runTown } from '../../src/town/town.js';
-import { FakeBody, FakeWorld, FAKE_GEN, FAKE_SEED, player } from '../fake-port.js';
+import { BLAST_CLEAR, runTown } from '../../src/town/town.js';
+import { FakeBody, FakeWorld, FAKE_GEN, FAKE_SEED, id, player } from '../fake-port.js';
 
 const known = new Set(blockNames());
 const sp = worldSpawn(FAKE_SEED, FAKE_GEN);
@@ -113,12 +113,12 @@ function fakeBreakMany(world: FakeWorld, calls: Array<Array<{ x: number; y: numb
 	};
 }
 
-function startCity(world: FakeWorld, body: FakeBody, log: Array<Record<string, unknown>>, calls: Array<Array<{ x: number; y: number; z: number }>>, statePath = join(mkdtempSync(join(tmpdir(), 'city-')), 'Mayor.json')) {
+function startCity(world: FakeWorld, body: FakeBody, log: Array<Record<string, unknown>>, calls: Array<Array<{ x: number; y: number; z: number }>>, statePath = join(mkdtempSync(join(tmpdir(), 'city-')), 'Mayor.json'), step = 700) {
 	body.world = world;
 	body.current = { x: ANCHOR.x + 0.5, y: world.surfaceY(ANCHOR.x, ANCHOR.z) + 1, z: ANCHOR.z + 0.5, yaw: 0, pitch: 0 };
 	let t = 1_000_000;
 	return runTown({
-		name: 'Mayor', body, world, spawn: SPAWN, noEdits: false, statePath, log: (e) => log.push(e), rng: lcg(3), clock: () => (t += 700), paceMs: 0,
+		name: 'Mayor', body, world, spawn: SPAWN, noEdits: false, statePath, log: (e) => log.push(e), rng: lcg(3), clock: () => (t += step), paceMs: 0,
 		known, kind: 'city', style: 'glass city', maxRadius: 150, breakMany: fakeBreakMany(world, calls),
 	});
 }
@@ -148,7 +148,11 @@ describe('city bot', () => {
 		const strays: Array<{ x: number; y: number; z: number }> = [];
 		for (const q of el.blast!) if (far(q) && strays.every((p) => Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y), Math.abs(p.z - q.z)) > 4) && strays.length < 3) strays.push(q);
 		for (const q of strays) world.set(q.x, q.y, q.z, 'yellow_wool');
+		// Water where the blasts will come (as a lake's edge would be).
+		const taken = new Set([...build, ...strays].map((q) => `${q.x},${q.y},${q.z}`));
+		for (const q of el.blast!.filter((c) => !taken.has(`${c.x},${c.y},${c.z}`)).slice(-3)) world.setNatural(q.x, q.y, q.z, 'water');
 		const water = el.blast!.filter((q) => world.isLiquid(world.getBlock(q.x, q.y, q.z)));
+		expect(water.length).toBeGreaterThan(0);
 		const h2 = startCity(world, new FakeBody(), log, calls, statePath);
 		await waitFor(() => !h2.file.town!.elements.some((e) => e.id === el.id && (e.blast?.length ?? 0) > 0), 40_000);
 		// The next piece of the city starts by looking for his builds.
@@ -201,6 +205,36 @@ describe('city bot', () => {
 		for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) for (let y = 1; y <= 4; y++) expect(world.blockName(world.getBlock(tower!.x + x, g + y, tower!.z + z))).toBe('red_wool');
 	}, 120_000);
 
+	// The review's race: builds are looked at once a minute; a lump that reaches 25 blocks between two looks must
+	// still never be blasted. Red without the look after each player edit and after each fuse.
+	it("a lump of Noah's that reaches 25 blocks between two looks is never blasted", async () => {
+		const world = new FakeWorld();
+		const log: Array<Record<string, unknown>> = [];
+		const calls: Array<Array<{ x: number; y: number; z: number }>> = [];
+		const statePath = join(mkdtempSync(join(tmpdir(), 'city-')), 'Mayor.json');
+		const h1 = startCity(world, new FakeBody(), log, calls, statePath);
+		const big = () => h1.file.town?.elements.find((e) => (e.blast?.length ?? 0) > 520);
+		await waitFor(() => big() !== undefined, 60_000);
+		await h1.stop();
+		const el = big()!;
+		// 24 blocks of his among the cells after the first blast (not a build yet), and the cell for his 25th.
+		const tail = el.blast!.slice(420);
+		const q0 = tail[Math.floor(tail.length / 2)];
+		const lump = tail.filter((q) => Math.max(Math.abs(q.x - q0.x), Math.abs(q.y - q0.y), Math.abs(q.z - q0.z)) <= 2).slice(0, 25);
+		expect(lump.length).toBe(25);
+		for (const q of lump.slice(0, 24)) world.set(q.x, q.y, q.z, 'red_wool');
+		// A slow clock: the once-a-minute look never comes round on its own during this test.
+		const body = new FakeBody();
+		const h2 = startCity(world, body, log, calls, statePath, 5);
+		const before = log.filter((e) => e.k === 'blast').length;
+		await waitFor(() => log.filter((e) => e.k === 'blast').length > before, 30_000);
+		// Between two blasts, he places his 25th block (and walks away: nobody is in the player list).
+		body.kidEdit(world, player({ id: 1, name: 'Noah' }), lump[24], id('red_wool'));
+		await waitFor(() => !h2.file.town!.elements.some((e) => e.id === el.id && (e.blast?.length ?? 0) > 0), 60_000);
+		await h2.stop();
+		for (const q of lump) expect(world.blockName(world.getBlock(q.x, q.y, q.z)), `${q.x},${q.y},${q.z}`).toBe('red_wool');
+	}, 150_000);
+
 	it('never blasts with a player close by', async () => {
 		const world = new FakeWorld();
 		const body = new FakeBody();
@@ -215,7 +249,7 @@ describe('city bot', () => {
 		const before = calls.length;
 		await new Promise((r) => setTimeout(r, 2500));
 		await h.stop();
-		const near = calls.slice(before).flat().filter((c) => Math.hypot(c.x - q.x, c.z - q.z) < 12);
+		const near = calls.slice(before).flat().filter((c) => Math.hypot(c.x + 0.5 - (q.x + 0.5), c.z + 0.5 - (q.z + 0.5)) < BLAST_CLEAR);
 		expect(near).toEqual([]);
 	}, 60_000);
 

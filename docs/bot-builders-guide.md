@@ -680,6 +680,8 @@ for (;;) {
   `MAX_H` 20, `MAX_CELLS` 400).
 - Decorations: `candidateDecorations`, `cellSafe` and `DECOR_BLOCKS` (`decorator/decor.ts`). Village themes are in
   `village/themes.data.ts`.
+- Town and city buildings (procedural, seeded, with rooms and stairs): see
+  [`building-generators.md`](building-generators.md).
 
 ### Terrain with the game's own toys (read-only SDK exports)
 

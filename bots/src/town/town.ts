@@ -189,6 +189,7 @@ export function runTown(o: TownOpts): TownHandle {
 	const lenient = o.kind === 'city' ? new LenientOwnership(o.world, () => file.owned, o.shared ? () => o.shared!.cells() : undefined) : null;
 	const own: Ownership = lenient ?? new Ownership(o.world, () => file.owned, o.shared ? () => o.shared!.cells() : undefined);
 	const kidDist = lenient ? KID_BUILD_GAP : LIMITS.SITE_KID_DIST;
+	const what = o.kind === 'city' ? 'city' : 'village';
 	let kidBuilds: KidBuild[] = [];
 	let builtAt = -Infinity;
 	/** Finds Noah's builds again (at most every REFRESH_MS unless forced), around `centre`. */
@@ -275,7 +276,7 @@ export function runTown(o: TownOpts): TownHandle {
 		const kid = kids.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
 		const anchor = kid ? { x: Math.round(kid.x), z: Math.round(kid.z) } : { x: Math.round(o.spawn.x), z: Math.round(o.spawn.z) };
 		const maxR = o.maxRadius ?? 90;
-		stats.current = 'looking for a place for a village';
+		stats.current = `looking for a place for a ${what}`;
 		const pickStyle = (c: Col): TownStyle => (o.style ? styles.find((s) => s.name === o.style) : null) ?? styleForLand(landCounts(o.world, c));
 		// Near the kid first; when other towns and the land leave no room, farther out (as brain2's LEASH_STEPS).
 		let r: Awaited<ReturnType<typeof drive<{ plan: TownPlan | null; counts: Record<string, number>; tried: number }>>> = null;
@@ -797,7 +798,7 @@ export function runTown(o: TownOpts): TownHandle {
 		}
 		const t = file.town ?? (await plan());
 		if (!t) {
-			stats.current = 'no place for a village found; waiting';
+			stats.current = `no place for a ${what} found; waiting`;
 			await sleep(60_000);
 			return;
 		}
@@ -819,7 +820,7 @@ export function runTown(o: TownOpts): TownHandle {
 			o.body.fx({ kind: 'firework', x: t.plan.centre.x, y: t.plan.plazaY + 14, z: t.plan.centre.z });
 		}
 		const nextMin = Math.max(0, Math.ceil((TOWN_COOLDOWN_MS - (clock() - (t.doneAt ?? clock()))) / 60_000));
-		stats.current = `the ${t.style} village is finished; resting in the plaza (next village in ${nextMin} min)`;
+		stats.current = `the ${t.style} ${what} is finished; resting${lenient ? '' : ' in the plaza'} (next ${what} in ${nextMin} min)`;
 		await restNear(t.plan.centre, t.plan.plazaY, 60_000);
 	}
 

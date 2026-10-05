@@ -97,8 +97,9 @@ describe('T1: Go golden messages parse with the TS types, field for field', () =
 });
 
 describe('protocol constants (spec §5)', () => {
-	it('CLIENT_VERSION is 1 and POS_EVERY_MS is 100', () => {
-		expect(CLIENT_VERSION).toBe(1);
+	it('CLIENT_VERSION is 2 and POS_EVERY_MS is 100', () => {
+		// 2: planet worlds (gen 4, east–west wrap). The server's MC_MIN_CLIENT is raised to 2 with the site deploy (planet spec §4).
+		expect(CLIENT_VERSION).toBe(2);
 		expect(POS_EVERY_MS).toBe(100);
 	});
 

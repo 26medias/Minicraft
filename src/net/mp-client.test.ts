@@ -112,6 +112,26 @@ describe('MpClient transport', () => {
 		expect(got).toEqual([{ t: 'tick', poses: [] }]);
 	});
 
+	it('a welcome for a generator this build does not know is a fatal 4005, before anything is built (planet spec §A6)', () => {
+		const { ws, states, errors, welcomes, snaps } = make();
+		ws.open();
+		ws.recv({ ...welcome, world: { ...welcome.world, gen: 99 } });
+		ws.recv(new ArrayBuffer(8));
+		expect(welcomes).toHaveLength(0);
+		expect(snaps).toHaveLength(0);
+		expect(states.at(-1)).toEqual(['fatal', 4005]);
+		expect(errors.at(-1)).toEqual({ t: 'error', code: 4005, message: 'gen_unsupported' });
+		expect(ws.closedWith).toBe(1000);
+	});
+
+	it('a welcome for a known generator (gen 3) is accepted', () => {
+		const { ws, states, welcomes } = make();
+		ws.open();
+		ws.recv({ ...welcome, world: { ...welcome.world, gen: 3, height: 256 } });
+		expect(welcomes).toHaveLength(1);
+		expect(states.at(-1)).toEqual(['open', undefined]);
+	});
+
 	it('send() serialises and is dropped when the socket is not open', () => {
 		const { client, ws } = make();
 		expect(client.send({ t: 'ping' })).toBe(false);

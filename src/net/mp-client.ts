@@ -7,6 +7,7 @@
  */
 import { CLOSE, type ErrorMsg, type Hello, type ServerMsg, type Welcome } from './protocol';
 import type { StorageLike } from './mp-sync';
+import { isKnownGen } from '../engine/world/generation';
 
 export type MpState = 'connecting' | 'open' | 'lost' | 'fatal';
 
@@ -126,6 +127,15 @@ export class MpClient {
 		}
 		if (m.t === 'ping') return;
 		if (m.t === 'welcome') {
+			if (!isKnownGen(m.world.gen)) {
+				// A world from a newer game (planet spec §A6): refused like the server's own 4005, before the
+				// caller builds a World it cannot generate. The snapshot frame that follows is ignored (done).
+				const err: ErrorMsg = { t: 'error', code: CLOSE.genUnsupported, message: 'gen_unsupported' };
+				this.finish();
+				this.ws.close(1000);
+				this.handlers.onState('fatal', CLOSE.genUnsupported, err);
+				return;
+			}
 			this.you = m.you;
 			this.handlers.onWelcome(m);
 			return;

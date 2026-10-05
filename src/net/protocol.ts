@@ -14,7 +14,7 @@ export const PROTO = 1;
  * clamped to 0. Bump this and the server's `MC_MIN_CLIENT` together to force stale clients to
  * update (spec §4, §8).
  */
-export const CLIENT_VERSION = 1;
+export const CLIENT_VERSION = 2;
 
 /** Ops per `edit` message. */
 export const MAX_OPS_PER_EDIT = 2000;

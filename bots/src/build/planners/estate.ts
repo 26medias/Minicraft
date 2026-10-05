@@ -28,10 +28,10 @@ export interface EstateLayout {
 }
 
 /**
- * Estate lots are huge (up to 81 × 65): with blasts they may be cut deeper than a city block, and filled higher (a
- * palace on a raised terrace).
+ * Estate lots are huge (up to 81 × 65) and City World is hilly: with blasts they may be cut far deeper than a city
+ * block, and filled higher (a temple or a palace on a raised stone terrace).
  */
-export const ESTATE_LIMITS: LotLimits = { maxCut: 16, maxFill: 10, trees: true };
+export const ESTATE_LIMITS: LotLimits = { maxCut: 24, maxFill: 16, trees: true };
 
 /** How deep a dip under the boulevard may be filled (a city avenue: AVENUE_FILL). */
 export const BOULEVARD_FILL = 8;

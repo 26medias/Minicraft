@@ -350,3 +350,20 @@ describe('loadConfig: defaults and validation', () => {
 		expect(cfg.target.token).toBe('tok');
 	});
 });
+
+describe('loadConfig: MC_LOCAL_URL (a local server on another port)', () => {
+	const config = testConfig({ local: { url: 'http://localhost:18090', token: 'e2e' }, live: { url: 'https://live.example', tokenEnv: 'MC_LIVE_TOKEN' } });
+	const load = (target: string, env: Record<string, string>) => loadConfig({ argv: ['--target', target], env, readFile: noFile, homedir: () => '/home/fake', stateRoot: '.state', config });
+	it('points the local target at it', () => {
+		expect(load('local', { MC_LOCAL_URL: 'http://127.0.0.1:18111' }).target.url).toBe('http://127.0.0.1:18111');
+		expect(load('local', {}).target.url).toBe('http://localhost:18090');
+	});
+	it('never touches the live target', () => {
+		expect(load('live', { MC_LOCAL_URL: 'http://127.0.0.1:18111', MC_LIVE_TOKEN: 'secret' }).target.url).toBe('https://live.example');
+	});
+	it('refuses port 8080 and anything but localhost', () => {
+		expect(() => load('local', { MC_LOCAL_URL: 'http://localhost:8080' })).toThrow(ConfigError);
+		expect(() => load('local', { MC_LOCAL_URL: 'https://minicraft-server.leap-forward.ca' })).toThrow(/localhost/);
+		expect(() => load('local', { MC_LOCAL_URL: 'not a url' })).toThrow(ConfigError);
+	});
+});

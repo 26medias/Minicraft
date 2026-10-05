@@ -27,6 +27,10 @@ this guide disagree, the code wins: fix the guide in the same commit.
    fills it with the foundation before any blast (`fillWater`), each cell judged by `checkPlace` as if it were air
    (every rule above still applies) and still holding water when placed; a cell a kid stands in stays water. Nothing
    ever breaks water, and no other bot fills it.
+   **Third (Julien, 2026-10-05): build bots place real water from their blueprints** (wells, farm ditches, fountains,
+   pools): only into air, always last, and only where the water is walled in on its four sides and below (blocks, or
+   the rest of the same pool; `contained`), so it never spreads. Never lava. Each cell goes through `checkPlace` like
+   any block.
 2. **Never touch the live server from tests or agents.** Never `minicraft-server.leap-forward.ca`, never port 8080
    (`loadConfig` refuses it), never `~/minicraft-mp/` (the live database and `~/minicraft-mp/token`), never the live
    token (`MC_LIVE_TOKEN`, `bots/.env.live`). Tests start their own `mcserver` on a free port. Never SIGKILL the

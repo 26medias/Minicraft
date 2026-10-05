@@ -43,7 +43,7 @@ describe('city blueprints', () => {
 				const bp = anyBlueprint(kind, s, seed);
 				for (const b of bp.cells.values()) {
 					expect(known.has(b), `${kind} ${b}`).toBe(true);
-					expect(['water', 'lava', 'tnt', 'sand', 'gravel'].includes(b) && kind !== 'park', `${kind} ${b}`).toBe(false);
+					expect(['lava', 'tnt', 'sand', 'gravel'].includes(b) && kind !== 'park', `${kind} ${b}`).toBe(false);
 				}
 				if (bp.doorX === null) continue;
 				expect(bp.cells.has(`${bp.doorX},1,0`), `${kind} door`).toBe(false);

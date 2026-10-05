@@ -196,7 +196,7 @@ export function park(s: CityStyle, seed: number): Blueprint {
 		if (rim) dr.set(x, 1, z, s.trim);
 	}
 	for (let y = 1; y <= 2; y++) dr.set(c, y, c, s.trim);
-	dr.set(c, 3, c, s.water);
+	dr.set(c, 3, c, s.light); // a lamp on the spout: water up there would spill over the rim
 	// Trees.
 	const trunk = pick(rng, ['oak_log', 'birch_log', 'oak_log']);
 	for (const [tx, tz] of [[4, 4], [12, 4], [4, 12], [12, 12]]) {

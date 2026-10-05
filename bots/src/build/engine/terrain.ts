@@ -5,6 +5,7 @@ import { LIMITS } from '../../brain2/data/limits.data.js';
 import type { WorldView } from '../../port.js';
 import type { Vec3 } from '../../types.js';
 import type { Blueprint } from '../library/draft.js';
+import { LIBRARY } from '../library/registry.js';
 import { ck, type Col } from './geometry.js';
 import type { PlacedBuilding } from './state.js';
 
@@ -129,6 +130,11 @@ export function waterTop(world: WorldView, x: number, z: number): number | null 
 
 /** Why a building cannot stand at this placement (null: it can). */
 /** How much a lot's ground may differ from its floor, and whether trees in it may be cut (cities) or refuse it (villages). */
+/** A coastal building (a port) needs at least this share of its lot over water. */
+export const COASTAL_SHARE = 0.4;
+
+const COASTAL = new Set(LIBRARY.filter((d) => d.coastal).map((d) => d.kind));
+
 export interface LotLimits {
 	maxCut: number; maxFill: number; trees: boolean;
 	/**
@@ -149,21 +155,30 @@ export function lotProblem(t: Terrain, bp: Blueprint, p: PlacedBuilding, taken: 
 	if (t.c.kids.near(cx, cz, (t.c.kidDist ?? LIMITS.SITE_KID_DIST) + Math.max(b.x1 - b.x0, b.z1 - b.z0) / 2)) return 'kid-cells';
 	const top = p.floorY + bp.box.y1 + 1;
 	if (top > 252) return 'too tall';
+	const coastal = COASTAL.has(bp.kind);
+	let wetCols = 0;
 	for (let x = b.x0; x <= b.x1; x++) for (let z = b.z0; z <= b.z1; z++) {
 		if (t.avoided(x, z)) return 'builds';
 		const g = t.top(x, z);
 		if (g < 0) return 'no ground';
 		if (isIce(world.blockName(world.getBlock(x, g, z))) || world.isLiquid(world.getBlock(x, g - 1, z))) return 'liquid';
-		if (g - p.floorY > lim.maxCut) return 'too steep (cut)';
-		if (p.floorY - g > lim.maxFill) return 'too steep (fill)';
-		// Shallow water over the ground: allowed for a bot that fills it, if it is water, shallow and below the floor.
+		// Water over the ground: shallow, for a bot that fills it; any depth under a coastal building's deck.
 		let wet = g;
-		while (lim.shallowWater && world.isLiquid(world.getBlock(x, wet + 1, z))) {
+		while ((lim.shallowWater || coastal) && world.isLiquid(world.getBlock(x, wet + 1, z))) {
 			if (world.blockName(world.getBlock(x, wet + 1, z)) !== 'water') return 'liquid';
 			wet++;
 		}
-		if (wet - g > (lim.shallowWater ?? 0)) return 'deep water';
-		if (wet > g && wet >= p.floorY) return 'liquid';
+		const deck = coastal && wet > g;
+		if (deck) {
+			wetCols++;
+			if (wet >= p.floorY) return 'liquid';
+			if (p.floorY - wet > lim.maxFill) return 'too steep (fill)';
+		} else {
+			if (g - p.floorY > lim.maxCut) return 'too steep (cut)';
+			if (p.floorY - g > lim.maxFill) return 'too steep (fill)';
+			if (wet - g > (lim.shallowWater ?? 0)) return 'deep water';
+			if (wet > g && wet >= p.floorY) return 'liquid';
+		}
 		for (let y = Math.min(g, p.floorY); y <= top; y++) {
 			if (y > g && y <= wet) continue;
 			const v = world.getBlock(x, y, z);
@@ -173,6 +188,7 @@ export function lotProblem(t: Terrain, bp: Blueprint, p: PlacedBuilding, taken: 
 			if (y > g && !lim.trees && isTree(world.blockName(v))) return 'tree';
 		}
 	}
+	if (coastal && wetCols < COASTAL_SHARE * (b.x1 - b.x0 + 1) * (b.z1 - b.z0 + 1)) return 'not by the water';
 	return null;
 }
 

@@ -25,6 +25,8 @@ export interface EstateLayout {
 	lots(rng: () => number, pastKinds: readonly string[]): string[][];
 	/** A site that takes fewer buildings than this is rejected. */
 	minBuildings: number;
+	/** At most this many of a kind in one district (a lot skips a kind already placed that often). */
+	maxPerDistrict?: Readonly<Record<string, number>>;
 }
 
 /**
@@ -135,6 +137,8 @@ export function* searchEstate(t: Terrain, q: EstateSearchQ): Generator<void, { p
 		for (const [i, kinds] of q.layout.lots(q.rng, q.pastKinds).entries()) {
 			const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
 			lot: for (const kind of kinds) {
+				const cap = q.layout.maxPerDistrict?.[kind];
+				if (cap !== undefined && buildings.filter((b) => b.kind === kind).length >= cap) continue;
 				const seed = Math.floor(q.rng() * 2 ** 31);
 				const bp = blueprintOf(kind, q.style, seed);
 				const w = bp.box.x1 - bp.box.x0 + 1;
@@ -144,6 +148,7 @@ export function* searchEstate(t: Terrain, q: EstateSearchQ): Generator<void, { p
 					const why = lotProblem(t, bp, pl, taken, limits);
 					if (why) {
 						count(`lot: ${why.replace(/[0-9-]+/g, '#')}`);
+						yield; // a lot of up to 81 × 65 columns: let the bot answer the server between tries
 						continue;
 					}
 					buildings.push(pl);

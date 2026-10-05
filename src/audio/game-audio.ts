@@ -1,5 +1,5 @@
 import { BLOCKS, WATER, type BlockId } from '../data/blocks.data';
-import { worldToChunk } from '../engine/world/coords';
+import { worldToChunk, wrapDeltaX } from '../engine/world/coords';
 import { SEA_LEVEL } from '../engine/world/generation';
 import { SEA_LEVEL_V2 } from '../engine/world/generation.v2';
 import type { World } from '../engine/world/world';
@@ -96,7 +96,9 @@ export class GameAudio {
 
 	private dist(x: number, y: number, z: number): number {
 		const [ex, ey, ez] = this.player.eyePosition();
-		return Math.hypot(x + 0.5 - ex, y + 0.5 - ey, z + 0.5 - ez);
+		const dx = x + 0.5 - ex;
+		// Planet §A3: a sound just across the seam is near, not 511 blocks away.
+		return Math.hypot(this.world.wraps ? wrapDeltaX(dx) : dx, y + 0.5 - ey, z + 0.5 - ez);
 	}
 
 	// --- The local player ---------------------------------------------------------------------

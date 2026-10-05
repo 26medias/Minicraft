@@ -964,7 +964,7 @@ async function main() {
 			const you = welcome.you;
 			loop.mp = { overlay: mp.overlay };
 			const remote = new RemotePlayers(renderer.scene);
-			const minimap = new Minimap(app, colorTableFromAtlas(atlas));
+			const minimap = new Minimap(app, colorTableFromAtlas(atlas), world.wraps);
 			const who = new Map<number, { name: string; skin: string }>();
 			const addPlayer = (id: number, name: string, skin: string, bot: boolean) => {
 				if (id === you) return;

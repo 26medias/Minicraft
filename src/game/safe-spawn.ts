@@ -3,6 +3,7 @@
  * mp-spawn.ts. player.ts re-exports everything here.
  */
 import type { World } from '../engine/world/world';
+import { wrapX } from '../engine/world/coords';
 
 /**
  * Vertical bounds scale with the world: the void floor is fixed (Noah likes to
@@ -23,11 +24,14 @@ function clamp(v: number, lo: number, hi: number): number {
 	return Math.min(hi, Math.max(lo, v));
 }
 
-/** Brings a saved spawn back into the world, repairing already-broken saves. */
-export function sanitizeSpawn(pos: [number, number, number], height = 64): [number, number, number] {
+export type SpawnOpts = { wraps?: boolean; ceiling?: number };
+
+/** Brings a saved spawn back into the world, repairing already-broken saves. Wrap worlds wrap x (planet §A4). */
+export function sanitizeSpawn(pos: [number, number, number], height = 64, opts: SpawnOpts = {}): [number, number, number] {
+	const x = opts.wraps ? (Number.isFinite(pos[0]) ? wrapX(pos[0]) : 256) : clamp(pos[0], WORLD_MIN_XZ, WORLD_MAX_XZ);
 	return [
-		clamp(pos[0], WORLD_MIN_XZ, WORLD_MAX_XZ),
-		clamp(pos[1], VOID_FLOOR_Y, skyCeilingY(height)),
+		x,
+		clamp(pos[1], VOID_FLOOR_Y, opts.ceiling ?? skyCeilingY(height)),
 		clamp(pos[2], WORLD_MIN_XZ, WORLD_MAX_XZ),
 	];
 }
@@ -42,7 +46,7 @@ export function findSafeSpawn(
 	desired: [number, number, number],
 ): [number, number, number] {
 	const top = world.height - 1;
-	const [dx, dy, dz] = sanitizeSpawn(desired, world.height);
+	const [dx, dy, dz] = sanitizeSpawn(desired, world.height, { wraps: world.wraps });
 
 	const groundAt = (x: number, z: number, from: number): number | null => {
 		const bx = Math.floor(x);
@@ -68,9 +72,10 @@ export function findSafeSpawn(
 				if (Math.max(Math.abs(ox), Math.abs(oz)) !== r) continue;
 				const nx = Math.floor(dx) + ox;
 				const nz = Math.floor(dz) + oz;
-				if (nx < 0 || nx > 511 || nz < 0 || nz > 511) continue;
+				// Wrap worlds search across the seam (getBlock wraps x); the spot found is returned canonical.
+				if ((!world.wraps && (nx < 0 || nx > 511)) || nz < 0 || nz > 511) continue;
 				const g = groundAt(nx + 0.5, nz + 0.5, top);
-				if (g !== null) return [nx + 0.5, g, nz + 0.5];
+				if (g !== null) return [world.canonX(nx) + 0.5, g, nz + 0.5];
 			}
 		}
 	}

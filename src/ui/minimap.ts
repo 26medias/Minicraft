@@ -1,5 +1,6 @@
 // The round, rotating multiplayer minimap (spec §7.6). Geometry and colouring live in minimap-model.ts.
 import { skinColor } from '../data/skins.data';
+import { nearImageX } from '../engine/world/coords';
 import {
 	ColumnCache,
 	MAP_CELLS,
@@ -33,7 +34,7 @@ export class Minimap {
 	private readonly dpr: number;
 	private lastDraw = -Infinity;
 
-	constructor(app: HTMLElement, private readonly colorTable: Uint8Array) {
+	constructor(app: HTMLElement, private readonly colorTable: Uint8Array, private readonly wraps = false) {
 		this.dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
 		this.canvas = document.createElement('canvas');
 		this.canvas.id = 'minimap';
@@ -100,7 +101,8 @@ export class Minimap {
 		yaw: number,
 		o: MinimapOther,
 	): void {
-		const p = toMap(px, pz, yaw, o.x, o.z, MAP_RADIUS_BLOCKS, RADIUS);
+		const ox = nearImageX(o.x, px, this.wraps); // planet §A3: a friend across the seam is near, not 510 blocks away
+		const p = toMap(px, pz, yaw, ox, o.z, MAP_RADIUS_BLOCKS, RADIUS);
 		let { x, y } = p;
 		if (p.clamped) {
 			const k = (RADIUS - RIM_INSET) / RADIUS;

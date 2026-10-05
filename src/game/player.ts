@@ -44,6 +44,8 @@ export class Player {
 	 * his feet leave that column, so landing back on the pad does not throw him again. Not saved: a load starts armed.
 	 */
 	launchedFrom: [number, number] | null = null;
+	/** Planet spec §C4: the y clamp; null = skyCeilingY(height). Set by main.ts on wrap worlds with far land on. */
+	ceiling: number | null = null;
 	readonly height: number;
 
 	constructor(spawn: [number, number, number], height = 64) {
@@ -192,9 +194,9 @@ export class Player {
 			}
 		}
 
-		// Keep the player inside the world. Leaving it horizontally means there is no
-		// ground to land on, which is how an endless fall starts.
-		const [cx, cy, cz] = sanitizeSpawn(this.position, world.height);
+		// Keep the player inside the world: z and y are clamped; on a wrap world x wraps. Leaving it
+		// horizontally means there is no ground to land on, which is how an endless fall starts.
+		const [cx, cy, cz] = sanitizeSpawn(this.position, world.height, { wraps: world.wraps, ceiling: this.ceiling ?? undefined });
 		if (cy !== this.position[1]) {
 			// Landing on the void floor or bumping the ceiling cancels vertical speed,
 			// so the player rests there rather than accumulating velocity.

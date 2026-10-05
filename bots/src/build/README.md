@@ -7,6 +7,23 @@ person or an AI agent asked to add a building, a planner or a whole new bot.
 Read first: the "Rules that must never break" in [`docs/bot-builders-guide.md`](../../../docs/bot-builders-guide.md).
 You will not touch them here, because the engine enforces them, but you must know what they protect.
 
+## Blocks and context
+
+- **The blocks you may use** are the game's block catalog, 384 names such as `oak_planks`, `bricks`,
+  `white_concrete`, `glass`. List them all (run in `bots/`):
+  `../node_modules/.bin/tsx -e "import('minicraft-bot').then(({blockNames}) => console.log(blockNames().join('\n')))"`.
+  Their source is `src/data/blocks.*.data.ts` at the repo root. A name that is not in the catalog fails the tests:
+  `test/build/{town,city}.test.ts` check every style and every library building.
+- **The look of a place** comes from its style (`library/styles.data.ts`): each style is a palette of blocks
+  (foundation, frame, walls, floors, roofs, windows, lamp post and light; city styles add concrete and glass). Generators draw from the style, not from block
+  names. A building in a style looks right in every other style of its family.
+- **Furniture** (beds, tables, shelves, lights) is the `FURNITURE` table in `styles.data.ts`.
+- **The game itself:** a small Minecraft-like sandbox for a 7-year-old (Noah). Mining and placing blocks is the whole
+  game; no mobs, no redstone, no farming. Never build something that needs those to work. The repo's `CLAUDE.md` has the
+  rest.
+- **See what you built** before you ship it: at the repo root, `npx tsx scripts/town-render.ts out.png [x z] [style]` renders a village
+  on the test world as an isometric PNG (`CITY=1` for a city).
+
 ## The parts
 
 | Part | Folder | What it does | You add one when… |
@@ -229,7 +246,7 @@ A planner asks through `ctx.selector.choose(what, state, question, options, fall
   120 000 to 600 000 ms). Under a loaded machine the default 5 s fails tests that pass alone.
 - **Don't regenerate the golden fixtures to make a test pass.** They exist to catch an unintended change. Regenerate
   them only for an intended change to the Village or City bot, and say so in the commit.
-- **Preview:** `npx tsx scripts/town-render.ts out.png [x z] [style]` for a village; with `CITY=1` for a city.
+- **Preview** (at the repo root): `npx tsx scripts/town-render.ts out.png [x z] [style]` for a village; with `CITY=1` for a city.
 
 ## Running live
 

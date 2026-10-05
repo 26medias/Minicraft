@@ -39,6 +39,17 @@ describe('blast exports', () => {
 		expect(new Set(destroyed.map((c) => c.x))).toEqual(new Set([-1, 0, 1]));
 	});
 
+	it('a tunnel across the seam of a planet world (wraps) comes back canonical (x 0 … 511)', () => {
+		// Red on: no `resolve` adapter (detonate calls world.resolve, a BotWorld has none: TypeError), or one that keeps x raw.
+		const planet = { ...world, inBounds: (_x: number, y: number, z: number) => y >= 0 && y < 256 && z >= 0 && z < 512, wraps: true };
+		const { destroyed } = blastCells(planet, 'tunnel_tnt', { x: 509, y: 20, z: 5 }, 'px');
+		expect(destroyed.length).toBe(9 * TUNNEL_LENGTH);
+		const xs = new Set(destroyed.map((c) => c.x));
+		for (const x of xs) expect(x >= 0 && x < 512).toBe(true);
+		expect(xs.has(0)).toBe(true);
+		expect(xs.has(512)).toBe(false);
+	});
+
 	it('the flatten and tunnel recipes are the Craft tab rows', () => {
 		const f = RECIPES.find((r) => r.id === 'flatten_tnt')!;
 		expect(f.output).toEqual({ kind: 'block', name: 'flatten_tnt', count: 1 });

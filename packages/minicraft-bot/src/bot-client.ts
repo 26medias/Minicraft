@@ -16,6 +16,7 @@ import { PICKAXES, type PickaxeTier } from '../../../src/data/crafting.data';
 import type { Face } from '../../../src/data/blocks.base.data';
 import { EYE_HEIGHT, FLY_SPEED, WALK_SPEED } from '../../../src/game/player-constants';
 import { NEWEST_GEN_VERSION } from '../../../src/engine/world/generation';
+import { wrapDeltaX } from '../../../src/engine/world/coords';
 import { AIR, BLOCKS, BLOCK_BY_NAME, isLiquid, isSolid } from '../../../src/data/blocks.data';
 import {
 	CLIENT_VERSION,
@@ -335,7 +336,7 @@ export class BotClient {
 		this.assertConnected('move');
 		finite('move', pose.x, pose.y, pose.z, pose.yaw ?? 0, pose.pitch ?? 0);
 		this.cancelMotion();
-		this.cur = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw ?? this.cur.yaw, pitch: clampPitch(pose.pitch ?? this.cur.pitch) };
+		this.cur = { x: this.core!.wrapPos(pose.x), y: pose.y, z: pose.z, yaw: pose.yaw ?? this.cur.yaw, pitch: clampPitch(pose.pitch ?? this.cur.pitch) };
 	}
 
 	/**
@@ -356,7 +357,7 @@ export class BotClient {
 		this.cancelMotion();
 		if (this.state !== 'connected') return Promise.resolve('cancelled');
 		return new Promise<WalkResult>((resolve, reject) => {
-			this.motion = { kind: 'walk', tx: target.x, tz: target.z, falling: false, speed, resolve, reject };
+			this.motion = { kind: 'walk', tx: this.core!.wrapPos(target.x), tz: target.z, falling: false, speed, resolve, reject };
 		});
 	}
 
@@ -380,15 +381,16 @@ export class BotClient {
 		this.cancelMotion();
 		if (this.state !== 'connected') return Promise.resolve('cancelled');
 		const w = this.core!;
-		if (!w.inBounds(target.x, target.y, target.z) || target.y + BODY_HEIGHT > w.height) {
+		const tx = w.wrapPos(target.x);
+		if (!w.inBounds(tx, target.y, target.z) || target.y + BODY_HEIGHT > w.height) {
 			return Promise.reject(new BlockedError({ ...this.cur }, 'noGround', 'flyTo'));
 		}
 		const c = this.cur;
-		const d0 = Math.hypot(target.x - c.x, target.y - c.y, target.z - c.z);
+		const d0 = Math.hypot(this.dX(tx, c.x), target.y - c.y, target.z - c.z);
 		return new Promise<WalkResult>((resolve, reject) => {
 			this.motion = {
 				kind: 'fly',
-				tx: target.x,
+				tx,
 				ty: target.y,
 				tz: target.z,
 				startY: c.y,
@@ -417,7 +419,7 @@ export class BotClient {
 		this.assertConnected('place');
 		const id = blockId(name);
 		if (id === LAMP_ID && color !== undefined) colorToInt(color);
-		const fx = Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
+		const fx = this.core!.canonX(x), fy = Math.floor(y), fz = Math.floor(z);
 		return this.edit(() => {
 			if (id === null || !this.placeable(id, name) || !this.core!.inBounds(fx, fy, fz) || this.insideKid(fx, fy, fz)) return false;
 			return this.write(fx, fy, fz, id, id === LAMP_ID ? color : undefined);
@@ -427,7 +429,7 @@ export class BotClient {
 	/** Breaks the block at a cell (to air). Waits the edit gap. Resolves false for bedrock, air, out of the world. */
 	break(x: number, y: number, z: number): Promise<boolean> {
 		this.assertConnected('break');
-		const fx = Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
+		const fx = this.core!.canonX(x), fy = Math.floor(y), fz = Math.floor(z);
 		return this.edit(() => {
 			const w = this.core!;
 			if (!w.inBounds(fx, fy, fz)) return false;
@@ -454,7 +456,7 @@ export class BotClient {
 			const out: Array<{ x: number; y: number; z: number }> = [];
 			const t = Date.now();
 			for (const c of cells) {
-				const x = Math.floor(c.x), y = Math.floor(c.y), z = Math.floor(c.z);
+				const x = w.canonX(c.x), y = Math.floor(c.y), z = Math.floor(c.z);
 				if (!w.inBounds(x, y, z)) continue;
 				const id = w.getBlock(x, y, z);
 				if (id === AIR || id === BEDROCK_ID || isLiquid(id) || (c.expect !== undefined && id !== c.expect) || this.insideKid(x, y, z)) continue;
@@ -488,7 +490,7 @@ export class BotClient {
 		this.assertConnected('mine');
 		this.cancelMine();
 		if (this.state !== 'connected') return Promise.resolve(false);
-		const fx = Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
+		const fx = this.core!.canonX(x), fy = Math.floor(y), fz = Math.floor(z);
 		const id = this.core!.getBlock(fx, fy, fz);
 		if (!isRemovableId(id)) return Promise.resolve(false);
 		this.face(fx + 0.5, fy + 0.5, fz + 0.5);
@@ -848,7 +850,7 @@ export class BotClient {
 			w.falling = cur.y > g;
 			return;
 		}
-		const dx = w.tx - cur.x, dz = w.tz - cur.z;
+		const dx = this.dX(w.tx, cur.x), dz = w.tz - cur.z;
 		const d = Math.hypot(dx, dz);
 		if (d <= ARRIVE) return this.arrive(w);
 		const s = Math.min(d, STEP * w.speed);
@@ -875,17 +877,17 @@ export class BotClient {
 		const fy = Math.floor(cur.y);
 		if (ny < fy && (world.isSolid(world.getBlock(nx, fy, nz)) || world.isSolid(world.getBlock(nx, fy + 1, nz)))) return this.blocked(w, 'wall');
 		cur.yaw = Math.atan2(-dx, -dz);
-		cur.x = nx;
+		cur.x = world.wrapPos(nx);
 		cur.z = nz;
 		cur.y = Math.max(ny, cur.y - MAX_DROP);
 		w.falling = cur.y > ny;
-		if (!w.falling && Math.hypot(w.tx - nx, w.tz - nz) <= ARRIVE) this.arrive(w);
+		if (!w.falling && Math.hypot(this.dX(w.tx, cur.x), w.tz - nz) <= ARRIVE) this.arrive(w);
 	}
 
 	private stepFly(f: Flight): void {
 		const cur = this.cur;
 		if (++f.ticks > f.maxTicks) return this.blocked(f, 'wall');
-		const dx = f.tx - cur.x, dy = f.ty - cur.y, dz = f.tz - cur.z;
+		const dx = this.dX(f.tx, cur.x), dy = f.ty - cur.y, dz = f.tz - cur.z;
 		const d = Math.hypot(dx, dy, dz), h = Math.hypot(dx, dz);
 		if (d <= 1e-9) return this.arrive(f);
 		this.face(f.tx, f.ty + EYE_HEIGHT, f.tz);
@@ -901,11 +903,11 @@ export class BotClient {
 			return this.arrive(f);
 		}
 		const nx = cur.x + (dx / d) * s, ny = cur.y + (dy / d) * s, nz = cur.z + (dz / d) * s;
-		if (!hold && s < d && this.bodyClear(nx, ny, nz)) return void Object.assign(cur, { x: nx, y: ny, z: nz });
+		if (!hold && s < d && this.bodyClear(nx, ny, nz)) return void Object.assign(cur, { x: this.core!.wrapPos(nx), y: ny, z: nz });
 		// 2. Horizontally, at the same height.
 		if (hClear) {
 			f.climbed = false;
-			return void Object.assign(cur, { x: hx, z: hz });
+			return void Object.assign(cur, { x: this.core!.wrapPos(hx), z: hz });
 		}
 		// 3. Straight down toward the target's height when the way across is open at that height (under an
 		// overhang open at the side), unless it just climbed.
@@ -955,8 +957,14 @@ export class BotClient {
 		m.resolve('cancelled');
 	}
 
+	/** x − fromX, the short way round the seam on a wrap world (planet spec §4). */
+	private dX(x: number, fromX: number): number {
+		const d = x - fromX;
+		return this.core!.wraps ? wrapDeltaX(d) : d;
+	}
+
 	private face(x: number, y: number, z: number): void {
-		const dx = x - this.cur.x, dy = y - (this.cur.y + EYE_HEIGHT), dz = z - this.cur.z;
+		const dx = this.dX(x, this.cur.x), dy = y - (this.cur.y + EYE_HEIGHT), dz = z - this.cur.z;
 		const h = Math.hypot(dx, dz);
 		if (h > 1e-9) this.cur.yaw = Math.atan2(-dx, -dz);
 		if (h > 1e-9 || dy !== 0) this.cur.pitch = clampPitch(Math.atan2(dy, h));
@@ -993,11 +1001,17 @@ export class BotClient {
 		return isSolid(id) || isLiquid(id);
 	}
 
-	/** True when the cell overlaps a kid's body box (x ± 0.3, z ± 0.3, feet to feet + 1.8). Bots and pose-less players don't count. */
+	/**
+	 * True when the cell overlaps a kid's body box (x ± 0.3, z ± 0.3, feet to feet + 1.8). Bots and pose-less players
+	 * don't count. `x` is canonical; on a wrap world a kid straddling the seam overlaps cells on both sides.
+	 */
 	private insideKid(x: number, y: number, z: number): boolean {
+		const wraps = this.core?.wraps ?? false;
 		for (const p of this.others.values()) {
 			if (p.bot || !p.hasPos) continue;
-			if (x < Math.floor(p.x - 0.3) || x > Math.floor(p.x + 0.3)) continue;
+			const x0 = Math.floor(p.x - 0.3), x1 = Math.floor(p.x + 0.3);
+			const inX = (cx: number) => cx >= x0 && cx <= x1;
+			if (!(inX(x) || (wraps && (inX(x + 512) || inX(x - 512))))) continue;
 			if (z < Math.floor(p.z - 0.3) || z > Math.floor(p.z + 0.3)) continue;
 			if (y < Math.floor(p.y) || y > Math.floor(p.y + 1.8)) continue;
 			return true;

@@ -1259,7 +1259,8 @@ describe('flyTo (spec §12b)', () => {
 
 	it('an out-of-world target → BlockedError{noGround}', async () => {
 		const { bot, ws } = await connected({ spawn: { x: PLAT.x + 0.5, y: PLAT.y, z: PLAT.z + 0.5 } });
-		for (const t of [{ x: -5, y: PLAT.y, z: PLAT.z }, { x: PLAT.x, y: 400, z: PLAT.z }, { x: PLAT.x, y: -3, z: PLAT.z }]) {
+		// z = −5, not x: a planet world (gen ≥ 3) wraps x, so x = −5 is in the world (cell 507).
+		for (const t of [{ x: PLAT.x, y: PLAT.y, z: -5 }, { x: PLAT.x, y: 400, z: PLAT.z }, { x: PLAT.x, y: -3, z: PLAT.z }]) {
 			const caught = bot.flyTo(t).then(() => null, (e: unknown) => e);
 			await vi.advanceTimersByTimeAsync(POS_EVERY_MS * 2);
 			expect(await caught).toMatchObject({ reason: 'noGround' });
@@ -1475,5 +1476,93 @@ describe('breakMany', () => {
 		expect(bot.journal().map((e) => [e.x, e.oldId, e.newId])).toEqual([[10, STONE, AIR], [11, STONE, AIR]]);
 		expect(await bot.revert()).toBe(2);
 		expect(bot.world.getBlock(10, 200, 10)).toBe(STONE);
+	});
+});
+
+describe('planet worlds: the east–west seam (planet spec §4)', () => {
+	const Y = 200, Z = 256;
+	/** The flight path at the seam must be open air in the oracle (gen 3 now, gen 4 after G3; checked, not assumed). */
+	function assertAir(x0: number, x1: number): void {
+		for (let x = x0; x <= x1; x++) for (let y = Y; y <= Y + 2; y++) {
+			const wx = ((x % 512) + 512) % 512;
+			if (oracle.getBlock(wx, y, Z) !== AIR) throw new Error(`test setup: (${wx}, ${y}, ${Z}) is not air`);
+		}
+	}
+
+	it('BotWorld.wraps is true on a wrap world (gen ≥ 3), and any x is inside it (y and z still bounded)', async () => {
+		const { res } = await connected();
+		expect(res.world.wraps).toBe(true);
+		// Red on: WorldCore.inBounds kept as the strict World.inBounds (0 ≤ x < 512).
+		expect([res.world.inBounds(512, Y, Z), res.world.inBounds(-1, Y, Z), res.world.inBounds(-600.5, Y, Z)]).toEqual([true, true, true]);
+		expect([res.world.inBounds(5, Y, -1), res.world.inBounds(5, Y, 512), res.world.inBounds(5, 256, Z)]).toEqual([false, false, false]);
+	});
+
+	it('flyTo across the seam goes the short way and every pose x is canonical', async () => {
+		assertAir(505, 517);
+		const { bot, ws } = await connected({ spawn: { x: 510.5, y: Y, z: Z + 0.5 } });
+		const before = ws.of('pos').length;
+		const done = bot.flyTo({ x: 1.5, y: Y, z: Z + 0.5 });
+		await vi.advanceTimersByTimeAsync(POS_EVERY_MS * 30);
+		await expect(done).resolves.toBe('arrived');
+		const xs = ws.of('pos').slice(before).map((m) => m.x as number);
+		expect(xs.length).toBeLessThan(15); // 3 blocks, not 509
+		for (const x of xs) {
+			expect(x).toBeGreaterThanOrEqual(0);
+			expect(x).toBeLessThan(512);
+		}
+		expect(bot.pose().x).toBeCloseTo(1.5, 9);
+	});
+
+	it('walkTo across the seam takes the short way (the target given past the seam)', async () => {
+		assertAir(505, 517);
+		const { bot } = await connected({ spawn: { x: 510.5, y: Y, z: Z + 0.5 } });
+		// A stone path at Y-1 across the seam, built with the bot's own world writes.
+		for (let x = 505; x <= 517; x++) coreOf(bot.world).localSet(x, Y - 1, Z, STONE);
+		const done = bot.walkTo({ x: 514.5, z: Z + 0.5 }); // = 2.5 on the far side
+		await vi.advanceTimersByTimeAsync(POS_EVERY_MS * 30);
+		await expect(done).resolves.toBe('arrived');
+		expect(bot.pose().x).toBeCloseTo(2.5, 9);
+	});
+
+	it('place at x = 512 writes and sends cell 0', async () => {
+		assertAir(511, 512);
+		const { bot, ws } = await connected({ spawn: { x: 509.5, y: Y, z: Z + 0.5 } });
+		await expect(bot.place(512, Y, Z, 'stone')).resolves.toBe(true);
+		const ops = ws.of('edit').at(-1)!.ops as number[][];
+		expect(ops.map((o) => o.slice(0, 4))).toEqual([[0, Y, Z, STONE]]);
+		expect(bot.world.getBlock(0, Y, Z)).toBe(STONE);
+		expect(bot.world.isEdited(512, Y, Z)).toBe(true);
+	});
+
+	it('break at x = -1 removes cell 511', async () => {
+		assertAir(511, 511);
+		const { bot, ws } = await connected({ spawn: { x: 2.5, y: Y, z: Z + 0.5 } });
+		coreOf(bot.world).localSet(511, Y, Z, STONE);
+		await expect(bot.break(-1, Y, Z)).resolves.toBe(true);
+		const ops = ws.of('edit').at(-1)!.ops as number[][];
+		expect(ops.map((o) => o.slice(0, 4))).toEqual([[511, Y, Z, AIR]]);
+	});
+
+	it('a gen-2 world does not wrap: x = 512 is outside the world', async () => {
+		const bot = client();
+		const p = bot.connect({ world: 'world-1', name: 'Robo', skin: 'enderman' });
+		const ws = FakeWS.last;
+		ws.open();
+		ws.recv(welcome({ world: { uuid: 'world-1', name: 'Old', seed: SEED, gen: 2, height: 256, mustMine: false } }));
+		ws.recvBin(snapshot([]));
+		const res = await p;
+		expect(res.world.wraps).toBe(false);
+		expect(res.world.inBounds(512, Y, Z)).toBe(false);
+		await expect(bot.place(512, Y, Z, 'stone')).resolves.toBe(false);
+	});
+
+	it('a welcome for an unknown generator rejects connect() with ServerRefusedError 4005', async () => {
+		const bot = client();
+		const p = bot.connect({ world: 'world-1', name: 'Robo', skin: 'enderman' });
+		const ws = FakeWS.last;
+		ws.open();
+		ws.recv(welcome({ world: { uuid: 'world-1', name: 'Future', seed: SEED, gen: 99, height: 256, mustMine: false } }));
+		ws.recvBin(snapshot([]));
+		await expect(p).rejects.toMatchObject({ name: 'ServerRefusedError', code: 4005, message: 'gen_unsupported' });
 	});
 });

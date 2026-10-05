@@ -90,7 +90,8 @@ describe('every coordinate API floors x, y, z', () => {
 	it('getBlock', () => {
 		const { view: world } = setup([[10, 100, 10, STONE, 0, 0]]);
 		expect(world.getBlock(10.9, 100.2, 10.5)).toBe(STONE);
-		expect(world.getBlock(-0.5, 100, 10)).toBe(AIR); // floor(−0.5) = −1: out of bounds
+		// floor(−0.5) = −1: out of bounds. In z: a planet world (gen ≥ 3) wraps x, so x = −1 is cell 511.
+		expect(world.getBlock(10, 100, -0.5)).toBe(AIR);
 	});
 
 	it('groundY, surfaceY, region and findNearest', () => {
@@ -168,7 +169,7 @@ describe('groundY', () => {
 		const { x, y, z } = flatSpot();
 		const { world } = setup();
 		expect(world.groundY(x, z, y + 100)).toBeNull();
-		expect(world.groundY(-10, z, y)).toBeNull();
+		expect(world.groundY(x, -10, y)).toBeNull(); // z: x wraps on a planet world
 	});
 });
 
@@ -179,7 +180,7 @@ describe('surfaceY', () => {
 		expect(world.surfaceY(x, z)).toBe(y - 1);
 		world.localSet(x, y + 5, z, STONE);
 		expect(world.surfaceY(x, z)).toBe(y + 5);
-		expect(world.surfaceY(-3, 5)).toBe(-1);
+		expect(world.surfaceY(5, -3)).toBe(-1); // z: x wraps on a planet world
 	});
 });
 
@@ -276,8 +277,9 @@ describe('localSet', () => {
 
 	it('an out-of-world write stores no lamp colour (M-5)', () => {
 		const { world, sent } = setup();
-		world.localSet(-1, 200, 0, LAMP, '#FF0000');
-		expect(world.colorAt(-1, 200, 0)).toBeNull();
+		// z = −1 (a planet world wraps x: x = −1 is cell 511, in the world).
+		world.localSet(0, 200, -1, LAMP, '#FF0000');
+		expect(world.colorAt(0, 200, -1)).toBeNull();
 		expect(sent).toEqual([]);
 	});
 

@@ -163,6 +163,10 @@ Run it with `npx tsx bot.ts`. Stop it with Ctrl-C: the server sees the bot leave
 - **`pitch`** is in radians. Positive looks up; it is clamped to ±π/2.
 - Coordinates are world blocks. Every `BotWorld` method floors x, y and z, so `getBlock(10.7, 64.2, 3.9)`
   reads cell (10, 64, 3). The world is 512 × 512 blocks and 256 high.
+- **Planet worlds:** worlds with `gen` ≥ 3 wrap east–west (`world.wraps`): x = 511 is next to x = 0,
+  every x the SDK returns or sends is canonical (0 … 511), `place`/`break` accept any x, and
+  `walkTo`/`flyTo` go the short way round. Use `wrapDeltaX(a − b)` for distances along x (exported).
+  Older worlds keep their edges.
 - `WALK_SPEED` is 5 blocks/s, the same as a kid walking. `FLY_SPEED` is 10 blocks/s, a kid flying at the
   default speed. `POS_EVERY_MS` is 100: the bot's pose is sent at most 10 times a second.
 
@@ -333,7 +337,9 @@ generated yet.
 `blockNames()` lists every block name. Other exports: `generateChunkBlocks(seed, gen, cx, cz)` (a
 chunk's generated ids), `isSolidId(id)` and `isLiquidId(id)` (the catalog's rules as pure functions, the
 same ones `world.isSolid`/`isLiquid` use), `CLIENT_VERSION`, `EYE_HEIGHT`, `WALK_SPEED`, `FLY_SPEED` and
-`POS_EVERY_MS`. `worldSpawn(seed, gen)` is the world's generated spawn column (the point a `'first'` join
+`POS_EVERY_MS`. For planet worlds: `wrapX(x)` (any x into canonical [0, 512)), `wrapDeltaX(dx)` (an x
+difference the short way round the seam), `worldWraps(gen)` (true for `gen` ≥ 3), `isKnownGen(gen)` (a
+generator this SDK can build) and `NEWEST_GEN_VERSION` (the generator new worlds use). `worldSpawn(seed, gen)` is the world's generated spawn column (the point a `'first'` join
 spawns at). `WORLDGEN_BLOCKS` is every block name the world generator places (a bot can mine only these);
 `CRAFTED_ONLY` is every block name only crafting makes (never mined, never held by a bot).
 

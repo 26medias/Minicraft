@@ -10,7 +10,7 @@
 import { World } from '../../../src/engine/world/world';
 import { ChunkOverlay } from '../../../src/engine/world/overlay';
 import { applyRemoteOps } from '../../../src/engine/world/apply-remote';
-import { CHUNK_SIZE_X, CHUNK_SIZE_Z, chunkIndex, chunkIndexOrNeg, worldToChunk, type WorldHeight } from '../../../src/engine/world/coords';
+import { CHUNK_SIZE_X, CHUNK_SIZE_Z, chunkIndex, chunkIndexOrNeg, worldToChunk, wrapCx, type WorldHeight } from '../../../src/engine/world/coords';
 import { AIR, BLOCKS, BLOCK_BY_NAME, isLiquid as isLiquidId, isSolid as isSolidId } from '../../../src/data/blocks.data';
 import { MpSync, type StorageLike } from '../../../src/net/mp-sync';
 import { decodeSnapshot } from '../../../src/net/snapshot';
@@ -130,9 +130,24 @@ export class WorldCore {
 		return this.world.height;
 	}
 
-	/** True when the (floored) cell is inside the world. */
+	/** True on a wrap world (genVersion ≥ 3, planet spec §3): x = 511 is next to x = 0. */
+	get wraps(): boolean {
+		return this.world.wraps;
+	}
+
+	/** A cell's x as stored and sent: floored, and wrapped into 0 … 511 on a wrap world. */
+	canonX(x: number): number {
+		return this.world.canonX(Math.floor(x));
+	}
+
+	/** A position's x (not floored): wrapped into [0, 512) on a wrap world. */
+	wrapPos(x: number): number {
+		return this.world.canonX(x);
+	}
+
+	/** True when the (floored) cell is inside the world; on a wrap world any x is. */
 	inBounds(x: number, y: number, z: number): boolean {
-		return this.world.inBounds(Math.floor(x), Math.floor(y), Math.floor(z));
+		return this.world.resolve(Math.floor(x), Math.floor(y), Math.floor(z)) !== null;
 	}
 
 	/** The block id at a cell; the chunk is generated on first read. Out of the world: AIR (0). */
@@ -224,7 +239,7 @@ export class WorldCore {
 			if (d > r * r || d >= bestD) continue;
 			if (this.world.getBlock(x, y, z) !== id) continue;
 			bestD = d;
-			best = { x, y, z };
+			best = { x: this.canonX(x), y, z };
 		}
 		return best;
 	}
@@ -246,7 +261,7 @@ export class WorldCore {
 	 * (`#RRGGBB`) is used, and validated (throws), only for a lamp.
 	 */
 	localSet(x: number, y: number, z: number, id: number, color?: string, flush = true): void {
-		const fx = Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
+		const fx = this.canonX(x), fy = Math.floor(y), fz = Math.floor(z);
 		const key = `${fx},${fy},${fz}`;
 		if (id === LAMP_ID && color !== undefined) colorToInt(color);
 		if (!this.world.inBounds(fx, fy, fz)) return;
@@ -284,12 +299,12 @@ export class WorldCore {
 
 	/** The lamp colour the bot knows for a cell (#RRGGBB), or null. */
 	colorAt(x: number, y: number, z: number): string | null {
-		return this.colors.get(`${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`) ?? null;
+		return this.colors.get(`${this.canonX(x)},${Math.floor(y)},${Math.floor(z)}`) ?? null;
 	}
 
 	/** True when the cell is in the server overlay, or was written locally by this bot since the last reset. */
 	isEdited(x: number, y: number, z: number): boolean {
-		const fx = Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
+		const fx = this.canonX(x), fy = Math.floor(y), fz = Math.floor(z);
 		if (!this.world.inBounds(fx, fy, fz)) return false; // the overlay aliases out-of-world chunks
 		if (this.overlay.get(fx, fy, fz)) return true;
 		const { cx, cz } = worldToChunk(fx, fz);
@@ -298,6 +313,7 @@ export class WorldCore {
 
 	/** The union of the server overlay and this bot's own local writes for chunk (cx, cz), in world coordinates. */
 	editedCellsInChunk(cx: number, cz: number): Array<[number, number, number]> {
+		if (this.wraps) cx = wrapCx(cx);
 		const seen = new Set<string>();
 		const out: Array<[number, number, number]> = [];
 		for (const c of this.overlay.cellsIn(cx, cz)) {
@@ -375,7 +391,12 @@ export class BotWorld {
 		return core(this).height;
 	}
 
-	/** True when the (floored) cell is inside the world. */
+	/** True on a wrap world (genVersion ≥ 3): x = 511 is next to x = 0, and every x is canonical 0 … 511. */
+	get wraps(): boolean {
+		return core(this).wraps;
+	}
+
+	/** True when the (floored) cell is inside the world; on a wrap world any x is (y, z still bounded). */
 	inBounds(x: number, y: number, z: number): boolean {
 		return core(this).inBounds(x, y, z);
 	}

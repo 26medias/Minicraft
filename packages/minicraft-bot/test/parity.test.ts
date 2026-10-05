@@ -67,7 +67,7 @@ describe('worldgen parity through dist/index.js', () => {
 
 	it('the bundle carries the shared constants', async () => {
 		const sdk = await loadDist();
-		expect([sdk.CLIENT_VERSION, sdk.POS_EVERY_MS, sdk.WALK_SPEED, sdk.EYE_HEIGHT]).toEqual([1, 100, 5, 1.6]);
+		expect([sdk.CLIENT_VERSION, sdk.POS_EVERY_MS, sdk.WALK_SPEED, sdk.EYE_HEIGHT]).toEqual([2, 100, 5, 1.6]);
 		expect(sdk.blockNames()).toContain('stone');
 	});
 

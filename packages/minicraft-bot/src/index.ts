@@ -11,6 +11,9 @@ export { BotWorld, blockId, blockName, blockNames, raycastVoxel } from './bot-wo
 export type { BlockChangeListener, Pose, Vec3 } from './bot-world';
 export { BlockedError, NotConnectedError, OutdatedClientError, ReplacedError, ServerRefusedError } from './errors';
 export { CLIENT_VERSION, POS_EVERY_MS } from '../../../src/net/protocol';
+/** Planet worlds (gen ≥ 3) wrap east–west: x = 511 is next to x = 0. Canonical x is 0 … 511. */
+export { wrapX, wrapDeltaX } from '../../../src/engine/world/coords';
+export { worldWraps, isKnownGen, NEWEST_GEN_VERSION } from '../../../src/engine/world/generation';
 export type { EditOut, FxMsg, LeavingMsg, Spawn, WorldListing } from '../../../src/net/protocol';
 export { EYE_HEIGHT, FLY_SPEED, WALK_SPEED } from '../../../src/game/player-constants';
 /** The catalog's solidity rules, as pure functions of a block id (the same ones `BotWorld.isSolid` / `isLiquid` use). */

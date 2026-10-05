@@ -596,6 +596,13 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				check(ws === 0, `Single Player → New World → Play: ${ws} WebSocket constructions (all sockets: ${JSON.stringify(await p.evaluate(() => (window as any).__wsUrls))})`);
 				check(await p.evaluate(() => (window as any).__mc.mp === null), 'solo: no multiplayer session objects');
 				check(await p.locator('#minimap').count() === 0, 'solo: no minimap');
+				// The M map works in solo too (docs/map.md), with no friends on it.
+				await p.keyboard.press('KeyM');
+				await sleep(300);
+				check(await p.evaluate(() => (window as any).__mc.map.isOpen() as boolean) && await p.locator('#world-map').isVisible(), 'solo: M opens the map');
+				await p.keyboard.press('KeyM');
+				await sleep(200);
+				check(!(await p.evaluate(() => (window as any).__mc.map.isOpen() as boolean)), 'solo: M closes it');
 				await ctx.close();
 			});
 		}

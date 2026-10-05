@@ -86,7 +86,7 @@ export interface TownOpts {
 	planPath?: string;
 	log: (o: Record<string, unknown>) => void; status?: (line: string) => void;
 	rng: () => number; clock?: () => number; paceMs?: number; statusEveryMs?: number;
-	/** The wait after a plan that found no place (default 60 s; tests shorten it). */
+	/** The wait after a plan that found no place (default 60 s, doubling after each failure up to 16×; tests shorten it). */
 	retryMs?: number;
 	known: ReadonlySet<string>;
 	/** Which bot this is: its planner, kid rules, style family, anchor, state dir (bots/<id>.ts). */
@@ -993,8 +993,10 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		}
 		const t = file.town ?? (await plan());
 		if (!t) {
-			stats.current = `no place for a ${what} found; waiting`;
-			await sleep(o.retryMs ?? 60_000);
+			// A full world: each failed search waits twice as long as the last (at most 16×), so searching stays cheap.
+			const wait = (o.retryMs ?? 60_000) * 2 ** Math.min(Math.max(0, failedPlans - 1), 4);
+			stats.current = `no place for a ${what} found; trying again in ${Math.round(wait / 60_000)} min`;
+			await sleep(wait);
 			return;
 		}
 		for (let i = 0; i < t.elements.length; i++) {

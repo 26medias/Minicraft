@@ -193,17 +193,19 @@ describe('a planned district', () => {
 		const statePath = join(mkdtempSync(join(tmpdir(), 'rotate-')), 'Bot.json');
 		writeFileSync(statePath, JSON.stringify({ v: 1, town: null, past: [a, b], owned: {}, pastKinds: [] }));
 		const anchors: string[] = [];
+		const times: number[] = [];
 		let t = 1_000_000;
 		const h = runBuildBot({
 			def: { ...mansionBot, planner: () => ({
 				...mansionBot.planner(),
 				*search(ctx) {
 					anchors.push(`${ctx.anchor.x},${ctx.anchor.z}`);
+					times.push(Date.now());
 					return { candidate: null, counts: {}, tried: 0 };
 				},
 			}) },
 			name: 'Bot', body, world, spawn: { x: 256, y: 0, z: 256 }, noEdits: true, statePath, log: () => undefined,
-			rng: seededRng(11), clock: () => (t += 700), paceMs: 0, known, maxRadius: 150, retryMs: 10,
+			rng: seededRng(11), clock: () => (t += 700), paceMs: 0, known, maxRadius: 150, retryMs: 100,
 		});
 		const end = Date.now() + 60_000;
 		while (Date.now() < end && anchors.length < 9) await new Promise((r) => setTimeout(r, 20));
@@ -211,5 +213,7 @@ describe('a planned district', () => {
 		// Three rings per plan; the last district (b) first, then a, then b again.
 		const perPlan = [anchors[0], anchors[3], anchors[6]];
 		expect(perPlan).toEqual(['330,120', '130,320', '330,120']);
+		// And each failed plan waits twice as long as the last before the next (100 ms, then 200): the gap grows by ~100.
+		expect((times[6] - times[3]) - (times[3] - times[0]), 'the second wait is longer by one base wait').toBeGreaterThanOrEqual(70);
 	}, 120_000);
 });

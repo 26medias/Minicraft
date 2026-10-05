@@ -1,6 +1,6 @@
 /** Shared test fixtures: welcome messages, snapshots, a fake WebSocket. */
 import { encodeSnapshot } from '../../../src/net/snapshot';
-import { type Op, type Welcome } from '../../../src/net/protocol';
+import { type GeoTag, type Op, type TagLimits, type Welcome } from '../../../src/net/protocol';
 import { NEWEST_GEN_VERSION } from '../../../src/engine/world/generation';
 
 export const SEED = 12345;
@@ -80,4 +80,26 @@ export class FakeWS {
 	of(t: string): Array<Record<string, unknown>> {
 		return this.sent.filter((m) => m.t === t);
 	}
+}
+
+/** The server's tag limits as a `welcome.tags` (spec §3.3). */
+export const LIMITS: TagLimits = { maxPerWorld: 4000, maxPerTagger: 2000, maxData: 4096, maxBytesWorld: 2_097_152, maxBytesTagger: 1_048_576 };
+
+/** A stored tag as the server sends it; override what a test cares about. */
+export function geoTag(over: Partial<GeoTag> = {}): GeoTag {
+	return {
+		id: 1,
+		type: 'road',
+		key: '',
+		box: [10, 64, 10, 12, 64, 10],
+		visible: false,
+		label: '',
+		tagger: 'robo',
+		by: 'Robo',
+		rev: 1,
+		created: 1_000,
+		updated: 1_000,
+		data: {},
+		...over,
+	};
 }

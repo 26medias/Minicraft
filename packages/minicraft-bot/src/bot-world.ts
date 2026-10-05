@@ -18,6 +18,7 @@ import { colorToInt, intToColor, type EditOut, type Op, type Welcome } from '../
 import { raycastVoxel as gameRaycast, type VoxelHit } from '../../../src/engine/input/raycast';
 import { resolveMpSpawn } from '../../../src/game/mp-spawn';
 import type { Spawn } from '../../../src/net/protocol';
+import { GeotagStore, type GeotagView } from './geotags';
 
 /**
  * A pose. `y` is the FEET (the eye is `y + EYE_HEIGHT`). `yaw` in radians, forward = (−sin yaw, 0, −cos yaw),
@@ -85,6 +86,9 @@ export class WorldCore {
 	/** Cells this bot wrote with localSet since the last reset, per chunk (localSet never touches the overlay). */
 	private localEdited = new Map<number, Set<string>>();
 
+	/** The geotag list; lives as long as the core (a reconnect's `reset` re-syncs it in place, never replaces it). */
+	readonly geotags = new GeotagStore();
+
 	constructor(private readonly send: (msg: object) => void) {}
 
 	/**
@@ -114,6 +118,8 @@ export class WorldCore {
 		this.colors = colors;
 		this.you = you;
 		this.localEdited = new Map();
+		// A new welcome starts a new tag list: the pages follow the snapshot, the swap happens at `last`.
+		this.geotags.beginSync(welcome.tags !== undefined);
 	}
 
 	get seed(): number {
@@ -457,6 +463,11 @@ export class BotWorld {
 	/** Subscribes to block changes (remote edits that changed the world, and the bot's own writes). Returns the unsubscribe. */
 	onBlockChange(cb: BlockChangeListener): () => void {
 		return core(this).onBlockChange(cb);
+	}
+
+	/** The world's geotags (multiplayer): `get`, `query`, `referencing`, `nearest`, `ready`, `on`. Same object across reconnects. */
+	get geotags(): GeotagView {
+		return core(this).geotags.view;
 	}
 
 	/** True when the cell was edited by anyone (the server overlay) or by this bot since the last reconnect. */

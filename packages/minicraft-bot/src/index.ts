@@ -9,7 +9,16 @@ export { BotClient } from './bot-client';
 export type { BotClientOptions, BotEvents, BotPlayer, ConnectOptions, ConnectResult, JournalEntry, PoseInput, WalkResult, WebSocketCtor } from './bot-client';
 export { BotWorld, blockId, blockName, blockNames, raycastVoxel } from './bot-world';
 export type { BlockChangeListener, Pose, Vec3 } from './bot-world';
-export { BlockedError, NotConnectedError, OutdatedClientError, ReplacedError, ServerRefusedError } from './errors';
+export { BlockedError, NotConnectedError, OutdatedClientError, ReplacedError, ServerRefusedError, TagError } from './errors';
+export type { TagFailCode } from './errors';
+export type { TagErrCode } from '../../../src/net/protocol';
+export type { TagInput, TagResult } from './geotag-wire';
+export type { GeoTag, TagLimits } from '../../../src/net/protocol';
+export type { GeoBox } from '../../../src/net/geotag-box';
+export { boxOf, boxContains, boxOverlaps, boxSpanX, boxCentreX, boxError } from '../../../src/net/geotag-box';
+export { roadTag, intersectionTag, roadEndTag, doorTag, linkTag, isOpenRoadEnd } from './geotag-types';
+export type { Dir, TagBase } from './geotag-types';
+export type { GeotagEvents, GeotagView, TagFilter, TagPatch } from './geotags';
 export { CLIENT_VERSION, POS_EVERY_MS } from '../../../src/net/protocol';
 /** Planet worlds (gen ≥ 3) wrap east–west: x = 511 is next to x = 0. Canonical x is 0 … 511. */
 export { wrapX, wrapDeltaX } from '../../../src/engine/world/coords';

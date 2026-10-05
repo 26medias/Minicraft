@@ -1,5 +1,6 @@
 /** The SDK's typed errors (spec §6, §12a). */
 import type { Pose } from './bot-world';
+import type { TagErrCode } from '../../../src/net/protocol';
 
 /** The server's minimum client version is above this SDK's `CLIENT_VERSION` (close 4004, `outdated`). */
 export class OutdatedClientError extends Error {
@@ -54,5 +55,25 @@ export class BlockedError extends Error {
 		action: 'walkTo' | 'flyTo' = 'walkTo',
 	) {
 		super(`${action} blocked (${reason}) at ${at.x.toFixed(2)}, ${at.y.toFixed(2)}, ${at.z.toFixed(2)}`);
+	}
+}
+
+/**
+ * Why a geotag call failed: the server's `tag-ack` `err` code verbatim (C1's `TagErrCode`, derived so the two lists
+ * cannot drift; the union is not called `TagErrCode` because the bundled .d.ts already exports C1's under that name), or one of the SDK's own: `unsupported` (the server's `welcome` has no `tags`), `timeout` (no ack
+ * in `tagTimeoutMs`; the tag may exist, a retry with the same `key` is safe), `closed` (the socket was not open,
+ * was lost, or the client closed).
+ */
+export type TagFailCode = TagErrCode | 'unsupported' | 'timeout' | 'closed';
+
+/** A geotag write failed (`tag`, `tagMany` items, `updateTag`, `removeTag`). Never retried by the SDK. */
+export class TagError extends Error {
+	override readonly name = 'TagError';
+	constructor(
+		readonly err: TagFailCode,
+		/** The request id, when the request had been sent. */
+		readonly rid?: number,
+	) {
+		super(`geotag request failed: ${err}`);
 	}
 }

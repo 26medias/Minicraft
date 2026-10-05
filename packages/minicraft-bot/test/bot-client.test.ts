@@ -154,7 +154,7 @@ describe('connect', () => {
 		const { ws } = await connected();
 		expect(ws.sent[0]).toEqual({
 			t: 'hello', world: 'world-1', name: 'Robo', skin: 'enderman', bid: 'bot-' + fnvHex('Robo'),
-			proto: PROTO, gen: NEWEST_GEN_VERSION, resume: false, ver: CLIENT_VERSION, bot: true,
+			proto: PROTO, gen: NEWEST_GEN_VERSION, resume: false, ver: CLIENT_VERSION, bot: true, tags: true,
 		});
 		expect(ws.url).toBe('ws://127.0.0.1:18080/ws?token=e2e');
 	});

@@ -143,8 +143,26 @@ export function cityStyleBlocks(s: CityStyle): string[] {
 	return [...styleBlocks(s), ...s.glass, ...s.concrete, s.trim, s.asphalt, s.stripe, s.sidewalk, ...s.brick, s.beacon, s.leaves];
 }
 
+/** Oversized estates and Roman monuments use their own palettes and planner families. */
+export const MANSION_STYLES: readonly CityStyle[] = [
+	{ ...CITY_STYLES[0], name: 'limestone estate', wall: 'smooth_quartz', concrete: ['smooth_quartz', 'quartz_block'],
+		floor: 'dark_oak_planks', frame: 'dark_oak_log', roofs: ['deepslate_tiles', 'deepslate_bricks'],
+		trim: 'chiseled_quartz_block', awnings: ['red_wool', 'blue_wool', 'green_wool'] },
+	{ ...CITY_STYLES[2], name: 'sandstone palace', wall: 'smooth_sandstone', floor: 'polished_granite',
+		roofs: ['bricks', 'red_terracotta'], awnings: ['red_wool', 'orange_wool'] },
+];
+
+export const ROMAN_STYLES: readonly CityStyle[] = [
+	{ ...CITY_STYLES[0], name: 'roman marble', wall: 'smooth_quartz', concrete: ['quartz_block', 'smooth_quartz'],
+		trim: 'chiseled_quartz_block', floor: 'polished_diorite', frame: 'dark_oak_planks',
+		roofs: ['bricks', 'red_terracotta'], awnings: ['red_wool', 'white_wool'] },
+	{ ...CITY_STYLES[2], name: 'roman travertine', wall: 'smooth_sandstone', concrete: ['sandstone', 'cut_sandstone'],
+		trim: 'chiseled_sandstone', floor: 'polished_andesite', roofs: ['terracotta', 'bricks'],
+		awnings: ['red_wool', 'yellow_wool'] },
+];
+
 /** Style sets by family: a building's `family` names the set its generator draws from (registry.ts). */
-export const STYLE_FAMILIES: Readonly<Record<string, readonly TownStyle[]>> = { village: STYLES, city: CITY_STYLES };
+export const STYLE_FAMILIES: Readonly<Record<string, readonly TownStyle[]>> = { village: STYLES, city: CITY_STYLES, mansion: MANSION_STYLES, roman: ROMAN_STYLES };
 
 /** Every block a style uses (city styles have more slots). */
 export function styleBlocksOf(s: TownStyle): string[] {

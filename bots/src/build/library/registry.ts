@@ -3,6 +3,7 @@
  * (the village and city bots, from their own fixed lists) or by tags within a family (the Smart City bot), and draws
  * them with blueprintOf(). Adding a building = writing its generator and adding one row here (bots/src/build/README.md).
  */
+import { estateMansion, palaceMansion, romanVilla, romanTemple, romanPort, romanColosseum } from './large.js';
 import type { Blueprint } from './draft.js';
 import type { CityStyle, TownStyle } from './styles.data.js';
 import { blacksmith, church, farm, house, houseBig, library, stall, well } from './village.js';
@@ -17,7 +18,7 @@ export interface BuildingDef {
 	/** At most 6 words: the option text when Jev chooses (with the name). */
 	describe: string;
 	/** The style family its generator draws from (STYLE_FAMILIES). */
-	family: 'village' | 'city';
+	family: 'village' | 'city' | 'mansion' | 'roman';
 	/** What it is and where it belongs, for planners that pick by tag (e.g. 'tall', 'civic', 'home', 'outskirts'). */
 	tags: readonly string[];
 	/** At most one per city (the planner enforces it). */
@@ -31,6 +32,9 @@ const village = (kind: string, name: string, describe: string, tags: string[], g
 	({ kind, name, describe, family: 'village', tags: ['village', ...tags], generate });
 const city = (kind: string, name: string, describe: string, tags: string[], generate: (s: CityStyle, seed: number) => Blueprint, extra: Partial<BuildingDef> = {}): BuildingDef =>
 	({ kind, name, describe, family: 'city', tags: ['city', ...tags], generate: (s, seed) => generate(s as CityStyle, seed), ...extra });
+
+const large = (family: 'mansion' | 'roman', kind: string, name: string, describe: string, tags: string[], generate: (s: CityStyle, seed: number) => Blueprint, multiStorey = false): BuildingDef =>
+	({ kind, name, describe, family, tags: ['large', ...tags], multiStorey, generate: (s, seed) => generate(s as CityStyle, seed) });
 
 export const LIBRARY: readonly BuildingDef[] = [
 	village('house', 'a cottage', 'a cosy little cottage', ['home'], house),
@@ -55,6 +59,12 @@ export const LIBRARY: readonly BuildingDef[] = [
 	city('city_hall', 'the city hall', 'a city hall with a dome', ['civic', 'landmark'], cityHall, { once: true, multiStorey: true }),
 	city('mall', 'a shopping mall', 'a mall with four shops', ['commercial'], mall, { once: true, multiStorey: true }),
 	city('stadium', 'the stadium', 'a stadium with floodlights', ['park', 'outskirts', 'landmark'], stadium, { once: true }),
+	large('mansion', 'estate_mansion', 'a grand estate', 'three floors of spacious decorated suites', ['home'], estateMansion, true),
+	large('mansion', 'palace_mansion', 'a palatial mansion', 'four floors beneath a raised roof', ['home', 'landmark'], palaceMansion, true),
+	large('roman', 'roman_villa', 'a Roman villa', 'courtyard villa with columned galleries', ['home'], romanVilla, true),
+	large('roman', 'roman_temple', 'a Roman temple', 'monumental columns and a pediment', ['civic', 'landmark'], romanTemple),
+	large('roman', 'roman_port', 'a Roman port', 'quays piers cargo sheds and beacon', ['work', 'harbour'], romanPort),
+	large('roman', 'roman_colosseum', 'the Colosseum', 'arched arena with stepped spectator terraces', ['civic', 'landmark'], romanColosseum),
 ];
 
 const BY_KIND = new Map(LIBRARY.map((d) => [d.kind, d]));

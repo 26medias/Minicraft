@@ -9,6 +9,11 @@ import { SkyDome, installSkyFog } from './sky';
 import { CLOUD_UNIFORMS, Clouds, applyChunkShading } from './clouds';
 import type { GraphicsSettings } from '../../persistence/graphics-settings';
 import { BLOCK_BY_NAME } from '../../data/blocks.data';
+import { PLANET_UNIFORMS, bendMargin, installPlanetBend, wirePlanet } from './planet-bend';
+import { RENDER_SPACE } from './render-space';
+import { PlanetFrame } from './planet-frame';
+import { FarLand, type FarLandEdits } from './far-land';
+import { colorTableFromAtlas } from './block-colors';
 import {
 	MOTION_UNIFORMS,
 	SUBMERGED_LOOK,
@@ -25,6 +30,7 @@ import {
 installRadialFog();
 installSkyFog();
 installFogTint();
+installPlanetBend();
 
 /**
  * Fog from the mesh ring (spec §3.E): far sits inside the mesh frontier (≥ MESH_RADIUS × 16 blocks) so the
@@ -54,10 +60,18 @@ export class Renderer {
 	private submerged: Submerged = null;
 	private cloudsOn = true;
 	private resolutionScale = 1;
+	readonly planet = new PlanetFrame();
+	readonly farLand: FarLand;
+	/** Mounted chunks (cx * 32 + cz): the far land is never drawn under them. */
+	private mounted = new Set<number>();
+	private mountedVersion = 0;
+	private colorTable: Uint8Array | null = null;
+	private atlas: LoadedAtlas;
 	/** The screen tint while the camera is in water or lava, drawn over the world (not the HUD); hidden otherwise. */
 	private submergedOverlay: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
 
 	constructor(container: HTMLElement, atlas: LoadedAtlas) {
+		this.atlas = atlas;
 		this.scene = new THREE.Scene();
 		// The SkyDome paints the sky; fog's colour is unused (installSkyFog fades to the sky along each ray).
 		this.scene.fog = new THREE.Fog(0x87ceeb, FOG_NEAR, FOG_FAR);
@@ -114,6 +128,11 @@ export class Renderer {
 			atlas.uvFor(BLOCK_BY_NAME['lava'].id, 'py'),
 		);
 		applyMotionUniforms(this.translucentMaterial);
+		for (const m of [this.material, this.liquidMaterial, this.translucentMaterial]) wirePlanet(m, { squash: true });
+		this.farLand = new FarLand(
+			() => new Worker(new URL('../world/world-map.worker.ts', import.meta.url), { type: 'module' }),
+		);
+		this.scene.add(this.farLand.group);
 
 		this.submergedOverlay = submergedOverlay();
 		this.scene.add(this.submergedOverlay);
@@ -135,7 +154,8 @@ export class Renderer {
 		geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
 		geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(9), 3));
 		geo.setAttribute('shade', new THREE.BufferAttribute(new Uint8Array(6), 2, true));
-		const probes = [this.material, this.liquidMaterial, this.translucentMaterial].map((m) => new THREE.Mesh(geo, m));
+		// The far land too: its program would otherwise compile the first time he climbs (a one-off hitch, gate 2).
+		const probes = [this.material, this.liquidMaterial, this.translucentMaterial, this.farLand.material].map((m) => new THREE.Mesh(geo, m));
 		for (const p of probes) this.chunkGroup.add(p);
 		this.gl.compile(this.scene, this.camera);
 		for (const p of probes) this.chunkGroup.remove(p);
@@ -165,8 +185,8 @@ export class Renderer {
 			this.submergedOverlay.visible = true;
 		} else {
 			tint.set(0, 0, 0, 0);
-			fog.near = FOG_NEAR;
-			fog.far = FOG_FAR;
+			fog.near = this.planet.fog.near;
+			fog.far = this.planet.fog.far;
 			this.submergedOverlay.visible = false;
 		}
 	}
@@ -179,6 +199,7 @@ export class Renderer {
 		MOTION_UNIFORMS.uSway.value = s.sway ? 1 : 0;
 		MOTION_UNIFORMS.uLiquidMotion.value = s.liquidMotion ? 1 : 0;
 		MOTION_UNIFORMS.uSparkle.value = s.sparkle ? 1 : 0;
+		this.planet.farLandOn = (s as { farLand?: boolean }).farLand ?? true;
 		this.cloudsOn = s.clouds;
 		this.clouds.mesh.visible = s.clouds;
 		CLOUD_UNIFORMS.cloudShadowScale.value = s.clouds ? 1 : 0;
@@ -194,6 +215,41 @@ export class Renderer {
 	/** Put the cloud layer at `y` (cloudAltitude of the world being played). */
 	setCloudAltitude(y: number): void {
 		this.clouds.setAltitude(y);
+	}
+
+	/**
+	 * A world starts: a wrap world (gens 3+) gets the planet; v1/v2 worlds get today's flat picture. `edits`: the
+	 * world's saved edited chunks (solo) or overlay cells (multiplayer), so old builds show on the globe at once.
+	 */
+	setPlanetWorld(w: { seed: number; gen: number; height: number } | null, edits: FarLandEdits = {}): void {
+		RENDER_SPACE.reset(w !== null);
+		this.planet.setWorld(w !== null, w?.height ?? 64);
+		this.colorTable ??= colorTableFromAtlas(this.atlas);
+		const water = BLOCK_BY_NAME['water'].id;
+		this.farLand.setSeaColor([this.colorTable[water * 3], this.colorTable[water * 3 + 1], this.colorTable[water * 3 + 2]]);
+		this.farLand.setWorld(w ? { seed: w.seed, gen: w.gen === 4 ? 4 : 3 } : null, this.colorTable, edits);
+	}
+
+	isMounted(i: number): boolean {
+		return this.mounted.has(i);
+	}
+
+	/**
+	 * Every frame: each chunk mesh at its image nearest the camera (cheap, and a teleport needs nothing special), and
+	 * its bounding sphere grown by how far the bend can move it, so frustum culling never drops a bent chunk.
+	 */
+	private reimage(): void {
+		const k = PLANET_UNIFORMS.uCurve.value, sq = PLANET_UNIFORMS.uSquash.value, cam = this.camera.position;
+		for (const map of [this.chunkMeshes, this.liquidMeshes, this.translucentMeshes]) {
+			for (const m of map.values()) {
+				m.position.x = RENDER_SPACE.chunkX(m.userData.cx as number);
+				const s = m.geometry.boundingSphere;
+				if (!s) continue;
+				const base = m.userData.baseRadius as number;
+				const d = Math.hypot(m.position.x + s.center.x - cam.x, m.position.z + s.center.z - cam.z) + base;
+				s.radius = base + bendMargin(d, k, sq);
+			}
+		}
 	}
 
 	onTick(fn: (dt: number) => void) {
@@ -212,7 +268,9 @@ export class Renderer {
 		}
 		if (meshResult.opaque.indices.length > 0) {
 			const m = new THREE.Mesh(this.buildGeometry(meshResult.opaque), this.material);
-			m.position.set(chunk.cx * 16, 0, chunk.cz * 16);
+			m.userData.cx = chunk.cx;
+			m.userData.baseRadius = m.geometry.boundingSphere?.radius ?? 0;
+			m.position.set(RENDER_SPACE.chunkX(chunk.cx), 0, chunk.cz * 16);
 			this.chunkGroup.add(m);
 			this.chunkMeshes.set(k, m);
 		}
@@ -226,7 +284,9 @@ export class Renderer {
 		}
 		if (meshResult.liquid && meshResult.liquid.indices.length > 0) {
 			const m = new THREE.Mesh(this.buildGeometry(meshResult.liquid), this.liquidMaterial);
-			m.position.set(chunk.cx * 16, 0, chunk.cz * 16);
+			m.userData.cx = chunk.cx;
+			m.userData.baseRadius = m.geometry.boundingSphere?.radius ?? 0;
+			m.position.set(RENDER_SPACE.chunkX(chunk.cx), 0, chunk.cz * 16);
 			// three sorts transparent meshes by chunk centroid, so without this a water
 			// mesh from one chunk can draw before a glass mesh from another. Glass writes
 			// depth, so drawing every glass mesh before every water mesh is correct.
@@ -247,10 +307,15 @@ export class Renderer {
 				this.buildGeometry(meshResult.translucent),
 				this.translucentMaterial,
 			);
-			m.position.set(chunk.cx * 16, 0, chunk.cz * 16);
+			m.userData.cx = chunk.cx;
+			m.userData.baseRadius = m.geometry.boundingSphere?.radius ?? 0;
+			m.position.set(RENDER_SPACE.chunkX(chunk.cx), 0, chunk.cz * 16);
 			this.chunkGroup.add(m);
 			this.translucentMeshes.set(k, m);
 		}
+		const i = chunk.cx * 32 + chunk.cz;
+		if (!this.mounted.has(i)) { this.mounted.add(i); this.mountedVersion++; }
+		this.farLand.patch(chunk);
 	}
 
 	/** Eviction (spec §3.E): remove and dispose the chunk's three meshes; a no-op when nothing is mounted. */
@@ -263,6 +328,7 @@ export class Renderer {
 			(m.geometry as THREE.BufferGeometry).dispose();
 			map.delete(k);
 		}
+		if (this.mounted.delete(cx * 32 + cz)) this.mountedVersion++;
 	}
 
 	private buildGeometry(mesh: ChunkMesh): THREE.BufferGeometry {
@@ -308,6 +374,9 @@ export class Renderer {
 		const dt = Math.min(0.1, (now - this.last) / 1000);
 		this.last = now;
 		this.tickFn?.(dt);
+		this.planet.update(dt, this.camera, this.submerged !== null, this.scene.fog as THREE.Fog);
+		this.reimage();
+		this.farLand.update(this.camera.position, (i) => this.mounted.has(i), this.mountedVersion, this.planet.farLandVisible, this.planet.farLandOn);
 		this.sky.update(this.camera);
 		this.sun.update(this.camera);
 		if (this.cloudsOn) this.clouds.update(this.camera, Date.now());

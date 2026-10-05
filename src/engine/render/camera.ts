@@ -15,8 +15,10 @@ export class FpCamera {
 		if (this.pitch < -MAX_PITCH) this.pitch = -MAX_PITCH;
 	}
 
-	sync(camera: THREE.PerspectiveCamera) {
+	/** `dx`: the render-space offset (RENDER_SPACE.offset(), 512 × laps on a wrap world). */
+	sync(camera: THREE.PerspectiveCamera, dx = 0) {
 		camera.position.copy(this.position);
+		camera.position.x += dx;
 		const q = new THREE.Quaternion().setFromEuler(
 			new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'),
 		);

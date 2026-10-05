@@ -17,6 +17,8 @@ import { canReplace, igniteTnt, placeBlock, type PrimedEntry } from './actions';
 import { tntKey, TNT_CHAIN_FUSE } from './tnt';
 import { cellInBox, detonate, playerBox, yawDir } from './blast-shapes';
 import { updateLightsForBlockChange } from '../engine/world/lighting';
+import { RENDER_SPACE } from '../engine/render/render-space';
+import { STREAM_PAUSE_EYE_Y } from '../engine/world/planet-view';
 import { LiquidScheduler } from './liquid-scheduler';
 import { chunkIndex, WORLD_CHUNKS_Z, chunkDistX, nearImageX } from '../engine/world/coords';
 import { planFrame, chebyshev, budgetFor, MESH_RADIUS, UNMOUNT_RADIUS, DATA_RADIUS } from './chunk-scheduler';
@@ -672,7 +674,7 @@ export class GameLoop {
 
 	private tickBody(dt: number) {
 		if (this.paused) {
-			this.cam.sync(this.renderer.camera);
+			this.cam.sync(this.renderer.camera, RENDER_SPACE.offset());
 			this.updateSpeed(dt);
 			// Multiplayer (gate-2 + re-gate C3): an open inventory does not pause the shared world. Remote ops keep
 			// landing and the simulation keeps running, unless the connection is lost or the play timer froze the game.
@@ -698,10 +700,13 @@ export class GameLoop {
 		// from this vector, so there's no horizontal-speed regression.
 		const fwd = this.cam.getLookDir();
 		const right = this.cam.getRight();
+		const prevX = this.player.position[0];
 		this.player.update(dt, this.world, this.keys, fwd, right);
+		// Render space (spec §C1): a seam crossing becomes a lap, in the same tick as the wrap, before the camera sync and any mount.
+		RENDER_SPACE.track(prevX, this.player.position[0]);
 		const eye = this.player.eyePosition();
 		this.cam.position.set(eye[0], eye[1], eye[2]);
-		this.cam.sync(this.renderer.camera);
+		this.cam.sync(this.renderer.camera, RENDER_SPACE.offset());
 		const medium = BLOCKS[this.peek(Math.floor(eye[0]), Math.floor(eye[1]), Math.floor(eye[2]))]?.liquid ?? 'none';
 		this.renderer.setSubmerged(medium === 'none' ? null : medium);
 		if (this.particles && this.embersOn) this.embers.tick(dt, this.peek, eye, (x, y, z) => this.particles?.spawnEmber(x, y, z));
@@ -916,6 +921,10 @@ export class GameLoop {
 		const pc = this.world.chunkIndexOf(pcx, pcz);
 		this.moving = pc !== this.lastPlayerChunk || this.horizontalSpeed > 0.5;
 		this.lastPlayerChunk = pc;
+		// Planet worlds (gate-2 engine N4): high above the world the far land covers the ground, so nothing new is
+		// streamed or meshed under it; mounted chunks stay until evict() drops them. Not while he is coming down
+		// (re-gate kid N1): a dive from orbit starts refilling the ring at once, ~2 s earlier than waiting for 450.
+		if (this.world.wraps && this.player.eyePosition()[1] > STREAM_PAUSE_EYE_Y && this.player.vy >= 0) return;
 		for (let dx = -MESH_RADIUS; dx <= MESH_RADIUS; dx++) {
 			for (let dz = -MESH_RADIUS; dz <= MESH_RADIUS; dz++) {
 				const i = this.world.chunkIndexOf(pcx + dx, pcz + dz);

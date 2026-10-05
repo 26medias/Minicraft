@@ -604,6 +604,25 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				await sleep(200);
 				check(!(await p.evaluate(() => (window as any).__mc.map.isOpen() as boolean)), 'solo: M closes it');
 				await ctx.close();
+				// A browser that played the voice branch before the map has talk saved on M and no map key.
+				const ctxOld = await browser.newContext();
+				const old = await newPage(ctxOld, null, 'solo-old-keys');
+				await old.addInitScript(() => {
+					if (localStorage.getItem('minicraft:v1:options')) return;
+					const k: Record<string, string> = {
+						forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space',
+						slot1: 'Digit1', slot2: 'Digit2', slot3: 'Digit3', slot4: 'Digit4', slot5: 'Digit5',
+						slot6: 'Digit6', slot7: 'Digit7', slot8: 'Digit8', slot9: 'Digit9',
+						toggleFly: 'KeyF', flySpeedUp: 'Equal', flySpeedDown: 'Minus', ignite: 'KeyE',
+						pickLightColor: 'KeyC', inventory: 'KeyI', cyclePickaxe: 'KeyP', toggleVoice: 'KeyM',
+					};
+					localStorage.setItem('minicraft:v1:options', JSON.stringify({ keybindings: k, currentLightColor: '#FFF5E0', maxDurationMin: null }));
+				});
+				await soloPlay(old, BASE);
+				await old.keyboard.press('KeyM');
+				await sleep(300);
+				check(await old.evaluate(() => (window as any).__mc.map.isOpen() as boolean), 'solo, keys saved when talk was on M: M opens the map');
+				await ctxOld.close();
 			});
 		}
 

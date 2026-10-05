@@ -43,18 +43,22 @@ describe('estate lots', () => {
 });
 
 describe('layouts', () => {
-	it('Roman: the Colosseum only on the first lot and only until it is built; at most one temple and one port a district', () => {
+	it('Roman: the least built first (the Colosseum only until it stands), so the temple and the port get their turn', () => {
+		const firsts = new Set<string>();
 		for (let seed = 1; seed <= 20; seed++) {
 			const fresh = ROMAN_LAYOUT.lots(seededRng(seed), []);
-			expect(fresh[0][0]).toBe('roman_colosseum');
-			expect(fresh.slice(1).flat()).not.toContain('roman_colosseum');
-			const later = ROMAN_LAYOUT.lots(seededRng(seed), ['roman_villa', 'roman_colosseum']);
+			expect(fresh.flat()).toContain('roman_colosseum');
+			firsts.add(fresh[0][0]);
+			const later = ROMAN_LAYOUT.lots(seededRng(seed), ['roman_villa', 'roman_colosseum', 'roman_villa', 'roman_villa']);
 			expect(later.flat()).not.toContain('roman_colosseum');
-			for (const lots of [fresh, later]) {
-				expect(lots.filter((l) => l.includes('roman_temple')).length).toBeLessThanOrEqual(1);
-				expect(lots.filter((l) => l.includes('roman_port')).length).toBeLessThanOrEqual(1);
+			// Caesar live: three villas and the Colosseum, never a temple or a port. Now those come first, the villa last.
+			for (const lot of later) {
+				expect(lot.slice(0, 2).sort()).toEqual(['roman_port', 'roman_temple']);
+				expect(lot.at(-1)).toBe('roman_villa');
 			}
 		}
+		expect(firsts.size, 'ties drawn in varied orders').toBeGreaterThan(1);
+		expect(ROMAN_LAYOUT.maxPerDistrict).toMatchObject({ roman_colosseum: 1, roman_temple: 1, roman_port: 1 });
 	});
 
 	it('Mansion: only mansion kinds, and both kinds get drawn first over a few districts', () => {
@@ -216,4 +220,30 @@ describe('a planned district', () => {
 		// And each failed plan waits twice as long as the last before the next (100 ms, then 200): the gap grows by ~100.
 		expect((times[6] - times[3]) - (times[3] - times[0]), 'the second wait is longer by one base wait').toBeGreaterThanOrEqual(70);
 	}, 120_000);
+
+	it('maxPerDistrict: a lot skips a kind already placed that often in the district', () => {
+		const grass = id('grass_block'), stone = id('stone');
+		class Flat extends FakeWorld {
+			override getBlock(x: number, y: number, z: number): number {
+				if (x < 0 || z < 0 || x >= 512 || z >= 512 || y < 0) return 0;
+				return y === 64 ? grass : y < 64 ? stone : 0;
+			}
+			override generatedBlock(x: number, y: number, z: number): number {
+				return this.getBlock(x, y, z);
+			}
+		}
+		const world = new Flat();
+		const t = new Terrain({ world, own: { classify: () => 'natural' } as never, spawn: { x: 0, y: 0, z: 0 }, kids: { near: () => false } as never, avoid: [], kidDist: 3 });
+		const run = (cap?: Record<string, number>) => {
+			const g = searchEstate(t, {
+				anchor: { x: 256, z: 256 }, minR: 0, maxR: 0, step: 10, style: STYLE_FAMILIES.roman[0] as CityStyle, rng: seededRng(3), blasting: true,
+				layout: { id: 'test', minBuildings: 1, maxPerDistrict: cap, lots: () => [['roman_temple', 'roman_villa'], ['roman_temple', 'roman_villa']] }, pastKinds: [],
+			});
+			let r = g.next();
+			while (!r.done) r = g.next();
+			return r.value.plan!.buildings.map((b) => b.kind);
+		};
+		expect(run()).toEqual(['roman_temple', 'roman_temple']);
+		expect(run({ roman_temple: 1 })).toEqual(['roman_temple', 'roman_villa']);
+	});
 });

@@ -57,6 +57,8 @@ export function buildingOps(world: WorldView, own: Ownership, bp: Blueprint, p: 
 			const fill: Op[] = [];
 			if (g < p.floorY && ring(x, z)) for (let y = Math.max(g + 1, p.floorY - maxFill - 1); y < p.floorY; y++) fill.push({ x, y, z, b: foundation });
 			for (const f of fill) {
+				// Never into water (a coastal deck stands over it; shallow water is filled first, by waterFillOps).
+				if (world.isLiquid(world.getBlock(f.x, f.y, f.z))) continue;
 				if (world.getBlock(f.x, f.y, f.z) !== 0) {
 					if (nameAt(f.x, f.y, f.z) === foundation || !natural(f.x, f.y, f.z)) continue;
 					clears.push({ ...f, b: null });
@@ -80,17 +82,20 @@ export function buildingOps(world: WorldView, own: Ownership, bp: Blueprint, p: 
 }
 
 /**
- * The water cells over the ground of a building's lot (shallow water the lot check allowed), bottom up, each to be
- * filled with `foundation` before anything else is built there. Never lava.
+ * The water cells over the ground of a building's lot, in columns at most `maxDepth` deep (the shallow water the lot
+ * check allowed), bottom up, each to be filled with `foundation` before anything else is built there. Never lava.
  */
-export function waterFillOps(world: WorldView, p: PlacedBuilding, foundation: string): Op[] {
+export function waterFillOps(world: WorldView, p: PlacedBuilding, foundation: string, maxDepth: number): Op[] {
 	const out: Op[] = [];
 	for (let x = p.box.x0; x <= p.box.x1; x++) for (let z = p.box.z0; z <= p.box.z1; z++) {
+		const col: Op[] = [];
 		for (let y = groundTop(world, x, z) + 1; y < p.floorY; y++) {
 			const v = world.getBlock(x, y, z);
 			if (!world.isLiquid(v)) break;
-			if (world.blockName(v) === 'water') out.push({ x, y, z, b: foundation });
+			if (world.blockName(v) === 'water') col.push({ x, y, z, b: foundation });
 		}
+		// Deeper water stays: a coastal building's deck stands over it.
+		if (col.length <= maxDepth) out.push(...col);
 	}
 	return out.sort((a, b) => a.y - b.y || a.x - b.x || a.z - b.z);
 }

@@ -217,6 +217,9 @@ one with choices.
     (3 blocks kept clear, and a path to them is welcome). Small edits and dug holes count as ground. There is no stop
     signal. Choose lenient only for a bot Julien agreed should let Noah help.
 - **`lotLimits(blasting)`:** how deep a lot may be cut and filled.
+- **Coastal buildings:** a `BuildingDef` with `coastal: true` (the Roman port) stands on the shore: its front on land
+  facing the road, the rest a deck over water of any depth (never lava, the floor above the water; nothing is placed
+  into the water). At least 40% of its lot must be water (`COASTAL_SHARE`), so it never lands inland.
 - **Water:** the engine never breaks water, and places into it only for a planner whose `lotLimits` sets
   `shallowWater` (the estate bots, Julien's exception: water at most 3 deep in a lot, filled with the foundation
   first; see the guide's rule 1). Docks, piers and bridges are decks one block

@@ -10,6 +10,7 @@ import { runBuildBot } from '../../src/build/engine/engine.js';
 import { element, type Planner } from '../../src/build/planners/planner.js';
 import type { Town } from '../../src/build/engine/state.js';
 import { lotProblem, Terrain, type LotLimits } from '../../src/build/engine/terrain.js';
+import { buildingOps, waterFillOps } from '../../src/build/engine/ops.js';
 import { blueprintOf } from '../../src/build/library/registry.js';
 import { STYLE_FAMILIES, type CityStyle } from '../../src/build/library/styles.data.js';
 import { ESTATE_LIMITS, placeFacing } from '../../src/build/planners/estate.js';
@@ -120,4 +121,31 @@ describe('the fill', () => {
 			else if (!near(c)) expect(v, `${c.x},${c.y},${c.z} filled`).toBe(id(style.foundation));
 		}
 	}, 180_000);
+});
+
+describe('a coastal building (the port): its front on land, the rest a deck over the water', () => {
+	const port = blueprintOf('roman_port', style, 1);
+	const pp = placeFacing(port, 'roman_port', 1, road, 1, 10, GROUND + 1);
+	// The sea: everything more than 20 back from the road side of the lot, 8 deep.
+	const sea = (x: number, z: number) => x >= pp.box.x0 - 5 && x <= pp.box.x1 + 5 && z >= pp.box.z0 + 20 && z <= pp.box.z1 + 5;
+	const rule = (w: FakeWorld, kindBp = port, p = pp) => lotProblem(terrain(w), kindBp, p, new Set(), ESTATE_LIMITS);
+	it('stands over deep water (8), though no other building may', () => {
+		expect(rule(new Pond(sea, 8))).toBeNull();
+		const villaHere = placeFacing(villa, 'roman_villa', 1, road, 1, 10, GROUND + 1);
+		expect(rule(new Pond(sea, 8), villa, villaHere)).toBe('deep water');
+	});
+	it('needs the shore: on dry land it does not fit', () => {
+		expect(rule(new Pond(() => false, 0))).toBe('not by the water');
+	});
+	it('never over lava, and never with the water up to its floor', () => {
+		expect(rule(new Pond(sea, 8, 'lava'))).toBe('liquid');
+		expect(rule(new Pond(sea, 8), port, { ...pp, floorY: GROUND })).toBe('liquid');
+	});
+	it('its ops never place into the water', () => {
+		const w = new Pond(sea, 8);
+		const ops = buildingOps(w, { classify: () => 'natural' } as never, port, pp, style.foundation, ESTATE_LIMITS.maxFill);
+		const into = ops.filter((o) => w.isLiquid(w.getBlock(o.x, o.y, o.z)));
+		expect(into).toEqual([]);
+		expect(waterFillOps(w, pp, style.foundation, 3)).toEqual([]);
+	});
 });

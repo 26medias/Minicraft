@@ -797,7 +797,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 				}
 			}
 			e.ops = opsFor(t, e);
-			if (e.kind === 'building' && lotLimits.shallowWater && o.placeMany) e.water = waterFillOps(o.world, e.building!, styleOf(t).foundation);
+			if (e.kind === 'building' && lotLimits.shallowWater && o.placeMany) e.water = waterFillOps(o.world, e.building!, styleOf(t).foundation, lotLimits.shallowWater);
 			if (blasting) {
 				// Every clear goes in the flattening blasts first; then the placements, block by block.
 				e.blast = e.ops.filter((op) => op.b === null);

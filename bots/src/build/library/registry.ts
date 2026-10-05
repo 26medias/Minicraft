@@ -25,6 +25,11 @@ export interface BuildingDef {
 	once?: boolean;
 	/** More than one floor: the walk test proves every floor is reachable from the door. */
 	multiStorey?: boolean;
+	/**
+	 * Stands on the shore (a port): its front on land, the rest a deck over the water (any depth, never lava, its
+	 * floor above the water; nothing is ever placed into the water). At least COASTAL_SHARE of its lot must be water.
+	 */
+	coastal?: boolean;
 	generate(style: TownStyle, seed: number): Blueprint;
 }
 
@@ -33,8 +38,8 @@ const village = (kind: string, name: string, describe: string, tags: string[], g
 const city = (kind: string, name: string, describe: string, tags: string[], generate: (s: CityStyle, seed: number) => Blueprint, extra: Partial<BuildingDef> = {}): BuildingDef =>
 	({ kind, name, describe, family: 'city', tags: ['city', ...tags], generate: (s, seed) => generate(s as CityStyle, seed), ...extra });
 
-const large = (family: 'mansion' | 'roman', kind: string, name: string, describe: string, tags: string[], generate: (s: CityStyle, seed: number) => Blueprint, multiStorey = false): BuildingDef =>
-	({ kind, name, describe, family, tags: ['large', ...tags], multiStorey, generate: (s, seed) => generate(s as CityStyle, seed) });
+const large = (family: 'mansion' | 'roman', kind: string, name: string, describe: string, tags: string[], generate: (s: CityStyle, seed: number) => Blueprint, multiStorey = false, coastal = false): BuildingDef =>
+	({ kind, name, describe, family, tags: ['large', ...tags], multiStorey, coastal, generate: (s, seed) => generate(s as CityStyle, seed) });
 
 export const LIBRARY: readonly BuildingDef[] = [
 	village('house', 'a cottage', 'a cosy little cottage', ['home'], house),
@@ -63,7 +68,7 @@ export const LIBRARY: readonly BuildingDef[] = [
 	large('mansion', 'palace_mansion', 'a palatial mansion', 'four floors beneath a raised roof', ['home', 'landmark'], palaceMansion, true),
 	large('roman', 'roman_villa', 'a Roman villa', 'courtyard villa with columned galleries', ['home'], romanVilla, true),
 	large('roman', 'roman_temple', 'a Roman temple', 'monumental columns and a pediment', ['civic', 'landmark'], romanTemple),
-	large('roman', 'roman_port', 'a Roman port', 'quays piers cargo sheds and beacon', ['work', 'harbour'], romanPort),
+	large('roman', 'roman_port', 'a Roman port', 'quays piers cargo sheds and beacon', ['work', 'harbour'], romanPort, false, true),
 	large('roman', 'roman_colosseum', 'the Colosseum', 'arched arena with stepped spectator terraces', ['civic', 'landmark'], romanColosseum),
 ];
 

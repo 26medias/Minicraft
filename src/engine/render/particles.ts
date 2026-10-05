@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { BlockId } from '../../data/blocks.data';
 import type { LoadedAtlas } from './atlas';
+import { RENDER_SPACE } from './render-space';
+import { wirePlanet } from './planet-bend';
 
 const GRAVITY = 15;
 const BREAK_COUNT = 8;
@@ -78,6 +80,7 @@ export class ParticleSystem {
 	) {}
 
 	spawnBreak(x: number, y: number, z: number, blockId: BlockId) {
+		x = RENDER_SPACE.renderX(x); // block x -> its image; the chips then live in render space
 		const [u0, v0, u1, v1] = this.atlas.uvFor(blockId, 'px');
 		for (let i = 0; i < BREAK_COUNT; i++) {
 			const size = MIN_SIZE + Math.random() * (MAX_SIZE - MIN_SIZE);
@@ -123,6 +126,7 @@ export class ParticleSystem {
 	 * small (FIREWORK_SPARKS_SMALL) whatever `big` says.
 	 */
 	spawnFirework(x: number, y: number, z: number, big: boolean): void {
+		x = RENDER_SPACE.renderX(x);
 		if (this.bursts.length >= FIREWORK_MAX_ACTIVE) return;
 		const sparks = big && this.bursts.length < FIREWORK_MAX_BURSTS ? FIREWORK_SPARKS_BIG : FIREWORK_SPARKS_SMALL;
 		const rocket = new THREE.Mesh(this.sparks(), this.sparkMaterial(0xffffff));
@@ -133,6 +137,7 @@ export class ParticleSystem {
 
 	/** One lava ember at (x, y, z); dropped while EMBER_MAX are alive. */
 	spawnEmber(x: number, y: number, z: number): void {
+		x = RENDER_SPACE.renderX(x);
 		if (this.embers >= EMBER_MAX) return;
 		const geo = (this.emberGeometry ??= new THREE.BoxGeometry(EMBER_SIZE, EMBER_SIZE, EMBER_SIZE));
 		const mesh = new THREE.Mesh(geo, this.sparkMaterial(EMBER_COLOUR));
@@ -161,7 +166,11 @@ export class ParticleSystem {
 
 	private sparkMaterial(colour: number): THREE.MeshBasicMaterial {
 		let m = this.sparkMaterials.get(colour);
-		if (!m) this.sparkMaterials.set(colour, (m = new THREE.MeshBasicMaterial({ color: colour })));
+		if (!m) {
+			m = new THREE.MeshBasicMaterial({ color: colour });
+			wirePlanet(m, { squash: true });
+			this.sparkMaterials.set(colour, m);
+		}
 		return m;
 	}
 

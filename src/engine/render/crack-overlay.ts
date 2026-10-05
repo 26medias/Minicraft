@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { CRACK_STAGES } from '../../game/crack';
+import { RENDER_SPACE } from './render-space';
+import { wirePlanet } from './planet-bend';
 
 /** Slightly larger than a voxel so the cracks sit on every face without z-fighting. */
 const CRACK_SCALE = 1.004;
@@ -43,6 +45,7 @@ export class CrackOverlay {
 				polygonOffsetFactor: -1,
 				polygonOffsetUnits: -1,
 			}));
+			wirePlanet(this.materials[this.materials.length - 1], { squash: true });
 		}
 	}
 
@@ -55,7 +58,7 @@ export class CrackOverlay {
 			this.meshes.set(key, mesh);
 		}
 		mesh.material = this.materials[s];
-		mesh.position.set(x + 0.5, y + 0.5, z + 0.5);
+		mesh.position.set(RENDER_SPACE.renderX(x + 0.5), y + 0.5, z + 0.5);
 	}
 
 	clear(key: string): void {

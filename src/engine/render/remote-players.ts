@@ -3,6 +3,8 @@ import { PoseBuffer, type Pose } from '../../game/pose-buffer';
 import { skinColor } from '../../data/skins.data';
 import { SkinTextures } from './skin-textures';
 import { RigResources, buildRig, setRigSkin, applyJoints, type Rig } from './player-rig';
+import { RENDER_SPACE } from './render-space';
+import { PLANET_UNIFORMS, bendPoint } from './planet-bend';
 import { newAnimState, step, joints, triggerSwing, type AnimState } from './player-anim';
 
 /**
@@ -17,7 +19,7 @@ export const LABEL_MIN_PX = 20;
 const BOX_H = 1.8;
 /** The label's natural world height, and its centre above the feet. */
 const LABEL_H = 0.35;
-const LABEL_Y = BOX_H + 0.4;
+export const LABEL_Y = BOX_H + 0.4;
 const FONT_PX = 32;
 const PAD_X = 12;
 const BORDER = 4;
@@ -93,7 +95,7 @@ export class RemotePlayers {
 		const a: Avatar = {
 			id, name, skin, bot, group, rig, anim: newAnimState(Math.random() * 10),
 			label: new THREE.Sprite(), labelW: LABEL_H,
-			buffer: new PoseBuffer(), pose: null,
+			buffer: new PoseBuffer({ wraps: RENDER_SPACE.wraps }), pose: null,
 		};
 		this.buildLabel(a);
 		group.add(a.label);
@@ -124,12 +126,16 @@ export class RemotePlayers {
 				continue;
 			}
 			a.group.visible = true;
-			a.group.position.set(p.x, p.y, p.z);
+			// Canonical x from the buffer, drawn at its image next to the camera (spec §C1). The walk animation reads the
+			// render-space x too, so a seam crossing is a step, not a 511-block "teleport" that freezes the legs.
+			const rx = RENDER_SPACE.renderX(p.x);
+			a.group.position.set(rx, p.y, p.z);
 			a.group.rotation.set(0, p.yaw, 0);
-			const inp = { now, x: p.x, z: p.z, pitch: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, p.pitch)), mining: miners.has(a.id) };
+			const inp = { now, x: rx, z: p.z, pitch: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, p.pitch)), mining: miners.has(a.id) };
 			step(a.anim, inp);
 			applyJoints(a.rig, joints(a.anim, inp));
 			this.scaleLabel(a, camera);
+			this.bendLabel(a, camera);
 		}
 	}
 
@@ -177,6 +183,19 @@ export class RemotePlayers {
 		const mat = label.material as THREE.SpriteMaterial;
 		mat.map?.dispose();
 		mat.dispose();
+	}
+
+	private bendTmp = { x: 0, y: 0, z: 0 };
+	/** Sprites skip the vertex bend (no project_vertex), so the label is moved on the CPU to where the bent body is (spec §C2). Avatars are not squashed. */
+	private bendLabel(a: Avatar, camera: THREE.Camera): void {
+		const k = PLANET_UNIFORMS.uCurve.value;
+		a.label.position.set(0, LABEL_Y, 0);
+		if (!(k > 0)) return;
+		const g = a.group.position;
+		const q = bendPoint({ x: g.x, y: g.y + LABEL_Y, z: g.z }, camera.position, k, 0, this.bendTmp);
+		// The group is rotated by yaw about y: rotate the world offset back into the group's frame.
+		const dx = q.x - g.x, dz = q.z - g.z, c = Math.cos(-a.group.rotation.y), s = Math.sin(-a.group.rotation.y);
+		a.label.position.set(dx * c + dz * s, q.y - g.y, -dx * s + dz * c);
 	}
 
 	/** Grows the label so its projected height is at least LABEL_MIN_PX; never shrinks it below natural. */

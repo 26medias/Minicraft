@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { skinOf } from '../../data/skins.data';
 import { SkinTextures } from './skin-textures';
+import { wirePlanet } from './planet-bend';
 import { faceRects, boxUVs, partSpecs, PART_NAMES, PX, type PartName } from './skin-uv';
 import type { Joints } from './player-anim';
 
@@ -38,6 +39,7 @@ export class RigResources {
 		m = layer === 'base'
 			? new THREE.MeshBasicMaterial({ map: this.textures.get(skin) })
 			: new THREE.MeshBasicMaterial({ map: this.textures.get(skin), alphaTest: 0.5, transparent: false, side: THREE.DoubleSide });
+		wirePlanet(m, { squash: false });
 		this.mats.set(key, m);
 		return m;
 	}

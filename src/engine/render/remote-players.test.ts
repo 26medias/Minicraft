@@ -1,8 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { RemotePlayers, LABEL_MIN_PX } from './remote-players';
+import { RemotePlayers, LABEL_MIN_PX, LABEL_Y } from './remote-players';
 import { skinColor } from '../../data/skins.data';
 import { SkinTextures } from './skin-textures';
+import { RENDER_SPACE } from './render-space';
+import { PLANET_UNIFORMS } from './planet-bend';
 
 const pose = (x: number, y: number, z: number, yaw = 0) => ({ x, y, z, yaw, pitch: 0 });
 
@@ -331,5 +333,46 @@ describe('RemotePlayers', () => {
 		expect(g.getObjectByName('headPivot')!.rotation.x).toBeCloseTo(0.6, 9);
 		expect(g.getObjectByName('bodyPivot')!.rotation.x).toBe(0);
 		expect(g.rotation.y).toBeCloseTo(0.5, 9);
+	});
+});
+
+describe('remote players on a wrap world', () => {
+	afterEach(() => { PLANET_UNIFORMS.uCurve.value = 0; RENDER_SPACE.reset(false); });
+
+	it('a friend crossing the seam glides at its image next to the camera: no step between frames', () => {
+		RENDER_SPACE.reset(true);
+		RENDER_SPACE.track(510, 510); // the camera at render x 510
+		const scene = new THREE.Scene();
+		const rp = new RemotePlayers(scene, { textures: fakeTextures() });
+		rp.upsert(7, 'Léa', 'jj');
+		rp.pushPose(7, 0, pose(511.6, 140, 100));
+		rp.pushPose(7, 100, pose(511.9, 140, 100)); // walking east at 3 b/s…
+		rp.pushPose(7, 200, pose(0.2, 140, 100)); // …across x = 0
+		rp.pushPose(7, 300, pose(0.5, 140, 100));
+		const camera = new THREE.PerspectiveCamera();
+		camera.position.set(510, 141.6, 100);
+		const g = scene.children[0] as THREE.Group;
+		let prev: number | null = null, worst = 0;
+		for (let t = 200; t <= 520; t += 16) {
+			rp.update(t, camera);
+			if (prev !== null) worst = Math.max(worst, Math.abs(g.position.x - prev));
+			prev = g.position.x;
+		}
+		expect(worst).toBeLessThan(0.1); // 3 b/s is 0.05 a frame; a held-then-snapped pose steps 0.3, an unwrapped one 511
+		expect(g.position.x).toBeCloseTo(512.5, 6); // canonical 0.5, drawn just east of the camera
+	});
+
+	it('the label follows the bend (sprites skip the vertex patch)', () => {
+		RENDER_SPACE.reset(true);
+		RENDER_SPACE.track(250, 250);
+		const scene = new THREE.Scene();
+		const rp = new RemotePlayers(scene, { textures: fakeTextures() });
+		rp.upsert(7, 'Léa', 'jj');
+		rp.pushPose(7, 0, pose(290, 140, 100));
+		const camera = new THREE.PerspectiveCamera();
+		camera.position.set(250, 141.6, 100);
+		PLANET_UNIFORMS.uCurve.value = 1 / 300;
+		rp.update(300, camera);
+		expect(findSprite(scene.children[0]).position.y).toBeLessThan(LABEL_Y); // 40 blocks away: bent down ~2.7
 	});
 });

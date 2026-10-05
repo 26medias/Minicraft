@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { Face } from '../../data/blocks.data';
+import { RENDER_SPACE } from './render-space';
+import { wirePlanet } from './planet-bend';
 
 /** Outward nudge along the face normal: >50 depth LSBs at reach, no z-fight. */
 export const HIGHLIGHT_EPS = 0.004;
@@ -50,6 +52,7 @@ function material(color: number, opacity: number, renderOrder: number) {
 		polygonOffsetFactor: -1,
 		polygonOffsetUnits: -1,
 	});
+	wirePlanet(m, { squash: true });
 	return { m, renderOrder };
 }
 
@@ -98,16 +101,18 @@ export class FaceHighlight {
 		this.group.visible = false;
 		scene.add(this.group);
 
+		const glowMaterial = new THREE.MeshBasicMaterial({
+			color: GLOW_COLOR,
+			transparent: true,
+			opacity: GLOW_OPACITY,
+			depthTest: true,
+			depthWrite: false,
+			fog: false,
+		});
+		wirePlanet(glowMaterial, { squash: true });
 		this.glow = new THREE.InstancedMesh(
 			new THREE.BoxGeometry(GLOW_SIZE, GLOW_SIZE, GLOW_SIZE),
-			new THREE.MeshBasicMaterial({
-				color: GLOW_COLOR,
-				transparent: true,
-				opacity: GLOW_OPACITY,
-				depthTest: true,
-				depthWrite: false,
-				fog: false,
-			}),
+			glowMaterial,
 			MAX_GLOW_CELLS,
 		);
 		this.glow.name = 'area-glow';
@@ -127,12 +132,12 @@ export class FaceHighlight {
 		const n = multi ? Math.min(cells.length, MAX_GLOW_CELLS) : 0;
 		this.glow.visible = n > 0 && this.group.visible;
 		let key = '';
-		for (let i = 0; i < n; i++) key += `${cells[i].x},${cells[i].y},${cells[i].z};`;
+		for (let i = 0; i < n; i++) key += `${RENDER_SPACE.renderX(cells[i].x)},${cells[i].y},${cells[i].z};`;
 		if (key === this.glowKey) return; // same cells as last frame: nothing to upload
 		this.glowKey = key;
 		const m = new THREE.Matrix4();
 		for (let i = 0; i < n; i++) {
-			m.makeTranslation(cells[i].x + 0.5, cells[i].y + 0.5, cells[i].z + 0.5);
+			m.makeTranslation(RENDER_SPACE.renderX(cells[i].x + 0.5), cells[i].y + 0.5, cells[i].z + 0.5);
 			this.glow.setMatrixAt(i, m);
 		}
 		this.glow.count = n;
@@ -141,7 +146,7 @@ export class FaceHighlight {
 
 	show(x: number, y: number, z: number, face: Face): void {
 		const { offset, euler } = faceTransform(face);
-		this.group.position.set(x + offset[0], y + offset[1], z + offset[2]);
+		this.group.position.set(RENDER_SPACE.renderX(x + offset[0]), y + offset[1], z + offset[2]);
 		this.group.rotation.set(euler[0], euler[1], euler[2]);
 		this.group.visible = true;
 	}

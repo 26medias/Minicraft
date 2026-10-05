@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { CrackOverlay } from './crack-overlay';
+import { RENDER_SPACE } from './render-space';
 
 const stubLoad = () => new THREE.Texture();
 
@@ -87,5 +88,18 @@ describe('CrackOverlay', () => {
 			o.retain(new Set(['p:7']));
 			expect(o.keys()).toEqual(['p:7']);
 		});
+	});
+});
+
+describe('crack overlay on a wrap world', () => {
+	it('draws a crack across the seam at its image next to the camera', () => {
+		RENDER_SPACE.reset(true);
+		RENDER_SPACE.track(511.5, 511.5); // camera at render x 511.5
+		const scene = new THREE.Scene();
+		const o = new CrackOverlay(scene, () => new THREE.Texture());
+		o.set('local', 0, 100, 5, 3); // block x 0 is one block east of the camera, across the seam
+		const mesh = scene.children.find((c) => c instanceof THREE.Mesh) as THREE.Mesh;
+		expect(mesh.position.x).toBe(512.5);
+		RENDER_SPACE.reset(false);
 	});
 });

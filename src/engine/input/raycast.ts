@@ -42,7 +42,8 @@ export function raycastVoxel(
 
 	while (t <= maxDistance) {
 		if (isSolid(world.getBlock(x, y, z))) {
-			return { x, y, z, face, distance: t };
+			// Planet spec §A2: the DDA walks unwrapped x; the hit leaves canonical.
+			return { x: world.canonX(x), y, z, face, distance: t };
 		}
 		if (tMaxX < tMaxY && tMaxX < tMaxZ) {
 			t = tMaxX;

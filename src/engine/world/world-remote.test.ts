@@ -48,7 +48,7 @@ describe('World.writeRemote', () => {
 	it('returns false out of bounds and on a no-op; true on a change', () => {
 		const w = World.create(SEED);
 		const c = w.ensureChunk(2, 2);
-		expect(w.writeRemote(-1, 40, 0, STONE, 0)).toBe(false);
+		expect(w.writeRemote(-1, 40, 0, STONE, 0)).toBe(false); // wrap world: x -1 is chunk 31, not loaded here
 		const x = 16 * 2 + 3, z = 16 * 2 + 3;
 		const cur = c.get(3, 40, 3);
 		expect(w.writeRemote(x, 40, z, cur, c.fluidMeta.get(indexOf(3, 40, 3)) ?? 0)).toBe(false);
@@ -132,7 +132,7 @@ describe('World.onLocalWrite', () => {
 	});
 
 	it('an out-of-bounds setBlock does not call the hook', () => {
-		const w = World.create(SEED);
+		const w = new World(SEED); // a v1 world: still walled (wrap worlds call the hook with 511, world.wrap.test.ts)
 		const hook = vi.fn();
 		w.onLocalWrite = hook;
 		w.setBlock(-1, 50, 0, STONE);

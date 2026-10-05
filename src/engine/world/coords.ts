@@ -46,3 +46,32 @@ export function chunkIndexOrNeg(cx: number, cz: number): number {
 	if (cx < 0 || cx >= WORLD_CHUNKS_X || cz < 0 || cz >= WORLD_CHUNKS_Z) return -1;
 	return cx * WORLD_CHUNKS_Z + cz;
 }
+
+/** East–west period of a wrap world (planet spec §2). Equal to WORLD_SIZE_X. */
+export const WRAP_X = WORLD_SIZE_X;
+
+/** Canonical x in [0, 512). The double-mod form: never returns 512, even for -1e-14 (gate 1). */
+export function wrapX(x: number): number {
+	return ((x % WRAP_X) + WRAP_X) % WRAP_X;
+}
+
+/** Canonical chunk x in [0, 32). */
+export function wrapCx(cx: number): number {
+	return ((cx % WORLD_CHUNKS_X) + WORLD_CHUNKS_X) % WORLD_CHUNKS_X;
+}
+
+/** Shortest signed x delta on a wrap world, in [-256, 256). */
+export function wrapDeltaX(dx: number): number {
+	return wrapX(dx + WRAP_X / 2) - WRAP_X / 2;
+}
+
+/** |a − b| in chunks; on a wrap world the shorter way round. */
+export function chunkDistX(a: number, b: number, wraps: boolean): number {
+	if (!wraps) return Math.abs(a - b);
+	return Math.abs(wrapCx(a - b + WORLD_CHUNKS_X / 2) - WORLD_CHUNKS_X / 2);
+}
+
+/** The image x + 512·k closest to `ref` (wrap worlds); `x` itself otherwise. Exact: x plus a whole number of laps. */
+export function nearImageX(x: number, ref: number, wraps: boolean): number {
+	return wraps ? x + WRAP_X * Math.round((ref - x) / WRAP_X) : x;
+}

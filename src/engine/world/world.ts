@@ -1,8 +1,8 @@
 import type { BlockId } from '../../data/blocks.data';
 import { AIR, isLiquid } from '../../data/blocks.data';
 import { Chunk } from './chunk';
-import { WORLD_CHUNKS_X, WORLD_CHUNKS_Z, LEGACY_HEIGHT, inBounds, worldToChunk, indexOf, chunkIndexOrNeg, type WorldHeight } from './coords';
-import { generateChunk, worldProfile, NEWEST_GEN_VERSION } from './generation';
+import { WORLD_CHUNKS_X, WORLD_CHUNKS_Z, WRAP_X, LEGACY_HEIGHT, inBounds, worldToChunk, indexOf, chunkIndexOrNeg, wrapX, wrapCx, type WorldHeight } from './coords';
+import { generateChunk, worldProfile, worldWraps, NEWEST_GEN_VERSION } from './generation';
 import { fillChunkLights } from './lighting';
 import type { ChunkOverlay } from './overlay';
 
@@ -13,6 +13,8 @@ export class World {
 	readonly height: WorldHeight;
 	readonly genVersion: number;
 	readonly saveVersion: 2 | 3;
+	/** Planet spec §A1: worlds with genVersion >= 3 wrap east–west. Derived, never stored. */
+	readonly wraps: boolean;
 	/** Flat, indexed by exactly cx * WORLD_CHUNKS_Z + cz (spec §3.A). */
 	private chunks: (Chunk | undefined)[] = new Array(WORLD_CHUNKS_X * WORLD_CHUNKS_Z);
 	private count = 0;
@@ -29,6 +31,7 @@ export class World {
 		// Derived, not validated: a loaded record's own height is authoritative (spec §4).
 		this.genVersion = opts.genVersion ?? (this.height === 256 ? 2 : 1);
 		this.saveVersion = opts.saveVersion ?? 2;
+		this.wraps = worldWraps(this.genVersion);
 	}
 
 	/** A brand-new world: newest generator, its height, saved as v3. This is the ONE place height and genVersion are checked against each other (spec §4: a stored record's height is authoritative, so the constructor never validates). */
@@ -41,8 +44,29 @@ export class World {
 		return inBounds(x, y, z, this.height);
 	}
 
+	/** Canonical x on a wrap world (fast path for in-range x); x itself otherwise. */
+	canonX(x: number): number {
+		return this.wraps && (x < 0 || x >= WRAP_X) ? wrapX(x) : x;
+	}
+
+	/** Planet spec §A1: the canonical cell (x wrapped on a wrap world, y/z checked), or null. Non-wrap: today's bounds check. */
+	resolve(x: number, y: number, z: number): { x: number; y: number; z: number } | null {
+		const cx = this.canonX(x);
+		return inBounds(cx, y, z, this.height) ? { x: cx, y, z } : null;
+	}
+
+	private canonCx(cx: number): number {
+		return this.wraps && (cx < 0 || cx >= WORLD_CHUNKS_X) ? wrapCx(cx) : cx;
+	}
+
+	/** Flat chunk index, or -1 outside the world. Wraps cx on a wrap world (the loop's only index source). */
+	chunkIndexOf(cx: number, cz: number): number {
+		return chunkIndexOrNeg(this.canonCx(cx), cz);
+	}
+
 	/** Bounds-checked: hot paths call this with out-of-range coordinates (DDA steps, neighbour scans). */
 	getChunk(cx: number, cz: number): Chunk | undefined {
+		cx = this.canonCx(cx);
 		if (cx < 0 || cx >= WORLD_CHUNKS_X || cz < 0 || cz >= WORLD_CHUNKS_Z) return undefined;
 		return this.chunks[cx * WORLD_CHUNKS_Z + cz];
 	}
@@ -52,6 +76,7 @@ export class World {
 	}
 
 	ensureChunk(cx: number, cz: number): Chunk {
+		cx = this.canonCx(cx);
 		// Unchecked index on purpose: every caller passes chunkInWorld. The guard below is
 		// live under vitest (import.meta.env.DEV === true) — an assertion, not dead code.
 		if (import.meta.env?.DEV && (cx < 0 || cx >= WORLD_CHUNKS_X || cz < 0 || cz >= WORLD_CHUNKS_Z)) {
@@ -73,6 +98,7 @@ export class World {
 
 	/** Eviction (spec §3.E). Returns false when nothing was there. */
 	dropChunk(cx: number, cz: number): boolean {
+		cx = this.canonCx(cx);
 		const i = chunkIndexOrNeg(cx, cz);
 		if (i < 0 || !this.chunks[i]) return false;
 		this.chunks[i] = undefined;
@@ -91,10 +117,12 @@ export class World {
 	}
 
 	chunkInWorld(cx: number, cz: number): boolean {
+		cx = this.canonCx(cx);
 		return cx >= 0 && cx < WORLD_CHUNKS_X && cz >= 0 && cz < WORLD_CHUNKS_Z;
 	}
 
 	getBlock(x: number, y: number, z: number): BlockId {
+		x = this.canonX(x);
 		if (!this.inBounds(x, y, z)) return AIR;
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
 		const c = this.ensureChunk(cx, cz);
@@ -102,6 +130,7 @@ export class World {
 	}
 
 	setBlock(x: number, y: number, z: number, id: BlockId): void {
+		x = this.canonX(x);
 		if (!this.inBounds(x, y, z)) return;
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
 		const c = this.ensureChunk(cx, cz);
@@ -127,6 +156,7 @@ export class World {
 
 	/** Scheduler-only: write a liquid voxel as flow with the given distance from source. */
 	setBlockFlow(x: number, y: number, z: number, id: BlockId, distance: number): void {
+		x = this.canonX(x);
 		if (!this.inBounds(x, y, z)) return;
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
 		const c = this.ensureChunk(cx, cz);
@@ -152,6 +182,7 @@ export class World {
 	 * Never calls ensureChunk (G1: 27–51 ms per chunk, and the chunk would be pinned).
 	 */
 	writeRemote(x: number, y: number, z: number, id: BlockId, fluid: number): boolean {
+		x = this.canonX(x);
 		if (!this.inBounds(x, y, z)) return false;
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
 		const c = this.getChunk(cx, cz);
@@ -181,6 +212,7 @@ export class World {
 	}
 
 	markLiquidFrontier(x: number, y: number, z: number): void {
+		x = this.canonX(x);
 		if (!this.inBounds(x, y, z)) return;
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
 		const c = this.getChunk(cx, cz);

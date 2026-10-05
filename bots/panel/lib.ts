@@ -77,6 +77,11 @@ export const BOT_TYPES: readonly BotType[] = [
 	{ id: 'architect', family: 'builder', brain: true, maxFlag: '--max-builds', joinPlan: true },
 	{ id: 'foreman', family: 'foreman', brain: false, joinPlan: false },
 	{ id: 'landscaper', family: 'builder', brain: true, joinPlan: false },
+	{ id: 'town', family: 'foreman', brain: false, joinPlan: false },
+	{ id: 'city', family: 'foreman', brain: false, joinPlan: false },
+	{ id: 'smartcity', family: 'foreman', brain: true, joinPlan: false },
+	{ id: 'mansion', family: 'foreman', brain: false, joinPlan: false },
+	{ id: 'roman', family: 'foreman', brain: false, joinPlan: false },
 ];
 
 // ---- personality cards ---------------------------------------------------------------------------
@@ -145,7 +150,7 @@ export function personalityCards(): PersonalityCard[] {
 
 /** Parses the CLI's `unknown bot "x"; expected a, b, c or d` message into the command list. */
 export function parseAvailableCommands(message: string): string[] {
-	const m = /expected ([a-z, ]+?)(?: or ([a-z]+))?\s*$/m.exec(message);
+	const m = /expected ([a-z, -]+?)(?: or ([a-z-]+))?\s*$/m.exec(message);
 	if (!m) return [];
 	const list = m[1].split(',').map((s) => s.trim()).filter(Boolean);
 	if (m[2]) list.push(m[2]);

@@ -1457,6 +1457,29 @@ describe('walkTo speed (brain2 spec §5.5)', () => {
 	});
 });
 
+describe('placeMany', () => {
+	it('places a batch in one edit message, journaled; skips a filled cell, a cell in a kid, an unknown name; revert removes them', async () => {
+		const { bot, ws } = await connected({
+			players: [kid(2, 12.5, 200, 10.5)],
+			cells: [[10, 200, 10, AIR, 0, 0], [11, 200, 10, AIR, 0, 0], [12, 200, 10, AIR, 0, 0], [13, 200, 10, DIRT, 0, 0], [14, 200, 10, AIR, 0, 0]],
+		});
+		const edits0 = ws.of('edit').length;
+		const out = await bot.placeMany([
+			{ x: 10, y: 200, z: 10, name: 'stone' }, { x: 11, y: 200, z: 10, name: 'dirt' }, { x: 12, y: 200, z: 10, name: 'stone' },
+			{ x: 13, y: 200, z: 10, name: 'stone' }, { x: 14, y: 200, z: 10, name: 'no_such_block' },
+		]);
+		expect(out).toEqual([{ x: 10, y: 200, z: 10, name: 'stone' }, { x: 11, y: 200, z: 10, name: 'dirt' }]);
+		const sent = ws.of('edit').slice(edits0);
+		expect(sent).toHaveLength(1);
+		expect(sent[0].ops).toEqual([[10, 200, 10, STONE, 0, 0], [11, 200, 10, DIRT, 0, 0]]);
+		expect(bot.world.getBlock(12, 200, 10)).toBe(AIR); // inside the kid
+		expect(bot.world.getBlock(13, 200, 10)).toBe(DIRT); // a kid filled it: never overwritten
+		expect(bot.journal().map((e) => [e.x, e.oldId, e.newId])).toEqual([[10, AIR, STONE], [11, AIR, DIRT]]);
+		expect(await bot.revert()).toBe(2);
+		expect(bot.world.getBlock(10, 200, 10)).toBe(AIR);
+	});
+});
+
 describe('breakMany', () => {
 	it('breaks a batch in one edit message, journaled; skips air, a changed cell and a cell in a kid; revert restores them', async () => {
 		const { bot, ws } = await connected({

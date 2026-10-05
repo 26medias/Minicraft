@@ -39,6 +39,11 @@ import { blockNames, worldSpawn } from 'minicraft-bot';
 import { builderStatePath, runBuilder, saveBuilderFile, type BuilderHandle } from './builder/builder.js';
 import { jevEngine, layaEngine, parseJevKey, type ChoiceEngine } from './builder/engines.js';
 import { Jev } from './brain2/engines/jev.js';
+import { runBuildBot, type TownHandle } from './build/engine/engine.js';
+import { saveTownFile, townStatePath } from './build/engine/state.js';
+import { BOT_DEFS, botDef, type BotDef } from './build/bots/index.js';
+import { jevSelector } from './build/selectors/jev.js';
+import { rulesSelector, type Selector } from './build/selectors/selector.js';
 import { runVillage, saveVillageFile, villageStatePath, type VillageHandle } from './village/village.js';
 import { SharedCells, sharedCellsPath } from './shared/bot-cells.js';
 import { helperStatePath, runHelper, type HelperHandle } from './helper/helper.js';
@@ -53,14 +58,18 @@ import { boardPath } from './board/board.js';
 const BOTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STATE_ROOT = resolve(BOTS_DIR, '.state');
 
-export type Command = 'companion' | 'revert' | 'builder' | 'decorator' | 'village' | 'helper' | 'architect' | 'foreman' | 'landscaper';
+/** The bots with their own command function; every build bot (BOT_DEFS: town, city, …) is a command too. */
+const OWN_COMMANDS = ['companion', 'revert', 'builder', 'decorator', 'village', 'helper', 'architect', 'foreman', 'landscaper'] as const;
+export type Command = (typeof OWN_COMMANDS)[number] | string;
 
 /** Splits `<companion|revert> [flags]`; flags alone mean `companion`. */
 export function parseCommand(argv: readonly string[]): { command: Command; flags: string[] } {
 	const [first, ...rest] = argv;
-	if (first === 'companion' || first === 'revert' || first === 'builder' || first === 'decorator' || first === 'village' || first === 'helper' || first === 'architect' || first === 'foreman' || first === 'landscaper') return { command: first, flags: rest };
+	const all = [...OWN_COMMANDS, ...BOT_DEFS.map((d) => d.id)];
+	if (first !== undefined && all.includes(first)) return { command: first, flags: rest };
 	if (first === undefined || first.startsWith('--')) return { command: 'companion', flags: [...argv] };
-	throw new ConfigError(`unknown bot "${first}"; expected companion, revert, builder, decorator, village, helper, architect, foreman or landscaper`);
+	// The panel learns the bot types from this message (bots/panel/lib.ts parseAvailableCommands): keep its shape.
+	throw new ConfigError(`unknown bot "${first}"; expected ${all.slice(0, -1).join(', ')} or ${all[all.length - 1]}`);
 }
 
 /** Builds the real brain for `--brain laya|clm` (Task 6), or `null` for `--brain scripted` (the loop
@@ -120,6 +129,8 @@ export interface CliDeps {
 	onHelper?: (h: HelperHandle, client: BotClient) => void;
 	/** Test hook: the running architect bot and its client (the e2e stops it itself). */
 	onArchitect?: (h: ArchitectHandle, client: BotClient) => void;
+	/** Test hook: the running town bot and its client (the e2e stops it itself). */
+	onTown?: (h: TownHandle, client: BotClient) => void;
 	/** Test hook: the running foreman and its client (the e2e stops it itself). */
 	onForeman?: (h: ForemanHandle, client: BotClient) => void;
 	/** Test hook: the foreman's pause between placements (default 800 ms). */
@@ -386,6 +397,7 @@ async function companionV2(cfg: Config, deps: CliDeps): Promise<void> {
 		personality: PERSONALITIES[cfg.personality], statePaths: { brainFile, logDir },
 		meta: { ...meta, target: cfg.target.name, live: cfg.target.live }, world: { seed: client.world.seed, gen: client.world.gen },
 		engines: () => ({ laya: null, llm: null, jev }), jev: !!jev, noEdits: cfg.noEdits,
+		shared: new SharedCells(sharedCellsPath(deps.stateRoot, cfg.target.name, uuid), cfg.name),
 		logWrite: (line) => {
 			logFile.write(line);
 			if (cfg.tui && (line.startsWith('{"k":"select"') || line.startsWith('{"k":"call"'))) {
@@ -1091,6 +1103,94 @@ async function foremanCommand(cfg: Config, deps: CliDeps): Promise<void> {
 	});
 }
 
+/**
+ * Every build bot (`town`, `city`, `smartcity`, …: bots/src/build/bots): the build engine with the bot's planner. A
+ * Jev bot asks through --brain jev|laya (no key: every question falls back to the rules' answer). Same safety and
+ * signals as `builder`.
+ */
+async function buildBotCommand(cfg: Config, deps: CliDeps, def: BotDef): Promise<void> {
+	const fetchImpl = deps.fetchImpl ?? fetch;
+	const stats = { asks: 0, fallbacks: 0 };
+	let primary: ChoiceEngine | null = null;
+	if (def.selector === 'jev') {
+		if (cfg.brain === 'jev') {
+			const key = JEV_ENV_FILES.map((f) => parseJevKey(deps.readFile(f))).find((k) => k) ?? null;
+			if (!key) deps.print(`jev: no JEV_API_KEY in ${JEV_ENV_FILES.join(' or ')}; ${def.id} questions fall back`);
+			primary = key ? jevEngine(key, fetchImpl) : null;
+		} else if (cfg.brain === 'laya') primary = layaEngine(cfg.brains.laya.url, fetchImpl, cfg.brains.laya.timeoutMs);
+		else deps.print(`${def.id}: --brain is not jev or laya; every question falls back to the rules`);
+	}
+	const prepared = await prepare(cfg, deps);
+	if (!prepared) return;
+	const client = await connect(cfg, prepared.listing, prepared.skin, deps);
+	const port = realPort(client, prepared.listing);
+	const uuid = prepared.listing.uuid;
+	const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+	const logPath = resolve(deps.stateRoot, 'logs', cfg.target.name, uuid, `${cfg.name}-${stamp}.jsonl`);
+	mkdirSync(dirname(logPath), { recursive: true });
+	const statePath = townStatePath(deps.stateRoot, cfg.target.name, uuid, cfg.name, def.stateDir);
+	const sp = worldSpawn(client.world.seed, client.world.gen);
+	const seed = (Date.now() ^ (process.pid << 16)) >>> 0;
+	deps.print(`${cfg.name} joined "${prepared.listing.name}" as ${prepared.skin}; ${def.id}${primary ? ` (${primary.name})` : ''}${cfg.noEdits ? ' --no-edits' : ''}; log ${logPath}; state ${statePath}`);
+	const log = (o: Record<string, unknown>) => {
+		try {
+			appendFileSync(logPath, `${JSON.stringify(o)}\n`);
+		} catch {
+			// a full disk must not stop the bot
+		}
+	};
+	const selector: Selector = def.selector === 'jev' ? jevSelector({ primary, clock: () => Date.now(), log, stats }) : rulesSelector;
+	const handle = runBuildBot({
+		def, selector,
+		when: cfg.when,
+		name: cfg.name, body: port.body, world: port.world, spawn: { x: sp.x, y: 0, z: sp.z },
+		noEdits: cfg.noEdits, statePath, builderDir: builderDir(deps.stateRoot, cfg.target.name, uuid), rng: seededRng(seed),
+		planPath: planFilePath(deps.stateRoot, cfg.target.name, uuid), known: new Set(blockNames()),
+		// A blasting bot flattens its lots in batched breaks, as the landscaper's Flattening TNT does.
+		breakMany: def.blasting ? (cells) => client.breakMany(cells) : undefined,
+		// A fast-building bot lays its blocks in batches (every cell judged first), at super-human speed.
+		placeMany: def.fastBuild ? (cells) => client.placeMany(cells) : undefined,
+		paceMs: deps.foremanPaceMs, shared: new SharedCells(sharedCellsPath(deps.stateRoot, cfg.target.name, uuid), cfg.name), log,
+		status: (line) => deps.print(`[${new Date().toISOString()}] ${line}`),
+	});
+	deps.onTown?.(handle, client);
+	if (deps.onTown) return;
+	const removeGuards = installCrashGuards({
+		event: (kind, data) => {
+			try {
+				appendFileSync(logPath, `${JSON.stringify({ k: kind, t: Date.now(), data })}\n`);
+			} catch {
+				// ignore
+			}
+		},
+		flush: () => saveTownFile(statePath, handle.file),
+		print: deps.print,
+	});
+	let exiting = false;
+	const onSignal = (signal: string): void => {
+		if (exiting) {
+			deps.print(`${signal} again: exiting now`);
+			process.exit(130);
+		}
+		exiting = true;
+		deps.print(`${signal}: stopping`);
+		void Promise.race([handle.stop(), new Promise((r) => setTimeout(r, 5000))]).finally(() => {
+			client.close();
+			removeGuards();
+			deps.print('stopped');
+			armHardExit();
+		});
+	};
+	process.on('SIGINT', () => onSignal('SIGINT'));
+	process.on('SIGTERM', () => onSignal('SIGTERM'));
+	client.on('close', (code) => {
+		if (exiting) return;
+		exiting = true;
+		deps.print(`connection closed (${code})`);
+		void handle.stop().finally(() => process.exit(code === 1000 ? 0 : 1));
+	});
+}
+
 export async function main(argv: readonly string[], deps: CliDeps = DEFAULT_DEPS): Promise<void> {
 	const { command, flags } = parseCommand(argv);
 	const cfg = loadConfig({ argv: flags, env: deps.env, readFile: deps.readFile, homedir, stateRoot: deps.stateRoot });
@@ -1102,6 +1202,7 @@ export async function main(argv: readonly string[], deps: CliDeps = DEFAULT_DEPS
 	else if (command === 'architect') await architectCommand(cfg, deps);
 	else if (command === 'foreman') await foremanCommand(cfg, deps);
 	else if (command === 'landscaper') await landscaperCommand(cfg, deps);
+	else if (botDef(command)) await buildBotCommand(cfg, deps, botDef(command)!);
 	else await companionCommand(cfg, deps);
 }
 

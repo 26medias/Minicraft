@@ -24,8 +24,10 @@ describe('controlRows (spec §3.5)', () => {
 		const rows = controlRows({ ...DEFAULT_KEYBINDINGS });
 		expect(rows.map((r) => r.does)).toEqual([
 			'Walk', 'Jump', 'Mine', 'Build', 'Swap a block', 'Choose a block', 'Inventory', 'Change pickaxe',
-			'Fly', 'Fly faster / slower', 'Light TNT', 'Lamp color', 'Stop bouncing', 'Menu',
+			'Fly', 'Fly faster / slower', 'Light TNT', 'Lamp color', 'Map', 'Talk to friends (on / off)', 'Stop bouncing', 'Menu',
 		]);
+		expect(row(rows, 'Talk to friends (on / off)')!.keys).toBe('V');
+		expect(row(rows, 'Map')!.keys).toBe('M');
 		expect(row(rows, 'Walk')!.keys).toBe('W A S D');
 		expect(row(rows, 'Jump')!.keys).toBe('Space');
 		expect(row(rows, 'Fly faster / slower')!.keys).toBe('= / -');
@@ -50,5 +52,15 @@ describe('controlRows (spec §3.5)', () => {
 		const rows = controlRows({ ...DEFAULT_KEYBINDINGS, toggleFly: DEFAULT_KEYBINDINGS.jump });
 		expect(row(rows, 'Jump')).toBeUndefined();
 		expect(row(rows, 'Fly')!.keys).toBe('Space');
+	});
+});
+
+describe('controlRows on another keyboard layout', () => {
+	const azerty: Record<string, string> = { KeyW: 'z', KeyA: 'q', KeyS: 's', KeyD: 'd', KeyM: ',', KeyQ: 'a' };
+	it('walking shows the printed letters, letter actions show their letter', () => {
+		const rows = controlRows({ ...DEFAULT_KEYBINDINGS }, (c) => azerty[c]?.toUpperCase() ?? null);
+		expect(row(rows, 'Walk')!.keys).toBe('Z Q S D');
+		expect(row(rows, 'Map')!.keys).toBe('M');
+		expect(row(rows, 'Inventory')!.keys).toBe('I');
 	});
 });

@@ -14,6 +14,9 @@ export class PauseMenu {
 	private quitting = false;
 	onResume: (() => void) | null = null;
 	onQuit: (() => void) | null = null;
+	/** Multiplayer only: the "Talk to friends" switch's label and state (docs/voice.md). null in solo. */
+	voiceItem: (() => { label: string; disabled: boolean }) | null = null;
+	onVoiceToggle: (() => void) | null = null;
 
 	constructor(container: HTMLElement, private rows: () => ControlLine[]) {
 		this.root = document.createElement('div');
@@ -122,6 +125,15 @@ export class PauseMenu {
 			this.button(card, 'pause-controls', 'Controls', () => this.showControls());
 			this.button(card, 'pause-audio', 'Audio', () => this.showAudio());
 			this.button(card, 'pause-graphics', 'Graphics', () => this.showGraphics());
+			const voice = this.voiceItem?.();
+			if (voice) {
+				this.button(card, 'pause-voice', voice.label, () => {
+					this.onVoiceToggle?.();
+					this.render();
+					this.root.querySelector<HTMLButtonElement>('#pause-voice')?.focus();
+				});
+				if (voice.disabled) card.querySelector<HTMLButtonElement>('#pause-voice')!.disabled = true;
+			}
 			this.button(card, 'pause-quit', this.quitting ? 'Saving…' : 'Quit to Menu', () => this.onQuit?.(), 'pause-quit');
 			if (!this.quitting) {
 				const credits = document.createElement('a');

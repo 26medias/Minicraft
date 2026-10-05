@@ -76,6 +76,19 @@
 		"poses",
 		"t"
 	],
+	"voice": [
+		"by?",
+		"data?",
+		"kind",
+		"t",
+		"to?"
+	],
+	"vstate": [
+		"by?",
+		"on",
+		"ready",
+		"t"
+	],
 	"welcome": [
 		"catalogMax",
 		"extras",
@@ -93,6 +106,8 @@
 		"name",
 		"pitch",
 		"skin",
+		"voice?",
+		"voiceReady?",
 		"x",
 		"y",
 		"yaw",

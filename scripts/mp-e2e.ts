@@ -5,7 +5,9 @@
 // and E12 (the version gate: MC_MIN_CLIENT above the build; the SDK's OutdatedClientError and the
 // browser's one automatic reload; protocol-bots spec §9 rows 7–8, §12a). E13 (cheat codes: a code grants,
 // the stash has it at once, the server keeps it across a rejoin in a fresh context, and a granted Big TNT
-// places for real).
+// places for real). E14 (voice: opt-in from the game menu, then WebRTC between the players through a
+// fake microphone; V streams, the player list shows 🔊/🔈/🔇, audio bytes and energy arrive). E15 (the M
+// map: full screen, explored world, friends' markers, zoom, drag, Esc).
 //
 //   MP_E2E_SCRATCH=<your scratch dir> npx tsx scripts/mp-e2e.ts [--only E2,E6]
 //
@@ -572,12 +574,17 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 	console.log(`world ${WORLD} (seed ${SEED})`);
 
 	// Headless only: a headed window steals the user's focus (standing rule).
-	const browser: Browser = await chromium.launch({ headless: true });
+	// E14 (voice): a fake microphone (a beep) with no permission prompt, and raw host ICE candidates,
+	// since headless Chromium cannot resolve the mDNS names it would otherwise hand out.
+	const browser: Browser = await chromium.launch({
+		headless: true,
+		args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'],
+	});
 	let ctxA = await browser.newContext({ viewport: { width: 960, height: 600 } });
 	const ctxB = await browser.newContext({ viewport: { width: 960, height: 600 } });
 	let A: Page | null = null;
 	let B: Page | null = null;
-	const needMp = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E9', 'E10', 'E11', 'E13', '4009'].some(want);
+	const needMp = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E9', 'E10', 'E11', 'E13', 'E14', 'E15', '4009'].some(want);
 	try {
 		// ------------------------------------------------------------------ E7 (part 1)
 		if (want('E7')) {
@@ -589,7 +596,33 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				check(ws === 0, `Single Player → New World → Play: ${ws} WebSocket constructions (all sockets: ${JSON.stringify(await p.evaluate(() => (window as any).__wsUrls))})`);
 				check(await p.evaluate(() => (window as any).__mc.mp === null), 'solo: no multiplayer session objects');
 				check(await p.locator('#minimap').count() === 0, 'solo: no minimap');
+				// The M map works in solo too (docs/map.md), with no friends on it.
+				await p.keyboard.press('KeyM');
+				await sleep(300);
+				check(await p.evaluate(() => (window as any).__mc.map.isOpen() as boolean) && await p.locator('#world-map').isVisible(), 'solo: M opens the map');
+				await p.keyboard.press('KeyM');
+				await sleep(200);
+				check(!(await p.evaluate(() => (window as any).__mc.map.isOpen() as boolean)), 'solo: M closes it');
 				await ctx.close();
+				// A browser that played the voice branch before the map has talk saved on M and no map key.
+				const ctxOld = await browser.newContext();
+				const old = await newPage(ctxOld, null, 'solo-old-keys');
+				await old.addInitScript(() => {
+					if (localStorage.getItem('minicraft:v1:options')) return;
+					const k: Record<string, string> = {
+						forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space',
+						slot1: 'Digit1', slot2: 'Digit2', slot3: 'Digit3', slot4: 'Digit4', slot5: 'Digit5',
+						slot6: 'Digit6', slot7: 'Digit7', slot8: 'Digit8', slot9: 'Digit9',
+						toggleFly: 'KeyF', flySpeedUp: 'Equal', flySpeedDown: 'Minus', ignite: 'KeyE',
+						pickLightColor: 'KeyC', inventory: 'KeyI', cyclePickaxe: 'KeyP', toggleVoice: 'KeyM',
+					};
+					localStorage.setItem('minicraft:v1:options', JSON.stringify({ keybindings: k, currentLightColor: '#FFF5E0', maxDurationMin: null }));
+				});
+				await soloPlay(old, BASE);
+				await old.keyboard.press('KeyM');
+				await sleep(300);
+				check(await old.evaluate(() => (window as any).__mc.map.isOpen() as boolean), 'solo, keys saved when talk was on M: M opens the map');
+				await ctxOld.close();
 			});
 		}
 
@@ -689,6 +722,279 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				check(seen.air, 'B sees the block turn to air when A finishes');
 				check(seen.clearedAfterAir, "B's crack is gone once the block is air");
 				check(await a.evaluate(() => (window as any).__mc.cracks.keys().includes('local')) === false, "A's own crack is gone after the break");
+			});
+		}
+
+		// ------------------------------------------------------------------ E14
+		if (want('E14') && A && B) {
+			const a = A, b = B;
+			await scenario('E14', 'voice is opt-in from the game menu; once both opt in, V streams each way; a newcomer connects only after opting in; a replaced tab hangs up; opting out hangs up', async () => {
+				type Row = { id: string; voice: string; name: string; icon: string };
+				const rows = (pg: Page) => pg.$$eval('#player-list .player-row', (els) => els.map((e) => ({
+					id: (e as HTMLElement).dataset.id!, voice: (e as HTMLElement).dataset.voice!,
+					name: e.querySelector('.player-name')!.textContent!, icon: e.querySelector('.player-voice')!.textContent!,
+				}))) as Promise<Row[]>;
+				const iconOf = async (pg: Page, name: string) => (await rows(pg)).find((r) => r.name === name)?.icon;
+				const hasMesh = (pg: Page) => pg.evaluate(() => (window as any).__mc.mp.voice !== null);
+				const states = (pg: Page) => pg.evaluate(() => ((window as any).__mc.mp.voice?.peerStates() ?? []) as Array<{ id: number; offerer: boolean; state: string }>);
+				const inbound = (pg: Page) => pg.evaluate(() => ((window as any).__mc.mp.voice?.inboundAudio() ?? Promise.resolve([])) as Promise<Array<{ id: number; bytes: number; energy: number }>>);
+				const until = async (what: string, f: () => Promise<boolean>, ms = 15_000) => {
+					const t = Date.now();
+					while (Date.now() - t < ms) {
+						if (await f()) return true;
+						await sleep(100);
+					}
+					return check(false, `timed out: ${what}`);
+				};
+				const isPaused = (pg: Page) => pg.evaluate(() => (window as any).__mc.pause.isOpen() as boolean);
+				/** Esc → "Talk to friends" → back to the game. Returns the switch's label after the click. */
+				const menuVoice = async (pg: Page, shot?: string): Promise<string> => {
+					await pg.evaluate(() => document.exitPointerLock());
+					if (!(await isPaused(pg))) await pg.keyboard.press('Escape');
+					await until('the game menu opens', () => isPaused(pg), 5_000);
+					await pg.click('#pause-voice');
+					const label = (await pg.locator('#pause-voice').textContent()) ?? '';
+					if (shot) await pg.screenshot({ path: join(SCRATCH, shot) });
+					await pg.click('#pause-resume');
+					await until('the game menu closes', async () => !(await isPaused(pg)), 5_000);
+					return label;
+				};
+				/**
+				 * V (the voice key) in the game. Headless Chromium has one pointer lock for all pages: another page taking it
+				 * unlocks this one, which opens its game menu, and the menu (rightly) swallows the key. Resume first.
+				 */
+				const pressV = async (pg: Page) => {
+					if (await isPaused(pg)) {
+						await pg.click('#pause-resume');
+						await until('back in the game', async () => !(await isPaused(pg)), 5_000);
+					}
+					await pg.keyboard.press('KeyV');
+				};
+				const audioGrows = async (pg: Page, from: number, ms = 2_000) => {
+					const p0 = (await inbound(pg)).find((x) => x.id === from);
+					await sleep(ms);
+					const p1 = (await inbound(pg)).find((x) => x.id === from);
+					return { bytes: (p1?.bytes ?? 0) - (p0?.bytes ?? 0), energy: p1?.energy ?? 0 };
+				};
+				/** Your own row comes first and carries your player id. */
+				const idOf = async (pg: Page) => Number((await rows(pg))[0].id);
+				const [ida, idb] = [await idOf(a), await idOf(b)];
+
+				// Off by default: no connection at all, every row 🔇, and M only points to the menu.
+				check(!(await hasMesh(a)) && !(await hasMesh(b)), 'voice starts off on both screens: no WebRTC at all');
+				const ra = await rows(a), rb = await rows(b);
+				check(ra.map((r) => r.name).join(',') === 'Ana,Bo' && rb.map((r) => r.name).join(',') === 'Bo,Ana', `lists: A ${ra.map((r) => r.name)}, B ${rb.map((r) => r.name)}`);
+				check([...ra, ...rb].every((r) => r.voice === 'off' && r.icon === '🔇'), 'everyone shows 🔇 (voice off)');
+				check(await a.locator('#player-list .player-row canvas.player-face').count() === 2, 'each row has a face canvas');
+				await pressV(a);
+				check(await until('the hint toast', () => a.evaluate(() => document.body.innerText.includes('in the menu (Esc) first'))), 'V with voice off: "Turn on “Talk to friends” in the menu (Esc) first"');
+				check(!(await hasMesh(a)) && (await rows(a))[0].icon === '🔇', 'V with voice off changes nothing');
+
+				// A opts in from the game menu: A can hear (🔈), but B is not in, so nothing connects yet.
+				check((await menuVoice(a, 'e14-game-menu.png')) === 'Talk to friends: On', "A's game menu switch reads On after the click");
+				check(await until('B sees Ana 🔈', async () => (await iconOf(b, 'Ana')) === '🔈'), "B's list shows Ana 🔈 (voice on, mic off)");
+				check((await rows(a))[0].icon === '🔈', "A's own row is 🔈");
+				await sleep(1_000);
+				check((await states(a)).length === 0, 'A makes no connection to B, who has voice off');
+				check(await a.evaluate(() => localStorage.getItem('minicraft:v1:voice')) === '{"enabled":true}', "A's choice is remembered on this device");
+
+				// B opts in: B calls A (the newly ready one drives), and the lower id still offers.
+				await menuVoice(b);
+				const connected = await until('A and B connected', async () => {
+					const [sa, sb] = [await states(a), await states(b)];
+					return sa.length === 1 && sb.length === 1 && sa[0].state === 'connected' && sb[0].state === 'connected';
+				});
+				if (connected) {
+					const [sa, sb] = [await states(a), await states(b)];
+					check(sa[0].offerer && !sb[0].offerer, `the lower id (A) offered: A ${JSON.stringify(sa)}, B ${JSON.stringify(sb)}`);
+				}
+				const silent = await audioGrows(b, ida, 1_000);
+				check(silent.bytes < 2_000, `with A's microphone off, B receives (almost) no audio: +${silent.bytes} bytes`);
+
+				await pressV(a);
+				check(await until("A's own row 🔊", async () => (await rows(a))[0].voice === 'on'), "V: A's own row turns 🔊");
+				check(await until('B sees Ana 🔊', async () => (await iconOf(b, 'Ana')) === '🔊'), "B's list shows Ana 🔊");
+				const ab = await audioGrows(b, ida);
+				check(ab.bytes > 1_000 && ab.energy > 0, `B receives A's audio: +${ab.bytes} bytes, energy ${ab.energy.toFixed(4)}`);
+				check(await b.locator('audio[data-voice-peer]').count() === 1, 'B plays it through one <audio> element');
+				await b.screenshot({ path: join(SCRATCH, 'e14-player-list.png') });
+
+				// The other way: the answerer's microphone reaches the offerer.
+				await pressV(b);
+				check(await until('A sees Bo 🔊', async () => (await iconOf(a, 'Bo')) === '🔊'), "B's V: A's list shows Bo 🔊");
+				const ba = await audioGrows(a, idb);
+				check(ba.bytes > 1_000 && ba.energy > 0, `A receives B's audio: +${ba.bytes} bytes, energy ${ba.energy.toFixed(4)}`);
+
+				// A newcomer with voice off sees both talking but gets no connection; once it opts in, it hears both at once.
+				const ctxC = await browser.newContext({ viewport: { width: 960, height: 600 } });
+				const c = await newPage(ctxC, { name: 'Cy', skin: 'mikey' }, 'C');
+				await joinWorld(c, BASE, WORLD, null);
+				const rc = await rows(c);
+				check(rc.map((r) => `${r.name}${r.icon}`).join(' ') === 'Cy🔇 Ana🔊 Bo🔊', `C's list from welcome: ${rc.map((r) => `${r.name}${r.icon}`).join(' ')}`);
+				await sleep(1_000);
+				check(!(await hasMesh(c)) && (await states(a)).length === 1 && (await states(b)).length === 1, 'nobody connects to C while C has voice off');
+				await menuVoice(c);
+				check(await until('C connected to both', async () => {
+					const sc = await states(c);
+					return sc.length === 2 && sc.every((x) => x.state === 'connected');
+				}), 'C opts in and connects to A and B');
+				for (const from of [ida, idb]) {
+					const g = await audioGrows(c, from);
+					check(g.bytes > 1_000 && g.energy > 0, `C hears player ${from} at once: +${g.bytes} bytes`);
+				}
+
+				// C's tab is replaced (the same player opens the game again, voice remembered): the old tab hangs up.
+				await pressV(c);
+				check(await until('C streaming', () => c.evaluate(() => (window as any).__mc.mp.voice?.isOn() === true)), 'C streams');
+				const ctxC2 = await browser.newContext({ viewport: { width: 960, height: 600 }, storageState: await ctxC.storageState() });
+				const c2 = await newPage(ctxC2, null, 'C2');
+				await joinWorld(c2, BASE, WORLD, null);
+				check(await until('old C tab hung up', async () => !(await hasMesh(c))), 'the replaced tab hangs up and releases its microphone');
+				check(await until('C2 has voice on', () => hasMesh(c2)), 'the new tab remembers voice is on');
+				check(await until('Cy 🔈 for A', async () => (await iconOf(a, 'Cy')) === '🔈'), 'the others see Cy 🔈 (back to mic off)');
+				check(await until('C2 connected to both', async () => {
+					const s2 = await states(c2);
+					return s2.length === 2 && s2.every((x) => x.state === 'connected');
+				}), 'the new tab connects to A and B');
+
+				// C leaves: its row, connection and <audio> go away on A and B.
+				await ctxC.close();
+				await ctxC2.close();
+				for (const [who, pg] of [['A', a], ['B', b]] as const) {
+					check(await until(`${who} forgets C`, async () => (await rows(pg)).length === 2 && (await states(pg)).length === 1
+						&& await pg.locator('audio[data-voice-peer]').count() === 1), `${who}: C's row, connection and <audio> are gone`);
+				}
+
+				// M again stops the audio, and the row goes back to 🔈.
+				await pressV(a);
+				check(await until('B sees Ana 🔈', async () => (await iconOf(b, 'Ana')) === '🔈'), "V again: B's list shows Ana 🔈");
+				await sleep(500);
+				const stopped = await audioGrows(b, ida, 1_500);
+				check(stopped.bytes < 1_000, `after V again, A's audio stops reaching B: +${stopped.bytes} bytes in 1.5 s`);
+
+				// B opts out while talking: hung up on both sides, B shows 🔇, and B's microphone is released.
+				check((await menuVoice(b)) === 'Talk to friends: Off', "B's switch reads Off");
+				check(await until('A sees Bo 🔇', async () => (await iconOf(a, 'Bo')) === '🔇'), "A's list shows Bo 🔇");
+				check(await until('A hung up on B', async () => (await states(a)).length === 0 && await a.locator('audio[data-voice-peer]').count() === 0), "A closes the connection and <audio> to B");
+				check(!(await hasMesh(b)), 'B has no voice connection left');
+
+				// Put the shared pages back as they were for later scenarios: voice off on A too.
+				await menuVoice(a);
+				check(!(await hasMesh(a)), 'A turns voice off again');
+			});
+		}
+
+		// ------------------------------------------------------------------ E15
+		if (want('E15') && A && B) {
+			const a = A, b = B;
+			await scenario('E15', 'the M map: opens full screen without the pause menu, shows the explored world and B, zooms and drags, Esc closes', async () => {
+				const mapOpen = (pg: Page) => pg.evaluate(() => (window as any).__mc.map.isOpen() as boolean);
+				const view = (pg: Page) => pg.evaluate(() => (window as any).__mc.map.view() as { cx: number; cz: number; scale: number });
+				const paused = (pg: Page) => pg.evaluate(() => (window as any).__mc.pause.isOpen() as boolean);
+				if (await paused(a)) {
+					await a.click('#pause-resume');
+					await sleep(300);
+				}
+				const me = await a.evaluate(() => (window as any).__mc.player.position as number[]);
+				await a.keyboard.press('KeyM');
+				await sleep(300);
+				check(await mapOpen(a) && await a.locator('#world-map').isVisible(), 'M opens the full-screen map');
+				check(!(await paused(a)), 'freeing the mouse for the map does not open the game menu');
+				const v0 = await view(a);
+				check(Math.abs(v0.cx - me[0]) < 1 && Math.abs(v0.cz - me[2]) < 1, `the map opens centred on the player (${v0.cx.toFixed(1)}, ${v0.cz.toFixed(1)} vs ${me[0].toFixed(1)}, ${me[2].toFixed(1)})`);
+				const [pcx, pcz] = [Math.floor(me[0] / 16), Math.floor(me[2] / 16)];
+				check(await a.evaluate(([x, z]) => (window as any).__mc.map.explored(x, z) as boolean, [pcx, pcz]), "the player's own chunk is explored");
+				check(!(await a.evaluate(() => (window as any).__mc.map.explored(31, 0) && (window as any).__mc.map.explored(0, 31) && (window as any).__mc.map.explored(31, 31))), 'far corners are not loaded');
+				// The whole world is generated in a worker from the seed: every chunk gets drawn.
+				const tGen = Date.now();
+				await a.waitForFunction(() => (window as any).__mc.map.generated() === 1024, null, { timeout: 90_000 });
+				console.log(`   the whole world was drawn ${Date.now() - tGen} ms after the map opened`);
+				check(await a.evaluate(() => [[0, 0], [31, 0], [0, 31], [31, 31]].every(([x, z]) => (window as any).__mc.map.drawn(x, z))), 'the far corners show terrain, not fog');
+				check(await a.locator('.world-map-progress').innerText() === '', 'the "Drawing the whole world…" label is gone once done');
+				await sleep(300);
+				const shot = await a.screenshot({ path: join(SCRATCH, 'e15-map.png') });
+				check(shot.length > 10_000, 'map screenshot taken');
+				// B's marker: its name is drawn on the map canvas.
+				check(await a.evaluate(() => (window as any).__fillTexts.has('Bo')), "B's name is drawn on A's map");
+
+				await a.mouse.move(300, 200);
+				await a.mouse.wheel(0, -300);
+				await sleep(200);
+				const v1 = await view(a);
+				check(v1.scale > v0.scale, `scrolling up zooms in (${v0.scale.toFixed(2)} → ${v1.scale.toFixed(2)})`);
+				await a.mouse.move(480, 300);
+				await a.mouse.down();
+				await a.mouse.move(380, 250, { steps: 5 });
+				await a.mouse.up();
+				const v2 = await view(a);
+				check(v2.cx > v1.cx && v2.cz > v1.cz, `dragging left and up moves the view east and south (${v1.cx.toFixed(1)},${v1.cz.toFixed(1)} → ${v2.cx.toFixed(1)},${v2.cz.toFixed(1)})`);
+				const pos0 = await a.evaluate(() => [...(window as any).__mc.player.position]);
+				await a.keyboard.down('KeyW');
+				await sleep(400);
+				await a.keyboard.up('KeyW');
+				const pos1 = await a.evaluate(() => [...(window as any).__mc.player.position]);
+				check(Math.hypot(pos1[0] - pos0[0], pos1[2] - pos0[2]) < 0.01, 'W does not walk while the map is up');
+				for (let i = 0; i < 8; i++) await a.click('#world-map-out');
+				await sleep(200);
+				const vOut = await view(a);
+				check(vOut.scale < 1.2, `− zooms out to the whole world (scale ${vOut.scale.toFixed(2)})`);
+				await a.screenshot({ path: join(SCRATCH, 'e15-map-world.png') });
+				check(await a.evaluate(() => {
+					// A pixel near the far corner of the screen-sized whole-world view is terrain, not fog.
+					const c = document.querySelector('.world-map-canvas') as HTMLCanvasElement;
+					const d = c.getContext('2d')!.getImageData(Math.round(c.width * 0.5 - c.height * 0.4), Math.round(c.height * 0.12), 1, 1).data;
+					return !(d[0] === 46 && d[1] === 52 && d[2] === 62) && !(d[0] === 56 && d[1] === 63 && d[2] === 75);
+				}), 'zoomed out, the far north-west of the world is drawn terrain');
+				await a.click('#world-map-me');
+				const v3 = await view(a);
+				check(Math.abs(v3.cx - pos1[0]) < 1 && Math.abs(v3.cz - pos1[2]) < 1, '◎ centres the map on the player again');
+
+				await a.keyboard.press('Escape');
+				await sleep(300);
+				check(!(await mapOpen(a)) && !(await a.locator('#world-map').isVisible()), 'Esc closes the map');
+				check(!(await paused(a)), 'closing the map with Esc does not open the game menu');
+
+				// AZERTY: the key labelled M sits on QWERTY's ; and types "m"; the key at QWERTY's M types ",".
+				const azerty = (pg: Page, code: string, key: string) => pg.evaluate(([c, k]) => {
+					window.dispatchEvent(new KeyboardEvent('keydown', { code: c, key: k, bubbles: true }));
+					window.dispatchEvent(new KeyboardEvent('keyup', { code: c, key: k, bubbles: true }));
+				}, [code, key]);
+				if (await paused(b)) {
+					await b.click('#pause-resume');
+					await sleep(300);
+				}
+				await azerty(b, 'KeyM', ',');
+				await sleep(200);
+				check(!(await mapOpen(b)), 'AZERTY: the "," key (QWERTY M position) does not open the map');
+				await azerty(b, 'Semicolon', 'm');
+				await sleep(200);
+				check(await mapOpen(b), 'AZERTY: the key labelled M opens the map');
+				await azerty(b, 'Semicolon', 'm');
+				await sleep(200);
+				check(!(await mapOpen(b)), 'AZERTY: and closes it');
+
+				// M behind the I screen does nothing; M again on the map closes it.
+				await b.keyboard.press('KeyI');
+				await sleep(200);
+				await b.keyboard.press('KeyM');
+				await sleep(200);
+				check(!(await mapOpen(b)), 'M with the inventory open does not open the map');
+				// The I screen's search box has the focus, so I and M typed into it: the first Esc clears the
+				// text, the next one closes the screen.
+				for (let i = 0; i < 3 && await b.evaluate(() => document.activeElement?.tagName === 'INPUT'); i++) {
+					await b.keyboard.press('Escape');
+					await sleep(200);
+				}
+				if (await paused(b)) {
+					await b.click('#pause-resume');
+					await sleep(300);
+				}
+				await b.keyboard.press('KeyM');
+				await sleep(200);
+				const opened = await mapOpen(b);
+				await b.keyboard.press('KeyM');
+				await sleep(200);
+				check(opened && !(await mapOpen(b)), 'M opens the map and M closes it');
 			});
 		}
 

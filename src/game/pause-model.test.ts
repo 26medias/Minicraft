@@ -46,3 +46,12 @@ describe('escapeAction (spec §3.1 b, §3.2)', () => {
 		expect(escapeAction({ ...idle, pauseOpen: true, controlsShown: true, quitting: true }, false)).toBe('none');
 	});
 });
+
+describe('the map owns the screen (docs/map.md)', () => {
+	it('freeing the mouse for the map opens no pause menu, and Esc there is the map’s own', () => {
+		const s = { locked: false, pauseOpen: false, controlsShown: false, quitting: false, inventoryOpen: false, pickerOpen: false, frozen: false, focused: true, mapOpen: true };
+		expect(shouldOpenOnUnlock(s)).toBe(false);
+		expect(escapeAction(s, false)).toBe('none');
+		expect(shouldOpenOnUnlock({ ...s, mapOpen: false })).toBe(true);
+	});
+});

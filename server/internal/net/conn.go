@@ -339,6 +339,16 @@ func (c *Conn) route(w *hub.World, id int, b []byte) {
 		if json.Unmarshal(b, &m) == nil {
 			w.Submit(hub.CmdLeaving{ID: id, S: c, SecondsLeft: m.SecondsLeft})
 		}
+	case proto.TVoice:
+		var m proto.Voice
+		if json.Unmarshal(b, &m) == nil {
+			w.Submit(hub.CmdVoice{ID: id, S: c, Voice: m})
+		}
+	case proto.TVstate:
+		var m proto.Vstate
+		if json.Unmarshal(b, &m) == nil {
+			w.Submit(hub.CmdVstate{ID: id, S: c, On: m.On, Ready: m.Ready})
+		}
 	}
 	// ping and anything unknown: the read itself renewed the deadline.
 }

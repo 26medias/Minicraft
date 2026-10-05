@@ -10,7 +10,7 @@ Minicraft is a **deliberately minimal** Minecraft-style voxel sandbox for a 7-ye
 
 **Hard non-goals** (do not add, do not suggest adding unless asked):
 - Mobs, combat, health, hunger, damage
-- Accounts, public servers, matchmaking, chat
+- Accounts, public servers, matchmaking, text chat (voice between the players of a private world exists: `docs/voice.md`)
 - Survival mechanics (day/night gameplay, weather effects, hunger)
 - Redstone, command blocks, automation, farming
 - Mod loading, custom resource packs
@@ -39,7 +39,7 @@ architect, foreman, landscaper; overview: `docs/bots.md`; runbook:
 `docs/bot-builders-guide.md` first.
 
 Per-subsystem docs live in `docs/`: `lighting.md`, `liquids.md`, `movement.md`, `worldgen.md`, `worldgen-from-seed.md` (rebuild reference), `performance.md`,
-`persistence.md`, `inventory.md`, `crafting.md`, `playtime.md`, `play-log.md`, `multiplayer.md`, `protocol.md`, `bots.md`, `bot-builders-guide.md`. `docs/specs.md` is the source of truth for the tech stack.
+`persistence.md`, `inventory.md`, `crafting.md`, `playtime.md`, `play-log.md`, `multiplayer.md`, `protocol.md`, `bots.md`, `bot-builders-guide.md`, `voice.md`, `map.md`. `docs/specs.md` is the source of truth for the tech stack.
 
 ⚠ **The kid's real worlds live in the localStorage of
 `https://noah.leap-forward.ca` and in `gs://minicraft-worlds`. Never point tests

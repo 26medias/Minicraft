@@ -174,3 +174,17 @@ func TestMinClientNegativeFlag(t *testing.T) {
 		t.Fatal("expected an error for -min-client -1")
 	}
 }
+
+func TestTurnKeyFromEnv(t *testing.T) {
+	t.Setenv("MC_TOKEN", "envtok")
+	t.Setenv("MC_TURN_KEY_ID", "kid")
+	t.Setenv("MC_TURN_KEY_TOKEN", "ktok")
+	c, err := FromFlags(nil)
+	if err != nil || c.TurnKeyID != "kid" || c.TurnKeyToken != "ktok" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	t.Setenv("MC_TURN_KEY_TOKEN", "")
+	if _, err := FromFlags(nil); err == nil {
+		t.Fatal("a key id without a token was accepted")
+	}
+}

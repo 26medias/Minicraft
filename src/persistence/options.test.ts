@@ -61,6 +61,28 @@ describe('loadOptions', () => {
 		expect(opts.keybindings.jump).toBe('Space');
 	});
 
+	it('a save from the voice branch before the map (talk on M, no map key) gets the map on M and talk on V', async () => {
+		const { toggleMap: _map, ...beforeMap } = DEFAULT_KEYBINDINGS;
+		void _map;
+		store['minicraft:v1:options'] = JSON.stringify({ keybindings: { ...beforeMap, toggleVoice: 'KeyM' } });
+		const { loadOptions } = await import('./options');
+		const opts = loadOptions();
+		expect(opts.keybindings.toggleMap).toBe('KeyM');
+		expect(opts.keybindings.toggleVoice).toBe('KeyV');
+	});
+
+	it('the map stays unbound when the player put M on something else themselves', async () => {
+		const { toggleMap: _map, toggleVoice: _voice, ...before } = DEFAULT_KEYBINDINGS;
+		void _map;
+		void _voice;
+		store['minicraft:v1:options'] = JSON.stringify({ keybindings: { ...before, forward: 'KeyM' } });
+		const { loadOptions } = await import('./options');
+		const opts = loadOptions();
+		expect(opts.keybindings.forward).toBe('KeyM');
+		expect(opts.keybindings.toggleMap).toBe('');
+		expect(opts.keybindings.toggleVoice).toBe('KeyV');
+	});
+
 	it('preserves known overrides from saved options', async () => {
 		const saved = {
 			keybindings: {

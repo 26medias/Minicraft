@@ -9,6 +9,7 @@
 package hub
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,6 +75,9 @@ type Player struct {
 	// other player except: it is excluded from /worlds online, from ChooseSpawn's near targets,
 	// and from the delete-occupied check (it is kicked with 4006 instead).
 	Bot bool
+	// VoiceOn: the player streams their microphone; VoiceReady: voice is on in their menu (the last
+	// Vstate they sent; On implies Ready). Both reset by a takeover.
+	VoiceOn, VoiceReady bool
 
 	sender Sender
 	dirty  bool // pose or extras changed since the last flush (gate-2 B4)
@@ -136,6 +140,21 @@ type CmdLeaving struct {
 	ID          int
 	S           Sender
 	SecondsLeft int
+}
+
+// CmdVoice relays WebRTC signalling to one other player (proto.Voice).
+type CmdVoice struct {
+	ID    int
+	S     Sender
+	Voice proto.Voice
+}
+
+// CmdVstate records and relays whether the player streams their microphone.
+type CmdVstate struct {
+	ID    int
+	S     Sender
+	On    bool
+	Ready bool
 }
 
 // CmdTick and CmdFlush do what run()'s own tickers do; tests submit them to step the clock.
@@ -449,6 +468,14 @@ func (w *World) handle(cmd any) {
 		if p := w.current(c.ID, c.S); p != nil {
 			w.broadcast(enc(proto.Leaving{T: proto.TLeaving, SecondsLeft: c.SecondsLeft, By: p.ID}), p.ID)
 		}
+	case CmdVoice:
+		w.voice(c)
+	case CmdVstate:
+		ready := c.Ready || c.On
+		if p := w.current(c.ID, c.S); p != nil && !p.Bot && (p.VoiceOn != c.On || p.VoiceReady != ready) {
+			p.VoiceOn, p.VoiceReady = c.On, ready
+			w.broadcast(enc(proto.Vstate{T: proto.TVstate, On: c.On, Ready: ready, By: p.ID}), p.ID)
+		}
 	case CmdTick:
 		w.tick()
 	case CmdFlush:
@@ -493,6 +520,11 @@ func (w *World) join(c cmdJoin) {
 			return
 		}
 		p.sender = c.s // subscribe
+		if p.VoiceOn || p.VoiceReady {
+			// The reloaded page starts with voice off; it sends its own Vstate once it has joined.
+			p.VoiceOn, p.VoiceReady = false, false
+			w.broadcast(enc(proto.Vstate{T: proto.TVstate, By: p.ID}), p.ID)
+		}
 		if p.Bot != c.hello.Bot {
 			// A takeover can change the bot flag; humanCount must follow it (gate-2 engine note).
 			if p.Bot {
@@ -617,6 +649,26 @@ func (w *World) edit(c CmdEdit) {
 		w.dirty[k] = struct{}{}
 	}
 	w.broadcast(enc(proto.EditOut{T: proto.TEdit, Seq: w.seq, By: p.ID, Cid: c.Cid, Ops: c.Ops}), 0)
+}
+
+// voice relays signalling to its one target: never to the sender, a bot, or an unknown id; an
+// unknown kind, an oversized data, or a data that is not a JSON object is dropped.
+func (w *World) voice(c CmdVoice) {
+	p := w.current(c.ID, c.S)
+	if p == nil || p.Bot {
+		return
+	}
+	v := c.Voice
+	to := w.players[v.To]
+	if to == nil || to == p || to.Bot || !proto.ValidVoiceKind(v.Kind) || len(v.Data) > proto.MaxVoiceDataBytes {
+		return
+	}
+	if d := bytes.TrimSpace(v.Data); len(d) > 0 && (d[0] != '{' || !json.Valid(d)) {
+		return
+	}
+	if !to.sender.Send(enc(proto.Voice{T: proto.TVoice, By: p.ID, Kind: v.Kind, Data: v.Data})) {
+		w.dropAll([]*Player{to})
+	}
 }
 
 // broadcast sends msg to every player except the one with id except (0: nobody excepted). A
@@ -818,7 +870,7 @@ func (w *World) infos(except int) []proto.PlayerInfo {
 	out := make([]proto.PlayerInfo, 0, len(w.players))
 	for id, p := range w.players {
 		if id != except {
-			out = append(out, proto.PlayerInfo{ID: p.ID, Name: p.Name, Skin: p.Skin, X: p.X, Y: p.Y, Z: p.Z, Yaw: p.Yaw, Pitch: p.Pitch, HasPos: p.HasPos, Bot: p.Bot})
+			out = append(out, proto.PlayerInfo{ID: p.ID, Name: p.Name, Skin: p.Skin, X: p.X, Y: p.Y, Z: p.Z, Yaw: p.Yaw, Pitch: p.Pitch, HasPos: p.HasPos, Bot: p.Bot, Voice: p.VoiceOn, VoiceReady: p.VoiceReady})
 		}
 	}
 	return out

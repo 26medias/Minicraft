@@ -8,9 +8,17 @@ import type {
 } from './adapter';
 import type { LocalStorageAdapter } from './localStorage';
 import type { CloudAdapter } from './cloud';
-import { SaveCorrupt, SaveMismatch } from './errors';
+import { SaveCorrupt, SaveMismatch, SaveTooNew } from './errors';
+import { unknownGen } from './gen-guard';
+import { checkSnapshot, canonicalPlayer } from './save-guard';
+import { worldWraps } from '../engine/world/generation';
 import { isLegacyId, newWorldId } from './uuid';
 import { resolvePlayerExtras } from '../game/player-extras';
+
+/** Planet spec §A6: checked on each copy as soon as it is read, before any arbitration, adoption, fork or stamp. */
+function refuseUnknownGen(copy: WorldSave | null, leg: 'local' | 'cloud'): void {
+	if (unknownGen(copy)) throw new SaveTooNew(`${leg} copy of ${copy!.id} has genVersion ${String(copy!.genVersion)}`);
+}
 
 function sameContent(a: EncodedChunk[], b: EncodedChunk[]): boolean {
 	if (a.length !== b.length) return false;
@@ -113,6 +121,14 @@ export class DualAdapter implements PersistenceAdapter {
 	}
 
 	async saveWorld(save: WorldSave, pre?: EncodedChunk[]): Promise<SaveResult> {
+		const wraps = worldWraps(save.genVersion);
+		const bad = checkSnapshot(save, wraps);
+		if (bad) {
+			console.error('saveWorld refused a non-canonical snapshot:', bad);
+			return { local: 'error', cloud: 'skipped' };
+		}
+		save = canonicalPlayer(save, wraps);
+
 		// Encode once and share: each adapter would otherwise encode the whole world
 		// again, which measures ~137ms per pass for a full world on desktop.
 		const encoded = pre ?? this.encode(save);
@@ -160,6 +176,7 @@ export class DualAdapter implements PersistenceAdapter {
 		} catch (err) {
 			localError = err as Error;
 		}
+		refuseUnknownGen(localCopy, 'local');
 
 		if (!this.cloud || isLegacyId(id)) {
 			if (localError) throw localError;
@@ -169,7 +186,9 @@ export class DualAdapter implements PersistenceAdapter {
 		let cloudCopy: WorldSave | null = null;
 		try {
 			cloudCopy = await this.cloud.loadWorld(id);
+			refuseUnknownGen(cloudCopy, 'cloud');
 		} catch (err) {
+			if (err instanceof SaveTooNew) throw err;
 			if (err instanceof SaveCorrupt) {
 				// The cloud object is unreadable; the local copy (if any) is what we have.
 				if (localError) throw localError;

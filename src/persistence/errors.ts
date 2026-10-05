@@ -16,3 +16,11 @@ export class SaveMismatch extends Error {
 		this.name = 'SaveMismatch';
 	}
 }
+
+/** A world made by a newer game (unknown genVersion). Refused before any write (planet spec §A6). */
+export class SaveTooNew extends Error {
+	constructor(msg: string) {
+		super(msg);
+		this.name = 'SaveTooNew';
+	}
+}

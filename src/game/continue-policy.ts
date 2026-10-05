@@ -1,5 +1,6 @@
 import type { WorldSave } from '../persistence/adapter';
-import { SaveMismatch } from '../persistence/errors';
+import { SaveMismatch, SaveTooNew } from '../persistence/errors';
+import { NEWER_GAME_MESSAGE } from '../persistence/gen-guard';
 
 export type LoadOutcome = { save: WorldSave | null } | { error: unknown };
 export type ContinueDecision = { ok: true; save: WorldSave } | { ok: false; notice: string };
@@ -12,6 +13,7 @@ export type ContinueDecision = { ok: true; save: WorldSave } | { ok: false; noti
 export function resolveContinue(outcome: LoadOutcome, worldName: string): ContinueDecision {
 	if ('error' in outcome) {
 		const err = outcome.error;
+		if (err instanceof SaveTooNew) return { ok: false, notice: NEWER_GAME_MESSAGE };
 		if (err instanceof SaveMismatch) {
 			return { ok: false, notice: `${worldName} has two different copies (this device and the cloud). Ask a parent. Nothing was changed.` };
 		}

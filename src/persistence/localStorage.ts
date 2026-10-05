@@ -9,6 +9,8 @@ import type {
 import { blocksPerChunk, isWorldHeight, LEGACY_HEIGHT } from '../engine/world/coords';
 import { decodeChunk, decodeFluidMeta, encodeChunk, encodeFluidMeta } from './codec';
 import { SaveCorrupt } from './errors';
+import { checkSnapshot, canonicalPlayer } from './save-guard';
+import { worldWraps } from '../engine/world/generation';
 import { isLegacyId, legacyId, seedFromLegacyId } from './uuid';
 
 type ChunkPayload = { blocks: string; fluidMeta?: string };
@@ -146,7 +148,7 @@ export class LocalStorageAdapter implements PersistenceAdapter {
 			this.saveLocalSync(save, pre);
 			return { local: 'ok', cloud: 'skipped' };
 		} catch (err) {
-			if ((err as Error).message === 'SUSPICIOUS_SHRINK') return { local: 'error', cloud: 'skipped' };
+			if ((err as Error).message === 'SUSPICIOUS_SHRINK' || (err as Error).message === 'NON_CANONICAL_SNAPSHOT') return { local: 'error', cloud: 'skipped' };
 			throw err;
 		}
 	}
@@ -159,6 +161,12 @@ export class LocalStorageAdapter implements PersistenceAdapter {
 		if (isLegacyId(save.id)) {
 			throw new Error('LEGACY_ID_NOT_WRITABLE');
 		}
+		const bad = checkSnapshot(save, worldWraps(save.genVersion));
+		if (bad) {
+			console.error('saveLocalSync refused a non-canonical snapshot:', bad);
+			throw new Error('NON_CANONICAL_SNAPSHOT');
+		}
+		save = canonicalPlayer(save, worldWraps(save.genVersion));
 		const ns = save.version === 3 ? V3_NS : V2_NS;
 		// A 64-high (v2) world never learns height/genVersion. Both namespaces carry
 		// mustMine (crafting spec §10: the new client always writes it; an older bundle

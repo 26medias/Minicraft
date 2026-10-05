@@ -1,12 +1,13 @@
 import { World } from '../engine/world/world';
 import { blocksPerChunk, WORLD_CHUNKS_X, WORLD_CHUNKS_Z } from '../engine/world/coords';
 import { fillChunkLights } from '../engine/world/lighting';
-import { anyLiquid } from '../engine/world/generation';
+import { anyLiquid, isKnownGen } from '../engine/world/generation';
 import type { WorldSave } from '../persistence/adapter';
-import { SaveCorrupt } from '../persistence/errors';
+import { SaveCorrupt, SaveTooNew } from '../persistence/errors';
 
 /** The World is built from the record itself; a summary row never sizes anything (spec §4, §6). */
 export function worldFromSave(save: WorldSave): World {
+	if (!isKnownGen(save.genVersion)) throw new SaveTooNew(`genVersion ${String(save.genVersion)}`);
 	return new World(save.seed, { height: save.height, genVersion: save.genVersion, saveVersion: save.version });
 }
 

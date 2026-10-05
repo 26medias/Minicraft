@@ -34,13 +34,18 @@ You will not touch them here, because the engine enforces them, but you must kno
 | **Engine** | `engine/` | Fits buildings to the ground, blasts, flies within reach, judges every edit, saves, resumes | never: change it only to fix a bug, with a test |
 | **Bot** | `bots/` | A name for one combination: planner + selector + style family + a few switches | you want a new bot |
 
-The three bots today:
+The five bots today:
 
 | Bot | id (CLI, panel) | Planner | Selector | What it builds |
 |---|---|---|---|---|
 | Village bot | `town` | `village` | rules | A plaza with a well, streets that follow the ground, cottages, a church, a blacksmith, farms… |
 | City bot | `city` | `city` | rules | A grid of avenues graded to one level, one building per block, skyscrapers in the middle; it grows district by district |
 | Smart City bot | `smartcity` | `smart-city` | jev | The city grid, with Jev choosing the site, the look, each block's building and the build order |
+| Mansion bot | `mansion` | `estate` | rules | A boulevard with grand estates and palatial mansions facing it, built fast |
+| Roman bot | `roman` | `estate` | rules | A boulevard with the Colosseum (once), a temple, villas and a port, built fast |
+
+The `estate` planner (`planners/estate.ts`) takes a **layout** (`EstateLayout`: which kinds go on which lot), so a
+bot of very large buildings is a layout and a `BotDef`: copy `bots/roman.ts`.
 
 ## How a bot runs (the engine)
 
@@ -66,6 +71,16 @@ The three bots today:
 
 **A planner never edits and never moves. A selector only picks among the options it is given. Nothing outside
 `engine/` knows how to put a block down.**
+
+## Fast building
+
+A bot whose `BotDef` has `fastBuild: true` lays each element's blocks in batches of up to 300, one edit each
+(`BotClient.placeMany`, injected by the CLI), a batch every 0.6 s (the Tripwire counts a batch as one edit, so
+faster would trip it): about 450 blocks a second instead of one every 0.6 s. Its blasts are
+bigger too (1,200 cells). Every cell is still judged as a single place would be (`checkPlace`: kid cells and their
+buffer, kid bodies, the stop signal, `--no-edits`, the Tripwire); a cell a kid or the bot stands in goes to the
+block-by-block pass. Julien approved super-human speed for the Mansion and Roman bots (2026-10-05). Use it for very
+large buildings: block by block, a palace would take about ten hours.
 
 ## Add a building
 
@@ -131,6 +146,41 @@ The three bots today:
    - Then look at it: `CITY=1 npx tsx scripts/town-render.ts out.png` (from the repo root) renders a planned city on
      the test world.
 
+## Large builds (library only)
+
+The `mansion` and `roman` families are standalone, oversized lots for a future planner. They are registered in
+`LIBRARY` and `STYLE_FAMILIES`; no bot, CLI, panel, planner or saved city plan is changed. The "Add a bot" checklist's
+style-family, catalog, documentation and validation steps apply here; bot wiring and e2e legs belong to the agent
+that adds their consumer. The existing city family's 19 × 19 limit still applies only to city buildings.
+
+| Family | Kind | Footprint | Contents |
+|---|---|---|---|
+| mansion | `estate_mansion` | 65 × 49 | Three floors, six-block-high rooms, bedrooms, libraries, dining suites, rugs and chandeliers |
+| mansion | `palace_mansion` | 81 × 65 | Four floors of large furnished suites, central galleries, raised roof and parapets |
+| roman | `roman_villa` | 49 × 49 | Two floors, open peristyle courtyard, decorative pool, columns and connected side passages |
+| roman | `roman_temple` | 49 × 65 | Stepped podium, monumental colonnade, pediment, cella and altar |
+| roman | `roman_port` | 81 × 65 | Blue-block harbour basin, three piers, cargo sheds, quays and beacon |
+| roman | `roman_colosseum` | 81 × 65 | Elliptical arena, three orders of arched bays and walkable spectator terraces |
+
+Generators live in `library/large.ts`. Each family has two palettes; geometry and decorations reproduce from the
+seed. Mansion floor spacing is seven blocks. Stairs use `interior()`; the access tests check each suite on each floor.
+All builds stay below `MAX_HEIGHT`. Entrance paths extend to z = −2 and mansion porticos to z = −6: planners must reserve
+`bp.box`, **not just** `bp.w × bp.d`, and validate the entire lot with the usual terrain and kid-safety rules.
+
+```ts
+const choices = byTags('roman', ['large']);
+const style = STYLE_FAMILIES.roman[0];
+const bp = blueprintOf('roman_colosseum', style, 42);
+```
+
+Use the matching family palette (all new palettes extend `CityStyle`). The port is a **dry-land harbour model**:
+its blue basin is a solid decorative block, not water. A future shoreline planner must handle real-water decks with
+`terrain.deck()` and `roadOps`; placing this blueprint over water does not create a functioning shore port.
+
+Run `cd bots && npx vitest run test/build/large.test.ts` for catalog, reproducibility, dimensions, entrances,
+suite/stair access and landmark destinations. Existing town/city rendering commands only render their existing
+planners; to preview these builds, render their blueprints directly, including a cutaway to inspect the rooms.
+
 ## Add a planner
 
 Implement `Planner` (`planners/planner.ts`). Copy the closest one: `village.ts` is the simplest, `smart-city.ts` the
@@ -187,7 +237,7 @@ one with choices.
 
 | Step | How |
 |---|---|
-| A `BotDef` in `bots/<id>.ts`: `id` (lower-case letters only), `title`, `stateDir` (= id), `family`, `planner`, `selector`, `blasting`, `anchor`, `cooldownMs`, `what`, `restWhere` | by hand |
+| A `BotDef` in `bots/<id>.ts`: `id` (lower-case letters only), `title`, `stateDir` (= id), `family`, `planner`, `selector`, `blasting`, `fastBuild` (optional), `anchor`, `cooldownMs`, `what`, `restWhere` | by hand |
 | Add it to `BOT_DEFS` in `bots/index.ts` | by hand |
 | CLI command, `parseCommand`, dispatch, `--brain` for a `jev` selector, state path, log, crash guards, signals | **automatic** from `BOT_DEFS` (`cli.ts` `buildBotCommand`) |
 | Panel row in `bots/panel/lib.ts` `BOT_TYPES` (`family: 'foreman'`, `brain: true` for Jev) | by hand; `test/build/bots.test.ts` fails without it |

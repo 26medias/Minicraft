@@ -98,8 +98,12 @@ export const AVENUE_CUT = 3;
  * pavable (water, a kid's cell near, someone's build), or ground too far below or above that level.
  */
 export function cityLevel(t: Terrain, g: CityGrid, cut = AVENUE_CUT): number | string {
+	return roadLevel(t, citySegments(g).flatMap(segmentCells), cut);
+}
+
+/** One level for a set of road cells (the median ground under them), or why they cannot be laid there (see cityLevel). */
+export function roadLevel(t: Terrain, cells: readonly Col[], cut = AVENUE_CUT): number | string {
 	const ys: number[] = [];
-	const cells = citySegments(g).flatMap(segmentCells);
 	const water: Col[] = [];
 	for (const c of cells) {
 		const v = cityGround(t, c.x, c.z);

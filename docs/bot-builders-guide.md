@@ -15,7 +15,8 @@ this guide disagree, the code wins: fix the guide in the same commit.
    a kid's body columns or the 1-column ring around them. It honours the stop signal (no edit within 16 of a kid who
    broke one of its blocks, for 10 min). Build sites keep 12 blocks from kid cells. Every edit goes through
    `judgeSafety` (directly or through `checkPlace`) and a `Tripwire`. No shortcut, no "just this once".
-   **One approved exception (Julien, 2026-10-04): the `city` and `smartcity` bots let a kid help.** They use
+   **One approved exception (Julien, 2026-10-04; `mansion` and `roman` added 2026-10-05): the `city`, `smartcity`,
+   `mansion` and `roman` bots let a kid help.** They use
    `LenientOwnership` (`bots/src/build/engine/kid-builds.ts`): only a kid's real builds (≥ 25 placed blocks within 2 of each other) are kid
    cells; his stray blocks and every cell he dug count as natural ground, so the city may clear or build over them. It
    keeps 3 (not 12) from his builds, paves a path to each one near the city, and does not pause when he breaks one of
@@ -487,6 +488,10 @@ bedrock or a cell inside a kid's body.
 - `breakMany(cells: Array<{x, y, z, expect?}>)` waits the edit gap once, then breaks every cell that still holds
   `expect` in one batch. It skips air, liquid, bedrock, cells in a kid's body and changed cells, and resolves the
   cells actually broken. Always pass `expect`, and account for the returned cells, not the requested ones.
+- `placeMany(cells: Array<{x, y, z, name, color?, expect?}>)` is its twin for placing (fast build bots): one wait,
+  one batch. It skips what `place` refuses (unknown or retired names, air, bedrock, out of the world, a kid's body)
+  and any cell that no longer holds `expect` (default air: never over a block a kid just put there), and resolves the
+  cells placed. Judge every cell with `checkPlace` first, then `trip.recordBatch` the result.
 - A multi-block pickaxe's area: `areaCells(target, face, tier)` from the SDK, each cell filtered on its own
   (`areaExtras` in `gather.ts`), then `breakMany` + `trip.recordBatch`.
 

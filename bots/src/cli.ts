@@ -1148,6 +1148,8 @@ async function buildBotCommand(cfg: Config, deps: CliDeps, def: BotDef): Promise
 		planPath: planFilePath(deps.stateRoot, cfg.target.name, uuid), known: new Set(blockNames()),
 		// A blasting bot flattens its lots in batched breaks, as the landscaper's Flattening TNT does.
 		breakMany: def.blasting ? (cells) => client.breakMany(cells) : undefined,
+		// A fast-building bot lays its blocks in batches (every cell judged first), at super-human speed.
+		placeMany: def.fastBuild ? (cells) => client.placeMany(cells) : undefined,
 		paceMs: deps.foremanPaceMs, shared: new SharedCells(sharedCellsPath(deps.stateRoot, cfg.target.name, uuid), cfg.name), log,
 		status: (line) => deps.print(`[${new Date().toISOString()}] ${line}`),
 	});

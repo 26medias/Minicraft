@@ -18,6 +18,8 @@ export interface BotDef {
 	selector: 'rules' | 'jev';
 	/** Flattens lots with batched blasts (needs the client's breakMany). */
 	blasting: boolean;
+	/** Lays its blocks in batches at super-human speed (needs the client's placeMany); else block by block. */
+	fastBuild?: boolean;
 	/** Where its next search starts: the nearest kid (else spawn), or the middle of its last district. */
 	anchor: 'kid' | 'last-district';
 	/** Rest between two finished districts. */

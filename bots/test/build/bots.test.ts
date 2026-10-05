@@ -38,16 +38,17 @@ describe('build bots: every BOT_DEFS entry is wired', () => {
 			const world = new FakeWorld();
 			const body = new FakeBody();
 			body.world = world;
-			const a = def.family === 'city' ? { x: 120, z: 300 } : { x: 296, z: 260 };
+			const cityLike = def.family !== 'village';
+			const a = cityLike ? { x: 120, z: 300 } : { x: 296, z: 260 };
 			body.current = { x: a.x + 0.5, y: world.surfaceY(a.x, a.z) + 1, z: a.z + 0.5, yaw: 0, pitch: 0 };
 			body.list = [player({ id: 1, name: 'Noah', x: a.x + 0.5, y: world.surfaceY(a.x, a.z) + 1, z: a.z + 0.5 })];
 			let t = 1_000_000;
 			const h = runBuildBot({
 				def, name: 'Bot', body, world, spawn: { x: 256, y: 0, z: 256 }, noEdits: true, statePath: join(mkdtempSync(join(tmpdir(), 'bots-')), 'Bot.json'),
-				log: () => undefined, rng: seededRng(11), clock: () => (t += 700), paceMs: 0, known, maxRadius: def.family === 'city' ? 150 : undefined,
+				log: () => undefined, rng: seededRng(11), clock: () => (t += 700), paceMs: 0, known, maxRadius: cityLike ? 150 : undefined,
 				breakMany: async (cells) => cells.map((c) => ({ x: c.x, y: c.y, z: c.z })),
 			});
-			const end = Date.now() + 120_000;
+			const end = Date.now() + 240_000;
 			while (Date.now() < end && !h.file.town) await new Promise((r) => setTimeout(r, 50));
 			await h.stop();
 			const town = h.file.town!;
@@ -60,6 +61,6 @@ describe('build bots: every BOT_DEFS entry is wired', () => {
 				expect(e.cols?.length || e.segment || e.building, `${e.id} has its ground (cols, segment or a building box)`).toBeTruthy();
 				expect(planner.ops?.(e, town, style, { world, own: { classify: () => 'natural' } as never, blasting: def.blasting }), `${e.id} drawn by the planner`).not.toBeNull();
 			}
-		}, 180_000);
+		}, 300_000);
 	}
 });

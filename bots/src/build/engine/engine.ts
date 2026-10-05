@@ -51,9 +51,20 @@ export const REFRESH_MS = 60_000;
 /** At most this many cells per flattening blast, its fuse, and how far every player must be from it. */
 export const BLAST_BATCH = 400;
 
+/** A fast-building bot's blasts (its lots are huge): bigger, still one batched edit each. */
+export const FAST_BLAST_BATCH = 1200;
+
 export const BLAST_FUSE_MS = 1500;
 
 export const BLAST_CLEAR = 16;
+
+/**
+ * With placeMany (a bot whose def has fastBuild): at most this many placements per batch, and the pause after each.
+ * A batch is one edit for the Tripwire's rate, so batches are paced like single edits (EDIT_GAP_MIN_MS): faster trips it.
+ */
+export const PLACE_BATCH = 300;
+
+export const PLACE_BATCH_MS = LIMITS.EDIT_GAP_MIN_MS;
 
 const UNREACHABLE_LIMIT = 12;
 
@@ -80,6 +91,12 @@ export interface TownOpts {
 	 * flattening blasts instead of block by block, and may cut far deeper hills.
 	 */
 	breakMany?: (cells: ReadonlyArray<{ x: number; y: number; z: number; expect?: number }>) => Promise<Array<{ x: number; y: number; z: number }>>;
+	/**
+	 * Places many blocks as one edit (BotClient.placeMany, injected by the CLI for a bot whose def has fastBuild): with
+	 * it, the bot lays each element's blocks in batches (every cell judged as a single place would be) at super-human
+	 * speed, instead of block by block.
+	 */
+	placeMany?: (cells: ReadonlyArray<{ x: number; y: number; z: number; name: string }>) => Promise<Array<{ x: number; y: number; z: number; name: string }>>;
 	/** A style by name instead of the drawn one (tests). */
 	style?: string;
 }
@@ -225,7 +242,8 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		const p = o.body.pose();
 		const kid = kids.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
 		// A city grows district by district: the next one next to the last (joined to it by a road).
-		const olderCities = o.def.anchor === 'last-district' ? [...file.past, ...otherTowns()] : [];
+		// Every build bot's districts in this world count: a new bot starts beside the others' and joins them by road.
+		const olderCities = o.def.anchor === 'last-district' ? [...file.past, ...otherTowns(), ...siblingBots()] : [];
 		const last = olderCities.length ? (file.past.at(-1) ?? olderCities[0]) : null;
 		const anchor = last
 			? { x: Math.round((last.x0 + last.x1) / 2), z: Math.round((last.z0 + last.z1) / 2) }
@@ -244,7 +262,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			lastTer = ter;
 			// The style drawn for this attempt (every bot draws, as before the refactor: the rng stream depends on it).
 			const style = styleOverride ?? styles[Math.floor(o.rng() * styles.length) % styles.length];
-			const ctx: SearchCtx = { world: o.world, own, spawn: o.spawn, anchor, minR, maxR: R, terrain: ter, style, styleOverride, styles, rng: o.rng, blasting };
+			const ctx: SearchCtx = { world: o.world, own, spawn: o.spawn, anchor, minR, maxR: R, terrain: ter, style, styleOverride, styles, rng: o.rng, blasting, pastKinds: file.pastKinds ?? [] };
 			const r = await drive(planner.search(ctx), new Slicer(), () => !stopped);
 			if (!r) return null;
 			if (!('counts' in r)) {
@@ -257,7 +275,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		if (!found || !lastTer) return null;
 		const id = clock().toString(36);
 		const decided = await planner.decide(found.candidate, {
-			...found.ctx, olderBoxes: olderCities, selector, log: o.log, clock, stopped: () => stopped, pastKinds: file.pastKinds ?? [],
+			...found.ctx, olderBoxes: olderCities, selector, log: o.log, clock, stopped: () => stopped,
 		});
 		if (stopped) return null;
 		const r = { plan: decided.plan };
@@ -482,7 +500,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		while (e.blast!.length) {
 			if (!alive()) return 'stopped';
 			refreshBuilds(t.plan.centre, cityR);
-			const batch = e.blast!.slice(0, BLAST_BATCH);
+			const batch = e.blast!.slice(0, o.placeMany ? FAST_BLAST_BATCH : BLAST_BATCH);
 			const c = batch.reduce((a, q) => ({ x: a.x + q.x / batch.length, y: Math.max(a.y, q.y), z: a.z + q.z / batch.length }), { x: 0, y: 0, z: 0 });
 			if (playerNear(batch)) return 'pause';
 			const ok: Array<{ x: number; y: number; z: number; expect: number }> = [];
@@ -533,6 +551,92 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			save();
 			if (trip.halted) return 'stopped';
 			await sleep(pace);
+		}
+		return 'done';
+	}
+
+	/**
+	 * The fast pass (placeMany): the element's placements from `e.next` in batches of up to PLACE_BATCH, each one edit.
+	 * Every cell is judged first as a single place would be (checkPlace: kid cells and their buffer, kid bodies, the
+	 * stop signal, --no-edits, a halted tripwire; Noah's builds with lenient rules; never over a block that is there).
+	 * A cell a kid or the bot stands in, a clear, and any later op on the same cell go to the block-by-block pass
+	 * (`e.deferred`), in order.
+	 */
+	async function placeBatches(t: Town, e: TownElement, ops: readonly Op[], cityR: number): Promise<'done' | 'pause' | 'stopped'> {
+		e.deferred ??= [];
+		const sameCell = (i: number, j: number) => ops[i].x === ops[j].x && ops[i].y === ops[j].y && ops[i].z === ops[j].z;
+		while (e.next < ops.length) {
+			if (!alive()) return 'stopped';
+			refreshBuilds(t.plan.centre, cityR);
+			const end = Math.min(ops.length, e.next + PLACE_BATCH);
+			const go: Array<{ x: number; y: number; z: number; name: string }> = [];
+			const defer: number[] = [];
+			const cells = new Set<string>();
+			let skipped = 0;
+			for (let i = e.next; i < end; i++) {
+				const op = ops[i];
+				const k = `${op.x},${op.y},${op.z}`;
+				if (op.b === null || cells.has(k) || defer.some((j) => sameCell(i, j)) || e.deferred.some((j) => sameCell(i, j))) {
+					defer.push(i);
+					continue;
+				}
+				if (lenient && nearKidOf(e) !== 'allow' && nearBuild(kidBuilds, op.x, op.y, op.z)) {
+					skipped++;
+					continue;
+				}
+				const cur = o.world.getBlock(op.x, op.y, op.z);
+				if (cur !== 0) {
+					if (o.world.blockName(cur) !== op.b) skipped++;
+					continue;
+				}
+				const cell = { x: op.x, y: op.y, z: op.z };
+				const v = checkPlace(cell, op.b, { world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT: null, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose() });
+				if (!v.ok) {
+					if (v.reason.startsWith('stop signal') || v.reason === '--no-edits' || v.reason.startsWith('edits halted')) return 'pause';
+					if (v.reason === 'kid body buffer' || v.reason === 'own body') {
+						defer.push(i);
+						continue;
+					}
+					stats.refused++;
+					o.log({ k: 'refused', t: clock(), cell, b: op.b, reason: v.reason });
+					skipped++;
+					continue;
+				}
+				cells.add(k);
+				go.push({ ...cell, name: op.b });
+			}
+			stats.current = `building ${e.label} (${e.next}/${ops.length})`;
+			if (go.length) {
+				const c = go.reduce((a, q) => ({ x: a.x + q.x / go.length, y: Math.max(a.y, q.y), z: a.z + q.z / go.length }), { x: 0, y: 0, z: 0 });
+				o.body.lookAt(c.x + 0.5, c.y + 0.5, c.z + 0.5);
+				let placed: Array<{ x: number; y: number; z: number; name: string }> = [];
+				try {
+					placed = await o.placeMany!(go);
+				} catch (err) {
+					o.log({ k: 'edit-error', t: clock(), err: err instanceof Error ? err.message : String(err) });
+				}
+				const now = clock();
+				lastEditT = now;
+				trip.recordBatch(placed, now);
+				const byId = new Map<number, Vec3[]>();
+				for (const q of placed) {
+					const id = blockId(q.name)!;
+					file.owned[`${q.x},${q.y},${q.z}`] = id;
+					own.ownWrite(q.x, q.y, q.z, id);
+					byId.set(id, [...(byId.get(id) ?? []), { x: q.x, y: q.y, z: q.z }]);
+				}
+				for (const [id, list] of byId) o.shared?.appendMany(list, id);
+				stats.placed += placed.length;
+				e.placed += placed.length;
+				skipped += go.length - placed.length;
+				o.log({ k: 'place-batch', t: now, el: e.id, from: e.next, planned: go.length, placed: placed.length, deferred: defer.length });
+			}
+			e.deferred.push(...defer);
+			e.skipped += skipped;
+			e.next = end;
+			save();
+			if (trip.halted) return 'stopped';
+			await sleep(PLACE_BATCH_MS);
 		}
 		return 'done';
 	}
@@ -594,6 +698,21 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			}
 		}
 		const ops = e.ops ?? [];
+		if (o.placeMany && e.next < ops.length) {
+			o.log({ k: 'lot', t: clock(), id: e.id, kind: e.kind, label: e.label, ops: ops.length, from: e.next, at: e.building?.box ?? e.segment?.start ?? e.cols?.[0], fast: true });
+			lastLot = `${e.id}:${ops.length}`;
+			const r = await placeBatches(t, e, ops, cityR);
+			if (r === 'pause') {
+				save();
+				stats.current = `waiting to build ${e.label} (stop signal or --no-edits)`;
+				await sleep(5000);
+				return;
+			}
+			if (r === 'stopped') {
+				save();
+				return;
+			}
+		}
 		if (lastLot !== `${e.id}:${e.next}`) o.log({ k: 'lot', t: clock(), id: e.id, kind: e.kind, label: e.label, ops: ops.length, from: e.next, at: e.building?.box ?? e.segment?.start ?? e.cols?.[0] });
 		lastLot = `${e.id}:${e.next}`;
 		trip.resetPlan(Math.max(1, ops.length - e.next + (e.deferred?.length ?? 0)));

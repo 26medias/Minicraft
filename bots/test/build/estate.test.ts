@@ -1,0 +1,118 @@
+// The estate planner (Mansion and Roman bots): lot geometry, the layouts' rules, and a planned district.
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { blockNames } from 'minicraft-bot';
+import { seededRng } from '../../src/bots/companion.js';
+import { MANSION_LAYOUT, mansionBot } from '../../src/build/bots/mansion.js';
+import { ROMAN_LAYOUT, romanBot } from '../../src/build/bots/roman.js';
+import type { BotDef } from '../../src/build/bots/bot.js';
+import { runBuildBot } from '../../src/build/engine/engine.js';
+import { ck, streetCols, toWorld, type Box } from '../../src/build/engine/geometry.js';
+import type { Segment, Town } from '../../src/build/engine/state.js';
+import { blueprintOf } from '../../src/build/library/registry.js';
+import { STYLE_FAMILIES, type CityStyle } from '../../src/build/library/styles.data.js';
+import { BOULEVARD_HALF, placeFacing } from '../../src/build/planners/estate.js';
+import { FakeBody, FakeWorld, player } from '../fake-port.js';
+
+const known = new Set(blockNames());
+const overlap = (a: Box, b: Box) => a.x0 <= b.x1 && b.x0 <= a.x1 && a.z0 <= b.z1 && b.z0 <= a.z1;
+
+describe('estate lots', () => {
+	const style = STYLE_FAMILIES.mansion[0] as CityStyle;
+	const bp = blueprintOf('estate_mansion', style, 1);
+	for (const dir of [{ x: 1, z: 0 }, { x: 0, z: 1 }, { x: -1, z: 0 }, { x: 0, z: -1 }]) for (const side of [1, -1] as const) {
+		it(`dir ${dir.x},${dir.z} side ${side}: the box starts right past the sidewalk, along from \`along\`, its door facing the road`, () => {
+			const s: Segment = { id: 'm', start: { x: 500, z: 500 }, dir, len: 180, half: BOULEVARD_HALF };
+			const pl = placeFacing(bp, 'estate_mansion', 1, s, side, 10, 70);
+			const road = new Set(streetCols(s).map((c) => ck(c.x, c.z)));
+			const n = { x: -dir.z * side, z: dir.x * side };
+			const across = (x: number, z: number) => (x - s.start.x) * n.x + (z - s.start.z) * n.z;
+			const along = (x: number, z: number) => (x - s.start.x) * dir.x + (z - s.start.z) * dir.z;
+			const corners = [[pl.box.x0, pl.box.z0], [pl.box.x1, pl.box.z1]];
+			expect(Math.min(...corners.map(([x, z]) => across(x, z)))).toBe(BOULEVARD_HALF + 1);
+			expect(Math.min(...corners.map(([x, z]) => along(x, z)))).toBe(10);
+			for (let x = pl.box.x0; x <= pl.box.x1; x++) for (let z = pl.box.z0; z <= pl.box.z1; z++) expect(road.has(ck(x, z))).toBe(false);
+			// The door's cell and the one in front of it: the one in front is nearer the road.
+			const door = toWorld(pl, bp.doorX!, 0), front = toWorld(pl, bp.doorX!, -1);
+			expect(across(front.x, front.z)).toBe(across(door.x, door.z) - 1);
+		});
+	}
+});
+
+describe('layouts', () => {
+	it('Roman: the Colosseum only on the first lot and only until it is built; at most one temple and one port a district', () => {
+		for (let seed = 1; seed <= 20; seed++) {
+			const fresh = ROMAN_LAYOUT.lots(seededRng(seed), []);
+			expect(fresh[0][0]).toBe('roman_colosseum');
+			expect(fresh.slice(1).flat()).not.toContain('roman_colosseum');
+			const later = ROMAN_LAYOUT.lots(seededRng(seed), ['roman_villa', 'roman_colosseum']);
+			expect(later.flat()).not.toContain('roman_colosseum');
+			for (const lots of [fresh, later]) {
+				expect(lots.filter((l) => l.includes('roman_temple')).length).toBeLessThanOrEqual(1);
+				expect(lots.filter((l) => l.includes('roman_port')).length).toBeLessThanOrEqual(1);
+			}
+		}
+	});
+
+	it('Mansion: only mansion kinds, and both kinds get drawn first over a few districts', () => {
+		const firsts = new Set<string>();
+		for (let seed = 1; seed <= 20; seed++) {
+			const lots = MANSION_LAYOUT.lots(seededRng(seed), []);
+			for (const k of lots.flat()) expect(['estate_mansion', 'palace_mansion']).toContain(k);
+			firsts.add(lots[0][0]);
+		}
+		expect(firsts.size).toBe(2);
+	});
+});
+
+async function plan(def: BotDef): Promise<Town> {
+	const world = new FakeWorld();
+	const body = new FakeBody();
+	body.world = world;
+	const a = { x: 120, z: 300 };
+	body.current = { x: a.x + 0.5, y: world.surfaceY(a.x, a.z) + 1, z: a.z + 0.5, yaw: 0, pitch: 0 };
+	body.list = [player({ id: 1, name: 'Noah', x: a.x + 0.5, y: world.surfaceY(a.x, a.z) + 1, z: a.z + 0.5 })];
+	let t = 1_000_000;
+	const h = runBuildBot({
+		def, name: 'Bot', body, world, spawn: { x: 256, y: 0, z: 256 }, noEdits: true, statePath: join(mkdtempSync(join(tmpdir(), 'estate-')), 'Bot.json'),
+		log: () => undefined, rng: seededRng(11), clock: () => (t += 700), paceMs: 0, known, maxRadius: 150,
+		breakMany: async (cells) => cells.map((c) => ({ x: c.x, y: c.y, z: c.z })),
+	});
+	const end = Date.now() + 240_000;
+	while (Date.now() < end && !h.file.town) await new Promise((r) => setTimeout(r, 50));
+	await h.stop();
+	expect(h.file.town).toBeTruthy();
+	return h.file.town!;
+}
+
+describe('a planned district', () => {
+	for (const def of [mansionBot, romanBot]) {
+		it(`${def.id}: its buildings are its family's, on the boulevard's two sides, clear of it and of each other, every one after the boulevard in front of it`, async () => {
+			const t = await plan(def);
+			const road = new Set(t.plan.segments.flatMap((s) => streetCols(s)).map((c) => ck(c.x, c.z)));
+			for (const [i, b] of t.plan.buildings.entries()) {
+				expect(STYLE_FAMILIES[def.family].length).toBeGreaterThan(0);
+				expect(b.kind.startsWith(def.id === 'roman' ? 'roman_' : '')).toBe(true);
+				for (let x = b.box.x0; x <= b.box.x1; x++) for (let z = b.box.z0; z <= b.box.z1; z++) expect(road.has(ck(x, z)), `${b.kind} on the road`).toBe(false);
+				for (const o of t.plan.buildings.slice(i + 1)) expect(overlap(b.box, o.box)).toBe(false);
+				for (const c of [b.box]) expect(overlap(c, t.plan.box) && c.x0 >= t.plan.box.x0 && c.x1 <= t.plan.box.x1 && c.z0 >= t.plan.box.z0 && c.z1 <= t.plan.box.z1, 'inside the district box').toBe(true);
+			}
+			const ids = t.elements.map((e) => e.id);
+			for (const [i, e] of t.elements.entries()) {
+				if (e.kind !== 'building') continue;
+				const b = e.building!;
+				for (const s of t.plan.segments) {
+					const cells = streetCols(s);
+					const facing = cells.some((c) => c.x >= b.box.x0 && c.x <= b.box.x1) || cells.some((c) => c.z >= b.box.z0 && c.z <= b.box.z1);
+					if (facing && s.dir.x * (b.box.x0 - s.start.x) + s.dir.z * (b.box.z0 - s.start.z) >= -s.len) {
+						const si = ids.indexOf(`street-${s.id}`);
+						if (si >= 0 && cells.some((c) => (s.dir.x !== 0 ? c.x >= b.box.x0 && c.x <= b.box.x1 : c.z >= b.box.z0 && c.z <= b.box.z1))) expect(si, `${e.id} before street-${s.id}`).toBeLessThan(i);
+					}
+				}
+			}
+			expect(t.elements.at(-1)!.kind === 'lamps' || t.plan.lamps.length === 0).toBe(true);
+		}, 300_000);
+	}
+});

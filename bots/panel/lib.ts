@@ -80,6 +80,8 @@ export const BOT_TYPES: readonly BotType[] = [
 	{ id: 'town', family: 'foreman', brain: false, joinPlan: false },
 	{ id: 'city', family: 'foreman', brain: false, joinPlan: false },
 	{ id: 'smartcity', family: 'foreman', brain: true, joinPlan: false },
+	{ id: 'mansion', family: 'foreman', brain: false, joinPlan: false },
+	{ id: 'roman', family: 'foreman', brain: false, joinPlan: false },
 ];
 
 // ---- personality cards ---------------------------------------------------------------------------

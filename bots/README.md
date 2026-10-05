@@ -55,7 +55,7 @@ npm --prefix bots run bot -- <command> --target local|live [--world <uuid|name>]
 ```
 
 Commands: `companion` (the default when the first argument is a flag), `builder`, `decorator`,
-`village`, `town`, `city`, `smartcity`, `helper`, `architect`, `foreman`, `landscaper`, `revert`. Without `--world` a command lists
+`village`, `town`, `city`, `smartcity`, `mansion`, `roman`, `helper`, `architect`, `foreman`, `landscaper`, `revert`. Without `--world` a command lists
 the target's worlds and exits.
 
 | Flag | Commands | Meaning |
@@ -295,6 +295,19 @@ npm --prefix bots run bot -- city --target local|live --world <uuid|name> --name
 	[--when always|players] [--no-edits] [--i-deployed-the-server]
 ```
 
+## The Mansion and Roman bots
+
+`mansion` and `roman` (`bots/src/build/planners/estate.ts`, layouts in `bots/src/build/bots/`): a boulevard graded to
+one level with very large buildings facing it on both sides (mansions; or the Colosseum once, a temple, villas and a
+port). They flatten with blasts, use the city's kid-help rule (Julien, 2026-10-05), and build fast: `placeMany`
+batches, every cell judged first. Each district starts beside the other build bots' districts in its world and joins
+the nearest by road. State: `bots/.state/<mansion|roman>/<target>/<world>/<name>.json`. e2e legs: `mansion`, `roman`.
+
+```bash
+npm --prefix bots run bot -- mansion|roman --target local|live --world <uuid|name> --name <n> [--skin <s>] \
+	[--when always|players] [--no-edits] [--i-deployed-the-server]
+```
+
 ## The Smart City bot
 
 `smartcity` (`bots/src/build/planners/smart-city.ts`): the City bot's grid with Jev making the choices, each among
@@ -306,7 +319,7 @@ options the code already judged safe, with the rules' answer when Jev is down:
 - **When:** which of the next buildings goes up first; it moves together with its unbuilt avenues.
 
 Every question is a `decision` log line. State: `bots/.state/smartcity/<target>/<world>/<name>.json`. It keeps clear
-only of its own districts: give it its own world. e2e leg: `smartcity`. How build bots work, and how to add one:
+of every build bot's districts in its world. e2e leg: `smartcity`. How build bots work, and how to add one:
 [`bots/src/build/README.md`](src/build/README.md).
 
 ```bash
@@ -707,6 +720,6 @@ It needs `BOTS_E2E_SCRATCH` — there's no default — for the server build, its
 logs. A Laya leg runs automatically if Laya's health check passes at `127.0.0.1:8000`; otherwise
 it prints a clear `SKIP` line rather than failing. `-- --only <legs>` runs a comma-separated subset:
 `companion`, `idle`, `laya`, `cli`, `brain2-help`, `brain2-alone`, `brain2-mine`, `brain2-revert`,
-`brain2-follow-watch`, `brain2-cli`, `brain2-productive`, `builder`, `village`, `town`, `smartcity`, `architect`,
+`brain2-follow-watch`, `brain2-cli`, `brain2-productive`, `builder`, `village`, `town`, `smartcity`, `mansion`, `roman`, `architect`,
 `helper`, `decorator`, `foreman`, `landscaper`. The navigation leg runs alone:
 `BOTS_E2E_SCRATCH=<dir> node_modules/.bin/tsx bots/test/e2e-nav.ts`.

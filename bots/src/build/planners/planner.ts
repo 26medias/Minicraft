@@ -32,6 +32,8 @@ export interface SearchCtx {
 	rng: () => number;
 	/** The bot flattens lots with blasts (deeper cuts allowed). */
 	blasting: boolean;
+	/** Kinds built in this bot's earlier districts (for 'once' buildings). */
+	pastKinds: readonly string[];
 }
 
 export type SearchResult<C> = { candidate: C } | { candidate: null; counts: Record<string, number>; tried: number };
@@ -44,8 +46,6 @@ export interface DecideCtx extends SearchCtx {
 	clock: () => number;
 	/** True once the bot is stopping: check between questions. */
 	stopped: () => boolean;
-	/** Kinds built in this bot's earlier districts (for 'once' buildings). */
-	pastKinds: readonly string[];
 }
 
 export interface ExtrasCtx {

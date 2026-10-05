@@ -5,7 +5,7 @@
  * `BotClient`; it is exercised against a real server in the e2e (Task 7), which is also where the
  * fake `WorldView`'s parity with the real SDK is checked (§12a).
  */
-import { generateChunkBlocks, raycastVoxel } from 'minicraft-bot';
+import { generateChunkBlocks, raycastVoxel, worldWraps, wrapX } from 'minicraft-bot';
 import type { BotClient, BotPlayer, FxMsg, JournalEntry, PoseInput, VoxelHit, WalkResult, WorldListing } from 'minicraft-bot';
 import type { EditCell, EditEvent, Pose } from './types.js';
 
@@ -58,6 +58,8 @@ export interface WorldView {
 	editedCellsInChunk(cx: number, cz: number): Array<[number, number, number]>;
 	/** The world's `mustMine` flag, from its `listWorlds()` row. */
 	readonly mustMine: boolean;
+	/** The world wraps east–west (gen ≥ 3, planet spec §4): x = 511 is next to x = 0. */
+	readonly wraps: boolean;
 }
 
 export interface Port {
@@ -69,13 +71,14 @@ const CHUNK = 16;
 
 /**
  * A generated-terrain lookup over `generateChunkBlocks(seed, gen, cx, cz)`, one cached chunk at a
- * time (index `y·256 + z·16 + x`, local x/z). Outside the world (or the chunk's height) it is air (0).
+ * time (index `y·256 + z·16 + x`, local x/z). Outside the world (or the chunk's height) it is air (0); on a wrap world x wraps first.
  * Shared by `realPort` and the fake port so both read the generator the same way.
  */
 export function generatedLookup(seed: number, gen: number): (x: number, y: number, z: number) => number {
 	const cache = new Map<string, Uint16Array>();
+	const wraps = worldWraps(gen);
 	return (x, y, z) => {
-		const fx = Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
+		const fx = wraps ? wrapX(Math.floor(x)) : Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
 		const cx = Math.floor(fx / CHUNK), cz = Math.floor(fz / CHUNK);
 		const key = `${cx},${cz}`;
 		let blocks = cache.get(key);
@@ -174,6 +177,7 @@ export function realPort(client: BotClient, listing: WorldListing): Port {
 		isEdited: (x, y, z) => world.isEdited(x, y, z),
 		editedCellsInChunk: (cx, cz) => world.editedCellsInChunk(cx, cz),
 		mustMine: listing.mustMine,
+		wraps: world.wraps,
 	};
 
 	return { body, world: view };

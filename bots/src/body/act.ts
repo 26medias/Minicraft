@@ -29,7 +29,7 @@
  * The fly trigger is the kid **above** the bot (kid.y − bot.y > 1.5), not |dy|: a kid below is
  * reached by walking down (walkTo steps down up to 2 per step) or by landing.
  */
-import { BlockedError, EYE_HEIGHT } from 'minicraft-bot';
+import { BlockedError, EYE_HEIGHT, wrapDeltaX, wrapX } from 'minicraft-bot';
 import type { Body, WorldView } from '../port.js';
 import type { KidInfo, Pose, Vec3 } from '../types.js';
 import { MOVING_SPEED_THRESHOLD } from '../types.js';
@@ -103,12 +103,17 @@ export function createFollowState(): FollowState {
 	};
 }
 
-function hdist(a: { x: number; z: number }, b: { x: number; z: number }): number {
-	return Math.hypot(a.x - b.x, a.z - b.z);
+/** a.x − b.x, the short way round the seam on a wrap world (planet spec §4). */
+function dxOf(ax: number, bx: number, wraps: boolean): number {
+	return wraps ? wrapDeltaX(ax - bx) : ax - bx;
 }
 
-function dist3(a: Vec3, b: Vec3): number {
-	return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+function hdist(a: { x: number; z: number }, b: { x: number; z: number }, wraps = false): number {
+	return Math.hypot(dxOf(a.x, b.x, wraps), a.z - b.z);
+}
+
+function dist3(a: Vec3, b: Vec3, wraps = false): number {
+	return Math.hypot(dxOf(a.x, b.x, wraps), a.y - b.y, a.z - b.z);
 }
 
 /** Feet or feet + 1 in liquid at a cell. */
@@ -118,10 +123,11 @@ function wetAt(world: WorldView, x: number, y: number, z: number): boolean {
 
 /**
  * The horizontal follow target: `kid + lead − followDist·unit(kid − bot)`, with the lead clamped to
- * `followDist − 0.5` and the result kept at least `MIN_TARGET_GAP` from the kid.
+ * `followDist − 0.5` and the result kept at least `MIN_TARGET_GAP` from the kid. On a wrap world the
+ * direction is the short way round the seam and x is canonical.
  */
-export function followTarget(kid: KidInfo, bot: Vec3, followDist: number): { x: number; z: number } {
-	const dx = kid.pose.x - bot.x, dz = kid.pose.z - bot.z;
+export function followTarget(kid: KidInfo, bot: Vec3, followDist: number, wraps = false): { x: number; z: number } {
+	const dx = dxOf(kid.pose.x, bot.x, wraps), dz = kid.pose.z - bot.z;
 	const h = Math.hypot(dx, dz);
 	// Straight below or above the kid there is no direction: take −x (deterministic).
 	const ux = h > 1e-6 ? dx / h : 1, uz = h > 1e-6 ? dz / h : 0;
@@ -144,7 +150,7 @@ export function followTarget(kid: KidInfo, bot: Vec3, followDist: number): { x: 
 			tz = kid.pose.z - uz * MIN_TARGET_GAP;
 		}
 	}
-	return { x: tx, z: tz };
+	return { x: wraps ? wrapX(tx) : tx, z: tz };
 }
 
 /** The flight height at (x, z): the kid's height, clamped ≥ the ground there, raised out of liquid. */
@@ -158,12 +164,12 @@ export function flyHeight(world: WorldView, x: number, z: number, kidY: number):
 
 /** True when the straight walk from the bot to (x, z) crosses a column whose ground is liquid. */
 function wetWalk(world: WorldView, bot: Vec3, t: { x: number; z: number }): boolean {
-	const d = Math.min(hdist(bot, t), WET_CHECK_MAX);
-	const len = hdist(bot, t);
+	const d = Math.min(hdist(bot, t, world.wraps), WET_CHECK_MAX);
+	const len = hdist(bot, t, world.wraps);
 	const steps = Math.max(1, Math.ceil(d / 0.5));
 	for (let i = 1; i <= steps; i++) {
 		const f = len > 1e-6 ? (i * (d / steps)) / len : 1;
-		const x = bot.x + (t.x - bot.x) * f, z = bot.z + (t.z - bot.z) * f;
+		const x = bot.x + dxOf(t.x, bot.x, world.wraps) * f, z = bot.z + (t.z - bot.z) * f;
 		const g = world.groundY(Math.floor(x), Math.floor(z), bot.y);
 		if (g !== null && wetAt(world, x, g, z)) return true;
 	}
@@ -177,7 +183,7 @@ function wetWalk(world: WorldView, bot: Vec3, t: { x: number; z: number }): bool
  */
 export function hopCell(world: WorldView, bot: Vec3, kid: Vec3, kids: readonly Vec3[]): Vec3 | null {
 	const buffer = kidBuffer(kids);
-	const current = hdist(bot, kid);
+	const current = hdist(bot, kid, world.wraps);
 	const bx = Math.floor(bot.x), bz = Math.floor(bot.z);
 	const r = Math.ceil(HOP_MAX);
 	let best: Vec3 | null = null;
@@ -189,10 +195,10 @@ export function hopCell(world: WorldView, bot: Vec3, kid: Vec3, kids: readonly V
 			const g = world.groundY(x, z, bot.y + 5);
 			if (g === null || wetAt(world, x, g, z)) continue;
 			const c = { x: x + 0.5, y: g, z: z + 0.5 };
-			if (dist3(c, bot) > HOP_MAX) continue;
-			const h = hdist(c, kid);
+			if (dist3(c, bot, world.wraps) > HOP_MAX) continue;
+			const h = hdist(c, kid, world.wraps);
 			if (h > current - HOP_GAIN) continue;
-			const score = h + dist3(c, kid) * 1e-3;
+			const score = h + dist3(c, kid, world.wraps) * 1e-3;
 			if (score < bestScore) {
 				bestScore = score;
 				best = c;
@@ -269,7 +275,7 @@ export function followTick(f: FollowState, body: Body, world: WorldView, input: 
 
 	// Stop: close, at his level, and still over the last 0.3 s (never fly into a kid who stops). The
 	// §12b vertical trigger wins (ruling R-a): with |dy| > 1.5 the bot goes up or down beside him.
-	const settled = Math.abs(kid.pose.y - bot.y) <= VERTICAL_FOLLOW && dist3(kid.pose, bot) <= followDist + 1 && kid.speedLast0_3s < MOVING_SPEED_THRESHOLD;
+	const settled = Math.abs(kid.pose.y - bot.y) <= VERTICAL_FOLLOW && dist3(kid.pose, bot, world.wraps) <= followDist + 1 && kid.speedLast0_3s < MOVING_SPEED_THRESHOLD;
 	if (settled && !(botAirborne && kidGroundedLong)) {
 		if (f.move.inFlight) stopMoving(f, body);
 		body.lookAt(kid.pose.x, kid.pose.y + EYE_HEIGHT, kid.pose.z);
@@ -277,7 +283,7 @@ export function followTick(f: FollowState, body: Body, world: WorldView, input: 
 	}
 
 	// The last resort: a hop.
-	const horizontal = hdist(kid.pose, bot);
+	const horizontal = hdist(kid.pose, bot, world.wraps);
 	const hopEligible =
 		f.blockedFlights >= HOP_BLOCKED_FLIGHTS && horizontal > followDist + 1 && ((kid.flying && kid.speedLast1s > HOP_KID_SPEED) || f.blockedWalks >= HOP_BLOCKED_WALKS);
 	if (hopEligible && now - f.lastHopMs >= HOP_EVERY_MS) {
@@ -299,7 +305,7 @@ export function followTick(f: FollowState, body: Body, world: WorldView, input: 
 	}
 
 	// The mode.
-	const t = followTarget(kid, bot, followDist);
+	const t = followTarget(kid, bot, followDist, world.wraps);
 	const kidHigh = kid.flying || kid.pose.y - bot.y > VERTICAL_FOLLOW || (reach !== null && kid.pose.y - reach > VERTICAL_FOLLOW);
 	let mode: FollowMode;
 	if (kidHigh || f.walkBlocked) mode = 'fly';
@@ -323,7 +329,7 @@ export function followTick(f: FollowState, body: Body, world: WorldView, input: 
 	f.mode = mode;
 
 	const prev = f.move;
-	const moved = prev.target === null ? Infinity : kind === 'walk' ? hdist(prev.target, target) : dist3(prev.target, target);
+	const moved = prev.target === null ? Infinity : kind === 'walk' ? hdist(prev.target, target, world.wraps) : dist3(prev.target, target, world.wraps);
 	const reissue = prev.kind !== kind || moved > RETARGET_DIST || (!prev.inFlight && prev.lastResult !== 'arrived');
 	if (!reissue) return `${mode} (holding)`;
 	startMove(f, body, kind, target);
@@ -361,7 +367,7 @@ export function landTick(f: FollowState, body: Body, world: WorldView, kid: KidI
 	if (!airborne || !groundedLong(f, now) || !landable(world, bot.x, bot.z, reach, kid)) return null;
 	const target = { x: bot.x, y: reach!, z: bot.z };
 	const prev = f.move;
-	if (prev.kind === 'fly' && prev.target && dist3(prev.target, target) <= RETARGET_DIST && (prev.inFlight || prev.lastResult === 'arrived')) return 'land (holding)';
+	if (prev.kind === 'fly' && prev.target && dist3(prev.target, target, world.wraps) <= RETARGET_DIST && (prev.inFlight || prev.lastResult === 'arrived')) return 'land (holding)';
 	f.mode = 'land';
 	startMove(f, body, 'fly', target);
 	return `land ${fmt(target)}`;

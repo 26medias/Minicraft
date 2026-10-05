@@ -16,6 +16,7 @@ const TOP = 60;
 /** Solid stone up to y 60, air above; overrides; `edited` cells are a kid's. */
 class FlatWorld implements WorldView {
 	mustMine = false;
+	wraps = false;
 	cells = new Map<string, number>();
 	edited = new Set<string>();
 	getBlock(x: number, y: number, z: number): number {

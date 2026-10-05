@@ -18,6 +18,7 @@ const hilly = (x: number, z: number) => 64 + Math.floor(4 * Math.sin(x / 5) + 3 
 /** A height function of stone and dirt, plus the cells the bot writes (its own: not a kid's). */
 class HillWorld implements WorldView {
 	mustMine = false;
+	wraps = false;
 	cells = new Map<string, number>();
 	getBlock(x: number, y: number, z: number): number {
 		const v = this.cells.get(`${x},${y},${z}`);

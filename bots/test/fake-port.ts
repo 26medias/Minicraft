@@ -29,6 +29,7 @@ export function id(name: string): number {
 
 export class FakeWorld implements WorldView {
 	mustMine = false;
+	wraps = false;
 	private readonly generated = generatedLookup(FAKE_SEED, FAKE_GEN);
 	private readonly overlay = new Map<string, number>();
 	private readonly naturalOverlay = new Map<string, number>();

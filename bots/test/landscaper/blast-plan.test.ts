@@ -14,6 +14,7 @@ const ICE = blockId('ice')!, STONE = blockId('stone')!, DIRT = blockId('dirt')!,
 /** A small synthetic world: a height function of stone, plus overrides. */
 class GridWorld implements WorldView {
 	mustMine = false;
+	wraps = false;
 	cells = new Map<string, number>();
 	edited = new Set<string>();
 	constructor(private readonly h: (x: number, z: number) => number) {}

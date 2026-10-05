@@ -12,6 +12,7 @@ const hilly = (x: number, z: number) => 64 + Math.floor(12 * Math.sin(x / 9) + 1
 /** A hilly world with kid cells (a big build far out, as on the live world); `slowMs` of busy work per new chunk read (worldgen). */
 class HillWorld implements WorldView {
 	mustMine = false;
+	wraps = false;
 	readonly kid = new Map<string, Array<[number, number, number]>>();
 	private readonly seen = new Set<string>();
 	constructor(private readonly h: (x: number, z: number) => number, private readonly slowMs = 0) {}

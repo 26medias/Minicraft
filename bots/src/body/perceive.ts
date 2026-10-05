@@ -17,7 +17,7 @@
  * - **Placements** (§6): only single-op edits that set a solid, non-liquid block, by that kid. The
  *   last 5 are kept.
  */
-import { EYE_HEIGHT } from 'minicraft-bot';
+import { EYE_HEIGHT, wrapDeltaX } from 'minicraft-bot';
 import type { FxMsg } from 'minicraft-bot';
 import type { Body, PlayerView, WorldView } from '../port.js';
 import type { Candidate, EditEvent, KidInfo, Placement, Snapshot, Vec3 } from '../types.js';
@@ -150,9 +150,9 @@ function track(state: PerceptionState, name: string, now: number): KidTrack {
 	return t;
 }
 
-/** Horizontal distance. */
-function hdist(a: { x: number; z: number }, b: { x: number; z: number }): number {
-	return Math.hypot(a.x - b.x, a.z - b.z);
+/** Horizontal distance (the short way round the seam on a wrap world). */
+function hdist(a: { x: number; z: number }, b: { x: number; z: number }, wraps = false): number {
+	return Math.hypot(wraps ? wrapDeltaX(a.x - b.x) : a.x - b.x, a.z - b.z);
 }
 
 /** The reference sample for a window: the latest at or before `now − windowMs`, else the oldest. */
@@ -162,12 +162,13 @@ function reference(samples: readonly Sample[], now: number, windowMs: number): S
 	return ref ?? samples[0] ?? null;
 }
 
-function velocityOver(samples: readonly Sample[], now: number, windowMs: number): Vec3 {
+export function velocityOver(samples: readonly Sample[], now: number, windowMs: number, wraps = false): Vec3 {
 	const ref = reference(samples, now, windowMs);
 	const last = samples[samples.length - 1];
 	if (!ref || !last || last.t - ref.t <= 0) return { x: 0, y: 0, z: 0 };
 	const dt = (last.t - ref.t) / 1000;
-	return { x: (last.x - ref.x) / dt, y: (last.y - ref.y) / dt, z: (last.z - ref.z) / dt };
+	const dx = wraps ? wrapDeltaX(last.x - ref.x) : last.x - ref.x;
+	return { x: dx / dt, y: (last.y - ref.y) / dt, z: (last.z - ref.z) / dt };
 }
 
 function isEditActivity(edit: EditEvent, world: WorldView): boolean {
@@ -244,9 +245,9 @@ function updateKid(state: PerceptionState, p: PlayerView, world: WorldView, now:
 	tr.samples.push({ t: now, x: p.x, y: p.y, z: p.z });
 	while (tr.samples.length > 1 && tr.samples[0].t < now - SAMPLE_KEEP_MS) tr.samples.shift();
 
-	const velocity = velocityOver(tr.samples, now, 1000);
+	const velocity = velocityOver(tr.samples, now, 1000, world.wraps);
 	const speedLast1s = Math.hypot(velocity.x, velocity.z);
-	const v03 = velocityOver(tr.samples, now, 300);
+	const v03 = velocityOver(tr.samples, now, 300, world.wraps);
 	const speedLast0_3s = Math.hypot(v03.x, v03.z);
 	if (speedLast1s >= IDLE_SPEED_THRESHOLD) tr.lastActiveMs = now;
 
@@ -293,11 +294,11 @@ export function compareNames(a: string, b: string): number {
 }
 
 /** Nearest first, ties by name (deterministic). */
-function byDistance(bot: Vec3): (a: KidInfo, b: KidInfo) => number {
-	return (a, b) => hdist(a.pose, bot) - hdist(b.pose, bot) || compareNames(a.name, b.name);
+function byDistance(bot: Vec3, wraps: boolean): (a: KidInfo, b: KidInfo) => number {
+	return (a, b) => hdist(a.pose, bot, wraps) - hdist(b.pose, bot, wraps) || compareNames(a.name, b.name);
 }
 
-function selectTarget(state: PerceptionState, kids: KidInfo[], bot: Vec3, now: number): KidInfo | null {
+function selectTarget(state: PerceptionState, kids: KidInfo[], bot: Vec3, now: number, wraps: boolean): KidInfo | null {
 	const { idleSwitchMs, minTargetMs } = state.tuning;
 	const setTarget = (k: KidInfo, from: { name: string; idleMs: number } | null): KidInfo => {
 		state.targetName = k.name;
@@ -310,7 +311,7 @@ function selectTarget(state: PerceptionState, kids: KidInfo[], bot: Vec3, now: n
 	// Sticky by name until he leaves (ruling R1: no distance drop).
 	const current = kids.find((k) => k.name === state.targetName) ?? null;
 	if (!current) {
-		const nearest = [...kids].sort(byDistance(bot))[0];
+		const nearest = [...kids].sort(byDistance(bot, wraps))[0];
 		if (!nearest) {
 			state.targetName = null;
 			state.switchedFrom = null;
@@ -325,10 +326,10 @@ function selectTarget(state: PerceptionState, kids: KidInfo[], bot: Vec3, now: n
 
 	const others = kids.filter((k) => k.name !== current.name);
 	if (others.length === 0) return current;
-	const active = others.filter((k) => idleFor(k, now) < idleSwitchMs).sort(byDistance(bot));
+	const active = others.filter((k) => idleFor(k, now) < idleSwitchMs).sort(byDistance(bot, wraps));
 	if (active.length > 0) return setTarget(active[0], { name: current.name, idleMs });
 	// Everyone is idle: round-robin — the least recently targeted, nearest first.
-	const next = [...others].sort((a, b) => (state.lastTargetedMs.get(a.name) ?? -Infinity) - (state.lastTargetedMs.get(b.name) ?? -Infinity) || byDistance(bot)(a, b))[0];
+	const next = [...others].sort((a, b) => (state.lastTargetedMs.get(a.name) ?? -Infinity) - (state.lastTargetedMs.get(b.name) ?? -Infinity) || byDistance(bot, wraps)(a, b))[0];
 	return setTarget(next, { name: current.name, idleMs });
 }
 
@@ -344,8 +345,8 @@ export function perceive(state: PerceptionState, body: Body, world: WorldView, n
 	const onlineNames = new Set(online.map((p) => p.name));
 	for (const [name, tr] of state.kids) if (!onlineNames.has(name)) tr.present = false;
 	const kids = online.map((p) => updateKid(state, p, world, nowMs));
-	const target = selectTarget(state, kids, botPose, nowMs);
-	const others = kids.filter((k) => k !== target).sort(byDistance(botPose));
+	const target = selectTarget(state, kids, botPose, nowMs, world.wraps);
+	const others = kids.filter((k) => k !== target).sort(byDistance(botPose, world.wraps));
 	const snapshot: Snapshot = {
 		nowMs,
 		followDist: state.tuning.followDist,

@@ -163,7 +163,7 @@ describe('site search (spec §6.1)', () => {
 			groundY: (x, z, n) => (rec(x, z), inner.groundY(x, z, n)),
 			blockName: (v) => inner.blockName(v), isSolid: (v) => inner.isSolid(v), isLiquid: (v) => inner.isLiquid(v),
 			raycast: (o, d, m) => inner.raycast(o, d, m), generatedBlock: (x, y, z) => inner.generatedBlock(x, y, z),
-			isEdited: (x, y, z) => inner.isEdited(x, y, z), editedCellsInChunk: (cx, cz) => inner.editedCellsInChunk(cx, cz), mustMine: false,
+			isEdited: (x, y, z) => inner.isEdited(x, y, z), editedCellsInChunk: (cx, cz) => inner.editedCellsInChunk(cx, cz), mustMine: false, wraps: false,
 		};
 		const spawn = spawnOf(inner);
 		const s = new SiteSearch({ ...SMALL_HOUSE, anchor: spawn, avoid: [] }, { world, own: new Ownership(world, () => ({})), spawn });

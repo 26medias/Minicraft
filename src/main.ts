@@ -34,6 +34,7 @@ import { getGraphicsSettings, onGraphicsSettings, type GraphicsSettings } from '
 import { ceilingFor } from './engine/world/planet-view';
 import { overlayEditCells } from './engine/render/far-land';
 import { PLANET_UNIFORMS } from './engine/render/planet-bend';
+import { planetProbe } from './dev/planet-probe';
 import { RENDER_SPACE } from './engine/render/render-space';
 import { LightRegistry } from './engine/render/light-registry';
 import { ColorPicker } from './ui/color-picker';
@@ -1251,6 +1252,8 @@ async function main() {
 				renderer, planetUniforms: PLANET_UNIFORMS, renderSpace: RENDER_SPACE,
 				playtime, mp: mpDebug, cracks, camera: renderer.camera, cloudUniforms: CLOUD_UNIFORMS,
 				markDirtyCalls: () => markDirtyCalls,
+				planetProbe: (pts: Array<[number, number, number]>) => planetProbe(renderer, pts),
+				saveNow: async () => { autosave.markDirty(); await autosave.flush(); },
 				pause: { isOpen: () => pauseOpen, controlsShown: () => pauseMenu.controlsShown, quitting: () => quitting },
 				worldHash: (chunks: Array<[number, number]>) => worldHash(world, chunks),
 				refReplay: (actions: RefAction[], o: Omit<RefReplayOpts, 'seed' | 'height' | 'gen'>) =>

@@ -1,16 +1,23 @@
 // scripts/perf-bench.ts — the browser benchmark of the performance spec (§6.5).
 //
-//   npm run perf:bench [-- --reps 6] [--phases still,walk,fly,load,edit,memory,craft,minimap] [--port 5174] [--gl angle|auto]
+//   npm run perf:bench [-- --reps 6] [--phases still,walk,fly,climb,orbit,dive,load,edit,memory,craft,minimap] [--port 5174] [--gl angle|auto]
+//                      [--baseline bench-out/<json of c4ed8d3>]
 //
 // Starts a Vite dev server on --port with VITE_MINICRAFT_API_URL pointed at a dead local port
 // (never the production save API), drives a headed Chromium through Playwright, creates a new
 // seed-3 world per repetition, runs each phase REPS times (first repetition = warm-up, median of
 // the rest), prints the spec §1 table as markdown, writes bench-out/<timestamp>.json and exits 1
 // when a gated target is missed. Exit 2 = the page tried to reach a non-localhost host (aborted).
+//
+// Planet worlds (spec §7 test 14: ground level within 5 % of what is live; climb/orbit/dive are new):
+//   1. In a checkout of c4ed8d3 (`staging`, what is live: `git worktree add <tmp> c4ed8d3`), run
+//      `xvfb-run -a npm run perf:bench -- --phases still,walk --port 5174`.
+//   2. In `planet`, run `xvfb-run -a npm run perf:bench -- --phases still,walk,fly,climb,orbit,dive --baseline <that json>`.
+// Both use seed 3: a wrap world (gen 4) on `planet`, a flat v3 world on c4ed8d3.
 import { UNMOUNT_RADIUS, DATA_RADIUS } from '../src/engine/world/radii';
 import { chromium, type Page, type CDPSession } from 'playwright';
 import { spawn } from 'node:child_process';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { spawnV3 } from '../src/engine/world/v3/spawn';
 import { BLOCK_BY_NAME, BLOCKS, isSolid, isLiquid } from '../src/data/blocks.data';
 
@@ -21,7 +28,7 @@ function arg(name: string, def: string) {
 
 const PORT = Number(arg('--port', '5174'));
 const REPS = Number(arg('--reps', '6'));
-const PHASES = arg('--phases', 'still,walk,fly,load,edit,memory,craft,minimap').split(',');
+const PHASES = arg('--phases', 'still,walk,fly,climb,orbit,dive,load,edit,memory,craft,minimap').split(',');
 const SEED = 3;
 // `--gl angle` (default) forces ANGLE, as on real hardware. Under `xvfb-run` ANGLE cannot create a WebGL context on this
 // box; `--gl auto` leaves Chromium's own choice (software GL there), which is fine for the script-side minimap timing.
@@ -29,6 +36,7 @@ const GL = arg('--gl', 'angle');
 const GATES = {
 	walkLongTaskMs: 100, walkOver50: 0,
 	flyLongTaskMs: 400, flyOver50: 5,
+	climbSeconds: 14, orbitOver50: 5, diveOver50: 5,
 	editInteriorMs: 20, editEdgeMs: 50,
 	// ring arithmetic from the radii, not tuned numbers: (2r+1)² chunks
 	heapMB: 250, mounted: (2 * UNMOUNT_RADIUS + 1) ** 2, data: (2 * DATA_RADIUS + 1) ** 2 /* + modified, read at run time */,
@@ -156,12 +164,12 @@ function summarise(raw: Raw, t0: number, t1: number): PhaseResult {
  * 'still': touch nothing. 'walk': flying=false, y tracks the surface (+1) so ground rendering is exercised.
  * 'fly': flying=true, tier 5, y = 140 above the terrain (never inside stone).
  */
-async function move(page: Page, mode: 'still' | 'walk' | 'fly', dirX: number, dirZ: number, bps: number, seconds: number): Promise<PhaseResult> {
+async function move(page: Page, mode: 'still' | 'walk' | 'fly' | 'orbit', dirX: number, dirZ: number, bps: number, seconds: number): Promise<PhaseResult> {
 	const r = await page.evaluate(async ({ mode, dirX, dirZ, bps, seconds }) => {
 		const mc = (window as unknown as { __mc: { world: { getBlock(x: number, y: number, z: number): number }; player: { position: number[]; flying: boolean; flySpeedTier: number } } }).__mc;
 		const b = (window as unknown as { __bench: { reset(): void; take(): Raw } }).__bench;
 		const surfaceY = (x: number, z: number) => { for (let y = 255; y > 0; y--) if (mc.world.getBlock(Math.floor(x), y, Math.floor(z)) !== 0) return y; return 0; };
-		if (mode === 'fly') { mc.player.flying = true; mc.player.flySpeedTier = 5; mc.player.position[1] = 140; }
+		if (mode === 'fly' || mode === 'orbit') { mc.player.flying = true; mc.player.flySpeedTier = 5; mc.player.position[1] = mode === 'orbit' ? 600 : 140; }
 		if (mode === 'walk') { mc.player.flying = false; }
 		const start = mc.player.position.slice();
 		b.reset();
@@ -187,6 +195,56 @@ async function move(page: Page, mode: 'still' | 'walk' | 'fly', dirX: number, di
 		return { raw, t0, t1, travelled };
 	}, { mode, dirX, dirZ, bps, seconds });
 	return { ...summarise(r.raw, r.t0, r.t1), travelled: r.travelled };
+}
+
+/** Planet worlds: fly straight up at the default tier with real input (physics + boost), from the ground to the ceiling. */
+async function climb(page: Page): Promise<PhaseResult & { seconds: number }> {
+	const r = await page.evaluate(async () => {
+		const mc = (window as unknown as { __mc: { player: { position: number[]; flying: boolean; flySpeedTier: number }; cam: { pitch: number }; keys: { forward: boolean } } }).__mc;
+		const b = (window as unknown as { __bench: { reset(): void; take(): Raw } }).__bench;
+		mc.player.flying = true; mc.player.flySpeedTier = 2; mc.cam.pitch = Math.PI / 2 - 0.02;
+		b.reset();
+		const t0 = performance.now();
+		mc.keys.forward = true;
+		await new Promise<void>((done) => { const step = () => (mc.player.position[1] >= 599 || performance.now() - t0 > 30_000 ? done() : requestAnimationFrame(step)); requestAnimationFrame(step); });
+		mc.keys.forward = false;
+		const t1 = performance.now();
+		return { raw: b.take(), t0, t1 };
+	});
+	return { ...summarise(r.raw, r.t0, r.t1), seconds: (r.t1 - r.t0) / 1000 };
+}
+
+/**
+ * Planet worlds (re-gate kid N1 / engine): orbit at tier 5 for 10 s toward a far spot (the ring behind is evicted, the
+ * pause keeps the new ground unstreamed), then straight down at tier 5 to the ground. Records the dive's frame
+ * health and `refillSeconds`: from the start of the dive until the mounted count reaches the full ring (13 × 13).
+ */
+async function dive(page: Page, dirX: number, dirZ: number): Promise<PhaseResult & { refillSeconds: number }> {
+	await move(page, 'orbit', dirX, dirZ, 25, 10);
+	const r = await page.evaluate(async () => {
+		const mc = (window as unknown as { __mc: { player: { position: number[]; flying: boolean; flySpeedTier: number }; cam: { pitch: number }; keys: { forward: boolean }; loop: { stats: { mounted: number } } } }).__mc;
+		const b = (window as unknown as { __bench: { reset(): void; take(): Raw } }).__bench;
+		mc.player.flying = true; mc.player.flySpeedTier = 5; mc.cam.pitch = -Math.PI / 2 + 0.02;
+		b.reset();
+		const t0 = performance.now();
+		let full = -1;
+		mc.keys.forward = true;
+		await new Promise<void>((done) => {
+			const step = () => {
+				const now = performance.now();
+				if (full < 0 && mc.loop.stats.mounted >= 169) full = now;
+				const landed = mc.player.position[1] <= 150;
+				if (landed) mc.keys.forward = false;
+				if ((landed && full >= 0) || now - t0 > 30_000) return done();
+				requestAnimationFrame(step);
+			};
+			requestAnimationFrame(step);
+		});
+		mc.keys.forward = false;
+		const t1 = performance.now();
+		return { raw: b.take(), t0, t1, full };
+	});
+	return { ...summarise(r.raw, r.t0, r.t1), refillSeconds: r.full < 0 ? Infinity : (r.full - r.t0) / 1000 };
 }
 
 async function still(page: Page, seconds: number): Promise<PhaseResult> { return move(page, 'still', 0, 0, 0, seconds); }
@@ -561,6 +619,9 @@ async function memory(page: Page, cdp: CDPSession, dir: { dirX: number; dirZ: nu
 					if (phase === 'still') runs.push(await still(page, 10));
 					if (phase === 'walk') runs.push(await move(page, 'walk', dir.dirX, dir.dirZ, 5, 10));
 					if (phase === 'fly') runs.push(await move(page, 'fly', dir.dirX, dir.dirZ, 25, 8));
+					if (phase === 'climb') runs.push(await climb(page));
+					if (phase === 'orbit') runs.push(await move(page, 'orbit', dir.dirX, dir.dirZ, 25, 10));
+					if (phase === 'dive') runs.push(await dive(page, dir.dirX, dir.dirZ));
 					if (phase === 'edit') runs.push(await edits(page));
 					if (phase === 'memory') runs.push(await memory(page, cdp, dir));
 					if (phase === 'craft') runs.push(await crafting(page));
@@ -589,6 +650,9 @@ async function memory(page: Page, cdp: CDPSession, dir: { dirX: number; dirZ: nu
 		const trav = med('fly', 'travelled');
 		rows.push(`| fly tier 5 8 s (${trav.toFixed(0)} blocks) | ${med('fly', 'longTaskMs').toFixed(0)} | ${med('fly', 'over50')} | ${med('fly', 'fps').toFixed(1)} | ${med('fly', 'p95').toFixed(1)} | ${gate(trav >= GATES.flyMinBlocks && med('fly', 'longTaskMs') <= GATES.flyLongTaskMs && med('fly', 'over50') <= GATES.flyOver50)} |`);
 	}
+	if (out.climb) rows.push(`| climb ground → 600, tier 2 (${med('climb', 'seconds').toFixed(1)} s) | ${med('climb', 'longTaskMs').toFixed(0)} | ${med('climb', 'over50')} | ${med('climb', 'fps').toFixed(1)} | ${med('climb', 'p95').toFixed(1)} | ${gate(med('climb', 'seconds') <= GATES.climbSeconds && med('climb', 'over50') <= GATES.flyOver50)} |`);
+	if (out.orbit) rows.push(`| orbit y 600, tier 5, 10 s | ${med('orbit', 'longTaskMs').toFixed(0)} | ${med('orbit', 'over50')} | ${med('orbit', 'fps').toFixed(1)} | ${med('orbit', 'p95').toFixed(1)} | ${gate(med('orbit', 'over50') <= GATES.orbitOver50 && med('orbit', 'longTaskMs') <= GATES.flyLongTaskMs)} |`);
+	if (out.dive) rows.push(`| dive 600 → ground, tier 5 (ring full after ${med('dive', 'refillSeconds').toFixed(1)} s) | ${med('dive', 'longTaskMs').toFixed(0)} | ${med('dive', 'over50')} | ${med('dive', 'fps').toFixed(1)} | ${med('dive', 'p95').toFixed(1)} | ${gate(med('dive', 'over50') <= GATES.diveOver50)} |`);
 	if (out.load) rows.push(`| initial load | ${med('load', 'longTaskMs').toFixed(0)} | ${med('load', 'over50')} | wall ${med('load', 'wallMs').toFixed(0)} ms | worst after world ready ${med('load', 'worstAfterFirst').toFixed(0)} (spawn search ${med('load', 'spawnTaskMs').toFixed(0)}, one-time) | ${gate(med('load', 'worstAfterFirst') <= 50)} |`);
 	if (out.edit) {
 		const E = out.edit as unknown as EditResult[];
@@ -626,6 +690,16 @@ async function memory(page: Page, cdp: CDPSession, dir: { dirX: number; dirZ: nu
 		rows.push(`| cold map, first 20 redraws | — | ${med('minimap', 'coldMax').toFixed(2)} | info |`);
 		rows.push(`| still, turning | ${med('minimap', 'stillMedian').toFixed(2)} | ${med('minimap', 'stillMax').toFixed(2)} | info |`);
 		rows.push(`| walking 5 b/s | ${walkMed.toFixed(2)} | ${med('minimap', 'walkMax').toFixed(2)} | ${gate(walkMed < GATES.minimapMs)} |`);
+	}
+	const baseline = arg('--baseline', '');
+	if (baseline) {
+		const base = JSON.parse(readFileSync(baseline, 'utf8')) as Record<string, Array<Record<string, number>>>;
+		for (const phase of ['still', 'walk']) {
+			if (!out[phase] || !base[phase]) continue;
+			const fpsNow = med(phase, 'fps'), fpsBase = median(base[phase].map((r) => r.fps));
+			const ok = fpsNow >= fpsBase * 0.95 && med(phase, 'over50') <= median(base[phase].map((r) => r.over50));
+			rows.push(`| ${phase} vs baseline | — | — | ${fpsNow.toFixed(1)} vs ${fpsBase.toFixed(1)} | — | ${gate(ok)} |`);
+		}
 	}
 	console.log(rows.join('\n'));
 	process.exit(failed ? 1 : 0);

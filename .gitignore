@@ -161,3 +161,6 @@ bots/.env.live
 
 # DB-IP Lite country database, downloaded by deploy.sh (play log)
 api/geo/
+
+# planet-shots screenshots (npm run smoke:planet)
+planet-shots-out/

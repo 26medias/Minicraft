@@ -63,6 +63,11 @@ export class Ownership {
 		return out;
 	}
 
+	/** Forgets the per-chunk kid-cell sets only (they are rebuilt on demand); the ownership checks stay cached. */
+	forgetKids(): void {
+		this.kidIndex.clear();
+	}
+
 	reset(): void {
 		this.verified.clear();
 		this.kidIndex.clear();

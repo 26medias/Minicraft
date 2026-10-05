@@ -194,6 +194,8 @@ new BotClient({ url, token, bid?, statePath?, editGapMs? })
 | `lookAt(x, y, z)` | Turns the head toward a point. It only rotates. |
 | `place(x, y, z, name, color?)` | Places a block (`color` `#RRGGBB` for a `lamp`), **replacing whatever is in the cell**, as the game's replace does. The replaced block is journaled, so `revert` puts it back. Resolves `true` when sent. |
 | `break(x, y, z)` | Breaks a block instantly (to air). |
+| `breakMany(cells)` | Breaks many cells (to air) as one batched edit, like a blast; resolves the cells broken. |
+| `placeMany(cells)` | Places many blocks (`{x, y, z, name, color?, expect?}`) as one batched edit; skips what `place` refuses and any cell no longer holding `expect` (default air); resolves the cells placed. |
 | `mine(x, y, z, ms?)` | Mines like a kid with bare hands: faces the block, the kids see cracks, waits, then breaks it. Resolves `true` when broken; `false` if the cell holds another block by then (a kid changed it: it is left alone). |
 | `fx({ kind, x, y, z, … })` | Sends a raw effect, e.g. `{ kind: 'firework', x, y, z }`. |
 | `journal()` | The bot's own edits, oldest first: `{ x, y, z, oldId, newId, t, oldColor? }` (`oldColor`: the lamp colour that was replaced). |

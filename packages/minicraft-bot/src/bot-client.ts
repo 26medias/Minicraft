@@ -476,6 +476,47 @@ export class BotClient {
 	}
 
 	/**
+	 * Places many blocks as one batch (a builder laying a whole stretch of wall at once), the way `breakMany` breaks
+	 * them: waits the edit gap once, then writes every cell and sends them in messages of at most MAX_OPS_PER_EDIT ops,
+	 * each journaled. A cell is skipped where `place` would refuse it (an unknown or retired name, air, bedrock, an id
+	 * above the server's catalog, out of the world, inside a kid's body) and where it no longer holds `expect` (default:
+	 * air, so a cell a kid filled meanwhile is never overwritten). Resolves the cells placed.
+	 */
+	placeMany(cells: ReadonlyArray<{ x: number; y: number; z: number; name: string; color?: string; expect?: number }>): Promise<Array<{ x: number; y: number; z: number; name: string }>> {
+		this.assertConnected('placeMany');
+		for (const c of cells) if (c.color !== undefined && blockId(c.name) === LAMP_ID) colorToInt(c.color);
+		const run = async (): Promise<Array<{ x: number; y: number; z: number; name: string }>> => {
+			if (this.state !== 'connected') return [];
+			const wait = this.lastEditAt + this.gap - Date.now();
+			if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+			if (this.state !== 'connected') return [];
+			const w = this.core!;
+			const out: Array<{ x: number; y: number; z: number; name: string }> = [];
+			const t = Date.now();
+			for (const c of cells) {
+				const x = Math.floor(c.x), y = Math.floor(c.y), z = Math.floor(c.z);
+				const id = blockId(c.name);
+				if (id === null || !this.placeable(id, c.name) || !w.inBounds(x, y, z) || this.insideKid(x, y, z)) continue;
+				const old = w.getBlock(x, y, z);
+				if (old !== (c.expect ?? AIR)) continue;
+				const oldColor = w.colorAt(x, y, z);
+				w.localSet(x, y, z, id, id === LAMP_ID ? c.color : undefined, false);
+				this.entries.push({ x, y, z, oldId: old, newId: id, t, ...(oldColor ? { oldColor } : {}) });
+				out.push({ x, y, z, name: c.name });
+			}
+			if (out.length === 0) return out;
+			w.flushWrites();
+			this.lastEditAt = t;
+			if (this.entries.length > JOURNAL_MAX) this.entries.splice(0, this.entries.length - JOURNAL_MAX);
+			this.persist();
+			return out;
+		};
+		const p = this.chain.then(run, run);
+		this.chain = p.catch(() => false);
+		return p;
+	}
+
+	/**
 	 * Mines a block the way a kid does with the hand: faces it, sends `fx mine` (the kids see cracks), waits
 	 * `ms` (default: the hand's mining time for that block), then breaks it. Resolves false (no fx) for a
 	 * block that can't be mined (air, liquid, bedrock), and false with `fx mine-stop` when cancelled by a

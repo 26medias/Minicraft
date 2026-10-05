@@ -29,6 +29,11 @@ Every type is a subcommand of `npm --prefix bots run bot -- <type> …`. Names a
 | `builder` | Milo the noob (Laya), Snaky (Jev) | Builds templates (house, tower, wall, statues) with themed palettes, one block at a time, unlimited blocks, never mines. | Laya or Jev: the project and the next cell among ≤ 3. | `--brain`, `--compare`, `--max-builds` (10/h), `--join-plan`, `--rest-sec` |
 | `decorator` | Decky | Decorates around the builder-family builds: corner lights, flower patches, leaf bushes, a path from the door, a fenced garden. | Laya or Jev: which build, which decoration. | `--max-decorations` (30/h) |
 | `village` | Mayor Vic | Plans one village (3–5 lots around a plaza: statue, houses, a tower, paths, lamps) in a theme, then builds it lot by lot. One village per hour. | Laya or Jev: theme and layout. | `--rest-sec` |
+| `town` | Mason (Village World) | Builds real Minecraft-style villages from patterns: a plaza with a well, 3-wide streets that follow the ground (four arms and side streets), and up to 14 buildings facing the streets (church with a bell tower, blacksmith, library, cottages, family houses, farms, market stalls), each on its own levelled floor with a foundation, a door path and furniture inside; lamp posts along the streets. The style follows the land (plains, taiga, snowy, desert, savanna). One town at a time, a new one 15 min after the last. | None. | `--when` |
+| `city` | (City World) | The town bot in city mode: a grid of avenues (5 wide: sidewalks, asphalt, a dashed centre line, street lights, bridges over water) graded to one level, and one building per block: skyscrapers (8–13 floors of glass, setbacks, an antenna or a helipad) in the middle, office towers and apartment buildings (balconies, a water tower) around them, mansions and parks (trees, a fountain) at the corners. 3 × 3 blocks, else 2 × 2. | None. | `--when` |
+| `mansion` | (City World) | A boulevard (5 wide, graded) with grand estates (65 × 49, 3 floors) and palatial mansions (81 × 65, 4 floors) facing it, furnished; flattening blasts, the city's kid-help rule, built fast (`placeMany` batches); joins the other build bots' districts by road. | None. | `--when` |
+| `roman` | (City World) | The same boulevard with Roman buildings: the Colosseum (once), a temple, villas with courtyards, a port with a decorative basin. | None. | `--when` |
+| `smartcity` | (its own world) | The City bot's avenues, blasts and kid-help rule, with Jev choosing where each district goes, its look, each block's building and the build order; the rules' answer when Jev is down. Build bots: [`bots/src/build/README.md`](../bots/src/build/README.md). | Jev (`--brain jev`): site, style, building per block, order. | `--brain`, `--when` |
 | `helper` | Copy Cat | When a kid is building (≥ 3 placements in 60 s), builds a small matching structure 4–8 blocks from his cells, in his own blocks. | Laya or Jev: tower, wall, statue or little house. | `--max-builds` (10/h) |
 | `architect` | Archie | Designs its own structures: 8 parametric generators (castle gate, lighthouse, pyramid, bridge, mushroom, rocket, treehouse, pixel smiley), 3 sizes × 3 styles × 5 colour themes, validated before offered. | Laya or Jev: idea, theme, size, style. `--llm-params`: Ollama llama3.2:3b proposes the numbers. | `--max-builds`, `--join-plan`, `--llm-params` |
 | `foreman` | Boss | Lays out one neighbourhood per world on a road grid (2 rows of 3–5 lots of 7×7) in the shared plan, builds the roads and lamps itself, then strolls. Asks the board for flat ground when no plan fits. | None. | — |
@@ -45,6 +50,7 @@ bots/src/
 	brain2/                          the emotional brain (companion --brain v2)
 	bots/companion.ts, brain/, body/ companion v1, its brains, perception, guard, stop signal, act
 	builder/ decorator/ village/ helper/ architect/ foreman/ landscaper/   the builder family
+	build/                           the build bots (town, city, smartcity, mansion, roman): library, engine, planners, selectors (build/README.md)
 	nav/                             shared navigator, stuck watchdog, wander, showtime
 	shared/                          bot-cell registry, per-hour caps, --when gate, slicing
 	board/                           board.json and kid wool markers
@@ -63,6 +69,8 @@ All read-only exports of game code, plus four client methods. None changes the g
 - `BotClient.mine(x, y, z, ms?, tool?)`: with a pickaxe tier, the game's mining time and the area-crack fx.
 - `BotClient.breakMany(cells)`: one batched break (the landscaper's blast and pickaxe area), journaled like any edit;
   skips air, liquid, bedrock, kid bodies and cells whose id changed (`expect`).
+- `BotClient.placeMany(cells)`: one batched place (the fast build bots' layers), journaled like any edit; never over a
+  block that is there.
 - `worldSpawn(seed, gen)`: the generated spawn column (`spawnV3`).
 - Block lists: `WORLDGEN_BLOCKS` (what a bot can mine) and `CRAFTED_ONLY` (never mined, never held by a bot).
 - Toy TNT (`blast.ts`): `blastCells(world, 'flatten_tnt' | 'tunnel_tnt', center)` runs the game's own `detonate`;
@@ -202,7 +210,7 @@ Everything is under `bots/.state/` (git-ignored); `<world>` is the world uuid.
 | `<target>/<world>/<name>.json` | The SDK's edit journal (last 10,000 edits), used by `revert`. Every bot has one. |
 | `brain/<target>/<world>/<name>.json` | brain2's brain file. |
 | `builder/<target>/<world>/<name>.json` | Builder and architect records (builds, cells placed); the decorator reads every file here. |
-| `decorator/`, `village/`, `helper/`, `foreman/`, `landscaper/` `<target>/<world>/<name>.json` | Each type's own state (a restart resumes). The landscaper's holds its inventory, areas, blasts, crafts, tried spots and `granted`. |
+| `decorator/`, `village/`, `town/`, `city/`, `smartcity/`, `mansion/`, `roman/`, `helper/`, `foreman/`, `landscaper/` `<target>/<world>/<name>.json` | Each type's own state (a restart resumes). The landscaper's holds its inventory, areas, blasts, crafts, tried spots and `granted`. |
 | `shared/<target>/<world>/plan.json` | The foreman's neighbourhood plan (and `plan-<ts>.json` archives). |
 | `shared/<target>/<world>/board.json` | The job board. |
 | `shared/<target>/<world>/bot-cells.jsonl` | The bot-cell registry. |

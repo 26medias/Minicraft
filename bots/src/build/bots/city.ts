@@ -1,0 +1,8 @@
+/** The City bot: rule-based cities (avenues, towers, landmarks), flattening blasts, Julien's kid-help rule. */
+import { cityPlanner } from '../planners/city.js';
+import type { BotDef } from './bot.js';
+
+export const cityBot: BotDef = {
+	id: 'city', title: 'City bot', stateDir: 'city', family: 'city', planner: cityPlanner, selector: 'rules',
+	blasting: true, anchor: 'last-district', cooldownMs: 15 * 60_000, what: 'city', restWhere: '',
+};

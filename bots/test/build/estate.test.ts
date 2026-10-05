@@ -13,8 +13,9 @@ import { ck, streetCols, toWorld, type Box } from '../../src/build/engine/geomet
 import type { Segment, Town } from '../../src/build/engine/state.js';
 import { blueprintOf } from '../../src/build/library/registry.js';
 import { STYLE_FAMILIES, type CityStyle } from '../../src/build/library/styles.data.js';
-import { BOULEVARD_HALF, placeFacing } from '../../src/build/planners/estate.js';
-import { FakeBody, FakeWorld, player } from '../fake-port.js';
+import { BOULEVARD_HALF, placeFacing, searchEstate } from '../../src/build/planners/estate.js';
+import { Terrain } from '../../src/build/engine/terrain.js';
+import { FakeBody, FakeWorld, id, player } from '../fake-port.js';
 
 const known = new Set(blockNames());
 const overlap = (a: Box, b: Box) => a.x0 <= b.x1 && b.x0 <= a.x1 && a.z0 <= b.z1 && b.z0 <= a.z1;
@@ -149,5 +150,66 @@ describe('a planned district', () => {
 		expect(packed.at5, '5 from the last district: free for a packed bot').toBe(false);
 		expect(loose.at5, '5 from it: inside the gap of 8').toBe(true);
 		expect(packed.at10 || loose.at10).toBe(false);
+	}, 120_000);
+
+	it('a lot slides along the boulevard past a pond instead of being dropped', () => {
+		// Flat grass at y = 64, and a pond on the +z side where the first lot of an east–west boulevard would start.
+		const grass = id('grass_block'), stone = id('stone'), water = id('water');
+		const pond = (x: number, z: number) => x >= 172 && x <= 186 && z >= 260 && z <= 275;
+		class Flat extends FakeWorld {
+			override getBlock(x: number, y: number, z: number): number {
+				if (x < 0 || z < 0 || x >= 512 || z >= 512 || y < 0) return 0;
+				if (y === 64) return pond(x, z) ? water : grass;
+				return y < 64 ? stone : 0;
+			}
+			override generatedBlock(x: number, y: number, z: number): number {
+				return this.getBlock(x, y, z);
+			}
+		}
+		const world = new Flat();
+		const own = { classify: () => 'natural' } as never;
+		const t = new Terrain({ world, own, spawn: { x: 0, y: 0, z: 0 }, kids: { near: () => false } as never, avoid: [], kidDist: 3 });
+		const g = searchEstate(t, {
+			anchor: { x: 256, z: 256 }, minR: 0, maxR: 0, step: 10, style: STYLE_FAMILIES.roman[0] as CityStyle, rng: seededRng(3), blasting: true,
+			layout: { id: 'test', minBuildings: 1, lots: () => [['roman_villa']] }, pastKinds: [],
+		});
+		let r = g.next();
+		while (!r.done) r = g.next();
+		const plan = r.value.plan!;
+		expect(plan, JSON.stringify(r.value.counts)).toBeTruthy();
+		expect(plan.segments[0].dir, 'the east–west boulevard, the first tried').toEqual({ x: 1, z: 0 });
+		const b = plan.buildings[0].box;
+		expect(b.z0).toBeGreaterThan(256);
+		expect(b.x0, 'slid past the pond').toBeGreaterThan(186);
+	});
+
+	it('packed: when nothing fits beside its last district, the next try searches beside another district, in turn', async () => {
+		const a: Box = { x0: 100, x1: 159, z0: 300, z1: 339 }, b: Box = { x0: 300, x1: 359, z0: 100, z1: 139 };
+		const world = new FakeWorld();
+		const body = new FakeBody();
+		body.world = world;
+		body.current = { x: 200.5, y: world.surfaceY(200, 200) + 1, z: 200.5, yaw: 0, pitch: 0 };
+		body.list = [player({ id: 1, name: 'Noah', x: 200.5, y: world.surfaceY(200, 200) + 1, z: 200.5 })];
+		const statePath = join(mkdtempSync(join(tmpdir(), 'rotate-')), 'Bot.json');
+		writeFileSync(statePath, JSON.stringify({ v: 1, town: null, past: [a, b], owned: {}, pastKinds: [] }));
+		const anchors: string[] = [];
+		let t = 1_000_000;
+		const h = runBuildBot({
+			def: { ...mansionBot, planner: () => ({
+				...mansionBot.planner(),
+				*search(ctx) {
+					anchors.push(`${ctx.anchor.x},${ctx.anchor.z}`);
+					return { candidate: null, counts: {}, tried: 0 };
+				},
+			}) },
+			name: 'Bot', body, world, spawn: { x: 256, y: 0, z: 256 }, noEdits: true, statePath, log: () => undefined,
+			rng: seededRng(11), clock: () => (t += 700), paceMs: 0, known, maxRadius: 150, retryMs: 10,
+		});
+		const end = Date.now() + 60_000;
+		while (Date.now() < end && anchors.length < 9) await new Promise((r) => setTimeout(r, 20));
+		await h.stop();
+		// Three rings per plan; the last district (b) first, then a, then b again.
+		const perPlan = [anchors[0], anchors[3], anchors[6]];
+		expect(perPlan).toEqual(['330,120', '130,320', '330,120']);
 	}, 120_000);
 });

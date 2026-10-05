@@ -83,6 +83,8 @@ export interface TownOpts {
 	planPath?: string;
 	log: (o: Record<string, unknown>) => void; status?: (line: string) => void;
 	rng: () => number; clock?: () => number; paceMs?: number; statusEveryMs?: number;
+	/** The wait after a plan that found no place (default 60 s; tests shorten it). */
+	retryMs?: number;
 	known: ReadonlySet<string>;
 	/** Which bot this is: its planner, kid rules, style family, anchor, state dir (bots/<id>.ts). */
 	def: BotDef;
@@ -243,6 +245,9 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		return out;
 	}
 
+	/** Plans that found no place in a row (a packed bot then searches beside another district). */
+	let failedPlans = 0;
+
 	async function plan(): Promise<Town | null> {
 		const kids = kidsNow();
 		const p = o.body.pose();
@@ -250,7 +255,10 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		// A city grows district by district: the next one next to the last (joined to it by a road).
 		// Every build bot's districts in this world count: a new bot starts beside the others' and joins them by road.
 		const olderCities = o.def.anchor === 'last-district' ? [...file.past, ...otherTowns(), ...siblingBots()] : [];
-		const last = olderCities.length ? (file.past.at(-1) ?? olderCities[0]) : null;
+		const ownLast = olderCities.length ? (file.past.at(-1) ?? olderCities[0]) : null;
+		// A packed bot that found nothing next to its last district tries next to each other district in turn.
+		const pool = o.def.packed && ownLast ? [ownLast, ...olderCities.filter((b) => b !== ownLast)] : [];
+		const last = pool.length ? pool[failedPlans % pool.length] : ownLast;
 		const anchor = last
 			? { x: Math.round((last.x0 + last.x1) / 2), z: Math.round((last.z0 + last.z1) / 2) }
 			: kid ? { x: Math.round(kid.x), z: Math.round(kid.z) } : { x: Math.round(o.spawn.x), z: Math.round(o.spawn.z) };
@@ -278,7 +286,11 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			o.log({ k: 'search-failed', t: clock(), anchor, minR, radius: R, tried: r.tried, rejections: r.counts });
 			minR = R;
 		}
-		if (!found || !lastTer) return null;
+		if (!found || !lastTer) {
+			failedPlans++;
+			return null;
+		}
+		failedPlans = 0;
 		const id = clock().toString(36);
 		const decided = await planner.decide(found.candidate, {
 			...found.ctx, olderBoxes: olderCities, selector, log: o.log, clock, stopped: () => stopped,
@@ -866,7 +878,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		const t = file.town ?? (await plan());
 		if (!t) {
 			stats.current = `no place for a ${what} found; waiting`;
-			await sleep(60_000);
+			await sleep(o.retryMs ?? 60_000);
 			return;
 		}
 		for (let i = 0; i < t.elements.length; i++) {

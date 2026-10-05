@@ -46,6 +46,8 @@ export const SHORT_LEN = 90;
 export const END = 4;
 /** Cells between neighbouring lots on one side. */
 export const LOT_GAP = 6;
+/** How far a lot slides along the boulevard between tries. */
+export const LOT_STEP = 10;
 /** The boulevard is built in pieces this long (one element each). */
 export const PIECE = 24;
 /** A street light every this many cells, alternating sides. */
@@ -132,22 +134,24 @@ export function* searchEstate(t: Terrain, q: EstateSearchQ): Generator<void, { p
 		const doors: number[] = [];
 		for (const [i, kinds] of q.layout.lots(q.rng, q.pastKinds).entries()) {
 			const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
-			for (const kind of kinds) {
+			lot: for (const kind of kinds) {
 				const seed = Math.floor(q.rng() * 2 ** 31);
 				const bp = blueprintOf(kind, q.style, seed);
 				const w = bp.box.x1 - bp.box.x0 + 1;
-				if (cursor[side] + w > L - END) continue;
-				const pl = placeFacing(bp, kind, seed, full, side, cursor[side], level);
-				const why = lotProblem(t, bp, pl, taken, limits);
-				if (why) {
-					count(`lot: ${why.replace(/[0-9-]+/g, '#')}`);
-					continue;
+				// The lot slides along the boulevard until the ground takes it (a pond, a hill, a build in the way).
+				for (let at = cursor[side]; at + w <= L - END; at += LOT_STEP) {
+					const pl = placeFacing(bp, kind, seed, full, side, at, level);
+					const why = lotProblem(t, bp, pl, taken, limits);
+					if (why) {
+						count(`lot: ${why.replace(/[0-9-]+/g, '#')}`);
+						continue;
+					}
+					buildings.push(pl);
+					if (bp.doorX !== null) doors.push(alongOf(full, toWorld(pl, bp.doorX, 0)));
+					cursor[side] = at + w + LOT_GAP;
+					for (let x = pl.box.x0 - 1; x <= pl.box.x1 + 1; x++) for (let z = pl.box.z0 - 1; z <= pl.box.z1 + 1; z++) taken.add(ck(x, z));
+					break lot;
 				}
-				buildings.push(pl);
-				if (bp.doorX !== null) doors.push(alongOf(full, toWorld(pl, bp.doorX, 0)));
-				cursor[side] += w + LOT_GAP;
-				for (let x = pl.box.x0 - 1; x <= pl.box.x1 + 1; x++) for (let z = pl.box.z0 - 1; z <= pl.box.z1 + 1; z++) taken.add(ck(x, z));
-				break;
 			}
 			yield;
 		}

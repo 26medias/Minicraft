@@ -58,6 +58,8 @@ export interface TownFile {
 	v: 1; town: Town | null; past: Box[]; owned: Record<string, number>;
 	/** Kinds built in finished districts (for 'once' buildings; written when a district moves to past). */
 	pastKinds?: string[];
+	/** The ids of the districts that moved to `past`: their geotags are kept (the sweep only touches the current district's). */
+	pastTowns?: string[];
 }
 
 export function townStatePath(stateRoot: string, target: string, world: string, name: string, dir = 'town'): string {

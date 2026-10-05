@@ -5,6 +5,7 @@
  * its elements in build order. Everything about moving, editing safely, blasting, persistence and kid rules is the
  * engine's: a planner only reads the world.
  */
+import type { TagInput } from 'minicraft-bot';
 import type { Ownership } from '../../brain2/ownership.js';
 import type { WorldView } from '../../port.js';
 import type { Vec3 } from '../../types.js';
@@ -12,7 +13,7 @@ import type { TownStyle } from '../library/styles.data.js';
 import type { Box, Col } from '../engine/geometry.js';
 import type { KidBuild } from '../engine/kid-builds.js';
 import type { Op } from '../engine/ops.js';
-import type { Town, TownElement, TownPlan } from '../engine/state.js';
+import type { PlacedBuilding, Town, TownElement, TownPlan } from '../engine/state.js';
 import type { LotLimits, Terrain } from '../engine/terrain.js';
 import type { Selector } from '../selectors/selector.js';
 
@@ -64,6 +65,25 @@ export interface OrderCtx {
 	save: () => void;
 }
 
+/** A geotag a planner wants on the world: `key` is `<town-id>/<element-id>/<role>` (engine/tagging.ts `tagKey`). */
+export type WantedTag = Omit<TagInput, 'key' | 'data'> & { key: string; data: Record<string, unknown> };
+
+/**
+ * What a planner tells the geotag layer (engine/tagging.ts) about its district. Pure: no world, no I/O. A planner
+ * without `tags` leaves its districts untagged.
+ */
+export interface PlannerTags {
+	/** The tag types this planner makes: the only ones the sweep may remove. */
+	readonly types: readonly string[];
+	/**
+	 * The tags of every finished element of `t` (status 'done', nothing skipped; never an abandoned or partly skipped
+	 * one): all of them, every time, so the same state always gives the same list. `doorX` is a building's door x.
+	 */
+	wanted(t: Town, doorX: (b: PlacedBuilding) => number | null): WantedTag[];
+	/** Where the district's road to an older district lands on that district, once the road is built; else null. */
+	joinedAt(t: Town): Col | null;
+}
+
 export interface Planner<C = unknown> {
 	readonly id: string;
 	/**
@@ -86,6 +106,8 @@ export interface Planner<C = unknown> {
 	extras?(t: Town, at: number, ctx: ExtrasCtx): void;
 	/** Before the building at `at` starts: may move another building (and its streets) to `at` (Smart City asks Jev). */
 	order?(t: Town, at: number, ctx: OrderCtx): Promise<void>;
+	/** Geotags for the district (spec docs/geotags.md): which roads, crossings, road ends and doors it has. */
+	tags?: PlannerTags;
 }
 
 /** A fresh element. */

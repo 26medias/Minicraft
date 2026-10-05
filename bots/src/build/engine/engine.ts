@@ -35,6 +35,7 @@ import { streetCols, type Box, type Col } from './geometry.js';
 import { KID_BUILD_GAP, LenientOwnership, nearBuild, type KidBuild } from './kid-builds.js';
 import { buildingOps, contained, floorColsOf, lampOps, LIQUID_NAMES, waterFillOps, type Op } from './ops.js';
 import { loadTownFile, nearKidOf, saveTownFile, type Town, type TownElement, type TownFile } from './state.js';
+import { createTagger, type Tagger } from './tagging.js';
 import { KidMap, lotProblem, Terrain } from './terrain.js';
 
 /** How far beyond a city's box its kid builds are looked for (and get a path: planners/city.ts LINK_RANGE). */
@@ -116,7 +117,11 @@ export interface TownOpts {
 
 export interface TownStats { placed: number; cleared: number; refused: number; failed: number; built: number; abandoned: number; current: string }
 
-export interface TownHandle { stop(): Promise<void>; stats: TownStats; file: TownFile; done: Promise<void> }
+export interface TownHandle {
+	stop(): Promise<void>; stats: TownStats; file: TownFile; done: Promise<void>;
+	/** Resolves when the geotag work queued so far has run (tests; it never blocks the build). */
+	tagsIdle(): Promise<void>;
+}
 
 /** `w`, with cell `c` read as air: a fill of a water cell is judged exactly as a place into air there would be. */
 export function asAir(w: WorldView, c: Vec3): WorldView {
@@ -206,6 +211,12 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		if (!s) throw new Error(`unknown style "${t.style}" in the saved plan`);
 		return s;
 	};
+
+	// Geotags (docs/geotags.md): only for a planner that describes its tags, in a world view that has them. Best-effort.
+	const tagger: Tagger | null = planner.tags && o.world.geotags
+		? createTagger({ name: o.name, body: o.body, world: o.world, file, tags: planner.tags, doorX: (t, b) => blueprintOf(b.kind, styleOf(t), b.seed).doorX, log: o.log, clock })
+		: null;
+	if (tagger) unsubs.push(o.body.onReconnect(() => tagger.reconcile()));
 
 	function avoidBoxes(): Array<{ min: Vec3; max: Vec3 }> {
 		const box = (b: Box, m: number) => ({ min: { x: b.x0 - m, y: 0, z: b.z0 - m }, max: { x: b.x1 + m, y: 255, z: b.z1 + m } });
@@ -991,6 +1002,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		else stats.abandoned++;
 		save();
 		o.log({ k: 'build-end', t: clock(), id: e.id, status: e.status, placed: e.placed, cleared: e.cleared, skipped: e.skipped, ops: ops.length });
+		if (e.status === 'done') tagger?.sync();
 		if (e.kind === 'building' && e.status === 'done') {
 			const b = e.building!;
 			o.body.fx({ kind: 'firework', x: (b.box.x0 + b.box.x1) / 2, y: b.floorY + 12, z: (b.box.z0 + b.box.z1) / 2 });
@@ -1023,6 +1035,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		const prev = file.town;
 		if (prev?.status === 'done' && prev.doneAt !== undefined && clock() - prev.doneAt >= o.def.cooldownMs) {
 			file.past.push(prev.plan.box);
+			file.pastTowns = [...(file.pastTowns ?? []), prev.id];
 			// Kinds built so far, for a planner's 'once' buildings across districts.
 			file.pastKinds = [...(file.pastKinds ?? []), ...prev.elements.filter((e) => e.kind === 'building' && e.status === 'done').map((e) => e.building!.kind)];
 			file.town = null;
@@ -1119,16 +1132,20 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		: null;
 
 	o.log({ k: 'start', t: clock(), bot: 'town', name: o.name, noEdits: o.noEdits, resume: file.town?.id ?? null });
+	tagger?.reconcile();
 	const done = loop();
 	return {
 		stats,
 		file,
 		done,
+		tagsIdle: () => tagger?.idle() ?? Promise.resolve(),
 		async stop() {
 			stopped = true;
 			for (const w of [...wakers]) w();
 			if (statusTimer) clearInterval(statusTimer);
 			await done;
+			tagger?.close();
+			await tagger?.idle();
 			lag.stop();
 			for (const u of unsubs) u();
 			if (existsSync(dirname(o.statePath)) || file.town) save();

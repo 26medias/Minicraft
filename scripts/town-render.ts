@@ -1,3 +1,4 @@
+// Run with tsx at the repo root. Left out of the site type-check (tsconfig.json exclude): it imports the bots, whose code bots/tsconfig.json checks.
 // Dev tool: plans a town on the fake world, applies every edit the bot would make, and renders an isometric PNG.
 // npx tsx scripts/town-render.ts <out.png> [x z] [style]
 import { existsSync } from 'node:fs';

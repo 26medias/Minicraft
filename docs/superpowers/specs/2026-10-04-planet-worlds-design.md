@@ -1,6 +1,6 @@
 # Planet worlds — design
 
-Status: revised after gate 1 · Branch `planet` (worktree `.claude/worktrees/planet`, from `main` bc8e007) ·
+Status: revised after gate 1 + planning · Branch `planet` (worktree `.claude/worktrees/planet`, on `staging` c4ed8d3) ·
 2026-10-04
 
 ## 1. What and why
@@ -117,8 +117,9 @@ interpolation):
    only**, and the per-column ravine test gets a width multiplier; never inside `tunnelFree`,
    `inRavineChannel` or `column()` as seen by v3 (gate 1: doing it there flips ~120 tree candidates and leaks
    canopies outside the band).
-4. **No air-making feature cut by the seam:** geodes, pools and air pockets whose footprint reaches dSeam < 4 are
-   suppressed.
+4. **No air-making feature open at the seam:** pools and air pockets whose footprint reaches dSeam < 4 are
+   suppressed; geodes are **clipped** to dSeam ≥ 4 instead (removing a whole geode changed columns ≥ 16, measured
+   while planning), so the seam cells stay solid.
 
 **Invariant:** v4 equals v3 block-for-block for every column with dSeam ≥ 16 (as measured on column x,
 including trees and features). Within dSeam < 4, for every z inside the world: surface is water (no land, no
@@ -141,7 +142,8 @@ to a parent ("This world needs a newer version of the game."). The check runs:
 Gate 1 showed `saveLocalSync` accepts a chunk with cx = 32, after which `applySave` refuses to open the whole
 world (`SaveCorrupt`) — a local-only world is bricked by one stray coordinate. `DualAdapter.saveWorld`,
 `saveLocalSync` and `forkLocalCopy` validate, before touching any key, that every chunk has 0 ≤ cx, cz < 32 and
-the right length, and that player x is canonical on wrap worlds. A bad snapshot is refused whole (status
+the right length; player x is **wrapped** to canonical on wrap worlds rather than refusing the save (refusing
+would throw away a session's edits over a harmless value). A bad chunk refuses the snapshot whole (status
 `error`, previous copy intact, logged). The cloud API already rejects such chunks; it additionally refuses a PUT
 that changes an existing record's `genVersion` or `height` (cheap insurance for "v3 is frozen").
 
@@ -208,7 +210,8 @@ horizontal: o · (r·sinθ / d)              vertical: worldPos.y − hp·uSquas
   `uCurve = 0` for h ≤ 0 (caves, underwater, at sea level). Values: R ≈ 2650 at h = 10, 690 at h = 40, 275 at
   y = 256, → ~146 high up. L must stay ≥ 205 (below that the reach invariant fails).
 - **Vertical squash** v = 1 until the eye is at least `worldTop + REACH + 2` (y = 264), then ramps to 0.25 at the
-  ceiling, so mountains don't make the globe a sea urchin.
+  ceiling, so mountains don't make the globe a sea urchin. Remote avatars and their labels are bent but **not
+  squashed**, so a friend flying beside Noah at y 400 is drawn beside him, not far below.
 - Chunk frustum culling must not drop a visible bent chunk (inflated bounds or culling off while bent).
 - Raycast, collision and editing stay in game space. **Invariant:** whenever any block is within reach, the
   bend moves every vertex within reach by < 0.05 block (measured worst case 0.044 at y ≈ 256 with L = 230).

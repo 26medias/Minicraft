@@ -63,6 +63,9 @@ export const DISTRICT_GAP = 8;
 
 export const PACKED_GAP = 3;
 
+/** How long an element whose blast a player blocks is set aside while the bot builds the rest (then tried again). */
+export const HOLD_MS = 5 * 60_000;
+
 /**
  * With placeMany (a bot whose def has fastBuild): at most this many placements per batch, and the pause after each.
  * A batch is one edit for the Tripwire's rate, so batches are paced like single edits (EDIT_GAP_MIN_MS): faster trips it.
@@ -520,20 +523,40 @@ export function runBuildBot(o: TownOpts): TownHandle {
 	 * and their buffer, the stop signal); a cell a kid stands by waits for the block-by-block pass. No blast with a
 	 * player within BLAST_CLEAR of it.
 	 */
+	/** The player (not a bot) nearest any of the cells, and how far. */
+	const nearestPlayer = (cells: ReadonlyArray<{ x: number; z: number }>) => {
+		let best: { name: string; d: number } | null = null;
+		for (const p of o.body.players()) {
+			if (!p.hasPos || p.bot) continue;
+			for (const q of cells) {
+				const d = Math.hypot(p.x - (q.x + 0.5), p.z - (q.z + 0.5));
+				if (!best || d < best.d) best = { name: p.name, d };
+			}
+		}
+		return best;
+	};
+	/** Elements set aside until a time (a player blocks their blast): the bot builds the others meanwhile. */
+	const held = new Map<string, number>();
+	const isHeld = (e: TownElement) => (held.get(e.id) ?? 0) > clock();
+
 	/** A player (not a bot) within BLAST_CLEAR of any of the cells. */
 	const playerNear = (cells: ReadonlyArray<{ x: number; z: number }>) => {
 		const ps = o.body.players().filter((p) => p.hasPos && !p.bot);
 		return ps.some((p) => cells.some((q) => Math.hypot(p.x - (q.x + 0.5), p.z - (q.z + 0.5)) < BLAST_CLEAR));
 	};
 
-	async function blastAway(t: Town, e: TownElement, cityR: number): Promise<'done' | 'pause' | 'stopped'> {
+	async function blastAway(t: Town, e: TownElement, cityR: number): Promise<'done' | 'pause' | 'player' | 'stopped'> {
 		const tnt = blockId('flatten_tnt') ?? 0;
 		while (e.blast!.length) {
 			if (!alive()) return 'stopped';
 			refreshBuilds(t.plan.centre, cityR);
 			const batch = e.blast!.slice(0, o.placeMany ? FAST_BLAST_BATCH : BLAST_BATCH);
 			const c = batch.reduce((a, q) => ({ x: a.x + q.x / batch.length, y: Math.max(a.y, q.y), z: a.z + q.z / batch.length }), { x: 0, y: 0, z: 0 });
-			if (playerNear(batch)) return 'pause';
+			if (playerNear(batch)) {
+				const p = nearestPlayer(batch);
+				o.log({ k: 'blast-held', t: clock(), el: e.id, player: p?.name, dist: p ? Math.round(p.d) : null });
+				return 'player';
+			}
 			const ok: Array<{ x: number; y: number; z: number; expect: number }> = [];
 			const later: Op[] = [];
 			for (const q of batch) {
@@ -557,7 +580,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 				// Someone walked up during the fuse: no blast.
 				if (playerNear(ok)) {
 					o.log({ k: 'blast-dropped', t: clock(), el: e.id, why: 'a player came near' });
-					return 'pause';
+					return 'player';
 				}
 				// His builds as they are now (one may have just reached its 25th block): never in a blast.
 				refreshBuilds(t.plan.centre, cityR, true);
@@ -794,6 +817,12 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		if (e.blast?.length) {
 			const r = await blastAway(t, e, cityR);
 			if (r !== 'done') {
+				if (r === 'player') {
+					// Someone stands by this blast: build the rest of the place meanwhile, and come back to it.
+					held.set(e.id, clock() + HOLD_MS);
+					save();
+					return;
+				}
 				if (r === 'pause') {
 					save();
 					stats.current = `waiting to blast ${e.label} (a player near, a stop signal or --no-edits)`;
@@ -970,7 +999,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		}
 		for (let i = 0; i < t.elements.length; i++) {
 			if (!alive()) return;
-			if (t.elements[i].status === 'done' || t.elements[i].status === 'abandoned') continue;
+			if (t.elements[i].status === 'done' || t.elements[i].status === 'abandoned' || isHeld(t.elements[i])) continue;
 			// A path to a new build of Noah's goes in here, before this element.
 			if (planner.extras && t.elements[i].status === 'todo') {
 				planner.extras(t, i, {
@@ -983,9 +1012,16 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			}
 			const e = t.elements[i];
 			await buildElement(t, e);
-			if (e.status === 'building') return;
+			if (e.status === 'building' && !isHeld(e)) return;
 		}
 		if (!alive()) return;
+		// Everything else is built: wait for the player by a held blast to step away.
+		const waiting = t.elements.find((e) => e.status !== 'done' && e.status !== 'abandoned');
+		if (waiting) {
+			stats.current = `waiting to blast ${waiting.label} (a player near it)`;
+			await sleep(5000);
+			return;
+		}
 		if (t.status !== 'done') {
 			t.status = 'done';
 			t.doneAt = clock();

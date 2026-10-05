@@ -50,6 +50,7 @@ import { builderLeg } from './e2e-builder.js';
 import { decoratorLeg } from './e2e-decorator.js';
 import { villageLeg } from './e2e-village.js';
 import { townLeg } from './e2e-town.js';
+import { smartCityLeg } from './e2e-smartcity.js';
 import { helperLeg } from './e2e-helper.js';
 import { architectLeg } from './e2e-architect.js';
 import { foremanLeg } from './e2e-foreman.js';
@@ -790,6 +791,7 @@ async function main(): Promise<void> {
 		if (want('builder')) await leg('builder', 'the builder CLI, engines down: finishes a build (≥ 20 cells), nothing on the kid pillar', () => builderLeg({ check, info }));
 		if (want('village')) await leg('village', 'the village CLI, engines down: ≥ 2 lots and ≥ 1 path, nothing on the kid pillar', () => villageLeg({ check, info }));
 		if (want('town')) await leg('town', 'the town CLI: plaza, well, streets and a whole building, never halted, nothing on the kid pillar', () => townLeg({ check, info }));
+		if (want('smartcity')) await leg('smartcity', 'the smartcity CLI, Jev down: plans with fallbacks, blasts, builds, never halted', () => smartCityLeg({ check, info }));
 		if (want('architect')) await leg('architect', 'the architect CLI, engines down: one design ≥ 30 cells, nothing within 3 of the kid pillar', () => architectLeg({ check, info }));
 		if (want('helper')) await leg('helper', 'the helper CLI, engines down: a matching build ≥ 6 cells, > 3 from the kid line, his block only', () => helperLeg({ check, info }));
 		if (want('decorator')) await leg('decorator', 'the decorator CLI, engines down: ≥ 10 decoration cells, nothing on the kid pillar', () => decoratorLeg({ check, info }));

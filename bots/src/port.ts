@@ -6,13 +6,49 @@
  * fake `WorldView`'s parity with the real SDK is checked (§12a).
  */
 import { generateChunkBlocks, raycastVoxel, worldWraps, wrapX } from 'minicraft-bot';
-import type { BotClient, BotPlayer, FxMsg, JournalEntry, PoseInput, VoxelHit, WalkResult, WorldListing } from 'minicraft-bot';
+import type { BotClient, BotPlayer, FxMsg, GeoBox, GeoTag, JournalEntry, PoseInput, TagInput, VoxelHit, WalkResult, WorldListing } from 'minicraft-bot';
 import type { EditCell, EditEvent, Pose } from './types.js';
 
 /** Another player as the port sees it: the SDK's `BotPlayer` (`hasPos: false` = no pose yet). */
 export type PlayerView = BotPlayer;
 
 export type Tuple3 = [number, number, number];
+
+/** What `world.geotags.query` filters on (spec §5): every field optional, all ANDed; x is wrap-aware. */
+export interface GeoQuery {
+	type?: string;
+	/** The tagger's NameKey (the name, NFC-lowercased), compared exactly: `Robo` finds nothing, `robo` does. */
+	tagger?: string;
+	visible?: boolean;
+	key?: string;
+	keyPrefix?: string;
+	/** Boxes that overlap this one (a seam box is fine). */
+	within?: GeoBox;
+	near?: { x: number; y: number; z: number; r: number };
+}
+
+/** A tag write's patch: the SDK reads the tag, applies it and sends the whole tag with `expectRev`. */
+export type TagPatch = Partial<TagInput>;
+
+/** One `tagMany` result, as the SDK defines it (derived, so the port cannot drift from it). */
+export type TagManyResult = Awaited<ReturnType<BotClient['tagMany']>>[number];
+
+/** The geotags the world holds, as this bot may read them. Mirrors `BotWorld.geotags`. */
+export interface GeotagView {
+	get(id: number): GeoTag | null;
+	query(q?: GeoQuery): GeoTag[];
+	/** The tags whose `data.refs` contains `id`. */
+	referencing(id: number): GeoTag[];
+	/** The closest tag by the gap from its box's edges to the cell (floor x, y, z); ties by lowest id; null when none. */
+	nearest(point: { x: number; y: number; z: number }, filter?: GeoQuery): GeoTag | null;
+	/** Resolves when the join's last `tags` page has arrived; a query before that is partial. */
+	readonly ready: Promise<void>;
+	/**
+	 * `set` (created or changed) and `remove`, for anyone's tags; includes the diff after a reconnect. `set` also gets
+	 * the previous tag (`null` when it is new); `remove` gets the removed tag. Returns the unsubscribe.
+	 */
+	on(event: 'set' | 'remove', cb: (tag: GeoTag, prev?: GeoTag | null) => void): () => void;
+}
 
 /** The bot's body: moving, looking, editing and hearing about edits. Mirrors `BotClient`. */
 export interface Body {
@@ -38,6 +74,17 @@ export interface Body {
 	onFx(cb: (fx: FxMsg) => void): () => void;
 	/** Fires after the SDK reconnects and the world snapshot has been swapped in. Returns the unsubscribe. */
 	onReconnect(cb: () => void): () => void;
+	/**
+	 * Sets a geotag (creates it, or replaces this bot's tag with the same `key`). Rejects with the server's `err`
+	 * (`denied`, `full`, `bad-box`…), or `unsupported` against a server that has no tags. Never retried by the SDK.
+	 */
+	tag(input: TagInput): Promise<GeoTag>;
+	/** Pipelined `tag` (at most 4 in flight, order kept): one result per input. */
+	tagMany(list: TagInput[]): Promise<TagManyResult[]>;
+	/** Changes this bot's own tag `id` (read-modify-write, `expectRev`). */
+	updateTag(id: number, patch: TagPatch): Promise<GeoTag>;
+	/** Removes this bot's own tag `id`. Resolves when it is already gone (`no-such-tag`): a retried removal is done. */
+	removeTag(id: number): Promise<void>;
 }
 
 /** A read-only view of the world. Mirrors `BotWorld`, plus the generated terrain and `mustMine`. */
@@ -60,11 +107,19 @@ export interface WorldView {
 	readonly mustMine: boolean;
 	/** The world wraps east–west (gen ≥ 3, planet spec §4): x = 511 is next to x = 0. Optional (absent = false) so a hand-built view, such as the town bot's `asAir`, stays valid. */
 	readonly wraps?: boolean;
+	/** The world's geotags. Optional (absent = this view has none), like `wraps`, so a hand-built view such as `asAir` stays valid. */
+	readonly geotags?: GeotagView;
 }
 
 export interface Port {
 	body: Body;
 	world: WorldView;
+}
+
+/** The code of whatever a tag call rejected with: the server's `err` (`full`, `not-yours`…) or `unsupported`, else the text. */
+export function tagErrorCode(e: unknown): string {
+	const o = e as { code?: unknown; err?: unknown; message?: unknown } | null;
+	return String(o?.code ?? o?.err ?? o?.message ?? e);
 }
 
 const CHUNK = 16;
@@ -164,6 +219,25 @@ export function realPort(client: BotClient, listing: WorldListing): Port {
 		},
 		onFx: (cb) => client.on('fx', cb),
 		onReconnect: (cb) => client.on('reconnect', () => cb()),
+		tag: (input) => client.tag(input),
+		tagMany: (list) => client.tagMany(list),
+		updateTag: (id, patch) => client.updateTag(id, patch),
+		removeTag: async (id) => {
+			await client.removeTag(id);
+		},
+	};
+
+	const tags = world.geotags;
+	const geotags: GeotagView = {
+		get: (id) => tags.get(id),
+		query: (q) => tags.query(q),
+		referencing: (id) => tags.referencing(id),
+		nearest: (point, filter) => tags.nearest(point, filter),
+		// A getter that settles to void, so a reconnect that makes the SDK swap its `ready` is followed.
+		get ready() {
+			return world.geotags.ready.then(() => undefined);
+		},
+		on: (event, cb) => tags.on(event, cb),
 	};
 
 	const view: WorldView = {
@@ -178,6 +252,7 @@ export function realPort(client: BotClient, listing: WorldListing): Port {
 		editedCellsInChunk: (cx, cz) => world.editedCellsInChunk(cx, cz),
 		mustMine: listing.mustMine,
 		wraps: world.wraps,
+		geotags,
 	};
 
 	return { body, world: view };

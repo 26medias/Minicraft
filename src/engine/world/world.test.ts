@@ -190,8 +190,8 @@ describe('World height', () => {
 		expect(w.getBlock(3, 250, 3)).toBe(stone);
 		expect(w.getBlock(3, 256, 3)).toBe(AIR);
 	});
-	it('World.create is tall, newest generator, v3', () => {
+	it('World.create is tall, newest generator, v4', () => {
 		const w = World.create(1);
-		expect(w).toMatchObject({ height: 256, genVersion: 3, saveVersion: 3 });
+		expect(w).toMatchObject({ height: 256, genVersion: 4, saveVersion: 3 });
 	});
 });

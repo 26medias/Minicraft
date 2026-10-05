@@ -11,9 +11,9 @@ Dispatch is `generateChunk(chunk, seed, genVersion)` in `src/engine/world/genera
 | 1 | `generation.v1.ts` — grass/dirt/stone, sea level 28 | 64 | frozen |
 | 2 | `generation.v2.ts` — tall placeholder, sea level 120 | 256 | frozen |
 | 3 | `v3/generate.ts` — rich world (biomes, caves, ores, trees) | 256 | frozen (whole-world fingerprint: `v3/frozen.test.ts`) |
-| 4 | `v3/generate.ts` `generateChunkV4` — v3 plus the seam strait (planet worlds) | 256 | built; "New world" switches to it in G3 |
+| 4 | `v3/generate.ts` `generateChunkV4` — v3 plus the seam strait (planet worlds) | 256 | current ("New world" uses it) |
 
-`NEWEST_GEN_VERSION = 3` is what "New world" uses. Old versions are kept because unvisited chunks of a saved world regenerate on demand: the kid's existing worlds must produce the same blocks forever.
+`NEWEST_GEN_VERSION = 4` is what "New world" uses. Old versions are kept because unvisited chunks of a saved world regenerate on demand: the kid's existing worlds must produce the same blocks forever.
 
 **The freeze rule.** `generation.test.ts` hashes fixed chunks of seed 12345 with the repo's FNV-1a-32 `hashBytes` (XOR over `Uint16` elements) and compares against a recorded constant per version: `EXPECTED_HASH`, `EXPECTED_HASH_V2`, and `EXPECTED_HASH_V3` (four chunks: (0,0), (16,16), (31,31), (5,27) — never the spawn chunk, so spawn constants can be tuned without a bump). The constants were bootstrapped once per spec §10 (engine and reference prototype agreeing in two separate processes) and are **never re-recorded**. Once a v3 world has shipped, any change to a v3 constant, noise-field name, stage order or rule is `genVersion 4` with its own dispatcher branch, not an edit to v3.
 

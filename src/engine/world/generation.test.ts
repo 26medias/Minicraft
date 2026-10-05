@@ -190,7 +190,7 @@ describe('world profile', () => {
 		expect(worldProfile(2)).toEqual({ height: 256 });
 		expect(worldProfile(3)).toEqual({ height: 256 });
 		expect(worldProfile(4)).toEqual({ height: 256 });
-		expect(NEWEST_GEN_VERSION).toBe(3);
+		expect(NEWEST_GEN_VERSION).toBe(4);
 		expect(() => worldProfile(5)).toThrow(RangeError);
 		expect(() => generateChunk(new Chunk(0, 0, 256), 1, 5)).toThrow(RangeError);
 	});

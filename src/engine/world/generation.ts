@@ -8,7 +8,7 @@ import { generateChunkV3, generateChunkV4 } from './v3/generate';
 /** Kept for callers of the old name; v1 sea level. */
 export const SEA_LEVEL = SEA_LEVEL_V1;
 
-export const NEWEST_GEN_VERSION = 3;
+export const NEWEST_GEN_VERSION = 4;
 
 /** Planet worlds (spec §A1): worlds from generator 3 on wrap east–west; v1/v2 worlds keep their edge walls. Derived, never stored. */
 export function worldWraps(genVersion: number): boolean {

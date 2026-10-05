@@ -183,7 +183,7 @@ describe('MpApi', () => {
 		});
 		const r = await new MpApi('http://h', 't').createWorld('Castle', 42, true);
 		expect(method).toBe('POST');
-		expect(body).toEqual({ name: 'Castle', seed: 42, mustMine: true, gen: 3 });
+		expect(body).toEqual({ name: 'Castle', seed: 42, mustMine: true, gen: 4 });
 		expect(r.uuid).toBe('n');
 	});
 });

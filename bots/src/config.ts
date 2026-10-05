@@ -217,7 +217,20 @@ export function loadConfig(input: LoadConfigInput): Config {
 		throw new ConfigError(`unknown --target "${args.target}"; available: ${Object.keys(botsConfig.targets).join(', ')}`);
 	}
 
-	assertNotPort8080(targetDef.url);
+	// MC_LOCAL_URL points the local target at another local server (e.g. a second mcserver on a free port, when
+	// 18090 is taken): localhost only, never port 8080, never the live target.
+	const localUrl = args.target === 'local' ? env.MC_LOCAL_URL : undefined;
+	if (localUrl !== undefined) {
+		let host = '';
+		try {
+			host = new URL(localUrl).hostname;
+		} catch {
+			throw new ConfigError(`invalid MC_LOCAL_URL: ${localUrl}`);
+		}
+		if (host !== 'localhost' && host !== '127.0.0.1') throw new ConfigError(`MC_LOCAL_URL must be on localhost, not "${host}"`);
+	}
+	const url = localUrl ?? targetDef.url;
+	assertNotPort8080(url);
 
 	const token = resolveToken(targetDef, env, readFile, homedir);
 	if (token instanceof ConfigError) throw token;
@@ -256,7 +269,7 @@ export function loadConfig(input: LoadConfigInput): Config {
 	const name = args.name ?? 'Bot';
 
 	return {
-		target: { name: targetName, url: targetDef.url, token, live: isLiveTarget(targetDef) },
+		target: { name: targetName, url, token, live: isLiveTarget(targetDef) },
 		worldArg: args.world,
 		name,
 		skin: args.skin,

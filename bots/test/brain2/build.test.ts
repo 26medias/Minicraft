@@ -20,7 +20,7 @@ const P0 = 96, P1 = 175;
 const SPAWN = { x: 132, y: Y, z: 132 };
 const k = (c: Vec3) => `${c.x},${c.y},${c.z}`;
 
-function buildRig(o: { inventory?: Record<string, number> } = {}) {
+function buildRig(o: { inventory?: Record<string, number>; shared?: { append(cell: Vec3, id: number): void } } = {}) {
 	const clock = new ManualClock(0);
 	const world = new FakeWorld();
 	for (let x = P0; x <= P1; x++) for (let z = P0; z <= P1; z++) world.setNatural(x, Y - 1, z, 'stone');
@@ -36,7 +36,7 @@ function buildRig(o: { inventory?: Record<string, number> } = {}) {
 	const logs: Array<[string, unknown]> = [];
 	const runner = new BehaviourRunner({
 		store, body, world, own, perceiver, tripwire, stop, clock: clock.now, noEdits: () => false, fit: async () => 'yes',
-		log: (kind, d) => logs.push([kind, d]), rng: () => 0, spawn: SPAWN, styleOverride: { editGapMs: 600 },
+		log: (kind, d) => logs.push([kind, d]), rng: () => 0, spawn: SPAWN, styleOverride: { editGapMs: 600 }, shared: o.shared,
 	});
 	const see = () => store.apply(perceiver.tick(clock.t), { kind: 'perception', by: 'perceive' });
 	const ticks = async (n: number) => {
@@ -92,6 +92,19 @@ describe('Build (spec §6, §6.1)', () => {
 	});
 	// Red if a template cell is skipped or placed with the wrong block, the build isn't recorded/marked done, or
 	// the placed cells aren't owned.
+	// Red if the companion's cells don't reach the shared registry: a city bot would then take them for a kid's
+	// stray blocks and clear them.
+	it('records every placed cell in the shared bot-cell registry', async () => {
+		const appended: Array<{ cell: Vec3; id: number }> = [];
+		const r = buildRig({ shared: { append: (cell, idv) => appended.push({ cell, id: idv }) } });
+		const site = r.siteAt('tower', 'small', 150, 150);
+		r.runner.start('build', params({ template: 'tower', site }) as unknown as Record<string, unknown>);
+		await r.runToEnd();
+		const placed = r.body.calls.filter((c) => c.fn === 'place').map((c) => (c.args as number[]).slice(0, 3).join(','));
+		expect(placed.length).toBeGreaterThan(0);
+		for (const c of placed) expect(appended.some((a) => k(a.cell) === c && a.id === id('stone')), c).toBe(true);
+	});
+
 	it('builds a small tower to done from a stocked inventory', async () => {
 		const r = buildRig();
 		const site = r.siteAt('tower', 'small', 150, 150);

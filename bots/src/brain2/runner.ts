@@ -26,6 +26,8 @@ export interface RunnerDeps {
 	spawn: Vec3;
 	/** Tests only: replaces styleOf(state), e.g. { editGapMs: 600 } for criterion 8's fastest pacing. */
 	styleOverride?: Partial<Style>;
+	/** The shared bot-cell registry: every cell this bot writes is recorded, so other bots never take it for a kid's. */
+	shared?: { append(cell: Vec3, id: number): void } | null;
 }
 
 const CAUSE = { kind: 'behaviour', by: 'runner' } as const;
@@ -484,10 +486,13 @@ export class BehaviourRunner {
 			const s = this.d.store.state;
 			const inv = { ...s.inventory };
 			if (a.kind === 'place') {
-				patch.push(this.d.own.ownWrite(cell.x, cell.y, cell.z, blockId(a.block) ?? world.getBlock(cell.x, cell.y, cell.z)));
+				const id = blockId(a.block) ?? world.getBlock(cell.x, cell.y, cell.z);
+				patch.push(this.d.own.ownWrite(cell.x, cell.y, cell.z, id));
+				this.d.shared?.append(cell, id);
 				if (!a.free) inv[a.block] = Math.max(0, (inv[a.block] ?? 0) - 1);
 			} else {
 				patch.push(this.d.own.ownWrite(cell.x, cell.y, cell.z, 0));
+				this.d.shared?.append(cell, 0);
 				const name = world.blockName(before);
 				if (name && WORLDGEN_BLOCKS.includes(name) && !world.isLiquid(before) && !CRAFTED_ONLY.includes(name)) inv[name] = (inv[name] ?? 0) + 1;
 			}

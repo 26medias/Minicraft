@@ -54,10 +54,10 @@ it('a blast a player stands by is set aside; the rest of the place is built mean
 	const statePath = join(mkdtempSync(join(tmpdir(), 'hold-')), 'Caesar.json');
 	writeFileSync(statePath, JSON.stringify({ v: 1, town, past: [], owned: {}, pastKinds: [] }));
 	const log: Array<Record<string, unknown>> = [];
-	let t = 1_000_000;
+	let t = 1_000_000, step = 1;
 	const h = runBuildBot({
 		def: romanBot, name: 'Caesar', body, world, spawn: { x: 0, y: 0, z: 0 }, noEdits: false, statePath, log: (e) => log.push(e),
-		rng: seededRng(1), clock: () => (t += 700), paceMs: 0, known: new Set(blockNames()), maxRadius: 150,
+		rng: seededRng(1), clock: () => (t += step), paceMs: 0, known: new Set(blockNames()), maxRadius: 150,
 		breakMany: async (cells) => {
 			for (const c of cells) world.set(c.x, c.y, c.z, 0);
 			return cells.map((c) => ({ x: c.x, y: c.y, z: c.z }));
@@ -69,12 +69,21 @@ it('a blast a player stands by is set aside; the rest of the place is built mean
 	});
 	const end = Date.now() + 150_000;
 	while (Date.now() < end && h.file.town!.elements[1].status !== 'done') await new Promise((r) => setTimeout(r, 30));
+	const town0 = h.file.town!;
+	const [ea, eb] = town0.elements;
+	const atB = { a: ea.status, blast: ea.blast?.length ?? 0, town: town0.status };
+	// Then the hours pass (the clock runs fast) with Noah still standing there: the held villa is given up.
+	step = 200_000;
+	const end2 = Date.now() + 60_000;
+	while (Date.now() < end2 && town0.status !== 'done') await new Promise((r) => setTimeout(r, 30));
 	await h.stop();
-	const [ea, eb] = h.file.town!.elements;
 	expect(eb.status, 'the other villa was built meanwhile').toBe('done');
-	expect(ea.status, 'the villa by Noah waits, unblasted').toBe('building');
-	expect(ea.blast?.length).toBeGreaterThan(0);
+	expect(atB.a, 'the villa by Noah waits, unblasted').toBe('building');
+	expect(atB.blast).toBeGreaterThan(0);
 	expect(world.getBlock(a.box.x0 + 10, GROUND + 2, a.box.z0 + 10), 'no blast by him').toBe(id('stone'));
 	expect(log.find((e) => e.k === 'blast-held')).toMatchObject({ el: 'b0-roman_villa', player: 'Noah' });
-	expect(h.file.town!.status, 'not finished while a blast is held').not.toBe('done');
+	expect(atB.town, 'not finished while a blast is held').not.toBe('done');
+	expect(ea.status, 'given up after HOLD_GIVE_UP_MS').toBe('abandoned');
+	expect(ea.why).toBe('a player stayed by it');
+	expect(town0.status, 'and the place is finished').toBe('done');
 }, 200_000);

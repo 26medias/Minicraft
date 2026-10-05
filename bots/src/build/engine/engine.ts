@@ -66,6 +66,9 @@ export const PACKED_GAP = 3;
 /** How long an element whose blast a player blocks is set aside while the bot builds the rest (then tried again). */
 export const HOLD_MS = 5 * 60_000;
 
+/** Once everything else is built, an element held this long (a player stays by it) is given up: the place is finished. */
+export const HOLD_GIVE_UP_MS = 30 * 60_000;
+
 /**
  * With placeMany (a bot whose def has fastBuild): at most this many placements per batch, and the pause after each.
  * A batch is one edit for the Tripwire's rate, so batches are paced like single edits (EDIT_GAP_MIN_MS): faster trips it.
@@ -537,6 +540,8 @@ export function runBuildBot(o: TownOpts): TownHandle {
 	};
 	/** Elements set aside until a time (a player blocks their blast): the bot builds the others meanwhile. */
 	const held = new Map<string, number>();
+	/** When each held element was first held (reset when it is built). */
+	const heldSince = new Map<string, number>();
 	const isHeld = (e: TownElement) => (held.get(e.id) ?? 0) > clock();
 
 	/** A player (not a bot) within BLAST_CLEAR of any of the cells. */
@@ -820,6 +825,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 				if (r === 'player') {
 					// Someone stands by this blast: build the rest of the place meanwhile, and come back to it.
 					held.set(e.id, clock() + HOLD_MS);
+					if (!heldSince.has(e.id)) heldSince.set(e.id, clock());
 					save();
 					return;
 				}
@@ -1018,6 +1024,17 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		}
 		if (!alive()) return;
 		// Everything else is built: wait for the player by a held blast to step away.
+		for (const e of t.elements) {
+			if (e.status === 'done' || e.status === 'abandoned' || !heldSince.has(e.id)) continue;
+			if (clock() - heldSince.get(e.id)! < HOLD_GIVE_UP_MS) continue;
+			e.status = 'abandoned';
+			e.why = 'a player stayed by it';
+			stats.abandoned++;
+			heldSince.delete(e.id);
+			held.delete(e.id);
+			save();
+			o.log({ k: 'build-end', t: clock(), id: e.id, status: 'abandoned', why: e.why });
+		}
 		const waiting = t.elements.find((e) => e.status !== 'done' && e.status !== 'abandoned');
 		if (waiting) {
 			stats.current = `waiting to blast ${waiting.label} (a player near it)`;

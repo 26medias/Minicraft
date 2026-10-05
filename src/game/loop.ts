@@ -586,6 +586,7 @@ export class GameLoop {
 		for (const op of ops) {
 			const [x, y, z, id, fluid, color] = op;
 			this.mp?.overlay.set(x, y, z, id, fluid, color);
+			this.renderer.noteRemoteEdit?.(x, y, z, id); // far land on the globe, loaded chunk or not
 			let recolor = false;
 			if (this.lights) {
 				const was = this.lights.getColor(x, y, z);

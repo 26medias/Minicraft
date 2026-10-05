@@ -37,6 +37,7 @@ export function makeLoop(opts: MakeLoopOpts = {}) {
 	let tickFn: ((dt: number) => void) | null = null;
 	let mounts = 0;
 	const meshes = new Map<number, ChunkMeshResult>();
+	const remoteEdits: Array<[number, number, number, number]> = [];
 	const renderer = {
 		camera: new THREE.PerspectiveCamera(),
 		mountChunkMesh: (c: Chunk, m: ChunkMeshResult) => {
@@ -50,6 +51,9 @@ export function makeLoop(opts: MakeLoopOpts = {}) {
 			tickFn = fn;
 		},
 		setSubmerged: () => {},
+		noteRemoteEdit: (x: number, y: number, z: number, id: number) => {
+			remoteEdits.push([x, y, z, id]);
+		},
 	} as unknown as Renderer;
 	const keys: Keys = { forward: false, back: false, left: false, right: false, jump: false };
 	// Height only when a spawn is given: existing seeded tests rely on today's Player(…) default (64 → y clamped to 120).
@@ -58,5 +62,5 @@ export function makeLoop(opts: MakeLoopOpts = {}) {
 	const loop = new GameLoop(world, renderer, cam, player, keys, uvFor, particles, null, lights, highlight, jobs);
 	loop.start();
 	const tick = (dt: number) => tickFn!(dt);
-	return { loop, world, player, keys, cam, tick, mounts: () => mounts, meshes: () => meshes };
+	return { loop, world, player, keys, cam, tick, mounts: () => mounts, meshes: () => meshes, remoteEdits };
 }

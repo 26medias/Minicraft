@@ -147,6 +147,19 @@ export class FarLand {
 		return this.map;
 	}
 
+	/**
+	 * A multiplayer edit at (x, y, z) (canonical x), heard when it is queued, loaded chunk or not. A tile patched from a
+	 * real chunk is skipped (that chunk re-patches itself when it is re-meshed). On an estimated tile a placed block at
+	 * or above the column's top raises it, so a friend's build far away shows on the globe at once; the cell is kept
+	 * so a later estimate cannot overwrite it. Digging cannot lower an estimate (the block below is unknown until the
+	 * real chunk loads), so a removal waits for the chunk.
+	 */
+	editCell(x: number, y: number, z: number, id: number): void {
+		if (!this.active || this.patched[(x >> 4) * 32 + (z >> 4)]) return;
+		this.raised.push([x, y, z, id]);
+		if (raiseCell(this.map, x, y, z, id, this.table)) this.mapVersion++;
+	}
+
 	/** A chunk was (re)meshed: its real tops replace the estimate. */
 	patch(chunk: Chunk): void {
 		if (!this.active) return;

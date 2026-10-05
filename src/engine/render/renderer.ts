@@ -318,6 +318,11 @@ export class Renderer {
 		this.farLand.patch(chunk);
 	}
 
+	/** A multiplayer edit was received (loaded chunk or not): a friend's build far away shows on the globe at once. */
+	noteRemoteEdit(x: number, y: number, z: number, id: number): void {
+		this.farLand.editCell(x, y, z, id);
+	}
+
 	/** Eviction (spec §3.E): remove and dispose the chunk's three meshes; a no-op when nothing is mounted. */
 	unmountChunk(cx: number, cz: number): void {
 		const k = `${cx},${cz}`;

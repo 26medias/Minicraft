@@ -93,4 +93,31 @@ describe('FarLand', () => {
 		expect(texelY(f, 301, 200)).toBe(240);
 		expect(texelY(f, 310, 200)).not.toBe(100);
 	});
+
+	it('live remote edits (review): a friend’s block far away raises the globe at once, digging waits, a real chunk wins, and a late estimate keeps it', { timeout: 30_000 }, () => {
+		const stone = BLOCK_BY_NAME['stone'].id;
+		// An estimated tile: a placed block above the top raises it; a removal cannot lower an estimate.
+		const f = new FarLand(null);
+		f.setWorld({ seed: 3, gen: 3 }, table);
+		const top = texelY(f, 301, 200);
+		expect(top).toBeLessThan(240);
+		f.editCell(301, 240, 200, stone);
+		expect(texelY(f, 301, 200)).toBe(240);
+		f.editCell(301, 240, 200, 0);
+		expect(texelY(f, 301, 200)).toBe(240); // documented: the block below is unknown until the chunk loads
+		// A tile patched from a real chunk is skipped: the chunk re-patches itself when re-meshed.
+		const c = new Chunk(5, 5, 256);
+		generateChunk(c, 3, 3);
+		f.patch(c);
+		const real = texelY(f, 85, 85);
+		f.editCell(85, 250, 85, stone);
+		expect(texelY(f, 85, 85)).toBe(real);
+		// The estimate arrives after the edit (worker path): the edit is kept.
+		const fake = { onmessage: null as ((e: MessageEvent) => void) | null, postMessage: () => {} } as unknown as Worker;
+		const g = new FarLand(() => fake);
+		g.setWorld({ seed: 3, gen: 3 }, table);
+		g.editCell(301, 240, 200, stone);
+		fake.onmessage?.({ data: { token: 1, rgba: new Uint8Array(MAP_SIZE * MAP_SIZE * 4) } } as MessageEvent);
+		expect(texelY(g, 301, 200)).toBe(240);
+	});
 });

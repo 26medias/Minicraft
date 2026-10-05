@@ -9,6 +9,8 @@
  *   and dropped.
  * - **One transceiver, negotiated once:** the M key only swaps the microphone track in and out
  *   with `replaceTrack`, which needs no renegotiation. Listening needs no microphone.
+ * - **Opt-in:** a VoiceMesh exists only while voice is turned on in the game menu. Turning it on
+ *   connects to the players who have it on too (`start`); the others never get an offer.
  * - **Serial:** every signalling step runs on one promise chain, so a step never sees a pair
  *   half-built by another.
  */
@@ -102,7 +104,7 @@ export class VoiceMesh {
 
 	constructor(private readonly you: number, private readonly deps: VoiceDeps) {}
 
-	/** Connects to the humans already in the world (from `welcome`). */
+	/** Connects to the players who have voice turned on (from `welcome`, or the moment we turn it on). */
 	start(humans: readonly number[]): void {
 		for (const id of humans) {
 			if (id === this.you) continue;
@@ -161,7 +163,7 @@ export class VoiceMesh {
 		if (this.on) {
 			this.setMic(null);
 			this.on = false;
-			this.deps.send({ t: 'vstate', on: false });
+			this.deps.send({ t: 'vstate', on: false, ready: true });
 			return 'off';
 		}
 		let track: MediaStreamTrack | undefined;
@@ -180,7 +182,7 @@ export class VoiceMesh {
 		if (!track) return 'denied';
 		this.setMic(track);
 		this.on = true;
-		this.deps.send({ t: 'vstate', on: true });
+		this.deps.send({ t: 'vstate', on: true, ready: true });
 		return 'on';
 	}
 

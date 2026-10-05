@@ -166,12 +166,15 @@ func ValidVoiceKind(k string) bool {
 	return k == VoiceReq || k == VoiceOffer || k == VoiceAnswer || k == VoiceIce
 }
 
-// Vstate says whether a player is streaming their microphone (the M key). The server keeps it per
-// player (PlayerInfo.Voice) and relays changes to the others with By set.
+// Vstate is a player's voice state. Ready: voice is turned on in their game menu (they hear the
+// others and take part in the WebRTC mesh). On: they stream their microphone (the M key); On implies
+// Ready. The server keeps both per player (PlayerInfo.VoiceReady, PlayerInfo.Voice) and relays a
+// change to the others with By set.
 type Vstate struct {
-	T  string `json:"t"`
-	On bool   `json:"on"`
-	By int    `json:"by,omitempty"`
+	T     string `json:"t"`
+	On    bool   `json:"on"`
+	Ready bool   `json:"ready"`
+	By    int    `json:"by,omitempty"`
 }
 
 // ── server → client ──
@@ -223,6 +226,8 @@ type PlayerInfo struct {
 	Bot bool `json:"bot,omitempty"`
 	// Voice is true while the player streams their microphone (see Vstate). Only true is sent.
 	Voice bool `json:"voice,omitempty"`
+	// VoiceReady is true while the player has voice turned on (see Vstate). Only true is sent.
+	VoiceReady bool `json:"voiceReady,omitempty"`
 }
 
 // EditOut is the server-ordered edit sent to everyone, author included.

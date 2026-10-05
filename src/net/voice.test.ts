@@ -181,7 +181,7 @@ describe('VoiceMesh', () => {
 		expect(await h.mesh.toggle()).toBe('on');
 		const senders = FakePeer.all.map((p) => p.transceivers[0].sender);
 		expect(senders.map((s) => s.track)).toEqual([h.track, h.track]);
-		expect(h.sent.filter((m) => m.t === 'vstate')).toEqual([{ t: 'vstate', on: true }]);
+		expect(h.sent.filter((m) => m.t === 'vstate')).toEqual([{ t: 'vstate', on: true, ready: true }]);
 		// A pair made while streaming gets the track at once.
 		h.mesh.receive({ t: 'voice', by: 1, kind: 'req' });
 		await h.settle();
@@ -190,7 +190,7 @@ describe('VoiceMesh', () => {
 		expect(await h.mesh.toggle()).toBe('off');
 		expect(h.track.stop).toHaveBeenCalled();
 		for (const p of FakePeer.all.filter((p) => !p.closed)) expect(p.transceivers[0].sender.track).toBeNull();
-		expect(h.sent.filter((m) => m.t === 'vstate').at(-1)).toEqual({ t: 'vstate', on: false });
+		expect(h.sent.filter((m) => m.t === 'vstate').at(-1)).toEqual({ t: 'vstate', on: false, ready: true });
 		expect(h.mesh.isOn()).toBe(false);
 	});
 

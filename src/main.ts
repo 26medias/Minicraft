@@ -82,6 +82,7 @@ import { Minimap } from './ui/minimap';
 import { PlayerList } from './ui/player-list';
 import { playerRows } from './ui/player-list-model';
 import { VoiceMesh, browserVoiceDeps, micNeedsPrompt, voiceSupported } from './net/voice';
+import { loadVoiceEnabled, saveVoiceEnabled } from './persistence/voice-settings';
 import { MpOverlays } from './ui/mp-overlays';
 import { CHEAT_TOAST_COLOR, Toasts } from './ui/toasts';
 import { applyCheat, matchCheat } from './game/cheats';
@@ -959,34 +960,68 @@ async function main() {
 			loop.mp = { overlay: mp.overlay };
 			const remote = new RemotePlayers(renderer.scene);
 			const minimap = new Minimap(app, colorTableFromAtlas(atlas));
-			const who = new Map<number, { name: string; skin: string; bot: boolean; voice: boolean }>();
-			const addPlayer = (id: number, name: string, skin: string, bot: boolean, voiceOn = false) => {
+			const who = new Map<number, { name: string; skin: string; bot: boolean; voice: boolean; ready: boolean }>();
+			const addPlayer = (id: number, name: string, skin: string, bot: boolean, voiceOn = false, ready = false) => {
 				if (id === you) return;
-				who.set(id, { name, skin, bot, voice: voiceOn });
+				who.set(id, { name, skin, bot, voice: voiceOn, ready: ready || voiceOn });
 				remote.upsert(id, name, skin, bot);
 			};
 			for (const p of welcome.players) {
-				addPlayer(p.id, p.name, p.skin, p.bot ?? false, p.voice ?? false);
+				addPlayer(p.id, p.name, p.skin, p.bot ?? false, p.voice ?? false, p.voiceReady ?? false);
 				const pose = welcomePose(p);
 				if (p.id !== you && pose) remote.pushPose(p.id, performance.now(), pose);
 			}
-			// Voice (docs/voice.md): WebRTC between the humans, M to stream the microphone. A browser
-			// without WebRTC, a microphone API or a secure page gets no voice at all.
-			const voice = mpApi && voiceSupported()
-				? new VoiceMesh(you, browserVoiceDeps((m) => void client.send(m), () => mpApi.iceServers()))
-				: null;
-			voice?.start(welcome.players.filter((p) => !p.bot && p.id !== you).map((p) => p.id));
+			// Voice (docs/voice.md): opt-in from the game menu, remembered per device. While it is on,
+			// WebRTC connects us to the players who have it on too, and M streams the microphone. A
+			// browser without WebRTC, a microphone API or a secure page gets no voice at all.
+			const canTalk = mpApi !== null && voiceSupported();
+			let voice: VoiceMesh | null = null;
+			/** Set once the game has ended on this screen: voice stays off. */
+			let voiceEnded = false;
 			const playerList = new PlayerList(app);
 			const me = { id: you, name: mp.args.name.trim(), skin: mp.args.skin, bot: false };
 			const refreshPlayerList = () =>
-				playerList.set(playerRows({ ...me, voice: voice?.isOn() ?? false }, [...who].map(([id, p]) => ({ id, ...p }))));
+				playerList.set(playerRows(
+					{ ...me, voice: voice?.isOn() ?? false, ready: voice !== null },
+					[...who].map(([id, p]) => ({ id, ...p })),
+				));
+			const setVoiceEnabled = (on: boolean) => {
+				if (on === (voice !== null) || (on && (!canTalk || voiceEnded || !mpApi))) return;
+				if (on && mpApi) {
+					const api = mpApi;
+					voice = new VoiceMesh(you, browserVoiceDeps((m) => void client.send(m), () => api.iceServers()));
+					client.send({ t: 'vstate', on: false, ready: true });
+					voice.start([...who].filter(([, p]) => p.ready && !p.bot).map(([id]) => id));
+				} else if (voice) {
+					voice.dispose();
+					voice = null;
+					client.send({ t: 'vstate', on: false, ready: false });
+				}
+				refreshPlayerList();
+			};
+			setVoiceEnabled(loadVoiceEnabled());
 			refreshPlayerList();
+			// The game menu's "Talk to friends" switch (multiplayer only).
+			pauseMenu.voiceItem = () => ({
+				label: !canTalk ? "Talk to friends: doesn't work in this browser" : `Talk to friends: ${voice ? 'On' : 'Off'}`,
+				disabled: !canTalk || voiceEnded,
+			});
+			pauseMenu.onVoiceToggle = () => {
+				const next = voice === null;
+				saveVoiceEnabled(next);
+				setVoiceEnabled(next);
+			};
 			mpToggleVoice = () => {
-				if (!voice) {
+				if (!canTalk) {
 					ui.toast("Talking doesn't work in this browser", skinColor(me.skin));
 					return;
 				}
-				if (!voice.isOn()) {
+				const v = voice;
+				if (!v) {
+					ui.toast('Turn on “Talk to friends” in the menu (Esc) first', skinColor(me.skin));
+					return;
+				}
+				if (!v.isOn()) {
 					void micNeedsPrompt().then((ask) => {
 						if (!ask) return;
 						// The browser's prompt needs a cursor: leave pointer lock (the pause menu opens behind it).
@@ -994,14 +1029,16 @@ async function main() {
 						ui.toast('Click “Allow” so your friends can hear you', skinColor(me.skin));
 					});
 				}
-				void voice.toggle().then((r) => {
+				void v.toggle().then((r) => {
 					if (r === 'denied') ui.toast('The microphone is blocked. Ask a grown-up to allow it.', skinColor(me.skin));
 					refreshPlayerList();
 				});
 			};
 
 			mpStopVoice = () => {
+				voiceEnded = true;
 				voice?.dispose();
+				voice = null;
 				refreshPlayerList();
 			};
 
@@ -1105,8 +1142,12 @@ async function main() {
 						break;
 					case 'vstate': {
 						const p = m.by !== undefined ? who.get(m.by) : undefined;
-						if (p) {
+						if (p && m.by !== undefined) {
+							const wasReady = p.ready;
 							p.voice = m.on;
+							p.ready = m.ready || m.on;
+							// They turned voice off: hang up. (One who turns it on calls us; see VoiceMesh.)
+							if (wasReady && !p.ready) voice?.left(m.by);
 							refreshPlayerList();
 						}
 						break;
@@ -1197,7 +1238,7 @@ async function main() {
 				}).start();
 			}, freezeForNetwork);
 
-			if (import.meta.env.DEV) mpDebug = { sync, client, remote, overlay: mp.overlay, log: debugLog, overlayCells: () => overlayCells(mp.overlay), voice };
+			if (import.meta.env.DEV) mpDebug = { sync, client, remote, overlay: mp.overlay, log: debugLog, overlayCells: () => overlayCells(mp.overlay), get voice() { return voice; } };
 		}
 		// Pause menu (spec §3). Return to Game asks for the lock and leaves the menu up: the menu
 		// closes only when the lock is really granted, so a refusal (Chromium's ~1.5 s cooldown after

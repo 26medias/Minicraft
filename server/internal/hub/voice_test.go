@@ -83,19 +83,35 @@ func TestVoiceSkipsBots(t *testing.T) {
 	}
 }
 
-// Vstate: a change is relayed to the others (not echoed), a repeat is not, a later joiner sees it
-// in welcome.players[].voice, and a takeover (the page reloaded) turns it off for everyone.
+// Vstate: a change is relayed to the others (not echoed), a repeat is not, On implies Ready, a later
+// joiner sees both in welcome.players[], and a takeover (the page reloaded) turns both off.
 func TestVstateRelayWelcomeAndTakeover(t *testing.T) {
 	w := newTestWorld(t, nil, nil)
 	a, b := newSender(), newSender()
 	aid := mustJoin(t, w, "A", "a", a)
-	mustJoin(t, w, "B", "b", b)
+	bid := mustJoin(t, w, "B", "b", b)
+	w.Submit(CmdVstate{ID: bid, S: b, Ready: true})
 	w.Submit(CmdVstate{ID: aid, S: a, On: true})
-	w.Submit(CmdVstate{ID: aid, S: a, On: true})
-	waitFor(t, "vstate", func() bool { return b.count(proto.TVstate) == 1 })
+	w.Submit(CmdVstate{ID: aid, S: a, On: true, Ready: true}) // the same state: not relayed again
+	waitFor(t, "vstate", func() bool { return b.count(proto.TVstate) == 1 && a.count(proto.TVstate) == 1 })
 	_ = w.Online()
-	if b.count(proto.TVstate) != 1 || a.count(proto.TVstate) != 0 {
+	if b.count(proto.TVstate) != 1 || a.count(proto.TVstate) != 1 {
 		t.Fatalf("b got %d vstate, a got %d", b.count(proto.TVstate), a.count(proto.TVstate))
+	}
+	last := func(s *fakeSender) proto.Vstate {
+		var v proto.Vstate
+		for _, m := range s.all() {
+			if typeOf(m.data) == proto.TVstate {
+				_ = json.Unmarshal(m.data, &v)
+			}
+		}
+		return v
+	}
+	if v := last(b); !v.On || !v.Ready || v.By != aid {
+		t.Fatalf("A's vstate as B sees it: %+v (On must imply Ready)", v)
+	}
+	if v := last(a); v.On || !v.Ready || v.By != bid {
+		t.Fatalf("B's ready-only vstate as A sees it: %+v", v)
 	}
 
 	c := newSender()
@@ -106,12 +122,12 @@ func TestVstateRelayWelcomeAndTakeover(t *testing.T) {
 			_ = json.Unmarshal(m.data, &wel)
 		}
 	}
-	on := map[int]bool{}
+	got := map[int][2]bool{}
 	for _, p := range wel.Players {
-		on[p.ID] = p.Voice
+		got[p.ID] = [2]bool{p.Voice, p.VoiceReady}
 	}
-	if !on[aid] || len(on) != 2 {
-		t.Fatalf("welcome voice flags %v", on)
+	if got[aid] != [2]bool{true, true} || got[bid] != [2]bool{false, true} || len(got) != 2 {
+		t.Fatalf("welcome voice flags %v", got)
 	}
 
 	a2 := newSender()
@@ -119,13 +135,7 @@ func TestVstateRelayWelcomeAndTakeover(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "off after takeover", func() bool { return b.count(proto.TVstate) == 2 && c.count(proto.TVstate) == 1 })
-	var last proto.Vstate
-	for _, m := range c.all() {
-		if typeOf(m.data) == proto.TVstate {
-			_ = json.Unmarshal(m.data, &last)
-		}
-	}
-	if last.On || last.By != aid {
-		t.Fatalf("takeover vstate %+v", last)
+	if v := last(c); v.On || v.Ready || v.By != aid {
+		t.Fatalf("takeover vstate %+v", v)
 	}
 }

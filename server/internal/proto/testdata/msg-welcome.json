@@ -31,7 +31,8 @@
 			"pitch": 0.1,
 			"hasPos": true,
 			"bot": true,
-			"voice": true
+			"voice": true,
+			"voiceReady": true
 		}
 	],
 	"seq": 4242,

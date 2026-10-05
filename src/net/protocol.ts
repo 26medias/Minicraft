@@ -108,8 +108,12 @@ export type LeavingMsg = { t: 'leaving'; secondsLeft: number; by?: number };
 export type VoiceKind = 'req' | 'offer' | 'answer' | 'ice';
 export type VoiceMsg = { t: 'voice'; to?: number; by?: number; kind: VoiceKind; data?: unknown };
 
-/** Whether the sender streams their microphone (the M key). `by` is set by the server when it relays. */
-export type VstateMsg = { t: 'vstate'; on: boolean; by?: number };
+/**
+ * A player's voice state. `ready`: voice is turned on in their game menu (they hear the others and
+ * take part in the WebRTC mesh). `on`: they stream their microphone (the M key); `on` implies
+ * `ready`. `by` is set by the server when it relays.
+ */
+export type VstateMsg = { t: 'vstate'; on: boolean; ready: boolean; by?: number };
 
 // ── server → client ──
 
@@ -148,6 +152,8 @@ export type PlayerInfo = {
 	bot?: boolean;
 	/** Only `true`: the player streams their microphone. */
 	voice?: boolean;
+	/** Only `true`: the player has voice turned on in their game menu. */
+	voiceReady?: boolean;
 };
 
 /** A welcome player's pose, or null when they have none yet (their first tick places them). */

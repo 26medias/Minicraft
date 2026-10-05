@@ -49,7 +49,7 @@ export const WIRE_FIELDS: Record<string, readonly string[]> = {
 	extras: fields<ExtrasMsg>()('t', 'data'),
 	leaving: fields<LeavingMsg>()('t', 'secondsLeft', 'by'),
 	voice: fields<VoiceMsg>()('t', 'to', 'by', 'kind', 'data'),
-	vstate: fields<VstateMsg>()('t', 'on', 'by'),
+	vstate: fields<VstateMsg>()('t', 'on', 'ready', 'by'),
 	welcome: fields<Welcome>()('t', 'you', 'world', 'spawn', 'extras', 'players', 'seq', 'catalogMax'),
 	'edit-out': fields<EditOut>()('t', 'seq', 'by', 'cid', 'ops'),
 	tick: fields<Tick>()('t', 'poses'),
@@ -59,6 +59,6 @@ export const WIRE_FIELDS: Record<string, readonly string[]> = {
 	'worlds-row': fields<WorldListing>()('uuid', 'name', 'mustMine', 'createdAt', 'online'),
 	'welcome.world': fields<WorldInfo>()('uuid', 'name', 'seed', 'gen', 'height', 'mustMine'),
 	'welcome.spawn': fields<Spawn>()('mode', 'x', 'y', 'z', 'yaw', 'pitch', 'target'),
-	'welcome.players': fields<PlayerInfo>()('id', 'name', 'skin', 'x', 'y', 'z', 'yaw', 'pitch', 'hasPos', 'bot', 'voice'),
+	'welcome.players': fields<PlayerInfo>()('id', 'name', 'skin', 'x', 'y', 'z', 'yaw', 'pitch', 'hasPos', 'bot', 'voice', 'voiceReady'),
 	'worlds-row.online': fields<OnlinePlayer>()('name', 'skin'),
 };

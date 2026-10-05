@@ -75,8 +75,9 @@ type Player struct {
 	// other player except: it is excluded from /worlds online, from ChooseSpawn's near targets,
 	// and from the delete-occupied check (it is kicked with 4006 instead).
 	Bot bool
-	// VoiceOn: the player streams their microphone (the last Vstate they sent). Reset by a takeover.
-	VoiceOn bool
+	// VoiceOn: the player streams their microphone; VoiceReady: voice is on in their menu (the last
+	// Vstate they sent; On implies Ready). Both reset by a takeover.
+	VoiceOn, VoiceReady bool
 
 	sender Sender
 	dirty  bool // pose or extras changed since the last flush (gate-2 B4)
@@ -150,9 +151,10 @@ type CmdVoice struct {
 
 // CmdVstate records and relays whether the player streams their microphone.
 type CmdVstate struct {
-	ID int
-	S  Sender
-	On bool
+	ID    int
+	S     Sender
+	On    bool
+	Ready bool
 }
 
 // CmdTick and CmdFlush do what run()'s own tickers do; tests submit them to step the clock.
@@ -469,9 +471,10 @@ func (w *World) handle(cmd any) {
 	case CmdVoice:
 		w.voice(c)
 	case CmdVstate:
-		if p := w.current(c.ID, c.S); p != nil && !p.Bot && p.VoiceOn != c.On {
-			p.VoiceOn = c.On
-			w.broadcast(enc(proto.Vstate{T: proto.TVstate, On: c.On, By: p.ID}), p.ID)
+		ready := c.Ready || c.On
+		if p := w.current(c.ID, c.S); p != nil && !p.Bot && (p.VoiceOn != c.On || p.VoiceReady != ready) {
+			p.VoiceOn, p.VoiceReady = c.On, ready
+			w.broadcast(enc(proto.Vstate{T: proto.TVstate, On: c.On, Ready: ready, By: p.ID}), p.ID)
 		}
 	case CmdTick:
 		w.tick()
@@ -517,10 +520,10 @@ func (w *World) join(c cmdJoin) {
 			return
 		}
 		p.sender = c.s // subscribe
-		if p.VoiceOn {
-			// The reloaded page starts with the microphone off.
-			p.VoiceOn = false
-			w.broadcast(enc(proto.Vstate{T: proto.TVstate, On: false, By: p.ID}), p.ID)
+		if p.VoiceOn || p.VoiceReady {
+			// The reloaded page starts with voice off; it sends its own Vstate once it has joined.
+			p.VoiceOn, p.VoiceReady = false, false
+			w.broadcast(enc(proto.Vstate{T: proto.TVstate, By: p.ID}), p.ID)
 		}
 		if p.Bot != c.hello.Bot {
 			// A takeover can change the bot flag; humanCount must follow it (gate-2 engine note).
@@ -867,7 +870,7 @@ func (w *World) infos(except int) []proto.PlayerInfo {
 	out := make([]proto.PlayerInfo, 0, len(w.players))
 	for id, p := range w.players {
 		if id != except {
-			out = append(out, proto.PlayerInfo{ID: p.ID, Name: p.Name, Skin: p.Skin, X: p.X, Y: p.Y, Z: p.Z, Yaw: p.Yaw, Pitch: p.Pitch, HasPos: p.HasPos, Bot: p.Bot, Voice: p.VoiceOn})
+			out = append(out, proto.PlayerInfo{ID: p.ID, Name: p.Name, Skin: p.Skin, X: p.X, Y: p.Y, Z: p.Z, Yaw: p.Yaw, Pitch: p.Pitch, HasPos: p.HasPos, Bot: p.Bot, Voice: p.VoiceOn, VoiceReady: p.VoiceReady})
 		}
 	}
 	return out

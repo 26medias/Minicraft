@@ -5,8 +5,8 @@
 // and E12 (the version gate: MC_MIN_CLIENT above the build; the SDK's OutdatedClientError and the
 // browser's one automatic reload; protocol-bots spec §9 rows 7–8, §12a). E13 (cheat codes: a code grants,
 // the stash has it at once, the server keeps it across a rejoin in a fresh context, and a granted Big TNT
-// places for real). E14 (voice: WebRTC between A and B through a fake microphone; M streams, the player
-// list shows 🔊/🔇, audio bytes and energy arrive at B, M again stops them).
+// places for real). E14 (voice: opt-in from the game menu, then WebRTC between the players through a
+// fake microphone; M streams, the player list shows 🔊/🔈/🔇, audio bytes and energy arrive).
 //
 //   MP_E2E_SCRATCH=<your scratch dir> npx tsx scripts/mp-e2e.ts [--only E2,E6]
 //
@@ -701,15 +701,16 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 		// ------------------------------------------------------------------ E14
 		if (want('E14') && A && B) {
 			const a = A, b = B;
-			await scenario('E14', 'voice: A and B connect over WebRTC; M streams each way; a third player hears both at once; a replaced tab hangs up; M again stops it', async () => {
+			await scenario('E14', 'voice is opt-in from the game menu; once both opt in, M streams each way; a newcomer connects only after opting in; a replaced tab hangs up; opting out hangs up', async () => {
 				type Row = { id: string; voice: string; name: string; icon: string };
 				const rows = (pg: Page) => pg.$$eval('#player-list .player-row', (els) => els.map((e) => ({
 					id: (e as HTMLElement).dataset.id!, voice: (e as HTMLElement).dataset.voice!,
 					name: e.querySelector('.player-name')!.textContent!, icon: e.querySelector('.player-voice')!.textContent!,
 				}))) as Promise<Row[]>;
-				const voiceOf = (pg: Page) => pg.evaluate(() => (window as any).__mc.mp.voice !== null);
-				const states = (pg: Page) => pg.evaluate(() => (window as any).__mc.mp.voice.peerStates() as Array<{ id: number; offerer: boolean; state: string }>);
-				const inbound = (pg: Page) => pg.evaluate(() => (window as any).__mc.mp.voice.inboundAudio() as Promise<Array<{ id: number; bytes: number; energy: number }>>);
+				const iconOf = async (pg: Page, name: string) => (await rows(pg)).find((r) => r.name === name)?.icon;
+				const hasMesh = (pg: Page) => pg.evaluate(() => (window as any).__mc.mp.voice !== null);
+				const states = (pg: Page) => pg.evaluate(() => ((window as any).__mc.mp.voice?.peerStates() ?? []) as Array<{ id: number; offerer: boolean; state: string }>);
+				const inbound = (pg: Page) => pg.evaluate(() => ((window as any).__mc.mp.voice?.inboundAudio() ?? Promise.resolve([])) as Promise<Array<{ id: number; bytes: number; energy: number }>>);
 				const until = async (what: string, f: () => Promise<boolean>, ms = 15_000) => {
 					const t = Date.now();
 					while (Date.now() - t < ms) {
@@ -718,15 +719,60 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 					}
 					return check(false, `timed out: ${what}`);
 				};
+				const isPaused = (pg: Page) => pg.evaluate(() => (window as any).__mc.pause.isOpen() as boolean);
+				/** Esc → "Talk to friends" → back to the game. Returns the switch's label after the click. */
+				const menuVoice = async (pg: Page): Promise<string> => {
+					await pg.evaluate(() => document.exitPointerLock());
+					if (!(await isPaused(pg))) await pg.keyboard.press('Escape');
+					await until('the game menu opens', () => isPaused(pg), 5_000);
+					await pg.click('#pause-voice');
+					const label = (await pg.locator('#pause-voice').textContent()) ?? '';
+					await pg.click('#pause-resume');
+					await until('the game menu closes', async () => !(await isPaused(pg)), 5_000);
+					return label;
+				};
+				/**
+				 * M in the game. Headless Chromium has one pointer lock for all pages: another page taking it
+				 * unlocks this one, which opens its game menu, and the menu (rightly) swallows M. Resume first.
+				 */
+				const pressM = async (pg: Page) => {
+					if (await isPaused(pg)) {
+						await pg.click('#pause-resume');
+						await until('back in the game', async () => !(await isPaused(pg)), 5_000);
+					}
+					await pg.keyboard.press('KeyM');
+				};
+				const audioGrows = async (pg: Page, from: number, ms = 2_000) => {
+					const p0 = (await inbound(pg)).find((x) => x.id === from);
+					await sleep(ms);
+					const p1 = (await inbound(pg)).find((x) => x.id === from);
+					return { bytes: (p1?.bytes ?? 0) - (p0?.bytes ?? 0), energy: p1?.energy ?? 0 };
+				};
+				/** Your own row comes first and carries your player id. */
+				const idOf = async (pg: Page) => Number((await rows(pg))[0].id);
+				const [ida, idb] = [await idOf(a), await idOf(b)];
 
-				check(await voiceOf(a) && await voiceOf(b), 'both browsers support voice (WebRTC, getUserMedia, secure localhost)');
+				// Off by default: no connection at all, every row 🔇, and M only points to the menu.
+				check(!(await hasMesh(a)) && !(await hasMesh(b)), 'voice starts off on both screens: no WebRTC at all');
 				const ra = await rows(a), rb = await rows(b);
-				check(ra.length === 2 && ra[0].name === 'Ana' && ra[1].name === 'Bo', `A's list is Ana then Bo (got ${JSON.stringify(ra)})`);
-				check(rb.length === 2 && rb[0].name === 'Bo' && rb[1].name === 'Ana', `B's list is Bo then Ana (got ${JSON.stringify(rb)})`);
-				check([...ra, ...rb].every((r) => r.voice === 'off' && r.icon === '🔇'), 'everyone starts muted (🔇)');
+				check(ra.map((r) => r.name).join(',') === 'Ana,Bo' && rb.map((r) => r.name).join(',') === 'Bo,Ana', `lists: A ${ra.map((r) => r.name)}, B ${rb.map((r) => r.name)}`);
+				check([...ra, ...rb].every((r) => r.voice === 'off' && r.icon === '🔇'), 'everyone shows 🔇 (voice off)');
 				check(await a.locator('#player-list .player-row canvas.player-face').count() === 2, 'each row has a face canvas');
+				await pressM(a);
+				check(await until('the hint toast', () => a.evaluate(() => document.body.innerText.includes('in the menu (Esc) first'))), 'M with voice off: "Turn on “Talk to friends” in the menu (Esc) first"');
+				check(!(await hasMesh(a)) && (await rows(a))[0].icon === '🔇', 'M with voice off changes nothing');
 
-				const connected = await until('both sides connected', async () => {
+				// A opts in from the game menu: A can hear (🔈), but B is not in, so nothing connects yet.
+				check((await menuVoice(a)) === 'Talk to friends: On', "A's game menu switch reads On after the click");
+				check(await until('B sees Ana 🔈', async () => (await iconOf(b, 'Ana')) === '🔈'), "B's list shows Ana 🔈 (voice on, mic off)");
+				check((await rows(a))[0].icon === '🔈', "A's own row is 🔈");
+				await sleep(1_000);
+				check((await states(a)).length === 0, 'A makes no connection to B, who has voice off');
+				check(await a.evaluate(() => localStorage.getItem('minicraft:v1:voice')) === '{"enabled":true}', "A's choice is remembered on this device");
+
+				// B opts in: B calls A (the newly ready one drives), and the lower id still offers.
+				await menuVoice(b);
+				const connected = await until('A and B connected', async () => {
 					const [sa, sb] = [await states(a), await states(b)];
 					return sa.length === 1 && sb.length === 1 && sa[0].state === 'connected' && sb[0].state === 'connected';
 				});
@@ -734,58 +780,54 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 					const [sa, sb] = [await states(a), await states(b)];
 					check(sa[0].offerer && !sb[0].offerer, `the lower id (A) offered: A ${JSON.stringify(sa)}, B ${JSON.stringify(sb)}`);
 				}
-				await sleep(1_000);
-				const silent = (await inbound(b))[0]?.bytes ?? -1;
-				check(silent >= 0 && silent < 2_000, `with A's microphone off, B receives (almost) no audio: ${silent} bytes`);
+				const silent = await audioGrows(b, ida, 1_000);
+				check(silent.bytes < 2_000, `with A's microphone off, B receives (almost) no audio: +${silent.bytes} bytes`);
 
-				await a.keyboard.press('KeyM');
-				check(await until("A's own row shows 🔊", async () => (await rows(a))[0].voice === 'on'), "M: A's own row turns 🔊");
-				check(await until("B sees Ana 🔊", async () => (await rows(b)).find((r) => r.name === 'Ana')?.icon === '🔊'), "B's list shows Ana 🔊");
-				const before = (await inbound(b))[0];
-				await sleep(2_000);
-				const after = (await inbound(b))[0];
-				check(after.bytes - before.bytes > 1_000, `B receives A's audio: +${after.bytes - before.bytes} bytes in 2 s`);
-				check(after.energy > 0, `the audio B receives is not silence (totalAudioEnergy ${after.energy.toFixed(4)})`);
+				await pressM(a);
+				check(await until("A's own row 🔊", async () => (await rows(a))[0].voice === 'on'), "M: A's own row turns 🔊");
+				check(await until('B sees Ana 🔊', async () => (await iconOf(b, 'Ana')) === '🔊'), "B's list shows Ana 🔊");
+				const ab = await audioGrows(b, ida);
+				check(ab.bytes > 1_000 && ab.energy > 0, `B receives A's audio: +${ab.bytes} bytes, energy ${ab.energy.toFixed(4)}`);
 				check(await b.locator('audio[data-voice-peer]').count() === 1, 'B plays it through one <audio> element');
 				await b.screenshot({ path: join(SCRATCH, 'e14-player-list.png') });
 
 				// The other way: the answerer's microphone reaches the offerer.
-				await b.keyboard.press('KeyM');
-				check(await until('A sees Bo 🔊', async () => (await rows(a)).find((r) => r.name === 'Bo')?.icon === '🔊'), "B's M: A's list shows Bo 🔊");
-				const ab0 = (await inbound(a))[0];
-				await sleep(2_000);
-				const ab1 = (await inbound(a))[0];
-				check(ab1.bytes - ab0.bytes > 1_000 && ab1.energy > 0, `A receives B's audio: +${ab1.bytes - ab0.bytes} bytes, energy ${ab1.energy.toFixed(4)}`);
+				await pressM(b);
+				check(await until('A sees Bo 🔊', async () => (await iconOf(a, 'Bo')) === '🔊'), "B's M: A's list shows Bo 🔊");
+				const ba = await audioGrows(a, idb);
+				check(ba.bytes > 1_000 && ba.energy > 0, `A receives B's audio: +${ba.bytes} bytes, energy ${ba.energy.toFixed(4)}`);
 
-				// A third player joins while both talk: 🔊 comes from welcome, and C hears both without anyone pressing M again.
+				// A newcomer with voice off sees both talking but gets no connection; once it opts in, it hears both at once.
 				const ctxC = await browser.newContext({ viewport: { width: 960, height: 600 } });
 				const c = await newPage(ctxC, { name: 'Cy', skin: 'mikey' }, 'C');
 				await joinWorld(c, BASE, WORLD, null);
 				const rc = await rows(c);
-				check(rc.map((r) => `${r.name}${r.icon}`).join(' ') === 'Cy🔇 Ana🔊 Bo🔊', `C's list: ${rc.map((r) => `${r.name}${r.icon}`).join(' ')}`);
+				check(rc.map((r) => `${r.name}${r.icon}`).join(' ') === 'Cy🔇 Ana🔊 Bo🔊', `C's list from welcome: ${rc.map((r) => `${r.name}${r.icon}`).join(' ')}`);
+				await sleep(1_000);
+				check(!(await hasMesh(c)) && (await states(a)).length === 1 && (await states(b)).length === 1, 'nobody connects to C while C has voice off');
+				await menuVoice(c);
 				check(await until('C connected to both', async () => {
 					const sc = await states(c);
 					return sc.length === 2 && sc.every((x) => x.state === 'connected');
-				}), 'C connects to A and B');
-				const c0 = await inbound(c);
-				await sleep(2_000);
-				const c1 = await inbound(c);
-				for (const x of c1) {
-					const d = x.bytes - (c0.find((y) => y.id === x.id)?.bytes ?? 0);
-					check(d > 1_000 && x.energy > 0, `C hears player ${x.id} at once: +${d} bytes`);
+				}), 'C opts in and connects to A and B');
+				for (const from of [ida, idb]) {
+					const g = await audioGrows(c, from);
+					check(g.bytes > 1_000 && g.energy > 0, `C hears player ${from} at once: +${g.bytes} bytes`);
 				}
 
-				// C's tab is replaced (the same player opens the game again): the old tab lets go of the microphone.
-				await c.keyboard.press('KeyM');
-				check(await until('C streaming', () => c.evaluate(() => (window as any).__mc.mp.voice.isOn())), 'C streams');
+				// C's tab is replaced (the same player opens the game again, voice remembered): the old tab hangs up.
+				await pressM(c);
+				check(await until('C streaming', () => c.evaluate(() => (window as any).__mc.mp.voice?.isOn() === true)), 'C streams');
 				const ctxC2 = await browser.newContext({ viewport: { width: 960, height: 600 }, storageState: await ctxC.storageState() });
 				const c2 = await newPage(ctxC2, null, 'C2');
 				await joinWorld(c2, BASE, WORLD, null);
-				check(await until('old C tab hung up', () => c.evaluate(() => {
-					const v = (window as any).__mc.mp.voice;
-					return !v.isOn() && v.peerStates().length === 0;
-				})), "the replaced tab hangs up and releases its microphone");
-				check(await until('C back to 🔇 for A', async () => (await rows(a)).find((r) => r.name === 'Cy')?.icon === '🔇'), 'the takeover shows Cy 🔇 to the others');
+				check(await until('old C tab hung up', async () => !(await hasMesh(c))), 'the replaced tab hangs up and releases its microphone');
+				check(await until('C2 has voice on', () => hasMesh(c2)), 'the new tab remembers voice is on');
+				check(await until('Cy 🔈 for A', async () => (await iconOf(a, 'Cy')) === '🔈'), 'the others see Cy 🔈 (back to mic off)');
+				check(await until('C2 connected to both', async () => {
+					const s2 = await states(c2);
+					return s2.length === 2 && s2.every((x) => x.state === 'connected');
+				}), 'the new tab connects to A and B');
 
 				// C leaves: its row, connection and <audio> go away on A and B.
 				await ctxC.close();
@@ -794,18 +836,23 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 					check(await until(`${who} forgets C`, async () => (await rows(pg)).length === 2 && (await states(pg)).length === 1
 						&& await pg.locator('audio[data-voice-peer]').count() === 1), `${who}: C's row, connection and <audio> are gone`);
 				}
-				await b.keyboard.press('KeyM');
-				check(await until('A sees Bo 🔇', async () => (await rows(a)).find((r) => r.name === 'Bo')?.icon === '🔇'), 'B stops');
 
-				await a.keyboard.press('KeyM');
-				check(await until('B sees Ana 🔇 again', async () => (await rows(b)).find((r) => r.name === 'Ana')?.icon === '🔇'), "M again: B's list shows Ana 🔇");
-				check((await rows(a))[0].voice === 'off', "A's own row is 🔇 again");
+				// M again stops the audio, and the row goes back to 🔈.
+				await pressM(a);
+				check(await until('B sees Ana 🔈', async () => (await iconOf(b, 'Ana')) === '🔈'), "M again: B's list shows Ana 🔈");
 				await sleep(500);
-				const s1 = (await inbound(b))[0];
-				await sleep(1_500);
-				const s2 = (await inbound(b))[0];
-				check(s2.bytes - s1.bytes < 1_000, `after M again, A's audio stops reaching B: +${s2.bytes - s1.bytes} bytes in 1.5 s`);
-				check(await a.evaluate(() => (window as any).__mc.mp.voice.isOn()) === false, 'A is no longer streaming');
+				const stopped = await audioGrows(b, ida, 1_500);
+				check(stopped.bytes < 1_000, `after M again, A's audio stops reaching B: +${stopped.bytes} bytes in 1.5 s`);
+
+				// B opts out while talking: hung up on both sides, B shows 🔇, and B's microphone is released.
+				check((await menuVoice(b)) === 'Talk to friends: Off', "B's switch reads Off");
+				check(await until('A sees Bo 🔇', async () => (await iconOf(a, 'Bo')) === '🔇'), "A's list shows Bo 🔇");
+				check(await until('A hung up on B', async () => (await states(a)).length === 0 && await a.locator('audio[data-voice-peer]').count() === 0), "A closes the connection and <audio> to B");
+				check(!(await hasMesh(b)), 'B has no voice connection left');
+
+				// Put the shared pages back as they were for later scenarios: voice off on A too.
+				await menuVoice(a);
+				check(!(await hasMesh(a)), 'A turns voice off again');
 			});
 		}
 

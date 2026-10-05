@@ -1,6 +1,6 @@
 // The multiplayer player list, stacked on top of the minimap: one row per player, [face] [voice] [name].
 import { paintPreview } from './skin-preview';
-import { voiceIcon, type PlayerRow } from './player-list-model';
+import { voiceIcon, voiceState, voiceTitle, type PlayerRow } from './player-list-model';
 
 export class PlayerList {
 	readonly el: HTMLDivElement;
@@ -14,7 +14,7 @@ export class PlayerList {
 
 	/** Rebuilds the rows only when something shown changed. */
 	set(rows: readonly PlayerRow[]): void {
-		const key = JSON.stringify(rows.map((r) => [r.id, r.name, r.skin, r.voice, r.self]));
+		const key = JSON.stringify(rows.map((r) => [r.id, r.name, r.skin, voiceState(r), r.self]));
 		if (key === this.key) return;
 		this.key = key;
 		this.el.replaceChildren(
@@ -22,14 +22,15 @@ export class PlayerList {
 				const row = document.createElement('div');
 				row.className = 'player-row' + (r.self ? ' self' : '');
 				row.dataset.id = String(r.id);
-				row.dataset.voice = r.voice ? 'on' : 'off';
+				const state = voiceState(r);
+				row.dataset.voice = state;
 				const face = document.createElement('canvas');
 				face.className = 'player-face';
 				paintPreview(face, r.skin, 'face');
 				const icon = document.createElement('span');
 				icon.className = 'player-voice';
-				icon.textContent = voiceIcon(r.voice);
-				icon.title = r.voice ? 'Talking' : 'Microphone off';
+				icon.textContent = voiceIcon(state);
+				icon.title = voiceTitle(state);
 				const name = document.createElement('span');
 				name.className = 'player-name';
 				name.textContent = r.name;

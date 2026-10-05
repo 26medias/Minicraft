@@ -20,13 +20,13 @@ func sampleMessages() map[string]any {
 			Data: json.RawMessage(`{"inventory":{"1":5},"tools":[],"hotbar":[1,2],"selected":0}`)},
 		"leaving": Leaving{T: TLeaving, SecondsLeft: 120, By: 2},
 		"voice":   Voice{T: TVoice, To: 1, By: 2, Kind: VoiceOffer, Data: json.RawMessage(`{"sid":"a1b2","sdp":"v=0"}`)},
-		"vstate":  Vstate{T: TVstate, On: true, By: 2},
+		"vstate":  Vstate{T: TVstate, On: true, Ready: true, By: 2},
 		"welcome": Welcome{T: TWelcome, You: 2,
 			World: WorldInfo{UUID: "7f3c2a1e-0000-4000-8000-000000000001", Name: "Castle",
 				Seed: 123456789, Gen: 3, Height: 256, MustMine: true},
 			Spawn:   Spawn{Mode: SpawnNear, X: 10.5, Y: 70, Z: 20.5, Yaw: 0.5, Pitch: 0, Target: 1},
 			Extras:  json.RawMessage(`{}`),
-			Players: []PlayerInfo{{ID: 1, Name: "Emma", Skin: "rose", X: 11, Y: 70, Z: 21, Yaw: 3.14, Pitch: 0.1, HasPos: true, Bot: true, Voice: true}},
+			Players: []PlayerInfo{{ID: 1, Name: "Emma", Skin: "rose", X: 11, Y: 70, Z: 21, Yaw: 3.14, Pitch: 0.1, HasPos: true, Bot: true, Voice: true, VoiceReady: true}},
 			Seq:     4242, CatalogMax: CatalogMax},
 		"edit-out": EditOut{T: TEdit, Seq: 4243, By: 2, Cid: 17,
 			Ops: []Op{{1, 2, 3, 13, 0x8F, 0}, {4, 5, 6, 1000, 0, 0x1000000}}},
@@ -76,7 +76,7 @@ func TestMessageFieldNames(t *testing.T) {
 		"extras":     {"t", "data"},
 		"leaving":    {"t", "secondsLeft", "by"},
 		"voice":      {"t", "to", "by", "kind", "data"},
-		"vstate":     {"t", "on", "by"},
+		"vstate":     {"t", "on", "ready", "by"},
 		"welcome":    {"t", "you", "world", "spawn", "extras", "players", "seq", "catalogMax"},
 		"edit-out":   {"t", "seq", "by", "cid", "ops"},
 		"tick":       {"t", "poses"},
@@ -88,7 +88,7 @@ func TestMessageFieldNames(t *testing.T) {
 	nested := map[string][]string{
 		"world":  {"uuid", "name", "seed", "gen", "height", "mustMine"},
 		"spawn":  {"mode", "x", "y", "z", "yaw", "pitch", "target"},
-		"player": {"id", "name", "skin", "x", "y", "z", "yaw", "pitch", "hasPos", "bot", "voice"},
+		"player": {"id", "name", "skin", "x", "y", "z", "yaw", "pitch", "hasPos", "bot", "voice", "voiceReady"},
 		"online": {"name", "skin"},
 	}
 	msgs := sampleMessages()

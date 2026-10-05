@@ -63,13 +63,13 @@ skins, the minimap, server internals, the running setup) see
 | `extras` | `data` | `{inventory, tools, hotbar, selected}`, debounced 5 s and on leave; opaque to the server, capped at `MaxExtrasBytes` (256 KiB) — a larger one is ignored |
 | `leaving` | `secondsLeft, by?` | the play-time countdown; `by` is the same shared type as the server's relay and is set only by the server |
 | `voice` | `to?, by?, kind, data?` | WebRTC signalling for [voice](voice.md), for player `to` only: `kind` is `req` (please send me an offer), `offer`, `answer` or `ice`; `data` is opaque to the server (`{sid, sdp}` or `{sid, c}`), at most `MaxVoiceDataBytes` (16 KiB), and it must be a JSON object. Dropped when `to` is the sender, unknown, or a bot. Bots never send it |
-| `vstate` | `on, by?` | the sender starts (`true`) or stops streaming their microphone (the M key); ignored from a bot |
+| `vstate` | `on, ready, by?` | the sender's voice state: `ready` = voice is turned on in their game menu (they hear the others and take part in the mesh), `on` = they stream their microphone (the M key); `on` implies `ready` (the server enforces it); ignored from a bot |
 
 ### Server → client
 
 | `t` | fields | notes |
 |---|---|---|
-| `welcome` | `you, world{uuid,name,seed,gen,height,mustMine}, spawn{mode,x,y,z,yaw,pitch,target?}, extras, players[{id,name,skin,x,y,z,yaw,pitch,hasPos,bot?,voice?}], seq, catalogMax` | then one binary snapshot frame as of `seq` (§5); blocks with ids above `catalogMax` are hidden from the inventory; `spawn.target` is the near-spawn player's id (`near` mode only); a `players[]` entry with `hasPos: false` has meaningless `x`..`pitch` — it hasn't sent `pos` yet; `voice: true` marks a player streaming their microphone |
+| `welcome` | `you, world{uuid,name,seed,gen,height,mustMine}, spawn{mode,x,y,z,yaw,pitch,target?}, extras, players[{id,name,skin,x,y,z,yaw,pitch,hasPos,bot?,voice?,voiceReady?}], seq, catalogMax` | then one binary snapshot frame as of `seq` (§5); blocks with ids above `catalogMax` are hidden from the inventory; `spawn.target` is the near-spawn player's id (`near` mode only); a `players[]` entry with `hasPos: false` has meaningless `x`..`pitch` — it hasn't sent `pos` yet; `voice: true` marks a player streaming their microphone, `voiceReady: true` one with voice turned on |
 | `edit` | `seq, by, cid?, ops` | server order; sent to everyone, author included; `cid` (present only for the author's own echo) lets a client suppress it per the echo rule |
 | `tick` | `poses` | `poses: [[id, x, y, z, yaw, pitch], …]`, one entry per player with a pose; every 100 ms while 2 or more players are online; excludes the recipient's own pose |
 | `join` | `id, name, skin, bot?` | a new player (a same-browser takeover sends none) |
@@ -77,7 +77,7 @@ skins, the minimap, server internals, the running setup) see
 | `fx` | `by?, kind, x, y, z, tier?, dur?, tool?, face?` | relayed to the others, not echoed; `by` is the sender's player id, set here; the server strips a `face` it doesn't recognise (and `tool` with it) |
 | `leaving` | `by?, secondsLeft` | relayed to the others, not echoed; `by` is the sender's player id |
 | `voice` | `by?, kind, data?, to?` | relayed to its `to` player only, with `by` set and `to` removed |
-| `vstate` | `by?, on` | a change, relayed to the others, not echoed; a takeover (a reload) sends `on: false` for that player if it was on |
+| `vstate` | `by?, on, ready` | a change, relayed to the others, not echoed; a takeover (a reload) sends `on: false, ready: false` for that player if either was set |
 | `ping` |  | every 2 s while fewer than 2 players are online |
 | `error` | `code, message, min?` | followed by a close with the same code; `min` (the server's minimum client build) is present only on the "outdated" refusal (§5, §6) |
 

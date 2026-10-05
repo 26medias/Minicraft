@@ -146,7 +146,7 @@ runs as part of `go test` below, so a build that brought deletion back fails bef
 1. **Server first.**
 
    ```bash
-   cp ~/minicraft-mp/mcserver ~/minicraft-mp/mcserver.bak-preplanet   # FIRST: the live binary, for the rollback
+   cp -n ~/minicraft-mp/mcserver ~/minicraft-mp/mcserver.bak-preplanet   # FIRST: the live binary, for the rollback (-n: re-running this block never overwrites the backup with the planet binary)
    cd /tmp/mc-ship/server
    ~/.local/go/bin/go test -race ./...
    ~/.local/go/bin/go build -o ~/minicraft-mp/mcserver.new ./cmd/mcserver
@@ -155,7 +155,8 @@ runs as part of `go test` below, so a build that brought deletion back fails bef
    journalctl --user -u minicraft-server -n 20
    ```
 
-   The backup line comes first on purpose: taken after the build, `.bak-preplanet` would hold the planet binary and
+   If a `.bak-preplanet` already exists from an older attempt, check it is the pre-planet binary (or remove it
+   by hand) before running the block. The backup line comes first on purpose: taken after the build, `.bak-preplanet` would hold the planet binary and
    a rollback would restore the same bug. It now hosts gen {3, 4}, refuses only a client older than the world
    (4005, checked before any takeover), and never refuses a newer client. Old clients keep playing gen-3 worlds;
    nothing else changes yet.
@@ -167,11 +168,15 @@ runs as part of `go test` below, so a build that brought deletion back fails bef
    1. In the panel (http://127.0.0.1:7777) press **Stop** on each running bot. Note which ones ran. (The panel
       stops each unit by its exact name and clears its failed state. Never use a `minicraft-*` or `mcbot-*` glob
       by hand: `minicraft-*` matches the live server and tunnel.)
-   2. In the `bot-brain` worktree, note `git rev-parse HEAD` (the rollback resets to it), then merge the planet
-      branch. Expect conflicts in `docs/bots.md` and
-      `bots/src/brain2/runner.ts`: `bot-brain` has 15 town-bot commits that are not on `main`. Keep both sides.
+   2. The `bot-brain` worktree is shared with other sessions: `git -C <bot-brain worktree> status --short` must
+      print nothing before you merge (and before any `reset --hard` in the rollback). Then note
+      `git rev-parse HEAD` (the rollback resets to it) and merge the planet branch. Expect a clean merge (checked
+      with `git merge-tree` against bot-brain ae87891); if it is not clean, resolve it keeping both sides.
    3. `npm run bots:install` (rebuilds the SDK into `packages/minicraft-bot/dist` and installs `bots/`).
-   4. `npm run bots:test` — must pass before anything starts.
+   4. `npm --prefix bots run typecheck` and `npm run bots:test` — both must pass before anything starts. One test,
+      `test/landscaper/blast-plan.test.ts` "holds over 300 random worlds", takes about 3.5 s against its 5 s
+      limit and can time out when the machine is busy: if that is the only failure, rerun it alone
+      (`npx vitest run test/landscaper/blast-plan.test.ts` in `bots/`) before deciding anything is wrong.
    5. In the panel press **Start** on the bots you noted. (A stopped transient unit is unloaded, so
       `systemctl --user start mcbot-<name>` cannot bring it back; the panel's Start recreates it with the same
       arguments.)
@@ -186,15 +191,18 @@ runs as part of `go test` below, so a build that brought deletion back fails bef
    worktree** (that points its dev server at the production save API):
 
    ```bash
-   cd /tmp/mc-ship
-   npm ci
-   API_URL=$(grep '^VITE_MINICRAFT_API_URL=' ~/Projects/Minicraft/.env.local | cut -d= -f2-)
-   test -n "$API_URL" || { echo "no VITE_MINICRAFT_API_URL in ~/Projects/Minicraft/.env.local"; exit 1; }
-   VITE_MINICRAFT_API_URL=$API_URL \
-   VITE_MINICRAFT_MP_URL=https://minicraft-server.leap-forward.ca \
-   VITE_MINICRAFT_MP_TOKEN=$(cat ~/minicraft-mp/token) npm run build
-   grep -l minicraft-server.leap-forward.ca dist/assets/index-*.js                      # must print the bundle
-   grep -l "$(echo "$API_URL" | sed -E 's#^https?://([^/]+).*#\1#')" dist/assets/index-*.js   # must print the bundle too
+   (   # a subshell: a failed check ends this block, not your terminal
+     set -e
+     cd /tmp/mc-ship
+     npm ci
+     API_URL=$(grep '^VITE_MINICRAFT_API_URL=' ~/Projects/Minicraft/.env.local | cut -d= -f2-)
+     test -n "$API_URL" || { echo "no VITE_MINICRAFT_API_URL in ~/Projects/Minicraft/.env.local"; exit 1; }
+     VITE_MINICRAFT_API_URL=$API_URL \
+     VITE_MINICRAFT_MP_URL=https://minicraft-server.leap-forward.ca \
+     VITE_MINICRAFT_MP_TOKEN=$(cat ~/minicraft-mp/token) npm run build
+     grep -l minicraft-server.leap-forward.ca dist/assets/index-*.js                      # must print the bundle
+     grep -l "$(echo "$API_URL" | sed -E 's#^https?://([^/]+).*#\1#')" dist/assets/index-*.js   # must print the bundle too
+   )
    ```
 
    Then upload as in "Building and deploying the site for it" (assets first, `index.html` last), check that the
@@ -202,6 +210,11 @@ runs as part of `go test` below, so a build that brought deletion back fails bef
    Cloudflare if not), then add `MC_MIN_CLIENT=2` to `~/minicraft-mp/env` and
    `systemctl --user restart minicraft-server`. Open tabs on the old bundle get 4004 and reload once into the new
    one. From here on, new worlds are gen 4, and every gen-3 and gen-4 world wraps.
+
+4. **Optional, any order: the save API's identity guard.** `./deploy.sh` (API only; never the site) ships
+   `api/src/handlers.ts`'s refusal of a PUT that changes an existing world's `height` or `genVersion`. It only adds
+   a refusal. Nothing depends on it: the live API schema already accepts `genVersion` 4, so gen-4 cloud saves work
+   without it.
 
 Then `git -C ~/Projects/Minicraft worktree remove /tmp/mc-ship`.
 
@@ -223,7 +236,8 @@ gen-4 world (which then crashes on its generator), and a new site on an old serv
    journalctl --user -u minicraft-server -n 20
    ```
 4. Redeploy the previous site bundle (its `index.html`, assets first, as for any release).
-5. Undo the planet merge in `bot-brain`, `npm run bots:install`, `npm run bots:test`, then **Start** the bots in the
+5. Undo the planet merge in `bot-brain` (its `git status --short` must be empty first), `npm run bots:install`,
+   `npm --prefix bots run typecheck`, `npm run bots:test`, then **Start** the bots in the
    panel. `bot-brain` is local-only (never pushed), so prefer `git reset --hard <the commit before the merge>` (note
    it before merging). If you use `git revert -m 1 <merge>` instead, remember that re-merging planet later brings
    **nothing** back until that revert is itself reverted.

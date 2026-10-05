@@ -262,7 +262,7 @@ stop it and start it again from the panel (the panel resets it first). Transient
 
 ### Planet rollout
 
-**Planet rollout.** Merging planet into `bot-brain` is a live bot deploy: follow `server/README.md`, *Planet worlds rollout*, step 2 (Stop in the panel → merge → `npm run bots:install` → `npm run bots:test` → Start in the panel), and only after the server step.
+**Planet rollout.** Merging planet into `bot-brain` is a live bot deploy: follow `server/README.md`, *Planet worlds rollout*, step 2 (Stop in the panel → check `git status --short` is empty → merge → `npm run bots:install` → `npm --prefix bots run typecheck` and `npm run bots:test` → Start in the panel), and only after the server step.
 
 ### The control panel
 

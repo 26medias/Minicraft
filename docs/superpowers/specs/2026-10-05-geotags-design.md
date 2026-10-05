@@ -298,8 +298,8 @@ protocol. Phase 1 (parallel, disjoint files): 1a server + store + hub, 1b SDK, 1
 (`protocol.ts`, `proto.go`, `fields.json`, `docs/protocol.md`, `main.ts`, `port.ts`, `mp-e2e.ts`) each have one
 owner per phase.
 
-**Rollout (Julien runs).** Geotags ships **with or after planet** (the branch contains planet's wrap and gen-4
-semantics). The runbook adds `cp -n mcserver mcserver.bak-pregeotags` before the server step, so a geotags-only
+**Rollout (Julien runs).** Planet went live on 2026-10-05 (`MC_MIN_CLIENT=2`), so geotags ships **after** it (the
+branch contains planet's wrap and gen-4 semantics). The runbook adds `cp -n mcserver mcserver.bak-pregeotags` before the server step, so a geotags-only
 rollback never restores the pre-planet binary. Order: server, then bots and site. No `MC_MIN_CLIENT` bump: every
 mixed pair was checked (old server: tags ignored, SDK says `unsupported`, the producer carries on; old site and
 old bots are never sent a tag message). Rollback is harmless: the extra table is ignored by an old server and its

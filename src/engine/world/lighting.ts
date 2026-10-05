@@ -93,7 +93,7 @@ function propagateSkylight(world: World, queue: Coord[], touched: Set<Chunk>): v
 			[0, 0, -1],
 		];
 		for (const [dx, dy, dz] of dirs) {
-			const nx = x + dx,
+			const nx = world.canonX(x + dx),
 				ny = y + dy,
 				nz = z + dz;
 			if (ny < 0 || ny >= world.height) continue;
@@ -224,7 +224,7 @@ function propagateBlockLight(world: World, queue: RGBQueueEntry[], touched: Set<
 		if (here <= 0) continue;
 
 		for (const [dx, dy, dz] of dirs) {
-			const nx = x + dx,
+			const nx = world.canonX(x + dx),
 				ny = y + dy,
 				nz = z + dz;
 			if (ny < 0 || ny >= world.height) continue;
@@ -263,6 +263,7 @@ export function updateLightsForBlockChange(
 	z: number,
 	getLampColor?: LampColorLookup,
 ): Set<Chunk> {
+	x = world.canonX(x); // planet spec §A2: every queue entry and lx below is canonical
 	const touched = new Set<Chunk>();
 	const chunk = chunkAtWorld(world, x, z);
 	if (!chunk) return touched;
@@ -360,7 +361,7 @@ function removeAndReflood(
 	for (let head = 0; head < remQueue.length; head++) {
 		const { x, y, z, value } = remQueue[head];
 		for (const [dx, dy, dz] of dirs) {
-			const nx = x + dx,
+			const nx = world.canonX(x + dx),
 				ny = y + dy,
 				nz = z + dz;
 			if (ny < 0 || ny >= world.height) continue;
@@ -433,7 +434,7 @@ function refloodFromNeighbors(
 	const skyQ: Coord[] = [];
 	const rgbQ: RGBQueueEntry[] = [];
 	for (const [dx, dy, dz] of dirs) {
-		const nx = x + dx,
+		const nx = world.canonX(x + dx),
 			ny = y + dy,
 			nz = z + dz;
 		if (ny < 0 || ny >= world.height) continue;

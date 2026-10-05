@@ -331,6 +331,11 @@ function registerWorldRoutes<W extends WireBase>(
 				fail(res, 400, 'SUSPICIOUS_SHRINK', shrink);
 				return;
 			}
+			const ident = identityGuard(stored, world);
+			if (ident) {
+				fail(res, 400, 'IDENTITY_CHANGED', ident);
+				return;
+			}
 			keepStoredExtras(stored, world);
 		}
 
@@ -367,7 +372,7 @@ function registerWorldRoutes<W extends WireBase>(
 }
 
 /** The stored object as read back, trusted for nothing until each field is checked. */
-type StoredWorld = { chunks?: unknown; player?: { inventory?: unknown; tools?: unknown }; mustMine?: unknown };
+type StoredWorld = { chunks?: unknown; player?: { inventory?: unknown; tools?: unknown }; mustMine?: unknown; height?: unknown; genVersion?: unknown };
 
 /**
  * The stored object, or `null` when there is none. Only a real 404 means "nothing
@@ -401,6 +406,18 @@ function shrinkGuard(stored: StoredWorld | null, incoming: WireBase): string | n
 	const before = Array.isArray(stored?.chunks) ? stored.chunks.length : 0;
 	if (before > 4 && incoming.chunks.length < before * 0.5) {
 		return `refusing to shrink ${before} chunks to ${incoming.chunks.length}`;
+	}
+	return null;
+}
+
+/** A world's height and generator are fixed for life (planet spec §A7). Only compared when both sides carry them. */
+function identityGuard(stored: StoredWorld | null, incoming: WireBase): string | null {
+	if (!stored) return null;
+	const inc = incoming as WireBase & { height?: unknown; genVersion?: unknown };
+	for (const k of ['height', 'genVersion'] as const) {
+		if (typeof stored[k] === 'number' && typeof inc[k] === 'number' && stored[k] !== inc[k]) {
+			return `${k} is ${String(stored[k])} in the stored world, ${String(inc[k])} in this save`;
+		}
 	}
 	return null;
 }

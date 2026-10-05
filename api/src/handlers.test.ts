@@ -245,6 +245,30 @@ describe('worlds API v3', () => {
 		expect((await request(app).get('/v3/worlds').expect(200)).body).toHaveLength(1);
 	});
 
+	// Planet spec §A7: "v3 is frozen" insurance. Red on main: the 4 → 3 PUT answers 200 and relabels the world.
+	it('refuses a PUT that changes an existing world’s genVersion', async () => {
+		const w = validWireV3({ genVersion: 4 });
+		const first = await put3(w).expect(200);
+		const gen = String(first.body.generation);
+		const relabel = await put3({ ...w, genVersion: 3, updatedAt: w.updatedAt + 1 }, { 'If-Match': gen }).expect(400);
+		expect(relabel.body.code).toBe('IDENTITY_CHANGED');
+		const stored = await request(app).get(`/v3/worlds/${w.id}`).expect(200);
+		expect(stored.body.genVersion).toBe(4);
+		await put3({ ...w, updatedAt: w.updatedAt + 2 }, { 'If-Match': gen }).expect(200);
+	});
+
+	// Red on main and on a guard that only compares genVersion: the 256 → 64 PUT (no chunks, so BAD_CHUNK cannot
+	// answer first) is accepted and the world's height is relabelled.
+	it('refuses a PUT that changes an existing world’s height', async () => {
+		const w = validWireV3({ genVersion: 4 });
+		const first = await put3(w).expect(200);
+		const gen = String(first.body.generation);
+		const shrunk = await put3({ ...w, height: 64, chunks: [], updatedAt: w.updatedAt + 1 }, { 'If-Match': gen }).expect(400);
+		expect(shrunk.body.code).toBe('IDENTITY_CHANGED');
+		const stored = await request(app).get(`/v3/worlds/${w.id}`).expect(200);
+		expect(stored.body.height).toBe(256);
+	});
+
 	it('applies the shrink guard on /v3', async () => {
 		const w = validWireV3({
 			chunks: Array.from({ length: 10 }, (_, i) => ({ cx: i, cz: 0, blocks: chunkBlocks(3, 65536) })),

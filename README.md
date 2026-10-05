@@ -94,7 +94,7 @@ In fly or swim mode: pitch the camera up to ascend, down to descend — W moves 
 - **C** — open the light-color picker (20-tile pastel palette). If you're aimed at a lamp block when you press C, selecting a color recolors *that* lamp and sets the default for future placements. If you're not aimed at a lamp, the color becomes the default.
 
 ### Menu
-- **Esc** — open the game menu: **Return to Game**, **Controls** (every key, read-only) and **Quit to Menu** (saves, then back to the main menu). Solo play stops while it is open; in multiplayer your friend's world keeps going. The play timer keeps counting. With the I screen or the color picker open, Esc closes that instead.
+- **Esc** — open the game menu: **Return to Game**, **Controls** (every key, read-only), **Audio**, **Graphics** (switch the small effects and clouds off, or halve the resolution, for a faster game) and **Quit to Menu** (saves, then back to the main menu). Solo play stops while it is open; in multiplayer your friend's world keeps going. The play timer keeps counting. With the I screen or the color picker open, Esc closes that instead.
 - Back on the main menu you can create new worlds, continue existing ones, delete them, and remap keys via **Options**.
 
 ## Features
@@ -173,6 +173,8 @@ Explicitly out of scope forever:
 ## Assets
 
 Block textures in `src/assets/blocks/` are CC BY-SA 4.0 adaptations of free texture packs; authors, sources and changes are in `CREDITS.md` (also served in-game as `CREDITS.txt`). Player skins and menu art are not licensed for redistribution.
+
+The link-preview image (`public/share.jpg`, 1200×630) and the site icons in `public/` are made from the menu art by `python3 scripts/gen-share-images.py` (needs Pillow). The Open Graph tags in `index.html` point at the absolute production URL, because link-preview crawlers need one.
 
 ## License
 

@@ -7,6 +7,7 @@ import { BLOCKS } from '../src/data/blocks.data.js';
 import { textureNames } from '../src/data/catalog-rules.js';
 import { DERIVED_TEXTURES, PICKAXE_TIERS, greyTint, pickaxeIcon, pickaxeIconName, toySide } from '../src/data/atlas-derive.js';
 import { TEXTURE_TINTS } from './build-atlas-tints.js';
+import { DECOR_TEXTURES } from '../src/data/texture-sources.js';
 
 const ATLAS_SIZE = 1024;
 const TILE = 16;
@@ -39,6 +40,7 @@ async function main() {
 	// HUD / inventory icons that no block uses (spec §5); drawn, not read from disk.
 	const icons = new Map<string, number>(PICKAXE_TIERS.map((t) => [pickaxeIconName(t), t]));
 	for (const name of icons.keys()) names.add(name);
+	for (const name of DECOR_TEXTURES) names.add(name);
 
 	const sorted = [...names].sort();
 	if (sorted.length > TILES_PER_ROW * TILES_PER_ROW) {

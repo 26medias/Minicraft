@@ -2,18 +2,24 @@
 // Import closure must stay free of THREE, DOM and import.meta (Task 5 step 0 checks the built chunk).
 import { Chunk } from './chunk';
 import { computeChunkShadows } from './shadows';
-import { meshChunk } from './mesher';
+import { meshChunk, withoutTufts } from './mesher';
 import { uvFromTable } from '../render/uv-table';
 import type { JobPayload, JobReply } from './chunk-jobs';
 import type { WorldHeight } from './coords';
 import type { World } from './world';
 
+let withTufts: ReturnType<typeof uvFromTable> | null = null;
 let uvFor: ReturnType<typeof uvFromTable> | null = null;
 
 export function handleMessage(data: unknown, post: (reply: JobReply, transfer: ArrayBuffer[]) => void): void {
-	const m = data as { uvTable?: Float32Array } & Partial<JobPayload>;
+	const m = data as { uvTable?: Float32Array; tufts?: boolean } & Partial<JobPayload>;
 	if (m.uvTable) {
-		uvFor = uvFromTable(m.uvTable);
+		uvFor = withTufts = uvFromTable(m.uvTable);
+		return;
+	}
+	if (m.tufts !== undefined) {
+		if (!withTufts) throw new Error('chunk.worker: tufts setting before the uv table');
+		uvFor = m.tufts ? withTufts : withoutTufts(withTufts);
 		return;
 	}
 	if (!uvFor) throw new Error('chunk.worker: job received before the uv table');

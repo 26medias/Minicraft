@@ -6,11 +6,14 @@ export type TileRect = { u: number; v: number; w: number; h: number };
 export type AtlasJson = { size: number; tileSize: number; tiles: Record<string, TileRect> };
 
 const FACES: Face[] = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
+/** The grass-tuft sprite (texture-sources DECOR_TEXTURES); its rect rides at the end of the table. */
+export const TUFT_TILE = 'short_grass';
+const TUFT_OFFSET = BLOCKS.length * 6 * 4;
 const FACE_INDEX: Record<Face, number> = { px: 0, nx: 1, py: 2, ny: 3, pz: 4, nz: 5 };
 
 /** `[u0, v0, u1, v1]` at `(id * 6 + faceIndex) * 4`; NaN where a face has no texture. */
 export function buildUvTable(atlas: AtlasJson): Float32Array {
-	const table = new Float32Array(BLOCKS.length * 6 * 4).fill(NaN);
+	const table = new Float32Array(TUFT_OFFSET + 4).fill(NaN);
 	for (const b of BLOCKS) {
 		for (let fi = 0; fi < 6; fi++) {
 			const name = faceTexture(b.id, FACES[fi]);
@@ -24,15 +27,27 @@ export function buildUvTable(atlas: AtlasJson): Float32Array {
 			table[o + 3] = 1 - rect.v / atlas.size;
 		}
 	}
+	const tuft = atlas.tiles[TUFT_TILE];
+	if (tuft) {
+		table[TUFT_OFFSET] = tuft.u / atlas.size;
+		table[TUFT_OFFSET + 1] = 1 - (tuft.v + tuft.h) / atlas.size;
+		table[TUFT_OFFSET + 2] = (tuft.u + tuft.w) / atlas.size;
+		table[TUFT_OFFSET + 3] = 1 - tuft.v / atlas.size;
+	}
 	return table;
 }
 
 /** A fresh 4-tuple per call; throws for an untextured face like the old `uvFor`. */
 export function uvFromTable(table: Float32Array): UvFn {
-	return (id, face) => {
+	const fn: UvFn = (id, face) => {
 		const o = (id * 6 + FACE_INDEX[face]) * 4;
 		const u0 = table[o];
 		if (Number.isNaN(u0)) throw new Error(`No UV for block id ${id} face ${face}`);
 		return [u0, table[o + 1], table[o + 2], table[o + 3]];
 	};
+	// The grass-tuft rect, when the atlas has one (a table built before tufts has no slot for it).
+	if (table.length > TUFT_OFFSET && !Number.isNaN(table[TUFT_OFFSET])) {
+		fn.tuft = [table[TUFT_OFFSET], table[TUFT_OFFSET + 1], table[TUFT_OFFSET + 2], table[TUFT_OFFSET + 3]];
+	}
+	return fn;
 }

@@ -6,6 +6,10 @@ import { SUN_DIR_RAW } from './shadows';
 
 export type ChunkMesh = {
 	positions: Float32Array;
+	/**
+	 * Unit axis normals for cube faces. The chunk materials do no lighting, so a grass tuft's top
+	 * vertices carry normal.y = 2 instead: the flag the wind-sway shader reads (motion.ts).
+	 */
 	normals: Float32Array;
 	uvs: Float32Array;
 	/** Raw light per vertex (sky fill + sun + block light), before the clamp to 1 and before AO. */
@@ -25,7 +29,15 @@ export type ChunkMeshResult = {
 	translucent: ChunkMesh | null;
 };
 
-export type UvFn = (id: BlockId, face: Face) => [number, number, number, number];
+export type UvFn = ((id: BlockId, face: Face) => [number, number, number, number]) & {
+	/** The grass-tuft sprite's [u0, v0, u1, v1] (uv-table.ts); absent, the mesher draws no tufts. */
+	tuft?: [number, number, number, number];
+};
+
+/** The same UVs with no tuft sprite: the mesher then draws no tufts (Graphics setting off). */
+export function withoutTufts(uvFor: UvFn): UvFn {
+	return (id, face) => uvFor(id, face);
+}
 
 export type Neighbors = { px?: Chunk; nx?: Chunk; pz?: Chunk; nz?: Chunk };
 
@@ -587,6 +599,7 @@ function buildSolidMesh(
 	resetBufs(bufs);
 	const blocks = chunk.blocks;
 	const height = chunk.height;
+	const tuft = translucentPass ? undefined : uvFor.tuft;
 
 	for (let y = 0; y < height; y++) {
 		for (let z = 0; z < CHUNK_SIZE_Z; z++) {
@@ -607,12 +620,94 @@ function buildSolidMesh(
 					const uv = uvFor(id, FACE_ORDER[fi]);
 					emitFace(bufs, chunk, neighbors, x, y, z, fi, uv[0], uv[1], uv[2], uv[3]);
 				}
+
+				if (id === GRASS && tuft && y + 1 < height && blocks[indexOf(x, y + 1, z)] === 0) {
+					const h = tuftHash(chunk.cx * CHUNK_SIZE_X + x, y, chunk.cz * CHUNK_SIZE_Z + z);
+					if ((h & 0xff) < TUFT_CHANCE_256) emitTuft(bufs, chunk, neighbors, x, y, z, h, tuft);
+				}
 			}
 		}
 	}
 
 	return bufsToMesh(bufs);
 }
+
+// ---------------------------------------------------------------------------
+// Grass tufts: decoration only. Not blocks: nothing collides with them, nothing mines them; they
+// come and go with the grass top they sit on (placing a block above removes the tuft on re-mesh).
+// ---------------------------------------------------------------------------
+
+const GRASS = BLOCKS.find((b) => b.name === 'grass_block')!.id;
+/** About 3 grass tops in 10 get a tuft (out of 256, compared with the hash's low byte). */
+export const TUFT_CHANCE_256 = 77;
+/** Half the length of each crossed plane, and how far a tuft wanders from the block centre. */
+const TUFT_HALF = 0.42;
+const TUFT_JITTER = 0.3;
+const TUFT_MIN_H = 0.5;
+const TUFT_MAX_H = 0.85;
+const FI_PY = FACE_ORDER.indexOf('py');
+/** The two diagonals as the grass top's corner at one end ([dx, dz]); the other end is the opposite corner. */
+const TUFT_DIAGS = [
+	[0, 0],
+	[1, 0],
+];
+
+/** A 32-bit hash of a world cell: the same tufts for every player and every session. */
+export function tuftHash(x: number, y: number, z: number): number {
+	let h = Math.imul(x, 0x27d4eb2d) ^ Math.imul(z, 0x165667b1) ^ Math.imul(y, 0x1b873593);
+	h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+	h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+	return (h ^ (h >>> 16)) >>> 0;
+}
+
+/**
+ * Two crossed planes on the grass top at (x, y, z), each drawn from both sides (the chunk material
+ * culls back faces). Byte 1 and 2 of `h` place it, byte 3 sets its height. Each end takes the grass
+ * top's own corner light, so a tuft in shade is shaded; the tips get no AO.
+ */
+function emitTuft(
+	bufs: MeshBufs,
+	chunk: Chunk,
+	neighbors: Neighbors,
+	x: number,
+	y: number,
+	z: number,
+	h: number,
+	uv: [number, number, number, number],
+): void {
+	const [u0, v0, u1, v1] = uv;
+	const cx = x + 0.5 + (((h >>> 8) & 0xff) / 255 - 0.5) * TUFT_JITTER;
+	const cz = z + 0.5 + (((h >>> 16) & 0xff) / 255 - 0.5) * TUFT_JITTER;
+	const base = y + 1;
+	const top = base + TUFT_MIN_H + ((h >>> 24) / 255) * (TUFT_MAX_H - TUFT_MIN_H);
+	for (const [ax, az] of TUFT_DIAGS) {
+		const bx = 1 - ax, bz = 1 - az;
+		cornerColor(chunk, neighbors, x + ax, base, z + az, FI_PY);
+		const ar = C_OUT[0], ag = C_OUT[1], ab = C_OUT[2], asun = C_OUT[3], aao = C_OUT[4];
+		cornerColor(chunk, neighbors, x + bx, base, z + bz, FI_PY);
+		const sx = (ax * 2 - 1) * TUFT_HALF, sz = (az * 2 - 1) * TUFT_HALF;
+		const pax = cx + sx, paz = cz + sz, pbx = cx - sx, pbz = cz - sz;
+		for (let side = 0; side < 2; side++) {
+			// Front: A-bottom, B-bottom, B-top, A-top. Back: the same corners in the opposite winding.
+			const order = side === 0 ? TUFT_FRONT : TUFT_BACK;
+			for (let i = 0; i < 4; i++) {
+				const k = order[i];
+				const atB = k === 1 || k === 2, isTop = k >= 2;
+				bufs.positions.push3(atB ? pbx : pax, isTop ? top : base, atB ? pbz : paz);
+				bufs.normals.push3(0, isTop ? 2 : 1, 0);
+				bufs.uvs.push2(atB ? u1 : u0, isTop ? v1 : v0);
+				if (atB) bufs.colors.push3(C_OUT[0], C_OUT[1], C_OUT[2]);
+				else bufs.colors.push3(ar, ag, ab);
+				bufs.shade.push2(atB ? C_OUT[3] : asun, isTop ? 1 : atB ? C_OUT[4] : aao);
+			}
+			bufs.indices.pushQuad(bufs.vcount);
+			bufs.vcount += 4;
+		}
+	}
+}
+/** Corner k: 0 A-bottom, 1 B-bottom, 2 B-top, 3 A-top. */
+const TUFT_FRONT = [0, 1, 2, 3];
+const TUFT_BACK = [1, 0, 3, 2];
 
 function buildLiquidMesh(
 	chunk: Chunk,

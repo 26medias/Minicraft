@@ -30,6 +30,7 @@ import { crackStage, RemoteMining } from './game/crack';
 import { FaceHighlight } from './engine/render/face-highlight';
 import { BLOCKS, BLOCK_BY_NAME, type BlockId } from './data/blocks.data';
 import { loadOptions, saveOptions } from './persistence/options';
+import { getGraphicsSettings, onGraphicsSettings } from './persistence/graphics-settings';
 import { LightRegistry } from './engine/render/light-registry';
 import { ColorPicker } from './ui/color-picker';
 import { LIGHT_PALETTE } from './data/light-palette.data';
@@ -119,6 +120,9 @@ async function main() {
 	const app = document.getElementById('app')!;
 	const atlas = await loadAtlas();
 	const renderer = new Renderer(app, atlas);
+	// Graphics screen (Esc menu and main menu): applied now and on every change.
+	renderer.applyGraphics(getGraphicsSettings());
+	onGraphicsSettings((g) => renderer.applyGraphics(g));
 	const cam = new FpCamera();
 	const hud = new Hud(app, atlas);
 	const localAdapter = new LocalStorageAdapter();
@@ -802,6 +806,9 @@ async function main() {
 				atlas.uvTable,
 			),
 		);
+		// One loop per page (quitting reloads), so one listener.
+		loop.setGraphics(getGraphicsSettings());
+		onGraphicsSettings((g) => loop.setGraphics(g));
 		// Sound (docs/sound.md). The Play click already counts as the page's user gesture; any later
 		// click or key also resumes a context the browser kept suspended.
 		const audio = new GameAudio(world, player);

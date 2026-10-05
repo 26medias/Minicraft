@@ -6,12 +6,25 @@ import { MESH_RADIUS } from '../world/radii';
 import { installRadialFog } from './radial-fog';
 import { Sun } from './sun';
 import { SkyDome, installSkyFog } from './sky';
-import { Clouds, applyChunkShading } from './clouds';
+import { CLOUD_UNIFORMS, Clouds, applyChunkShading } from './clouds';
+import type { GraphicsSettings } from '../../persistence/graphics-settings';
+import { BLOCK_BY_NAME } from '../../data/blocks.data';
+import {
+	MOTION_UNIFORMS,
+	SUBMERGED_LOOK,
+	TIME_WRAP_S,
+	applyFoliageSway,
+	applyLiquidMotion,
+	applyMotionUniforms,
+	installFogTint,
+	type Submerged,
+} from './motion';
 
 // Before any material compiles: fog by distance, not by view depth (a mountain must not fade as you turn to it),
 // fading to the sky's colour along the view ray.
 installRadialFog();
 installSkyFog();
+installFogTint();
 
 /**
  * Fog from the mesh ring (spec §3.E): far sits inside the mesh frontier (≥ MESH_RADIUS × 16 blocks) so the
@@ -38,6 +51,11 @@ export class Renderer {
 	private sun: Sun;
 	private sky: SkyDome;
 	private clouds: Clouds;
+	private submerged: Submerged = null;
+	private cloudsOn = true;
+	private resolutionScale = 1;
+	/** The screen tint while the camera is in water or lava, drawn over the world (not the HUD); hidden otherwise. */
+	private submergedOverlay: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
 
 	constructor(container: HTMLElement, atlas: LoadedAtlas) {
 		this.scene = new THREE.Scene();
@@ -54,7 +72,6 @@ export class Renderer {
 			antialias: false,
 			powerPreference: 'high-performance',
 		});
-		this.gl.setPixelRatio(window.devicePixelRatio);
 		this.gl.outputColorSpace = THREE.SRGBColorSpace;
 		container.appendChild(this.gl.domElement);
 
@@ -90,6 +107,16 @@ export class Renderer {
 		});
 
 		for (const m of [this.material, this.liquidMaterial, this.translucentMaterial]) applyChunkShading(m);
+		applyFoliageSway(this.material);
+		applyLiquidMotion(
+			this.liquidMaterial,
+			atlas.uvFor(BLOCK_BY_NAME['water'].id, 'py'),
+			atlas.uvFor(BLOCK_BY_NAME['lava'].id, 'py'),
+		);
+		applyMotionUniforms(this.translucentMaterial);
+
+		this.submergedOverlay = submergedOverlay();
+		this.scene.add(this.submergedOverlay);
 
 		this.resize();
 		window.addEventListener('resize', () => this.resize());
@@ -118,6 +145,51 @@ export class Renderer {
 		this.gl.initTexture(this.material instanceof THREE.MeshBasicMaterial && this.material.map ? this.material.map : new THREE.Texture());
 	}
 
+
+	/**
+	 * The camera is in water, lava, or neither: fog pulls in and turns the medium's colour, and the
+	 * screen takes its tint. A no-op when nothing changed; call it every frame.
+	 */
+	setSubmerged(kind: Submerged): void {
+		if (kind === this.submerged) return;
+		this.submerged = kind;
+		const fog = this.scene.fog as THREE.Fog;
+		const tint = MOTION_UNIFORMS.uFogTint.value;
+		if (kind) {
+			const look = SUBMERGED_LOOK[kind];
+			// sRGB as-is: fog mixes in output space, like the sky colours.
+			tint.set(((look.fog >> 16) & 255) / 255, ((look.fog >> 8) & 255) / 255, (look.fog & 255) / 255, 1);
+			fog.near = look.near;
+			fog.far = look.far;
+			this.submergedOverlay.material.uniforms.tint.value.set(...look.overlay);
+			this.submergedOverlay.visible = true;
+		} else {
+			tint.set(0, 0, 0, 0);
+			fog.near = FOG_NEAR;
+			fog.far = FOG_FAR;
+			this.submergedOverlay.visible = false;
+		}
+	}
+
+	/**
+	 * The Graphics settings the renderer owns: the shader switches, clouds (with their shadows), and
+	 * the render resolution. Grass tufts and embers belong to the loop. Live; call again on change.
+	 */
+	applyGraphics(s: GraphicsSettings): void {
+		MOTION_UNIFORMS.uSway.value = s.sway ? 1 : 0;
+		MOTION_UNIFORMS.uLiquidMotion.value = s.liquidMotion ? 1 : 0;
+		MOTION_UNIFORMS.uSparkle.value = s.sparkle ? 1 : 0;
+		this.cloudsOn = s.clouds;
+		this.clouds.mesh.visible = s.clouds;
+		CLOUD_UNIFORMS.cloudShadowScale.value = s.clouds ? 1 : 0;
+		const scale = s.resolution === 'half' ? 0.5 : 1;
+		if (scale !== this.resolutionScale) {
+			this.resolutionScale = scale;
+			// Half: the browser scales the canvas up; pixelated keeps it blocky instead of blurred.
+			this.gl.domElement.style.imageRendering = scale < 1 ? 'pixelated' : '';
+			this.resize();
+		}
+	}
 
 	/** Put the cloud layer at `y` (cloudAltitude of the world being played). */
 	setCloudAltitude(y: number): void {
@@ -208,6 +280,7 @@ export class Renderer {
 	private resize() {
 		const w = window.innerWidth,
 			h = window.innerHeight;
+		this.gl.setPixelRatio(window.devicePixelRatio * this.resolutionScale);
 		this.gl.setSize(w, h);
 		this.camera.aspect = w / h;
 		this.camera.updateProjectionMatrix();
@@ -237,8 +310,27 @@ export class Renderer {
 		this.tickFn?.(dt);
 		this.sky.update(this.camera);
 		this.sun.update(this.camera);
-		this.clouds.update(this.camera, Date.now());
+		if (this.cloudsOn) this.clouds.update(this.camera, Date.now());
+		MOTION_UNIFORMS.uTime.value = (now / 1000) % TIME_WRAP_S;
 		this.gl.render(this.scene, this.camera);
 		requestAnimationFrame(this.frame);
 	};
+}
+
+/** A full-screen quad in clip space, drawn last over the world; `tint` is sRGB rgb + alpha. */
+function submergedOverlay(): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
+	const material = new THREE.ShaderMaterial({
+		uniforms: { tint: { value: new THREE.Vector4() } },
+		vertexShader: 'void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
+		fragmentShader: 'uniform vec4 tint; void main() { gl_FragColor = tint; }',
+		transparent: true,
+		depthTest: false,
+		depthWrite: false,
+		fog: false,
+	});
+	const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+	mesh.frustumCulled = false;
+	mesh.renderOrder = 1000;
+	mesh.visible = false;
+	return mesh;
 }

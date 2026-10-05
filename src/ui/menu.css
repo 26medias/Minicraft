@@ -1035,3 +1035,15 @@
 	margin-left: 0;
 	margin-right: 0;
 }
+
+/* --- The Graphics screen: one checkbox per row, on the Audio screen's striped rows --------------- */
+
+.graphics-row {
+	grid-template-columns: 24px 1fr;
+}
+.graphics-row input[type='checkbox'] {
+	width: 24px;
+	height: 24px;
+	accent-color: var(--mc-moss);
+	cursor: pointer;
+}

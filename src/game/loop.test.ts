@@ -11,7 +11,7 @@ import { fillChunkLights } from '../engine/world/lighting';
 import { readFileSync, existsSync } from 'node:fs';
 import { ChunkJobs } from '../engine/world/chunk-jobs';
 import { inlineWorkerFactory } from '../engine/world/chunk-jobs.test-utils';
-import { buildUvTable, type AtlasJson } from '../engine/render/uv-table';
+import { buildUvTable, uvFromTable, type AtlasJson } from '../engine/render/uv-table';
 import { spawnV3 } from '../engine/world/v3/spawn';
 
 if (!existsSync('public/atlas.json')) throw new Error('public/atlas.json missing: run npm run build-atlas (it is gitignored)');
@@ -299,8 +299,9 @@ describe('GameLoop edit lane', () => {
 describe('worker streaming through the loop (spec §3.D / §6.3)', () => {
 	it('neighbour seams: the worker path meshes the 9 spawn chunks byte-identically to the synchronous path (mutant: skip the axis-neighbour shadow pass in mountStream → 0/9 identical)', { timeout: 60_000 }, async () => {
 		const seed = 3, s = spawnV3(seed), picks = picksAround(seed);
-		const sync = makeLoop({ seed }); // jobs null → mountSync for every chunk
-		const viaWorker = makeLoop({ seed, jobs: new ChunkJobs(inlineWorkerFactory(), table, 2) });
+		const uvFor = uvFromTable(table); // the worker's own table on both paths, tufts included
+		const sync = makeLoop({ seed, uvFor }); // jobs null → mountSync for every chunk
+		const viaWorker = makeLoop({ seed, uvFor, jobs: new ChunkJobs(inlineWorkerFactory(), table, 2) });
 		for (const h of [sync, viaWorker]) {
 			h.player.position = [s.x + 0.5, s.h + 2, s.z + 0.5];
 			await drain(h);
@@ -313,7 +314,7 @@ describe('worker streaming through the loop (spec §3.D / §6.3)', () => {
 
 	it('a reply dropped for a rev bump re-dirties the chunk and the next reply is applied (mutant: drop without re-dirty → stale geometry forever)', { timeout: 60_000 }, async () => {
 		const seed = 3, s = spawnV3(seed);
-		const h = makeLoop({ seed, jobs: new ChunkJobs(inlineWorkerFactory(), table, 2) });
+		const h = makeLoop({ seed, uvFor: uvFromTable(table), jobs: new ChunkJobs(inlineWorkerFactory(), table, 2) });
 		h.player.position = [s.x + 0.5, s.h + 2, s.z + 0.5];
 		await drain(h);
 		const cx = Math.floor(s.x / 16), cz = Math.floor(s.z / 16);

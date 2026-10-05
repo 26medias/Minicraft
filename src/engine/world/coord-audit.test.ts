@@ -30,6 +30,8 @@ const SKIP_DIRS = ['src/engine/world/v3/', 'src/dev/'];
 
 /** One row per distinct trimmed line per file: exact text, how many times it occurs there, and why x is canonical. */
 const ALLOWED: Array<{ file: string; line: string; count: number; why: string }> = [
+	{"file": "src/ui/world-map-gen.ts", "line": "const d = ([cx, cz]: [number, number]) => Math.hypot(cx * 16 + 8 - px, cz * 16 + 8 - pz);", "count": 1, "why": "M map: only the order in which the worker generates chunks (nearest the player first); every chunk is generated either way, so a plain distance across the seam changes the draw order, not the result"},
+	{"file": "src/ui/world-map-model.ts", "line": "const pcx = px / CHUNK_SIZE_X - 0.5;", "count": 1, "why": "M map: only sorts which loaded chunks are painted first within a frame budget; all of them get painted, so the seam affects paint order, never what is drawn"},
 	{"file": "src/engine/render/far-land-tiles.ts", "line": "const pcx = Math.floor(camX / 16);", "count": 1, "why": "render-space camera chunk: tiles are placed at render x (camX is a render-space x); the column is canonicalised by tile selection before any index (RenderSpace.chunkX / canonical cx per column)"},
 	{"file": "src/engine/render/far-land.ts", "line": "const o = ((cz * 16 + lz) * 512 + cx * 16) * 4;", "count": 1, "why": "cx is a 0..31 loop index over the 32x32 world-map grid, canonical by construction"},
 	{"file": "src/engine/render/light-registry.ts", "line": "return `${x},${y},${z}`;", "count": 1, "why": "key of canonical x: loop.placeBlock/replaceBlock canonX first, remote ops are canonical"},

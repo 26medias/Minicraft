@@ -30,7 +30,7 @@ export interface TownStyle {
 	/** Farm soil and the crops on it. */
 	soil: string;
 	crops: readonly string[];
-	/** The well's water and the farm channel: a blue block (a real liquid is never placed). */
+	/** The well's water, the farm channel, pools and fountains: real water, always walled in (the engine checks). */
 	water: string;
 	/** Market stall awnings. */
 	awnings: readonly string[];
@@ -41,31 +41,31 @@ export const STYLES: readonly TownStyle[] = [
 		name: 'plains', foundation: 'cobblestone', frame: 'oak_log', wall: 'oak_planks', floor: 'spruce_planks',
 		roofs: ['spruce_planks', 'dark_oak_planks', 'bricks'], roofKind: 'gable', window: 'glass', stone: 'stone_bricks',
 		road: 'gravel', plaza: 'cobblestone', post: 'oak_log', light: 'lamp', soil: 'coarse_dirt',
-		crops: ['hay_block', 'pumpkin', 'melon', 'oak_leaves'], water: 'blue_stained_glass', awnings: ['red_wool', 'white_wool', 'yellow_wool'],
+		crops: ['hay_block', 'pumpkin', 'melon', 'oak_leaves'], water: 'water', awnings: ['red_wool', 'white_wool', 'yellow_wool'],
 	},
 	{
 		name: 'taiga', foundation: 'mossy_cobblestone', frame: 'spruce_log', wall: 'spruce_planks', floor: 'oak_planks',
 		roofs: ['dark_oak_planks', 'spruce_planks', 'cobblestone'], roofKind: 'gable', window: 'glass', stone: 'mossy_stone_bricks',
 		road: 'gravel', plaza: 'mossy_cobblestone', post: 'spruce_log', light: 'lamp', soil: 'podzol',
-		crops: ['pumpkin', 'hay_block', 'spruce_leaves'], water: 'blue_stained_glass', awnings: ['green_wool', 'brown_wool', 'white_wool'],
+		crops: ['pumpkin', 'hay_block', 'spruce_leaves'], water: 'water', awnings: ['green_wool', 'brown_wool', 'white_wool'],
 	},
 	{
 		name: 'snowy', foundation: 'cobblestone', frame: 'spruce_log', wall: 'spruce_planks', floor: 'spruce_planks',
 		roofs: ['snow_block', 'snow_block', 'dark_oak_planks'], roofKind: 'gable', window: 'light_blue_stained_glass', stone: 'stone_bricks',
 		road: 'gravel', plaza: 'packed_ice', post: 'spruce_log', light: 'pearlescent_froglight', soil: 'coarse_dirt',
-		crops: ['pumpkin', 'hay_block'], water: 'blue_ice', awnings: ['light_blue_wool', 'white_wool', 'blue_wool'],
+		crops: ['pumpkin', 'hay_block'], water: 'water', awnings: ['light_blue_wool', 'white_wool', 'blue_wool'],
 	},
 	{
 		name: 'desert', foundation: 'sandstone', frame: 'cut_sandstone', wall: 'smooth_sandstone', floor: 'cut_sandstone',
 		roofs: ['cut_sandstone', 'smooth_sandstone'], roofKind: 'flat', window: 'orange_stained_glass', stone: 'cut_sandstone',
 		road: 'smooth_sandstone', plaza: 'chiseled_sandstone', post: 'stripped_acacia_log', light: 'ochre_froglight', soil: 'coarse_dirt',
-		crops: ['melon', 'hay_block', 'pumpkin'], water: 'blue_stained_glass', awnings: ['orange_wool', 'yellow_wool', 'red_wool'],
+		crops: ['melon', 'hay_block', 'pumpkin'], water: 'water', awnings: ['orange_wool', 'yellow_wool', 'red_wool'],
 	},
 	{
 		name: 'savanna', foundation: 'cobblestone', frame: 'acacia_log', wall: 'acacia_planks', floor: 'oak_planks',
 		roofs: ['orange_terracotta', 'terracotta', 'acacia_planks'], roofKind: 'gable', window: 'glass', stone: 'stone_bricks',
 		road: 'gravel', plaza: 'cobblestone', post: 'acacia_log', light: 'lamp', soil: 'coarse_dirt',
-		crops: ['hay_block', 'melon', 'acacia_leaves'], water: 'blue_stained_glass', awnings: ['orange_wool', 'yellow_wool', 'lime_wool'],
+		crops: ['hay_block', 'melon', 'acacia_leaves'], water: 'water', awnings: ['orange_wool', 'yellow_wool', 'lime_wool'],
 	},
 ];
 
@@ -118,7 +118,7 @@ export interface CityStyle extends TownStyle {
 const cityBase = {
 	foundation: 'stone_bricks', frame: 'oak_log', wall: 'white_concrete', floor: 'polished_andesite', roofs: ['dark_oak_planks', 'bricks'],
 	roofKind: 'gable' as const, window: 'glass', stone: 'stone_bricks', road: 'gray_concrete', plaza: 'smooth_stone', post: 'iron_block',
-	light: 'sea_lantern', soil: 'coarse_dirt', crops: ['oak_leaves'], water: 'blue_stained_glass', awnings: ['red_wool', 'white_wool'],
+	light: 'sea_lantern', soil: 'coarse_dirt', crops: ['oak_leaves'], water: 'water', awnings: ['red_wool', 'white_wool'],
 	asphalt: 'gray_concrete', stripe: 'yellow_concrete', sidewalk: 'smooth_stone', beacon: 'redstone_lamp', leaves: 'oak_leaves',
 };
 

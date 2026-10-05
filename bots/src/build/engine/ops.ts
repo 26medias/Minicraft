@@ -12,6 +12,25 @@ export { waterTop };
 /** One edit: place `b`, or clear the cell when `b` is null. */
 export interface Op { x: number; y: number; z: number; b: string | null }
 
+/** The liquids a blueprint may hold: water only (never lava), placed last and only where walled in. */
+export const LIQUID_NAMES: ReadonlySet<string> = new Set(['water']);
+
+/**
+ * Whether water placed at (x, y, z) stays put: every side and the cell below hold a solid block or water, or are in
+ * `alsoFilled` (a block placed in the same batch, or the rest of the same pool still to come). Water in this game spreads
+ * sideways into air and falls.
+ */
+export function contained(world: WorldView, x: number, y: number, z: number, alsoFilled?: ReadonlySet<string>): boolean {
+	for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]] as const) {
+		const v = world.getBlock(x + dx, y + dy, z + dz);
+		if (world.isSolid(v)) continue;
+		if (world.isLiquid(v) && world.blockName(v) === 'water') continue;
+		if (alsoFilled?.has(`${x + dx},${y + dy},${z + dz}`)) continue;
+		return false;
+	}
+	return true;
+}
+
 /** The cells of a placed building, in world coordinates (y absolute). */
 export function worldCells(bp: Blueprint, p: PlacedBuilding): Map<string, { x: number; y: number; z: number; b: string }> {
 	const out = new Map<string, { x: number; y: number; z: number; b: string }>();
@@ -42,7 +61,10 @@ export function buildingOps(world: WorldView, own: Ownership, bp: Blueprint, p: 
 	// Ground-layer columns, and the ones on its outer ring (they get a foundation down to the ground).
 	const floorCols = new Set<string>();
 	for (const c of cells.values()) if (c.y === p.floorY) floorCols.add(ck(c.x, c.z));
-	const ring = (x: number, z: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => !floorCols.has(ck(x + dx, z + dz)));
+	// Water on the floor layer gets a foundation under it too: never a pool over a cavity.
+	const wetCols = new Set<string>();
+	for (const c of cells.values()) if (c.y === p.floorY && LIQUID_NAMES.has(c.b)) wetCols.add(ck(c.x, c.z));
+	const ring = (x: number, z: number) => wetCols.has(ck(x, z)) || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => !floorCols.has(ck(x + dx, z + dz)));
 	for (let x = p.box.x0; x <= p.box.x1; x++) {
 		for (let z = p.box.z0; z <= p.box.z1; z++) {
 			for (let y = top; y > p.floorY; y--) {
@@ -78,7 +100,8 @@ export function buildingOps(world: WorldView, own: Ownership, bp: Blueprint, p: 
 	}
 	clears.sort((a, b) => b.y - a.y || a.x - b.x || a.z - b.z);
 	places.sort(snake);
-	return [...clears, ...places];
+	// Water last, once its basin stands.
+	return [...clears, ...places.filter((o) => !LIQUID_NAMES.has(o.b!)), ...places.filter((o) => LIQUID_NAMES.has(o.b!))];
 }
 
 /** The columns of a placed building that have a block on its floor layer. */

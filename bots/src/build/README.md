@@ -134,8 +134,12 @@ large buildings: block by block, a palace would take about ten hours.
      `planners/city.ts`), because their plans must stay exactly reproducible (the golden test). Adding a kind there
      changes their plans: update the golden fixtures in the same commit, and say so.
 5. **Rules:**
-   - Real catalog blocks only: never a liquid, TNT, sand or gravel (gravel only in park paths). "Water" is
-     `s.water`, a blue block.
+   - Real catalog blocks only: never lava, TNT, sand or gravel (gravel only in park paths).
+   - Water is real: `s.water` (`'water'`). Wall it in: every water cell needs a block or water on its four sides,
+     and under it (the floor layer stands on the ground: the engine lays a foundation under it). Water spreads sideways
+     into air and falls, so an open side floods. `test/build/liquids.test.ts` checks every building in every style,
+     and the engine places water last and only where it is walled in. A port over the sea needs no water block:
+     leave its basin open (`coastal`).
    - A city building fits one block: at most 19 × 19 including the path, and at most 17 deep behind the path.
    - Stay under `MAX_HEIGHT` (100).
    - A `doorX` needs air at `(doorX, 1, 0)` and `(doorX, 2, 0)`, and a path at `z = −1, −2`.
@@ -220,7 +224,8 @@ one with choices.
 - **Coastal buildings:** a `BuildingDef` with `coastal: true` (the Roman port) stands on the shore: its front on land
   facing the road, the rest a deck over water of any depth (never lava, the floor above the water; nothing is placed
   into the water). At least 40% of its lot must be water (`COASTAL_SHARE`), so it never lands inland.
-- **Water:** the engine never breaks water, and places into it only for a planner whose `lotLimits` sets
+- **Water:** a building's own water (walled in, above) is placed last. Beyond that the engine never breaks water,
+  and places into it only for a planner whose `lotLimits` sets
   `shallowWater` (the estate bots, Julien's exception: water at most 3 deep in a lot, filled with the foundation
   first; see the guide's rule 1). Docks, piers and bridges are decks one block
   above the water. `terrain.surface(x, z)` says `'liquid'` for water and stops there, so it does **not** check kids

@@ -33,7 +33,7 @@ import type { SearchCtx } from '../planners/planner.js';
 import { rulesSelector, type Selector } from '../selectors/selector.js';
 import { streetCols, type Box, type Col } from './geometry.js';
 import { KID_BUILD_GAP, LenientOwnership, nearBuild, type KidBuild } from './kid-builds.js';
-import { buildingOps, floorColsOf, lampOps, waterFillOps, type Op } from './ops.js';
+import { buildingOps, contained, floorColsOf, lampOps, LIQUID_NAMES, waterFillOps, type Op } from './ops.js';
 import { loadTownFile, nearKidOf, saveTownFile, type Town, type TownElement, type TownFile } from './state.js';
 import { KidMap, lotProblem, Terrain } from './terrain.js';
 
@@ -450,6 +450,11 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		} else if (cur !== 0) {
 			return o.world.blockName(cur) === op.b ? 'done' : 'skip';
 		}
+		// Water only where it stays put: its basin is built first (water ops come last), and the rest of the pool counts.
+		if (op.b !== null && LIQUID_NAMES.has(op.b) && !contained(o.world, op.x, op.y, op.z, plannedWater(e))) {
+			o.log({ k: 'water-skipped', t: clock(), cell, why: 'not walled in' });
+			return 'skip';
+		}
 		let v = verdict();
 		if (!v.ok) {
 			if (v.reason === 'edit gap') return 'retry';
@@ -614,6 +619,17 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		return 'done';
 	}
 
+	/** The water cells an element will place (the rest of a pool counts as water when one of its cells is judged). */
+	const waterPlans = new WeakMap<TownElement, Set<string>>();
+	function plannedWater(e: TownElement): Set<string> {
+		let s = waterPlans.get(e);
+		if (!s) {
+			s = new Set((e.ops ?? []).filter((op) => op.b !== null && LIQUID_NAMES.has(op.b)).map((op) => `${op.x},${op.y},${op.z}`));
+			waterPlans.set(e, s);
+		}
+		return s;
+	}
+
 	/** A batch's placed cells: the Tripwire (one edit), ownership, the shared registry, the counts. Returns its time. */
 	function recordPlaced(placed: ReadonlyArray<{ x: number; y: number; z: number; name: string }>, e: TownElement): number {
 		const now = clock();
@@ -737,6 +753,21 @@ export function runBuildBot(o: TownOpts): TownHandle {
 				}
 				cells.add(k);
 				go.push({ ...cell, name: op.b });
+			}
+			// Water stays only where walled in: drop any cell that is not (by the world, or by a block or water placed in this
+			// batch) until
+			// what is left holds together.
+			for (let changed = true; changed;) {
+				changed = false;
+				const filled = new Set([...go.map((c) => `${c.x},${c.y},${c.z}`), ...plannedWater(e)]);
+				for (let i = go.length - 1; i >= 0; i--) {
+					const c = go[i];
+					if (!LIQUID_NAMES.has(c.name) || contained(o.world, c.x, c.y, c.z, filled)) continue;
+					o.log({ k: 'water-skipped', t: clock(), cell: { x: c.x, y: c.y, z: c.z }, why: 'not walled in' });
+					go.splice(i, 1);
+					skipped++;
+					changed = true;
+				}
 			}
 			stats.current = `building ${e.label} (${e.next}/${ops.length})`;
 			if (go.length) {

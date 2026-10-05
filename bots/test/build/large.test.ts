@@ -27,7 +27,7 @@ describe('large library buildings', () => {
 			expect(bp.cells.size).toBeGreaterThan(4000);
 			for (const block of new Set([...bp.cells.values(), ...styleBlocksOf(style)])) {
 				expect(catalog.has(block), block).toBe(true);
-				expect(['water', 'lava', 'tnt', 'sand', 'red_sand', 'gravel'].includes(block), block).toBe(false);
+				expect(['lava', 'tnt', 'sand', 'red_sand', 'gravel'].includes(block), block).toBe(false);
 			}
 			for (const y of [1, 2]) expect(bp.cells.has(`${bp.doorX},${y},0`)).toBe(false);
 			for (const z of [-2, -1, 0]) expect(bp.cells.has(`${bp.doorX},0,${z}`)).toBe(true);

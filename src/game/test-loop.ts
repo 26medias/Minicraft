@@ -15,7 +15,7 @@ import { chunkIndex } from '../engine/world/coords';
 import type { ChunkJobs } from '../engine/world/chunk-jobs';
 
 /** `jobs` null/undefined → every chunk mounts synchronously; a ChunkJobs → streaming mounts go through it. */
-export type MakeLoopOpts = { lights?: LightRegistry | null; highlight?: FaceHighlight | null; seed?: number; jobs?: ChunkJobs | null; particles?: ParticleSystem | null; uvFor?: UvFn };
+export type MakeLoopOpts = { lights?: LightRegistry | null; highlight?: FaceHighlight | null; seed?: number; jobs?: ChunkJobs | null; particles?: ParticleSystem | null; uvFor?: UvFn; genVersion?: number; spawn?: [number, number, number] };
 
 /**
  * GameLoop's constructor only builds the LiquidScheduler; it never dereferences the renderer, so a
@@ -24,9 +24,10 @@ export type MakeLoopOpts = { lights?: LightRegistry | null; highlight?: FaceHigh
  */
 export function makeLoop(opts: MakeLoopOpts = {}) {
 	// uvFor: a stub by default (no tufts). Tests that compare with a worker pass uvFromTable of the worker's table.
-	const { lights = null, highlight = null, seed, jobs = null, particles = null, uvFor = () => [0, 0, 1, 1] } = opts;
+	const { lights = null, highlight = null, seed, jobs = null, particles = null, uvFor = () => [0, 0, 1, 1], genVersion, spawn } = opts;
 	// seed undefined → today's fixture: v1 world (64-high) with chunk (16,16) cleared. seed given → World.create(seed): 256-high v3 world.
-	const world = seed === undefined ? new World(1) : World.create(seed);
+	// genVersion given → that generator (3 = a wrap world without waiting for v4); else today's rule.
+	const world = seed === undefined ? new World(1) : genVersion !== undefined ? new World(seed, { height: 256, genVersion, saveVersion: 3 }) : World.create(seed);
 	if (seed === undefined) {
 		const c = world.ensureChunk(16, 16);
 		c.blocks.fill(AIR);
@@ -51,7 +52,8 @@ export function makeLoop(opts: MakeLoopOpts = {}) {
 		setSubmerged: () => {},
 	} as unknown as Renderer;
 	const keys: Keys = { forward: false, back: false, left: false, right: false, jump: false };
-	const player = new Player(seed === undefined ? [260, 40, 260] : [256.5, 200, 256.5]);
+	// Height only when a spawn is given: existing seeded tests rely on today's Player(…) default (64 → y clamped to 120).
+	const player = spawn ? new Player(spawn, world.height) : new Player(seed === undefined ? [260, 40, 260] : [256.5, 200, 256.5]);
 	const cam = new FpCamera();
 	const loop = new GameLoop(world, renderer, cam, player, keys, uvFor, particles, null, lights, highlight, jobs);
 	loop.start();

@@ -109,3 +109,14 @@ describe('chunk scheduler (spec §6.2)', () => {
 		expect(r.mounts).toEqual([]);
 	});
 });
+
+describe('wrapped distances (planet spec §A3)', () => {
+	const I = (cx: number, cz: number) => cx * 32 + cz;
+	// Red on main: chebyshev(I(0, 5), 31, 5) is 31 and there is no wraps parameter.
+	it('chunk 0 is one chunk from chunk 31 on a wrap world and 31 on a walled one', () => {
+		expect(chebyshev(I(0, 5), 31, 5, true)).toBe(1);
+		expect(chebyshev(I(0, 5), 31, 5, false)).toBe(31);
+		expect(chebyshev(I(0, 5), 31, 5)).toBe(31);
+		expect(orderStream(new Set([I(25, 5), I(0, 5)]), 31, 5, true)).toEqual([I(0, 5), I(25, 5)]);
+	});
+});

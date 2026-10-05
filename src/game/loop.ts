@@ -18,7 +18,7 @@ import { tntKey, TNT_CHAIN_FUSE } from './tnt';
 import { cellInBox, detonate, playerBox, yawDir } from './blast-shapes';
 import { updateLightsForBlockChange } from '../engine/world/lighting';
 import { LiquidScheduler } from './liquid-scheduler';
-import { chunkIndex, chunkIndexOrNeg, WORLD_CHUNKS_Z } from '../engine/world/coords';
+import { chunkIndex, WORLD_CHUNKS_Z, chunkDistX, nearImageX } from '../engine/world/coords';
 import { planFrame, chebyshev, budgetFor, MESH_RADIUS, UNMOUNT_RADIUS, DATA_RADIUS } from './chunk-scheduler';
 import { areaBounds, areaCells, inHeldZone, isMultiBlock, isRemovableId, miningDuration, removableCellsBy, type AreaBounds } from './tools';
 import type { PickaxeTier } from '../data/crafting.data';
@@ -66,20 +66,21 @@ export type BlockBrokenEvent = {
 
 /** removeBlocks' rule for one cell: in bounds, solid, and breakable (hardness > 0 — bedrock never is). */
 export function isRemovable(world: World, x: number, y: number, z: number): boolean {
-	if (!world.inBounds(x, y, z)) return false;
-	return isRemovableId(world.getBlock(x, y, z));
+	const r = world.resolve(x, y, z);
+	if (!r) return false;
+	return isRemovableId(world.getBlock(r.x, y, z));
 }
 
 /** The cells of `cells` that removeBlocks would actually remove: what the area highlight glows. */
 export function removableCells(world: World, cells: ReadonlyArray<{ x: number; y: number; z: number }>): Array<{ x: number; y: number; z: number }> {
-	return removableCellsBy((x, y, z) => (world.inBounds(x, y, z) ? world.getBlock(x, y, z) : -1), cells);
+	return removableCellsBy((x, y, z) => (world.resolve(x, y, z) ? world.getBlock(x, y, z) : -1), cells);
 }
 
 /** Time a new chunk needs (generate + light, measured ≈ 7.5 ms median on v3): don't start one with less left. */
 const CHUNK_GEN_RESERVE_MS = 10;
 
 export class GameLoop {
-	/** All keyed by the flat chunk index (coords.chunkIndex); only ever filled through chunkIndexOrNeg. */
+	/** All keyed by the flat chunk index (coords.chunkIndex); only ever filled through World.chunkIndexOf. */
 	private streamSet = new Set<number>();
 	private editLane = new Set<number>();
 	/**
@@ -172,6 +173,7 @@ export class GameLoop {
 	/** A block read that never generates a chunk (air where none is loaded): the per-frame effects use it. */
 	private peek = (x: number, y: number, z: number): BlockId => {
 		if (y < 0 || y >= this.world.height) return 0;
+		x = this.world.canonX(x);
 		const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
 		return this.world.getChunk(cx, cz)?.get(x - cx * 16, y, z - cz * 16) ?? 0;
 	};
@@ -199,7 +201,7 @@ export class GameLoop {
 			// DEV assertion (spec §3.E): no scheduler read may reach beyond the data ring of the CURRENT player chunk.
 			(x, z) => {
 				const pcx = Math.floor(this.player.position[0] / 16), pcz = Math.floor(this.player.position[2] / 16);
-				return Math.max(Math.abs(Math.floor(x / 16) - pcx), Math.abs(Math.floor(z / 16) - pcz)) <= DATA_RADIUS;
+				return Math.max(chunkDistX(Math.floor(x / 16), pcx, this.world.wraps), Math.abs(Math.floor(z / 16) - pcz)) <= DATA_RADIUS;
 			},
 		);
 		if (this.jobs) {
@@ -210,7 +212,7 @@ export class GameLoop {
 
 	/** Spec §3.D "wanted": within MESH_RADIUS of the CURRENT player chunk (the enqueue ring, not the evictor's). */
 	private wanted(i: number): boolean {
-		return chebyshev(i, Math.floor(this.player.position[0] / 16), Math.floor(this.player.position[2] / 16)) <= MESH_RADIUS;
+		return chebyshev(i, Math.floor(this.player.position[0] / 16), Math.floor(this.player.position[2] / 16), this.world.wraps) <= MESH_RADIUS;
 	}
 
 	/** Fresh reply (all 9 slots checked by ChunkJobs): store sunlit, mount, and re-dirty mounted axis neighbours shadowOnly if the sunlit changed. */
@@ -271,7 +273,7 @@ export class GameLoop {
 	 * when its sunlitHash changed.
 	 */
 	markChunkDirty(cx: number, cz: number, opts?: { edit?: boolean; shadowOnly?: boolean }) {
-		const i = chunkIndexOrNeg(cx, cz);
+		const i = this.world.chunkIndexOf(cx, cz);
 		if (i < 0) return;
 		if (opts?.edit) {
 			this.editLane.add(i);
@@ -285,7 +287,7 @@ export class GameLoop {
 	/** `lane` 'bulk': the touched chunks re-mesh through the bulk lane instead of synchronously (liquid updates). */
 	/** Queue a chunk in the bulk lane (spread re-mesh), unless it is already in the edit lane this frame. */
 	private markChunkBulk(cx: number, cz: number): void {
-		const i = chunkIndexOrNeg(cx, cz);
+		const i = this.world.chunkIndexOf(cx, cz);
 		if (i < 0 || this.editLane.has(i)) return;
 		// It must re-mesh whatever its sunlit does: a shadowOnly flag would let the sunlitHash skip drop it.
 		this.shadowOnly.delete(i);
@@ -294,6 +296,7 @@ export class GameLoop {
 	}
 
 	applyLightUpdate(x: number, y: number, z: number, lane: 'edit' | 'bulk' = 'edit'): void {
+		x = this.world.canonX(x);
 		const getLampColor = (lx: number, ly: number, lz: number): string | null =>
 			this.lights?.getColor(lx, ly, lz) ?? null;
 		const t0 = performance.now();
@@ -331,6 +334,7 @@ export class GameLoop {
 	 * edge. All go to the edit lane: both sides of a shared face must re-mesh for it to appear.
 	 */
 	markChunkDirtyAround(wx: number, wz: number) {
+		wx = this.world.canonX(wx);
 		const cx = Math.floor(wx / 16);
 		const cz = Math.floor(wz / 16);
 		const edit = { edit: true };
@@ -434,8 +438,10 @@ export class GameLoop {
 		const stride = Math.max(1, Math.ceil(cells.length / REMOVE_PARTICLE_CAP));
 		let k = 0;
 		const batch = this.newBatch();
-		for (const { x, y, z } of cells) {
-			if (!isRemovable(this.world, x, y, z)) continue;
+		for (const cell of cells) {
+			const r = this.world.resolve(cell.x, cell.y, cell.z);
+			if (!r || !isRemovable(this.world, r.x, r.y, r.z)) continue;
+			const { x, y, z } = r;
 			const id = this.world.getBlock(x, y, z);
 			// Spread the capped particles over the whole batch: detonate() lists cells bottom-up, so the first 16 are buried.
 			this.clearBlockEffects(x, y, z, id, k++ % stride === 0);
@@ -458,8 +464,12 @@ export class GameLoop {
 		const placed: Array<{ x: number; y: number; z: number }> = [];
 		const box = playerBox(this.player.position);
 		const batch = this.newBatch();
-		for (const { x, y, z } of cells) {
-			if (!this.world.inBounds(x, y, z) || this.world.getBlock(x, y, z) !== AIR || cellInBox(x, y, z, box)) continue;
+		const px = this.player.position[0];
+		for (const cell of cells) {
+			const r = this.world.resolve(cell.x, cell.y, cell.z);
+			if (!r) continue;
+			const { x, y, z } = r;
+			if (this.world.getBlock(x, y, z) !== AIR || cellInBox(nearImageX(x, px, this.world.wraps), y, z, box)) continue;
 			this.world.setBlock(x, y, z, blockId);
 			placed.push({ x, y, z });
 			this.batchCell(batch, x, y, z);
@@ -489,7 +499,7 @@ export class GameLoop {
 		const lx = x - cx * 16, lz = z - cz * 16;
 		dirty.add(chunkIndex(cx, cz));
 		for (const [ex, ez, on] of [[cx - 1, cz, lx === 0], [cx + 1, cz, lx === 15], [cx, cz - 1, lz === 0], [cx, cz + 1, lz === 15]] as const) {
-			const i = on ? chunkIndexOrNeg(ex, ez) : -1;
+			const i = on ? this.world.chunkIndexOf(ex, ez) : -1;
 			if (i >= 0) dirty.add(i);
 		}
 		const edited = this.world.getChunk(cx, cz)!;
@@ -506,7 +516,7 @@ export class GameLoop {
 	/** A batch's lanes: the anchor's chunk to the edit lane, every other dirty chunk to the bulk lane, SE shadow neighbours shadow-only. */
 	private routeBatch(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }, anchor: { x: number; y: number; z: number }): void {
 		const { dirty, shadow } = batch;
-		const a = chunkIndexOrNeg(Math.floor(anchor.x / 16), Math.floor(anchor.z / 16));
+		const a = this.world.chunkIndexOf(Math.floor(this.world.canonX(anchor.x) / 16), Math.floor(anchor.z / 16));
 		for (const i of dirty) {
 			// It must re-mesh whatever its sunlit does: a shadowOnly flag would let the sunlitHash skip drop it.
 			this.shadowOnly.delete(i);
@@ -551,7 +561,7 @@ export class GameLoop {
 	placeBlock(hit: VoxelHit, id: BlockId, lampColor: string): boolean {
 		if (!placeBlock(this.world, hit, id, { position: this.player.position, size: [0.6, 1.8, 0.6] })) return false;
 		const [dx, dy, dz] = FACE_OFFSET[hit.face];
-		const x = hit.x + dx, y = hit.y + dy, z = hit.z + dz;
+		const x = this.world.canonX(hit.x + dx), y = hit.y + dy, z = hit.z + dz;
 		if (id === LAMP_ID) this.lights?.add(x, y, z, lampColor);
 		this.markChunkDirtyAround(hit.x, hit.z);
 		this.applyLightUpdate(x, y, z);
@@ -644,7 +654,7 @@ export class GameLoop {
 		for (let bx = Math.floor(box.min[0]); bx <= Math.floor(box.max[0]); bx++)
 			for (let by = Math.floor(box.min[1]); by <= Math.floor(box.max[1]); by++)
 				for (let bz = Math.floor(box.min[2]); bz <= Math.floor(box.max[2]); bz++)
-					if (cellInBox(bx, by, bz, box) && this.world.inBounds(bx, by, bz) && isSolid(this.world.getBlock(bx, by, bz))) return true;
+					if (cellInBox(bx, by, bz, box) && this.world.resolve(bx, by, bz) !== null && isSolid(this.world.getBlock(bx, by, bz))) return true;
 		return false;
 	}
 
@@ -744,7 +754,7 @@ export class GameLoop {
 	private evict() {
 		const pcx = Math.floor(this.player.position[0] / 16), pcz = Math.floor(this.player.position[2] / 16);
 		for (const i of this.mountedChunks) {
-			if (chebyshev(i, pcx, pcz) > UNMOUNT_RADIUS) {
+			if (chebyshev(i, pcx, pcz, this.world.wraps) > UNMOUNT_RADIUS) {
 				const cx = Math.floor(i / WORLD_CHUNKS_Z), cz = i % WORLD_CHUNKS_Z;
 				this.renderer.unmountChunk(cx, cz);
 				this.mountedChunks.delete(i);
@@ -754,12 +764,12 @@ export class GameLoop {
 		}
 		// Queued work the player has left behind: an entry outside MESH_RADIUS is unwanted (same test as a worker
 		// reply's wanted()). Mounting it would regenerate its whole 3×3, up to 17 chunks away, for nothing.
-		for (const i of this.streamSet) if (chebyshev(i, pcx, pcz) > MESH_RADIUS) this.streamSet.delete(i);
-		for (const i of this.shadowOnly) if (chebyshev(i, pcx, pcz) > MESH_RADIUS) this.shadowOnly.delete(i);
-		for (const i of this.bulkLane) if (chebyshev(i, pcx, pcz) > MESH_RADIUS) this.bulkLane.delete(i);
+		for (const i of this.streamSet) if (chebyshev(i, pcx, pcz, this.world.wraps) > MESH_RADIUS) this.streamSet.delete(i);
+		for (const i of this.shadowOnly) if (chebyshev(i, pcx, pcz, this.world.wraps) > MESH_RADIUS) this.shadowOnly.delete(i);
+		for (const i of this.bulkLane) if (chebyshev(i, pcx, pcz, this.world.wraps) > MESH_RADIUS) this.bulkLane.delete(i);
 		// Multiplayer (spec §6): `modified` does not pin; generation plus the overlay rebuild the chunk.
 		for (const c of this.world.allChunks()) {
-			if ((!c.modified || !this.world.modifiedPins) && Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz)) > DATA_RADIUS) {
+			if ((!c.modified || !this.world.modifiedPins) && Math.max(chunkDistX(c.cx, pcx, this.world.wraps), Math.abs(c.cz - pcz)) > DATA_RADIUS) {
 				const i = chunkIndex(c.cx, c.cz);
 				if (this.inFlightIndex.has(i)) continue; // its reply is still owed; onJobReply's wanted() discards it
 				this.world.dropChunk(c.cx, c.cz);
@@ -903,12 +913,12 @@ export class GameLoop {
 	private loadNearbyChunks() {
 		const pcx = Math.floor(this.player.position[0] / 16);
 		const pcz = Math.floor(this.player.position[2] / 16);
-		const pc = chunkIndexOrNeg(pcx, pcz);
+		const pc = this.world.chunkIndexOf(pcx, pcz);
 		this.moving = pc !== this.lastPlayerChunk || this.horizontalSpeed > 0.5;
 		this.lastPlayerChunk = pc;
 		for (let dx = -MESH_RADIUS; dx <= MESH_RADIUS; dx++) {
 			for (let dz = -MESH_RADIUS; dz <= MESH_RADIUS; dz++) {
-				const i = chunkIndexOrNeg(pcx + dx, pcz + dz);
+				const i = this.world.chunkIndexOf(pcx + dx, pcz + dz);
 				if (i < 0 || this.mountedChunks.has(i) || this.inFlightIndex.has(i)) continue;
 				this.streamSet.add(i);
 			}
@@ -975,7 +985,7 @@ export class GameLoop {
 
 	/** Shared prologue of both mount paths: ensure the chunk (arrival re-dirty), liquid scan, ensure the 3×3. */
 	private prepareChunk(i: number): Chunk {
-		// Indices only ever come from chunkIndexOrNeg, so (cx, cz) is in the world.
+		// Indices only ever come from World.chunkIndexOf, so (cx, cz) is in the world.
 		const cx = Math.floor(i / WORLD_CHUNKS_Z),
 			cz = i % WORLD_CHUNKS_Z;
 		const existed = !!this.world.getChunk(cx, cz);
@@ -1075,6 +1085,7 @@ export class GameLoop {
 					playerCz: pcz,
 					moving: this.moving,
 					initialLoad: this.initialLoad,
+					wraps: this.world.wraps,
 				},
 				() => performance.now(),
 				(i, lane) => {

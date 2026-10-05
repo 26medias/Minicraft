@@ -1,4 +1,4 @@
-import { WORLD_CHUNKS_Z } from '../engine/world/coords';
+import { WORLD_CHUNKS_Z, chunkDistX } from '../engine/world/coords';
 export { MESH_RADIUS, UNMOUNT_RADIUS, DATA_RADIUS } from '../engine/world/radii';
 
 // 20, not the spec's first 30: 30 ms of chunk work + ~15 ms of rendering left no headroom under the 50 ms
@@ -11,18 +11,18 @@ export function budgetFor(moving: boolean, initialLoad: boolean): number {
 	return initialLoad || !moving ? BUDGET_STILL_MS : BUDGET_MOVING_MS;
 }
 
-/** Chebyshev distance in chunks from a flat chunk index to the player's chunk. */
-export function chebyshev(index: number, playerCx: number, playerCz: number): number {
+/** Chebyshev distance in chunks from a flat chunk index to the player's chunk; x wraps on a wrap world. */
+export function chebyshev(index: number, playerCx: number, playerCz: number, wraps = false): number {
 	const cx = Math.floor(index / WORLD_CHUNKS_Z),
 		cz = index % WORLD_CHUNKS_Z;
-	return Math.max(Math.abs(cx - playerCx), Math.abs(cz - playerCz));
+	return Math.max(chunkDistX(cx, playerCx, wraps), Math.abs(cz - playerCz));
 }
 
 /** Stable sort by Chebyshev distance; ties keep iteration (insertion) order. */
-export function orderStream(stream: Iterable<number>, playerCx: number, playerCz: number): number[] {
+export function orderStream(stream: Iterable<number>, playerCx: number, playerCz: number, wraps = false): number[] {
 	const items: { i: number; d: number; k: number }[] = [];
 	let k = 0;
-	for (const i of stream) items.push({ i, d: chebyshev(i, playerCx, playerCz), k: k++ });
+	for (const i of stream) items.push({ i, d: chebyshev(i, playerCx, playerCz, wraps), k: k++ });
 	items.sort((a, b) => a.d - b.d || a.k - b.k); // explicit tie-break on insertion, not on cx/cz
 	return items.map((x) => x.i);
 }
@@ -41,6 +41,8 @@ export type FrameInput = {
 	playerCz: number;
 	moving: boolean;
 	initialLoad: boolean;
+	/** Planet spec §A3: wrap x distances. */
+	wraps?: boolean;
 };
 /** `bulk`: the bulk chunks posted or meshed this frame; a refused one (worker full) is not in it. */
 export type FrameResult = { edits: number[]; bulk: number[]; mounts: number[]; elapsedMs: number };
@@ -66,7 +68,7 @@ export function planFrame(
 	}
 	const bulk: number[] = [];
 	const bulkMax = input.bulkMax ?? Infinity;
-	for (const i of orderStream(input.bulk, input.playerCx, input.playerCz)) {
+	for (const i of orderStream(input.bulk, input.playerCx, input.playerCz, input.wraps ?? false)) {
 		// Also in the edit lane this frame: already meshed synchronously above; posting it too wastes a worker slot.
 		if (input.editLane.has(i)) continue;
 		if (bulk.length >= bulkMax) break;
@@ -77,7 +79,7 @@ export function planFrame(
 	if (edits.length > 0) return { edits, bulk, mounts: [], elapsedMs: now() - start };
 	const budget = budgetFor(input.moving, input.initialLoad);
 	const mounts: number[] = [];
-	for (const i of orderStream(input.stream, input.playerCx, input.playerCz)) {
+	for (const i of orderStream(input.stream, input.playerCx, input.playerCz, input.wraps ?? false)) {
 		// Checked before each mount; the first always runs (a cold mount overshoots the 6 ms
 		// budget: that IS the winning 1-chunk/frame probe).
 		if (mounts.length > 0 && now() - start >= budget) break;

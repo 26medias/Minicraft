@@ -64,6 +64,14 @@ export const DISTRICT_GAP = 8;
 export const PACKED_GAP = 3;
 
 /** How long an element whose blast a player blocks is set aside while the bot builds the rest (then tried again). */
+/** How far from where it stood a bot that found no place goes to idle (its own direction, from its name). */
+export const IDLE_OFFSET = 8;
+
+/** How far from the spawn a bot with nothing to search beside roams after a failed search. */
+export const ROAM_MIN = 120;
+
+export const ROAM_MAX = 300;
+
 export const HOLD_MS = 5 * 60_000;
 
 /** Once everything else is built, an element held this long (a player stays by it) is given up: the place is finished. */
@@ -264,6 +272,20 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		return out;
 	}
 
+	/** The bot's own angle (from its name): its idle spot and its roaming spiral start there. */
+	const nameAngle = (() => {
+		let h = 0;
+		for (const ch of o.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+		return (h % 360) * (Math.PI / 180);
+	})();
+	/** The n-th roaming anchor: a spiral around the spawn, 120 to 300 out, a golden angle apart (never the rng stream). */
+	const roamSpot = (n: number): Col => {
+		const r = ROAM_MIN + ((n - 1) % 4) * ((ROAM_MAX - ROAM_MIN) / 3);
+		const a = nameAngle + n * 2.39996;
+		return { x: Math.round(o.spawn.x + Math.cos(a) * r), z: Math.round(o.spawn.z + Math.sin(a) * r) };
+	};
+	/** Where the bot idles while no place is found (set the first time). */
+	let idleSpot: Col | null = null;
 	/** Plans that found no place in a row (a packed bot then searches beside another district). */
 	let failedPlans = 0;
 
@@ -278,9 +300,12 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		// A packed bot that found nothing next to its last district tries next to each other district in turn.
 		const pool = o.def.packed && ownLast ? [ownLast, ...olderCities.filter((b) => b !== ownLast)] : [];
 		const last = pool.length ? pool[failedPlans % pool.length] : ownLast;
+		// A bot with no districts to search beside (a village, anchored on the kid) that found nothing there roams: each
+		// try searches around another spot of the world.
+		const roam = !last && failedPlans > 0 ? roamSpot(failedPlans) : null;
 		const anchor = last
 			? { x: Math.round((last.x0 + last.x1) / 2), z: Math.round((last.z0 + last.z1) / 2) }
-			: kid ? { x: Math.round(kid.x), z: Math.round(kid.z) } : { x: Math.round(o.spawn.x), z: Math.round(o.spawn.z) };
+			: roam ?? (kid ? { x: Math.round(kid.x), z: Math.round(kid.z) } : { x: Math.round(o.spawn.x), z: Math.round(o.spawn.z) });
 		const maxR = o.maxRadius ?? o.def.searchRadius ?? 90;
 		let lastTer: Terrain | null = null;
 		stats.current = `looking for a place for a ${what}`;
@@ -1033,7 +1058,11 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			// A full world: each failed search waits twice as long as the last (at most 16×), so searching stays cheap.
 			const wait = (o.retryMs ?? 60_000) * 2 ** Math.min(Math.max(0, failedPlans - 1), 4);
 			stats.current = `no place for a ${what} found; trying again in ${Math.round(wait / 60_000)} min`;
-			await sleep(wait);
+			// Meanwhile it wanders around a spot of its own (a direction from its name): bots that joined at the same spawn
+			// never stand inside each other, and a kid sees them alive, not frozen.
+			const p = o.body.pose();
+			idleSpot ??= { x: Math.round(p.x + Math.cos(nameAngle) * IDLE_OFFSET), z: Math.round(p.z + Math.sin(nameAngle) * IDLE_OFFSET) };
+			await restNear(idleSpot, p.y, wait);
 			return;
 		}
 		for (let i = 0; i < t.elements.length; i++) {

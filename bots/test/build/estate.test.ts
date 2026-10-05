@@ -198,7 +198,6 @@ describe('a planned district', () => {
 		writeFileSync(statePath, JSON.stringify({ v: 1, town: null, past: [a, b], owned: {}, pastKinds: [] }));
 		const anchors: string[] = [];
 		const times: number[] = [];
-		let t = 1_000_000;
 		const h = runBuildBot({
 			def: { ...mansionBot, planner: () => ({
 				...mansionBot.planner(),
@@ -209,7 +208,8 @@ describe('a planned district', () => {
 				},
 			}) },
 			name: 'Bot', body, world, spawn: { x: 256, y: 0, z: 256 }, noEdits: true, statePath, log: () => undefined,
-			rng: seededRng(11), clock: () => (t += 700), paceMs: 0, known, maxRadius: 150, retryMs: 100,
+			// The real clock: the backoff is measured in real time, and the idle wander between tries runs on it.
+			rng: seededRng(11), clock: () => Date.now(), paceMs: 0, known, maxRadius: 150, retryMs: 100,
 		});
 		const end = Date.now() + 60_000;
 		while (Date.now() < end && anchors.length < 9) await new Promise((r) => setTimeout(r, 20));

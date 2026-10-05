@@ -78,6 +78,8 @@ new THREE.MeshBasicMaterial({
 
 `depthWrite: false` lets opaque geometry behind water still render without z-fighting; `DoubleSide` means you can see the water surface from underwater too.
 
+The texture moves: water and lava are sampled by world position and slide inside their atlas tiles (tops drift, sides pour down, lava slower and pulsing), and water tops glint in the sun. See "Small effects" in `docs/lighting.md`.
+
 ## Flow scheduler
 
 Lives in `src/game/liquid-scheduler.ts`. Instantiated by `GameLoop` and ticked each frame with `dt`. Each tick runs a sponge phase, then drain, spread, reaction — on a snapshot of the current frontier, then decays the frontier.

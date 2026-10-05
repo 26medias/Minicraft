@@ -2312,6 +2312,12 @@
 		"commit": "28e38cab7c1f03f86364ef704f705bebcc13cb3d",
 		"sha256": "537b4cf7175717be680e3f3b6ba688c0da94f453e5f08e03ecee62357a29ff45"
 	},
+	"short_grass": {
+		"pack": "ppce",
+		"file": "assets/minecraft/textures/block/grass.png",
+		"commit": "28e38cab7c1f03f86364ef704f705bebcc13cb3d",
+		"sha256": "a48b245d19996f980d1ccf29e31976260387b56ef8e95526c74f8f62c64c646e"
+	},
 	"shroomlight": {
 		"pack": "ppce",
 		"file": "assets/minecraft/textures/block/shroomlight.png",

@@ -155,6 +155,22 @@ Invalidation: a block change flags the containing chunk and its three SE neighbo
 
 **Grade.** `applyGrade` adds a little saturation and a gentle S-curve to the three chunk materials, before fog, so fogged terrain still meets the sky. The liquid material adds `transparent: true, depthWrite: false, side: DoubleSide` so water surfaces alpha-blend without occluding geometry behind them and are visible from both sides.
 
+## Small effects
+
+Cheap touches, all on the chunk materials' existing draw calls (`src/engine/render/motion.ts`), driven by one shared `uTime` uniform the renderer sets each frame (wrapped every 600 s).
+
+**Grass tufts.** About 3 in 10 grass tops with air above carry two crossed planes of the `short_grass` sprite (a grey mask tinted like the grass top), 0.5 to 0.85 blocks tall and nudged off-centre. The mesher emits them into the opaque mesh (both windings, since that material culls back faces), placed by a hash of the world cell, so they are the same in every session and for both players in multiplayer. Each end takes the grass top's corner light, so a tuft in shadow is shaded. They are decoration only: not blocks, no collision, not mineable, and building on the grass top removes the tuft at the next re-mesh. The tips carry `normal.y = 2` (the chunk materials do no lighting, so the normal is free), which the opaque material's vertex shader reads to sway them in a breeze. About 10% more opaque triangles per chunk; mesh time unchanged.
+
+**Moving liquids.** The liquid material samples water and lava by world position instead of by the face's UVs, wrapping inside the atlas tile (`textureGrad` with the unwrapped coordinate's derivatives, so the seam does not drop to the smallest mip). Tops drift slowly, sides pour downward, a small warp makes it swirl; lava runs at a third of the speed and pulses in brightness. Since the pattern follows world position, it also runs on across block edges.
+
+**Sun glint.** Water tops sparkle where the sun reflects toward the camera off small moving ripples, computed per texture pixel so it reads as pixel glitter, each pixel twinkling on its own beat. It is scaled by the vertex's sun factor minus cloud shadow, so shaded water does not glint.
+
+**Under water or lava.** The loop checks the block at the eye each frame and calls `Renderer.setSubmerged`: fog pulls in (water 1–20 blocks, lava 0–3) and fades to the medium's colour instead of the sky (`uFogTint`, patched into the fog chunk after `installSkyFog`; materials without the uniform keep the sky), and a full-screen quad drawn last tints the world. The HUD is DOM, so it stays untinted.
+
+**Lava embers.** `EmberSpawner` (`src/game/embers.ts`) samples 6 random columns within 14 blocks of the eye every 0.1 s, finds open lava surfaces, and sometimes pops a small orange spark out of one (`ParticleSystem.spawnEmber`, at most 24 alive, one shared geometry and material). Its cost does not depend on how much lava there is.
+
+**Graphics settings.** The Graphics view of the Esc menu (`src/ui/graphics-panel.ts`) switches each effect above except the underwater tint, plus clouds (with their shadows) and half resolution. Per device, under `minicraft:v1:graphics` (`src/persistence/graphics-settings.ts`), applied live: sway, liquid motion and sparkle are uniforms (no recompile); clouds off hides the layer and zeroes cloud shadows; half resolution halves the pixel ratio with `image-rendering: pixelated`. Tufts off re-meshes every mounted chunk through the bulk lane, and `ChunkJobs.setTufts` drops replies meshed before the switch.
+
 ## Code map
 
 - `src/engine/world/lighting.ts` — BFS module (`fillChunkLights`, `updateLightsForBlockChange`, helpers).
@@ -164,7 +180,8 @@ Invalidation: a block change flags the containing chunk and its three SE neighbo
 - `src/engine/world/mesher.ts` — `cornerColor` (light, sun/sky split, AO, shadow per face corner) and the opaque/liquid/translucent vertex pipelines.
 - `src/engine/render/sky.ts` — `skyColor`, `SkyDome`, `installSkyFog`, `applyGrade`.
 - `src/engine/render/clouds.ts` — the cloud pattern, `Clouds` (mesh and drift), `applyChunkShading` (cloud shadow + grade for the chunk materials).
-- `src/engine/render/renderer.ts` — `MeshBasicMaterial` setup, `mountChunkMesh` writing the `color` attribute.
+- `src/engine/render/motion.ts` — tuft sway, liquid motion and glint, the underwater fog tint.
+- `src/engine/render/renderer.ts` — `MeshBasicMaterial` setup, `mountChunkMesh` writing the `color` attribute, `setSubmerged`.
 - `src/game/loop.ts` — `applyLightUpdate` wiring; called after every block edit.
 
 ## Known trade-offs

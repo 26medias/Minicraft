@@ -158,3 +158,6 @@ backup/
 # Local bots: per-target/world state, logs, the live acknowledgement, and the live token
 bots/.state/
 bots/.env.live
+
+# DB-IP Lite country database, downloaded by deploy.sh (play log)
+api/geo/

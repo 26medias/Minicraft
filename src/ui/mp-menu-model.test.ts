@@ -186,21 +186,4 @@ describe('MpApi', () => {
 		expect(body).toEqual({ name: 'Castle', seed: 42, mustMine: true, gen: 3 });
 		expect(r.uuid).toBe('n');
 	});
-
-	it('deleteWorld: 204 → ok, 409 → occupied, anything else throws', async () => {
-		let status = 204;
-		let url = '';
-		vi.stubGlobal('fetch', async (u: string, init: RequestInit) => {
-			url = u;
-			expect(init.method).toBe('DELETE');
-			return new Response(null, { status });
-		});
-		const api = new MpApi('http://h', 't');
-		expect(await api.deleteWorld('a b')).toBe('ok');
-		expect(url).toBe('http://h/worlds/a%20b');
-		status = 409;
-		expect(await api.deleteWorld('a')).toBe('occupied');
-		status = 500;
-		await expect(api.deleteWorld('a')).rejects.toThrow();
-	});
 });

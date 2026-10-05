@@ -99,11 +99,10 @@ async function main() {
 	const badId = await fetch(`${BASE}/worlds/not-a-uuid`);
 	check('non-uuid id gets 400', badId.status === 400, `status ${badId.status}`);
 
+	// No DELETE route: the smoke world stays; remove it by hand with gcloud storage rm.
 	const del = await fetch(`${BASE}/worlds/${id}`, { method: 'DELETE' });
-	check('DELETE 204', del.status === 204, `status ${del.status}`);
-
-	const gone = await fetch(`${BASE}/worlds/${id}`);
-	check('GET after delete 404', gone.status === 404, `status ${gone.status}`);
+	check('DELETE is refused (404)', del.status === 404, `status ${del.status}`);
+	console.log(`    left behind: worlds/${id}.json`);
 
 	console.log(failures === 0 ? '==> smoke passed' : `==> ${failures} check(s) FAILED`);
 	process.exit(failures === 0 ? 0 : 1);

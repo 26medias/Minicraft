@@ -31,12 +31,13 @@ export class MpApi {
 		return (await res.json()) as MpWorldRow;
 	}
 
-	/** `'occupied'` is the server's 409: someone is online in that world. */
-	async deleteWorld(uuid: string, timeoutMs = 8000): Promise<'ok' | 'occupied'> {
-		const res = await this.call('DELETE', `/worlds/${encodeURIComponent(uuid)}`, undefined, timeoutMs);
-		if (res.status === 409) return 'occupied';
-		if (!res.ok) throw new Error(`DELETE /worlds: ${res.status}`);
-		return 'ok';
+	/** ICE servers for voice (`GET /ice`): STUN, plus short-lived TURN credentials when the server has a key. */
+	async iceServers(timeoutMs = 4000): Promise<RTCIceServer[]> {
+		const res = await this.call('GET', '/ice', undefined, timeoutMs);
+		if (!res.ok) throw new Error(`GET /ice: ${res.status}`);
+		const body = (await res.json()) as { iceServers?: unknown };
+		if (!Array.isArray(body.iceServers)) throw new Error('GET /ice: no iceServers');
+		return body.iceServers as RTCIceServer[];
 	}
 
 	/**

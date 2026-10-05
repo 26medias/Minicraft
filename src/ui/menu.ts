@@ -359,7 +359,7 @@ export class MainMenu {
 		const plan = loaded.kind === 'set' && loaded.plan.mode === 'solo' ? loaded.plan : null;
 		const locked = loaded.kind !== 'none';
 		const all = singleModel({ worlds, created: locked ? null : this.created, state, max: null });
-		// Under a plan: only the plan's world when it is locked; no New World, no Delete.
+		// Under a plan: only the plan's world when it is locked; no New World. (No Delete at all: worlds are never deleted from the site.)
 		const lockedRow = plan?.worldId ? findWorld(all.worlds, plan.worldId) : null;
 		const m = plan?.worldId ? { ...all, worlds: lockedRow ? [lockedRow] : [], selectedId: lockedRow?.id ?? null } : all;
 		let selectedId = m.selectedId;
@@ -398,7 +398,6 @@ export class MainMenu {
 			badge.textContent = BADGE_TEXT[w.badge];
 			row.append(label, badge);
 			row.onclick = () => { selectedId = w.id; remember(); paintSelection(); };
-			if (!locked) row.appendChild(this.deleteButton(w, row));
 			list.appendChild(row);
 		}
 		if (m.worlds.length === 0) {
@@ -436,36 +435,6 @@ export class MainMenu {
 			}, 'menu-small');
 		}
 		this.backButton(card);
-	}
-
-	private deleteButton(w: SingleRow, row: HTMLElement): HTMLButtonElement {
-		const del = document.createElement('button');
-		del.className = 'delete';
-		del.textContent = 'Delete';
-		del.onclick = async (e) => {
-			e.stopPropagation();
-			if (w.badge === 'new') {
-				// Never saved: dropping it is enough.
-				this.created = null;
-				void this.renderSingle();
-				return;
-			}
-			const where = w.badge === 'cloud' ? 'the cloud' : 'this device';
-			if (!confirm(`Delete "${w.name}" from ${where}?`)) return;
-			del.disabled = true;
-			try {
-				await this.adapter.deleteWorld(w.id);
-				await this.renderSingle();
-			} catch {
-				// Without this the row would vanish as though the delete worked.
-				del.disabled = false;
-				const err = document.createElement('div');
-				err.className = 'menu-warning';
-				err.textContent = `Could not delete "${w.name}". It is still there.`;
-				row.appendChild(err);
-			}
-		};
-		return del;
 	}
 
 	/** The Audio screen (sound spec §8): the same sliders as the Esc menu's Audio view. */
@@ -1172,70 +1141,5 @@ export class MainMenu {
 			remove.classList.add('danger');
 		}
 		const pinMsg = message(pinPanel, 'pin-msg2');
-
-		// 3. Multiplayer worlds: shown only when the server is reachable (spec §8.3).
-		const mp = document.createElement('div');
-		mp.id = 'parents-mp-worlds';
-		body.appendChild(mp);
-		void this.fillParentsMp(mp);
-	}
-
-	/** The multiplayer world list with Delete; left empty when there is no server or it can't be reached. */
-	private async fillParentsMp(box: HTMLElement): Promise<void> {
-		if (!this.mp) return;
-		let rows: MpWorldRow[];
-		try {
-			rows = sortRows(await this.mp.listWorlds());
-		} catch {
-			return;
-		}
-		// The body was re-rendered (any Parents button) or the screen left while this was in flight.
-		if (!box.isConnected) return;
-		box.innerHTML = '';
-		const head = document.createElement('div');
-		head.className = 'parents-panel-head';
-		const h = document.createElement('h2');
-		h.textContent = 'Multiplayer worlds';
-		head.appendChild(h);
-		box.appendChild(head);
-		if (rows.length === 0) {
-			const none = document.createElement('div');
-			none.className = 'menu-hint';
-			none.textContent = 'No multiplayer worlds';
-			box.appendChild(none);
-		}
-		for (const r of rows) {
-			const row = document.createElement('div');
-			row.className = 'world-row';
-			row.dataset.id = r.uuid;
-			const label = document.createElement('span');
-			label.className = 'world-name';
-			label.textContent = r.online.length > 0 ? `${r.name} (${r.online.map((o) => o.name).join(', ')})` : r.name;
-			const del = document.createElement('button');
-			del.className = 'delete';
-			del.textContent = 'Delete';
-			const msg = document.createElement('div');
-			msg.className = 'menu-warning hidden';
-			del.onclick = async () => {
-				if (!confirm(`Delete "${r.name}" for everyone?`)) return;
-				del.disabled = true;
-				try {
-					const res = await this.mp!.deleteWorld(r.uuid);
-					if (res === 'occupied') {
-						del.disabled = false;
-						msg.textContent = 'Someone is playing in it right now.';
-						msg.classList.remove('hidden');
-						return;
-					}
-					await this.fillParentsMp(box);
-				} catch {
-					del.disabled = false;
-					msg.textContent = `Could not delete "${r.name}". It is still there.`;
-					msg.classList.remove('hidden');
-				}
-			};
-			row.append(label, del);
-			box.append(row, msg);
-		}
 	}
 }

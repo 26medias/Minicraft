@@ -124,6 +124,29 @@ On the VM path (below, not in use), `vm-setup.sh` writes `/etc/mcserver.env` wit
 and `MC_GCS_BUCKET`: **`MC_MIN_CLIENT` has to be added to that file by hand** if the VM setup is
 ever brought back into use. This has no effect on the live Beast unit above.
 
+### Voice (TURN relay)
+
+Voice ([`docs/voice.md`](../docs/voice.md)) connects the players' browsers directly; the audio never
+touches this machine. `GET /ice` hands out the ICE servers. Without a key it serves STUN only,
+which works whenever the two homes can connect directly. To add a relay for when they can't:
+
+1. In the Cloudflare dashboard: **Realtime → TURN Server → Create**, and keep the key id and its
+   API token (the first 1,000 GB a month are free).
+2. Add both to `~/minicraft-mp/env`, next to `MC_TOKEN`:
+   ```
+   MC_TURN_KEY_ID=<key id>
+   MC_TURN_KEY_TOKEN=<api token>
+   ```
+   They are env-only (no flags), so the token never shows in `ps`. Setting one without the other
+   refuses to start.
+3. `systemctl --user restart minicraft-server`, then check:
+   ```bash
+   curl -s -H "Authorization: Bearer $(cat ~/minicraft-mp/token)" http://127.0.0.1:8080/ice
+   ```
+   The answer lists `turn:` URLs with a `username` and `credential`. If Cloudflare can't be
+   reached, the log says `GET /ice: TURN credentials: … (serving STUN only)` and it retries a
+   minute later.
+
 ### Backups at home
 
 The server writes `~/minicraft-mp/backup.sqlite` (a consistent `VACUUM INTO` copy) every hour
@@ -215,6 +238,7 @@ In the site's `.env.local`, set `VITE_MINICRAFT_MP_URL=http://localhost:8080` an
 | `-min-client` | env `MC_MIN_CLIENT`, else `0` | lowest client build (`hello.ver`) admitted; the flag wins only when explicitly passed (see [Forcing a client update](#forcing-a-client-update)) |
 | `-backup-dir` | the `-db` directory | where `backup.sqlite` is written |
 | `-gcs-bucket` | env `MC_GCS_BUCKET` | backup upload bucket; empty disables the upload |
+| (env only) | `MC_TURN_KEY_ID`, `MC_TURN_KEY_TOKEN` | a Cloudflare Realtime TURN key for voice; both or neither (see [Voice](#voice-turn-relay)) |
 
 ## Alternative: on a VM (not in use)
 

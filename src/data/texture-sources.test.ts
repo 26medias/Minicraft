@@ -10,7 +10,7 @@ describe('texture-sources data (spec §4.1, §6)', () => {
 	it('has exactly one row per required texture: 448 block textures + 10 crack stages', () => {
 		// Catches a block added later with no source row (Review Focus 1) and a stale extra row.
 		expect(Object.keys(TEXTURE_SOURCES).sort()).toEqual(requiredTextureNames());
-		expect(requiredTextureNames()).toHaveLength(458);
+		expect(requiredTextureNames()).toHaveLength(459);
 	});
 	it('never takes a traced Pixel Perfection file, including through derive/over rows', () => {
 		for (const [name, r] of Object.entries(TEXTURE_SOURCES)) {

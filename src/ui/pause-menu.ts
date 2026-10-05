@@ -1,5 +1,6 @@
 import type { ControlLine } from './controls-model';
 import { buildAudioPanel } from './audio-panel';
+import { buildGraphicsPanel } from './graphics-panel';
 
 /**
  * The Esc menu over the running game (pause menu spec §3.3–§3.5): one .menu-card, like the main
@@ -9,10 +10,13 @@ import { buildAudioPanel } from './audio-panel';
 export class PauseMenu {
 	private root: HTMLDivElement;
 	private title = '';
-	private view: 'card' | 'controls' | 'audio' = 'card';
+	private view: 'card' | 'controls' | 'audio' | 'graphics' = 'card';
 	private quitting = false;
 	onResume: (() => void) | null = null;
 	onQuit: (() => void) | null = null;
+	/** Multiplayer only: the "Talk to friends" switch's label and state (docs/voice.md). null in solo. */
+	voiceItem: (() => { label: string; disabled: boolean }) | null = null;
+	onVoiceToggle: (() => void) | null = null;
 
 	constructor(container: HTMLElement, private rows: () => ControlLine[]) {
 		this.root = document.createElement('div');
@@ -25,7 +29,7 @@ export class PauseMenu {
 		return !this.root.classList.contains('hidden');
 	}
 
-	/** A sub-view (Controls or Audio) is up: Esc goes back to the card, not to the game. */
+	/** A sub-view (Controls, Audio or Graphics) is up: Esc goes back to the card, not to the game. */
 	get controlsShown(): boolean {
 		return this.isOpen && this.view !== 'card';
 	}
@@ -61,6 +65,12 @@ export class PauseMenu {
 		this.view = 'audio';
 		this.render();
 		this.root.querySelector<HTMLInputElement>('#audio-music')?.focus();
+	}
+
+	showGraphics(): void {
+		this.view = 'graphics';
+		this.render();
+		this.root.querySelector<HTMLInputElement>('#graphics-tufts')?.focus();
 	}
 
 	setQuitting(): void {
@@ -105,11 +115,25 @@ export class PauseMenu {
 			h.textContent = 'Audio';
 			buildAudioPanel(card);
 			this.button(card, 'pause-back', 'Back', () => this.showCard(), 'menu-back');
+		} else if (this.view === 'graphics') {
+			h.textContent = 'Graphics';
+			buildGraphicsPanel(card);
+			this.button(card, 'pause-back', 'Back', () => this.showCard(), 'menu-back');
 		} else {
 			h.textContent = this.title;
 			this.button(card, 'pause-resume', 'Return to Game', () => this.onResume?.(), 'home-button');
 			this.button(card, 'pause-controls', 'Controls', () => this.showControls());
 			this.button(card, 'pause-audio', 'Audio', () => this.showAudio());
+			this.button(card, 'pause-graphics', 'Graphics', () => this.showGraphics());
+			const voice = this.voiceItem?.();
+			if (voice) {
+				this.button(card, 'pause-voice', voice.label, () => {
+					this.onVoiceToggle?.();
+					this.render();
+					this.root.querySelector<HTMLButtonElement>('#pause-voice')?.focus();
+				});
+				if (voice.disabled) card.querySelector<HTMLButtonElement>('#pause-voice')!.disabled = true;
+			}
 			this.button(card, 'pause-quit', this.quitting ? 'Saving…' : 'Quit to Menu', () => this.onQuit?.(), 'pause-quit');
 			if (!this.quitting) {
 				const credits = document.createElement('a');

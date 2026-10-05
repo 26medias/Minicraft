@@ -168,14 +168,14 @@ describe('worlds API', () => {
 
 	it('404s a missing world', async () => {
 		await request(app).get(`/worlds/${FIXTURE_ID}`).expect(404);
-		await request(app).delete(`/worlds/${FIXTURE_ID}`).expect(404);
 	});
 
-	it('deletes a world', async () => {
+	it('has no DELETE: the world stays', async () => {
 		const w = validWire();
 		await put(w).expect(200);
-		await request(app).delete(`/worlds/${w.id}`).expect(204);
-		await request(app).get(`/worlds/${w.id}`).expect(404);
+		await request(app).delete(`/worlds/${w.id}`).expect(404);
+		await request(app).delete(`/v3/worlds/${w.id}`).expect(404);
+		await request(app).get(`/worlds/${w.id}`).expect(200);
 	});
 
 	it('accepts a world with an emoji name and a negative seed', async () => {
@@ -187,7 +187,7 @@ describe('worlds API', () => {
 	});
 
 	it('health check responds', async () => {
-		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1 });
+		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, playLog: 0, geo: 0 });
 	});
 });
 
@@ -409,6 +409,6 @@ describe('old-client guard (crafting spec §10)', () => {
 
 	it('health reports the crafting build', async () => {
 		// Catches: deploying an API without the guard; deploy.sh --verify greps this.
-		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1 });
+		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, playLog: 0, geo: 0 });
 	});
 });

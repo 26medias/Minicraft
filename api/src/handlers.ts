@@ -9,6 +9,7 @@ import {
 	WORLD_ID_RE,
 	type WorldSaveWire,
 } from './schema';
+import { registerSessionRoutes, type GeoLookup } from './sessions';
 
 export const MAX_BODY_BYTES = 32 * 1024 * 1024;
 
@@ -110,7 +111,10 @@ function validateChunks(world: WireBase, len: number): string | null {
 	return null;
 }
 
-export function createApp(bucket: BucketLike): Express {
+/** The play log's own bucket and IP → country lookup (docs/play-log.md). Absent: no /sessions route. */
+export type PlayLogDeps = { bucket: BucketLike; geo: GeoLookup; geoReady?: boolean; now?: () => number };
+
+export function createApp(bucket: BucketLike, playLog?: PlayLogDeps): Express {
 	const app = express();
 
 	app.use((req: Request, res: Response, next: NextFunction) => {
@@ -123,7 +127,7 @@ export function createApp(bucket: BucketLike): Express {
 					: ALLOWED_ORIGINS[0];
 		res.setHeader('Access-Control-Allow-Origin', allow);
 		res.setHeader('Vary', 'Origin');
-		res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, DELETE, OPTIONS');
+		res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, POST, OPTIONS');
 		res.setHeader('Access-Control-Allow-Headers', 'Content-Type, If-Match, If-None-Match');
 		res.setHeader('Access-Control-Expose-Headers', 'X-Generation');
 		if (req.method === 'OPTIONS') {
@@ -142,11 +146,14 @@ export function createApp(bucket: BucketLike): Express {
 	});
 
 	app.use(express.json({ limit: '64mb' }));
+	// The play log's end-of-game report is text/plain, so a closing page can send it without a preflight.
+	app.use(express.text({ type: 'text/plain', limit: '16kb' }));
 
 	app.get('/health', (_req, res) => {
 		// playerExtras: this build stores inventory/tools/mustMine and runs the
 		// old-client guard. `deploy.sh --verify` asserts it.
-		res.json({ ok: true, codec: 3, playerExtras: 1 });
+		// playLog/geo: the /sessions route is on, and its country database loaded (docs/play-log.md).
+		res.json({ ok: true, codec: 3, playerExtras: 1, playLog: playLog ? 1 : 0, geo: playLog?.geoReady ? 1 : 0 });
 	});
 
 	registerWorldRoutes(app, bucket, {
@@ -169,6 +176,8 @@ export function createApp(bucket: BucketLike): Express {
 			genVersion: Number(custom.genVersion),
 		}),
 	});
+
+	if (playLog) registerSessionRoutes(app, playLog.bucket, playLog.geo, playLog.now);
 
 	return app;
 }
@@ -354,35 +363,7 @@ function registerWorldRoutes<W extends WireBase>(
 			fail(res, 500, 'SERVER', (err as Error).message);
 		}
 	});
-
-	app.delete(`${ns.routePrefix}/:id`, async (req, res) => {
-		const id = req.params.id;
-		if (!WORLD_ID_RE.test(id)) {
-			fail(res, 400, 'BAD_ID', 'id must be a uuid');
-			return;
-		}
-		const ifMatch = req.headers['if-match'];
-		try {
-			// A plain delete of the live object leaves a recoverable noncurrent
-			// version. A generation-TARGETED delete would destroy permanently.
-			await bucket.file(objectName(id)).delete(
-				typeof ifMatch === 'string' && ifMatch.length > 0
-					? { ifGenerationMatch: ifMatch }
-					: {},
-			);
-			res.status(204).end();
-		} catch (err) {
-			if (isNotFound(err)) {
-				fail(res, 404, 'NOT_FOUND', 'no such world');
-				return;
-			}
-			if (isPreconditionFailure(err)) {
-				fail(res, 409, 'CONFLICT', 'world was changed elsewhere');
-				return;
-			}
-			fail(res, 500, 'SERVER', (err as Error).message);
-		}
-	});
+	// No DELETE: the API has no login, so anyone could call it. Worlds are removed by hand (gcloud).
 }
 
 /** The stored object as read back, trusted for nothing until each field is checked. */

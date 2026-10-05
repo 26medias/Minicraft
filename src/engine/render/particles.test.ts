@@ -1,7 +1,7 @@
 // Toys spec §3.3: ParticleSystem.spawnFirework — a rocket 12 blocks up in 1 s, then a burst; at most 8 big bursts at once.
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { FIREWORK_MAX_ACTIVE, FIREWORK_MAX_BURSTS, FIREWORK_RISE, FIREWORK_SPARKS_BIG, FIREWORK_SPARKS_SMALL, ParticleSystem } from './particles';
+import { EMBER_MAX, FIREWORK_MAX_ACTIVE, FIREWORK_MAX_BURSTS, FIREWORK_RISE, FIREWORK_SPARKS_BIG, FIREWORK_SPARKS_SMALL, ParticleSystem } from './particles';
 import type { LoadedAtlas } from './atlas';
 
 function system() {
@@ -89,3 +89,15 @@ describe('spawnBreak chips carry the chunk shader\'s shade attribute', () => {
 	});
 });
 
+
+describe('spawnEmber', () => {
+	it('caps live embers at EMBER_MAX and frees the slot when one expires', () => {
+		const { scene, ps } = system();
+		for (let i = 0; i < EMBER_MAX + 10; i++) ps.spawnEmber(0, 0, 0);
+		expect(scene.children).toHaveLength(EMBER_MAX);
+		ps.tick(2);
+		expect(scene.children).toHaveLength(0);
+		ps.spawnEmber(0, 0, 0);
+		expect(scene.children).toHaveLength(1);
+	});
+});

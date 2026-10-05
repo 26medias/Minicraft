@@ -42,6 +42,11 @@ export function manualWorkerFactory(): {
 					handleMessage(data, () => {});
 					return;
 				}
+				// A setting (tufts): queued too, so it reaches the worker in post order, but not a job.
+				if ('tufts' in data) {
+					queue.push(data);
+					return;
+				}
 				posted.push({ cx: data.cx!, cz: data.cz! });
 				queue.push(data);
 			},
@@ -55,9 +60,9 @@ export function manualWorkerFactory(): {
 	const deliver = (n = Infinity): number => {
 		let k = 0;
 		while (k < n && queue.length > 0) {
-			const data = queue.shift();
+			const data = queue.shift() as object;
 			handleMessage(data, (reply, t) => worker?.onmessage?.({ data: structuredClone(reply, { transfer: t }) }));
-			k++;
+			if (!('tufts' in data)) k++;
 		}
 		return k;
 	};

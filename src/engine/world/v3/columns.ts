@@ -17,7 +17,7 @@ export function pickLand(T: number, Hu: number): number {
 	return BIOME.savanna;
 }
 
-export type Col = { h: number; hRaw: number; biome: number; land: number; amp: number; ent: number; river: number; T: number; Hu: number; ravW: number; ravDepth: number; M: number };
+export type Col = { h: number; hRaw: number; biome: number; land: number; amp: number; ent: number; river: number; T: number; Hu: number; ravW: number; ravDepth: number; M: number; noIce?: boolean /* v4 seam band only */ };
 
 const SPLINE: [number, number][] = [[-1, 98], [-0.55, 104], [-0.3, 113], [-0.15, 121], [0.1, 127], [0.45, 136], [1, 146]];
 
@@ -106,3 +106,35 @@ export function tunnelFree(seed: number, x: number, z: number, h: number): boole
 		for (let y = (h - 16) & ~3; y <= h + 4; y += 4) if (tunnelDensity(f, cx, y, cz, h, true) > 0 || cheeseDensity(f, cx, y, cz) > 0) return false;
 	return true;
 }
+
+// ---- Generator v4: the seam strait (planet worlds, spec §A5). v3 never calls anything below.
+/** Distance to the x seam on the lattice: node 0 and node 512 are the seam. Negative outside the world (padding). */
+export const seamDist = (wx: number) => Math.min(wx, 512 - wx);
+/** v4 band widths, chosen from measurement (plan §G): terrain forced within SEAM_FORCE, level seabed within SEAM_FLAT. */
+export const SEAM_FLAT = 4, SEAM_FORCE = 12, SEAM_CAVE = 16, SEAM_ICE = 8;
+/** Level seabed at the seam: hRaw 104 → top solid block y = 103, 17 blocks of water under the sea surface (y 120). */
+export const SEABED_HRAW = 104;
+/** The forced coast ends between SEAM_FORCE_MIN and SEAM_FORCE, wandering along z (each side its own noise), so the strait's banks are not ruler-straight. Never beyond SEAM_FORCE: a column reads 5 around it, so 12 is the most that keeps dSeam ≥ 16 untouched. */
+export const SEAM_FORCE_MIN = 8;
+export const seamForceEnd = (seed: number, wx: number, wz: number) => SEAM_FORCE_MIN + (SEAM_FORCE - SEAM_FORCE_MIN) * clamp(0.5 + 1.1 * fields(seed).PATCH(wz / 16, wx < 256 ? 377.75 : 517.25), 0, 1);
+/** Weight of the seam strait for a column: 1 within SEAM_FLAT, 0 from the (wandering) forced-coast end out. */
+export const seamWeight = (seed: number, wx: number, wz: number) => { const e = seamForceEnd(seed, wx, wz); const d = seamDist(wx); return d >= e ? 0 : 1 - smooth((d - SEAM_FLAT) / (e - SEAM_FLAT)); };
+/** Cave-density offset at a lattice node (blocks): 64 within SEAM_FLAT, 0 from SEAM_CAVE out (node-aligned, spec §A5.3). */
+export const seamCaveOffset = (wx: number) => 64 * (1 - smooth((seamDist(wx) - SEAM_FLAT) / (SEAM_CAVE - SEAM_FLAT)));
+/** v4 column: v3's column, pulled down to a level seabed near the seam, ravines narrowed, sea ice cut on a ragged line. */
+export function columnV4(seed: number, wx: number, wz: number): Col {
+	const c = column(seed, wx, wz); const d = seamDist(wx);
+	if (d >= SEAM_FORCE) return c;
+	const w = seamWeight(seed, wx, wz);
+	if (w === 0 && d >= SEAM_ICE) return c;
+	const hRaw = c.hRaw + (SEABED_HRAW - c.hRaw) * w;
+	const h = Math.ceil(hRaw) - 1;
+	const biome = h < SEA - 2 ? BIOME.ocean : c.land;
+	const amp = h > SEA + 6 ? 22 * smooth((c.M - 0.4) / 0.35) * smooth((h - SEA - 6) / 20) : 0;
+	const ravW = h > SEA + 8 && amp < 6 ? c.ravW * (1 - w) : 0;
+	const iceEdge = SEAM_FLAT + (SEAM_ICE - SEAM_FLAT) * 0.5 * (fields(seed).PATCH(wz / 21, 913.5) + 1); // ragged line, dSeam 4..8
+	const noIce = c.land === BIOME.snowy && d < iceEdge;
+	return { ...c, h, hRaw, biome, amp, ravW, noIce };
+}
+/** The column function a generator version uses (the world map's source). */
+export const columnFor = (gen: 3 | 4, seed: number, wx: number, wz: number): Col => (gen === 4 ? columnV4(seed, wx, wz) : column(seed, wx, wz));

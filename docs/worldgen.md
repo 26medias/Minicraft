@@ -10,13 +10,28 @@ Dispatch is `generateChunk(chunk, seed, genVersion)` in `src/engine/world/genera
 |---|---|---|---|
 | 1 | `generation.v1.ts` — grass/dirt/stone, sea level 28 | 64 | frozen |
 | 2 | `generation.v2.ts` — tall placeholder, sea level 120 | 256 | frozen |
-| 3 | `v3/generate.ts` — rich world (biomes, caves, ores, trees) | 256 | current |
+| 3 | `v3/generate.ts` — rich world (biomes, caves, ores, trees) | 256 | frozen (whole-world fingerprint: `v3/frozen.test.ts`) |
+| 4 | `v3/generate.ts` `generateChunkV4` — v3 plus the seam strait (planet worlds) | 256 | built; "New world" switches to it in G3 |
 
 `NEWEST_GEN_VERSION = 3` is what "New world" uses. Old versions are kept because unvisited chunks of a saved world regenerate on demand: the kid's existing worlds must produce the same blocks forever.
 
 **The freeze rule.** `generation.test.ts` hashes fixed chunks of seed 12345 with the repo's FNV-1a-32 `hashBytes` (XOR over `Uint16` elements) and compares against a recorded constant per version: `EXPECTED_HASH`, `EXPECTED_HASH_V2`, and `EXPECTED_HASH_V3` (four chunks: (0,0), (16,16), (31,31), (5,27) — never the spawn chunk, so spawn constants can be tuned without a bump). The constants were bootstrapped once per spec §10 (engine and reference prototype agreeing in two separate processes) and are **never re-recorded**. Once a v3 world has shipped, any change to a v3 constant, noise-field name, stage order or rule is `genVersion 4` with its own dispatcher branch, not an edit to v3.
 
 **What the reference hash cannot see.** A hash is only as good as the chunks it covers. The four reference chunks happen to be too low or too warm to reach the snow line, so the §4 rule-3 snow-line formula could be broken and all four hashes would still agree (spec §10, pre-ship re-run). Snow line is guarded instead by the seed-3 flank test in `v3/columns.test.ts` and the `T10.snowLineTopBad` map counter. Assume the same blind spot for any rule that fires on a minority of columns — the map checker, not the hash, is the instrument for those.
+
+**v4 (planet worlds).** Worlds from v3 on wrap east–west (x = 511 next to x = 0, see `docs/planet.md`). v3 terrain
+was never meant to meet itself, so v4 adds a *seam strait*. The distance used is `seamDist(wx) = min(wx, 512 − wx)`,
+measured on lattice nodes.
+- Within 12 columns of the seam, terrain is pulled down to a level seabed (top block y 103) that is reached
+  within 4. Where the forced coast ends wanders along z between 8 and 12 (`seamForceEnd`), so the strait's banks
+  are as irregular as v3's own coasts (measured, `v3/seam-v4.test.ts`).
+- Sea ice stops on a ragged line 4–8 from the seam.
+- Cave and tunnel densities get a lattice-node offset that is 0 from 16 out. Ravines narrow.
+- Geodes are clipped within 4. Trees whose trunk is within 12 are dropped.
+
+v4 equals v3 block-for-block for every column ≥ 16 from the seam. `v3/seam-v4.test.ts` checks this on 5 seeds;
+the plan measured 14. Never move the cave fade into `column()`, `tunnelFree` or `inRavineChannel`: those also
+decide tree placement, and the change would leak outside the band.
 
 ## v3 pipeline
 

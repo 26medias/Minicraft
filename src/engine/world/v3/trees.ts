@@ -1,6 +1,6 @@
 import { V3 } from './blocks';
 import { streamSeed, mulberry32, hashv, F } from './prng';
-import { column, BIOME, SEA, ENT_T, isBeach, snowLine, flatCell, inRavineChannel, tunnelFree } from './columns';
+import { column, BIOME, SEA, ENT_T, isBeach, snowLine, flatCell, inRavineChannel, tunnelFree, seamDist, SEAM_FORCE } from './columns';
 import { put, W, type Ctx, type Setter } from './generate';
 
 export type Species = { name: 'oak' | 'birch' | 'spruce' | 'acacia' | 'cherry'; h0: number; h1: number; draw: (c: Ctx, t: TreeInst) => void };
@@ -90,10 +90,11 @@ export function treeTemplate(t: TreeInst): [number, number, number, number][] {
 	const out: [number, number, number, number][] = []; for (const [k, v] of seen) { const [x, y, z] = k.split(',').map(Number); out.push([x, y, z, v]); } return out;
 }
 /** Stage 6: replay the 3 × 3 origins' tree lists, write only our voxels. */
-export function stage6(ctx: Ctx, seed: number, cx: number, cz: number): void {
+export function stage6(ctx: Ctx, seed: number, cx: number, cz: number, gen: 3 | 4 = 3): void {
 	const { bx, bz } = ctx;
 	for (let ncz = cz - 1; ncz <= cz + 1; ncz++) for (let ncx = cx - 1; ncx <= cx + 1; ncx++) {
 		if (ncx < 0 || ncz < 0 || ncx > 31 || ncz > 31) continue;
-		W.replays++; for (const t of treesOf(seed, ncx, ncz)) { if (t.x + 4 >= bx && t.x - 4 <= bx + 15 && t.z + 4 >= bz && t.z - 4 <= bz + 15) W.instances++; t.sp.draw(ctx, t); }
+		W.replays++; for (const t of treesOf(seed, ncx, ncz)) { if (gen === 4 && seamDist(t.x) < SEAM_FORCE) continue; // v4: trees are placed from v3 columns, so none where v4 moved the ground
+			if (t.x + 4 >= bx && t.x - 4 <= bx + 15 && t.z + 4 >= bz && t.z - 4 <= bz + 15) W.instances++; t.sp.draw(ctx, t); }
 	}
 }

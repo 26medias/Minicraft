@@ -1,7 +1,7 @@
 import type { Chunk } from '../chunk';
 import { V3, TERRA } from './blocks';
 import { fields, fbm3, clamp, smooth } from './fields';
-import { column, type Col, BIOME, SEA, ENT_T, DEEPSLATE_Y, DEEP_BLEND, LAVA_Y, SURF_MARGIN, RAVINE_FLOOR, cheeseDensity, tunnelDensity, isBeach, snowLine } from './columns';
+import { column, columnV4, seamCaveOffset, type Col, BIOME, SEA, ENT_T, DEEPSLATE_Y, DEEP_BLEND, LAVA_Y, SURF_MARGIN, RAVINE_FLOOR, cheeseDensity, tunnelDensity, isBeach, snowLine } from './columns';
 import { hashv } from './prng';
 import { stage5 } from './features';
 import { stage6 } from './trees';
@@ -24,14 +24,19 @@ export function put(c: Ctx, x: number, y: number, z: number, f: Setter): void {
 export const W = { nodes: 0, replays: 0, instances: 0 };
 export type Capture = { S?: Float32Array; Dch?: Float32Array; Dtn?: Float32Array; NX?: number; NY?: number; entFlag?: boolean[]; caveCeil?: Float32Array; kind?: Uint8Array; PW?: number; PAD?: number; poolLog?: number[] /* filled by pool() with every index it writes */ };
 
-export function generateChunkV3(chunk: Chunk, seed: number, capture?: Capture): void {
-	if (chunk.height !== H) throw new RangeError('generator v3 needs a 256-high chunk');
+export function generateChunkV3(chunk: Chunk, seed: number, capture?: Capture): void { generateTall(chunk, seed, 3, capture); }
+/** Generator v4 (planet worlds, spec §A5): v3 plus the seam strait. Identical to v3 for every column with seamDist ≥ 16. */
+export function generateChunkV4(chunk: Chunk, seed: number, capture?: Capture): void { generateTall(chunk, seed, 4, capture); }
+
+function generateTall(chunk: Chunk, seed: number, gen: 3 | 4, capture?: Capture): void {
+	if (chunk.height !== H) throw new RangeError(`generator v${gen} needs a 256-high chunk`);
+	const colOf = gen === 4 ? columnV4 : column;
 	W.nodes = 0; W.replays = 0; W.instances = 0;
 	const blocks = chunk.blocks; const f = fields(seed);
 	const bx = chunk.cx * CX, bz = chunk.cz * CZ; const cx = chunk.cx, cz = chunk.cz;
 	// ---- stage 1: padded columns
 	const cols: Col[] = new Array(PW * PW); let maxH = 0;
-	for (let pz = 0; pz < PW; pz++) for (let px = 0; px < PW; px++) { const c = column(seed, bx + px - PAD, bz + pz - PAD); cols[pz * PW + px] = c; if (c.h > maxH) maxH = c.h; }
+	for (let pz = 0; pz < PW; pz++) for (let px = 0; px < PW; px++) { const c = colOf(seed, bx + px - PAD, bz + pz - PAD); cols[pz * PW + px] = c; if (c.h > maxH) maxH = c.h; }
 	const col = (lx: number, lz: number) => cols[(lz + PAD) * PW + (lx + PAD)];
 	const ampCell = new Float32Array(PW * PW);
 	for (let pz = 0; pz < PW; pz++) for (let px = 0; px < PW; px++) {
@@ -57,6 +62,7 @@ export function generateChunkV3(chunk: Chunk, seed: number, capture?: Capture): 
 			if (y > c.h + 4 || y < 2) { Dch[k] = -99; Dtn[k] = -99; continue; }
 			Dch[k] = cheeseDensity(f, wx, y, wz);
 			Dtn[k] = tunnelDensity(f, wx, y, wz, c.h, boost);
+			if (gen === 4) { const o = seamCaveOffset(wx); Dch[k] -= o; Dtn[k] -= o; } // node-aligned (spec §A5.3): 0 for every node ≥ 16 from the seam
 		}
 	}
 	const cellCh = new Uint8Array(NX * NY * NX), cellTn = new Uint8Array(NX * NY * NX);
@@ -116,7 +122,7 @@ export function generateChunkV3(chunk: Chunk, seed: number, capture?: Capture): 
 			const i = y * 256 + lz * 16 + lx; const kd = kind[i];
 			if (y === 0) { blocks[i] = V3.bedrock; continue; }
 			if (kd === 0) { blocks[i] = V3.air; prevAir = true; depth = 99; continue; }
-			if (kd === 3) { blocks[i] = y === SEA && c.land === BIOME.snowy ? V3.ice : V3.water; prevAir = true; depth = 99; continue; }
+			if (kd === 3) { blocks[i] = y === SEA && c.land === BIOME.snowy && !c.noIce ? V3.ice : V3.water; prevAir = true; depth = 99; continue; }
 			if (kd === 2) { blocks[i] = y <= LAVA_Y ? V3.lava : V3.air; prevAir = y > c.hRaw - 9; depth = 99; continue; }
 			depth = prevAir ? 0 : depth + 1; prevAir = false;
 			let id = V3.stone;
@@ -140,8 +146,8 @@ export function generateChunkV3(chunk: Chunk, seed: number, capture?: Capture): 
 		}
 	}
 	const ctx: Ctx = { blocks, bx, bz, poolLog: capture?.poolLog };
-	stage5(ctx, seed, cx, cz, col, wn, caveCeil, kind, yTop, f); // underground features + pools + decoration (no-op until Task 4)
-	stage6(ctx, seed, cx, cz); // trees (no-op until Task 5)
+	stage5(ctx, seed, cx, cz, col, wn, caveCeil, kind, yTop, f, gen); // underground features + pools + decoration (no-op until Task 4)
+	stage6(ctx, seed, cx, cz, gen); // trees (no-op until Task 5)
 	if (capture) { capture.S = S; capture.Dch = Dch; capture.Dtn = Dtn; capture.NX = NX; capture.NY = NY; capture.caveCeil = caveCeil; capture.kind = kind; capture.PW = PW; capture.PAD = PAD; capture.entFlag = Array.from({ length: NX * NX }, (_, k) => entAt(k % NX, (k / NX) | 0)); }
 	chunk.dirty = true; chunk.modified = false;
 }

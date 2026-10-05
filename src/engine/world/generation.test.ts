@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Chunk } from './chunk';
-import { generateChunk, worldProfile, NEWEST_GEN_VERSION, worldWraps, isKnownGen } from './generation';
+import { generateChunk, worldProfile, NEWEST_GEN_VERSION, isKnownGen, worldWraps } from './generation';
 import { BLOCK_BY_NAME } from '../../data/blocks.data';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z } from './coords';
 
@@ -189,20 +189,28 @@ describe('world profile', () => {
 		expect(worldProfile(1)).toEqual({ height: 64 });
 		expect(worldProfile(2)).toEqual({ height: 256 });
 		expect(worldProfile(3)).toEqual({ height: 256 });
+		expect(worldProfile(4)).toEqual({ height: 256 });
 		expect(NEWEST_GEN_VERSION).toBe(3);
-		expect(() => worldProfile(4)).toThrow(RangeError);
+		expect(() => worldProfile(5)).toThrow(RangeError);
+		expect(() => generateChunk(new Chunk(0, 0, 256), 1, 5)).toThrow(RangeError);
 	});
 	it('refuses to run a generator on a chunk of the wrong height', () => {
 		expect(() => generateChunk(new Chunk(0, 0, 256), 1, 1)).toThrow();
 		expect(() => generateChunk(new Chunk(0, 0, 64), 1, 2)).toThrow();
 		expect(() => generateChunk(new Chunk(0, 0, 64), 1, 3)).toThrow();
 	});
-	it('wraps v3 worlds and newer only', () => {
-		expect([1, 2, 3].map(worldWraps)).toEqual([false, false, true]);
+	it('knows exactly generators 1–4', () => {
+		for (const g of [1, 2, 3, 4]) expect(isKnownGen(g)).toBe(true);
+		for (const g of [0, 5, 99, -1, 3.5, '4', undefined, null, NaN]) expect(isKnownGen(g)).toBe(false);
 	});
-	it('knows exactly generators 1–3', () => {
-		for (const g of [1, 2, 3]) expect(isKnownGen(g)).toBe(true);
-		for (const g of [0, 4, 99, -1, 2.5, '3', undefined, null, NaN]) expect(isKnownGen(g)).toBe(false);
+	it('wraps v3 and v4 worlds only', () => {
+		expect([1, 2, 3, 4].map(worldWraps)).toEqual([false, false, true, true]);
+	});
+	it('runs v4 through the dispatcher: v3 away from the seam, different at it', () => {
+		const a = new Chunk(16, 16, 256), b = new Chunk(16, 16, 256); generateChunk(a, 2, 3); generateChunk(b, 2, 4);
+		expect(b.blocks).toEqual(a.blocks);
+		const c = new Chunk(0, 5, 256), d = new Chunk(0, 5, 256); generateChunk(c, 2, 3); generateChunk(d, 2, 4);
+		expect(d.blocks).not.toEqual(c.blocks);
 	});
 });
 

@@ -1,7 +1,7 @@
 import type { Fields } from './fields';
 import { V3, ORE_DEEPSLATE, isStoneId, isLiquidId } from './blocks';
 import { streamSeed, subSeed, mulberry32, hashv, F } from './prng';
-import { column, type Col, chunkMaxH, BIOME, SEA, MOUNTAIN_GATE } from './columns';
+import { column, type Col, chunkMaxH, BIOME, SEA, MOUNTAIN_GATE, seamDist, SEAM_FLAT } from './columns';
 import { clamp } from './fields';
 import { put, W, type Ctx, type Setter, PAD, PW } from './generate';
 
@@ -113,13 +113,14 @@ export function ellipsoid(c: Ctx, b: BlobInst, f: Setter): void {
 		if (d <= 1 && (d < 0.7 || hashv(b.x + dx, b.y + dy, b.z + dz) % 3 !== 0)) put(c, b.x + dx, b.y + dy, b.z + dz, f);
 	}
 }
-/** Geode shells (§7): smooth_basalt / calcite / amethyst layer / air, with per-voxel radial jitter. Overwrites anything. */
-export function geode(c: Ctx, g: GeodeInst): void {
+/** Geode shells (§7): smooth_basalt / calcite / amethyst layer / air, with per-voxel radial jitter. Overwrites anything.
+ *  `seamClip` (v4 only): no write in columns with seamDist < seamClip, so no geode is ever cut by the seam (its air stays enclosed). */
+export function geode(c: Ctx, g: GeodeInst, seamClip = 0): void {
 	const R = Math.ceil(g.r) + 1;
 	if (g.x + R < c.bx || g.x - R > c.bx + 15 || g.z + R < c.bz || g.z - R > c.bz + 15) return;
 	const dist = (x: number, y: number, z: number) => Math.sqrt((x - g.x) * (x - g.x) + (y - g.y) * (y - g.y) + (z - g.z) * (z - g.z)) + ((hashv(x, y, z) % 100) / 100) * 0.6;
 	for (let dz = -R; dz <= R; dz++) for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
-		const x = g.x + dx, y = g.y + dy, z = g.z + dz; const d = dist(x, y, z); let v: number;
+		const x = g.x + dx, y = g.y + dy, z = g.z + dz; if (seamDist(x) < seamClip) continue; const d = dist(x, y, z); let v: number;
 		if (d > g.r + 0.8) continue; else if (d > g.r) v = V3.smooth_basalt; else if (d > g.r - 1) v = V3.calcite;
 		else if (d > g.r - 2) { // amethyst layer; budding only where a face neighbour is calcite or non-budding amethyst (§7)
 			let ok = false;
@@ -148,7 +149,7 @@ export function pool(c: Ctx, p: PoolInst): boolean {
 export const T7_ORE_BAD = { count: 0 };
 
 /** Stage 5: replay the 3 × 3 origins' lists, write only our voxels; pools own-chunk; then cave decoration (§6.2). Counters at the point of evaluation. */
-export function stage5(ctx: Ctx, seed: number, cx: number, cz: number, col: (lx: number, lz: number) => Col, wn: Uint8Array, caveCeil: Float32Array, kind: Uint8Array, yTop: number, f: Fields): void {
+export function stage5(ctx: Ctx, seed: number, cx: number, cz: number, col: (lx: number, lz: number) => Col, wn: Uint8Array, caveCeil: Float32Array, kind: Uint8Array, yTop: number, f: Fields, gen: 3 | 4 = 3): void {
 	const { blocks, bx, bz } = ctx;
 	for (let ncz = cz - 1; ncz <= cz + 1; ncz++) for (let ncx = cx - 1; ncx <= cx + 1; ncx++) {
 		if (ncx < 0 || ncz < 0 || ncx > 31 || ncz > 31) continue;
@@ -159,7 +160,7 @@ export function stage5(ctx: Ctx, seed: number, cx: number, cz: number, col: (lx:
 		}
 		W.replays++; for (const bl of blobsOf(seed, ncx, ncz)) { if (bl.x + bl.r >= bx && bl.x - bl.r <= bx + 15 && bl.z + bl.r >= bz && bl.z - bl.r <= bz + 15) W.instances++; ellipsoid(ctx, bl, (at) => (isStoneId(at) ? bl.id : -1)); }
 		W.replays++; for (const bl of pocketsOf(seed, ncx, ncz)) { if (bl.x + bl.r >= bx && bl.x - bl.r <= bx + 15 && bl.z + bl.r >= bz && bl.z - bl.r <= bz + 15) W.instances++; ellipsoid(ctx, bl, (at) => (isStoneId(at) ? bl.id : -1)); }
-		W.replays++; for (const g of geodesOf(seed, ncx, ncz)) { W.instances++; geode(ctx, g); }
+		W.replays++; for (const g of geodesOf(seed, ncx, ncz)) { W.instances++; geode(ctx, g, gen === 4 ? SEAM_FLAT : 0); }
 	}
 	W.replays++;
 	for (const p of poolsOf(seed, cx, cz)) {

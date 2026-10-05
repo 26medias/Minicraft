@@ -31,6 +31,7 @@ Every type is a subcommand of `npm --prefix bots run bot -- <type> …`. Names a
 | `village` | Mayor Vic | Plans one village (3–5 lots around a plaza: statue, houses, a tower, paths, lamps) in a theme, then builds it lot by lot. One village per hour. | Laya or Jev: theme and layout. | `--rest-sec` |
 | `town` | Mason (Village World) | Builds real Minecraft-style villages from patterns: a plaza with a well, 3-wide streets that follow the ground (four arms and side streets), and up to 14 buildings facing the streets (church with a bell tower, blacksmith, library, cottages, family houses, farms, market stalls), each on its own levelled floor with a foundation, a door path and furniture inside; lamp posts along the streets. The style follows the land (plains, taiga, snowy, desert, savanna). One town at a time, a new one 15 min after the last. | None. | `--when` |
 | `city` | (City World) | The town bot in city mode: a grid of avenues (5 wide: sidewalks, asphalt, a dashed centre line, street lights, bridges over water) graded to one level, and one building per block: skyscrapers (8–13 floors of glass, setbacks, an antenna or a helipad) in the middle, office towers and apartment buildings (balconies, a water tower) around them, mansions and parks (trees, a fountain) at the corners. 3 × 3 blocks, else 2 × 2. | None. | `--when` |
+| `smartcity` | (its own world) | The City bot's avenues, blasts and kid-help rule, with Jev choosing where each district goes, its look, each block's building and the build order; the rules' answer when Jev is down. Build bots: [`bots/src/build/README.md`](../bots/src/build/README.md). | Jev (`--brain jev`): site, style, building per block, order. | `--brain`, `--when` |
 | `helper` | Copy Cat | When a kid is building (≥ 3 placements in 60 s), builds a small matching structure 4–8 blocks from his cells, in his own blocks. | Laya or Jev: tower, wall, statue or little house. | `--max-builds` (10/h) |
 | `architect` | Archie | Designs its own structures: 8 parametric generators (castle gate, lighthouse, pyramid, bridge, mushroom, rocket, treehouse, pixel smiley), 3 sizes × 3 styles × 5 colour themes, validated before offered. | Laya or Jev: idea, theme, size, style. `--llm-params`: Ollama llama3.2:3b proposes the numbers. | `--max-builds`, `--join-plan`, `--llm-params` |
 | `foreman` | Boss | Lays out one neighbourhood per world on a road grid (2 rows of 3–5 lots of 7×7) in the shared plan, builds the roads and lamps itself, then strolls. Asks the board for flat ground when no plan fits. | None. | — |
@@ -46,7 +47,8 @@ bots/src/
 	port.ts                          the Body/WorldView port every bot uses (testable against test/fake-port.ts)
 	brain2/                          the emotional brain (companion --brain v2)
 	bots/companion.ts, brain/, body/ companion v1, its brains, perception, guard, stop signal, act
-	builder/ decorator/ village/ town/ helper/ architect/ foreman/ landscaper/   the builder family
+	builder/ decorator/ village/ helper/ architect/ foreman/ landscaper/   the builder family
+	build/                           the build bots (town, city, smartcity): library, engine, planners, selectors (build/README.md)
 	nav/                             shared navigator, stuck watchdog, wander, showtime
 	shared/                          bot-cell registry, per-hour caps, --when gate, slicing
 	board/                           board.json and kid wool markers
@@ -204,7 +206,7 @@ Everything is under `bots/.state/` (git-ignored); `<world>` is the world uuid.
 | `<target>/<world>/<name>.json` | The SDK's edit journal (last 10,000 edits), used by `revert`. Every bot has one. |
 | `brain/<target>/<world>/<name>.json` | brain2's brain file. |
 | `builder/<target>/<world>/<name>.json` | Builder and architect records (builds, cells placed); the decorator reads every file here. |
-| `decorator/`, `village/`, `town/`, `city/`, `helper/`, `foreman/`, `landscaper/` `<target>/<world>/<name>.json` | Each type's own state (a restart resumes). The landscaper's holds its inventory, areas, blasts, crafts, tried spots and `granted`. |
+| `decorator/`, `village/`, `town/`, `city/`, `smartcity/`, `helper/`, `foreman/`, `landscaper/` `<target>/<world>/<name>.json` | Each type's own state (a restart resumes). The landscaper's holds its inventory, areas, blasts, crafts, tried spots and `granted`. |
 | `shared/<target>/<world>/plan.json` | The foreman's neighbourhood plan (and `plan-<ts>.json` archives). |
 | `shared/<target>/<world>/board.json` | The job board. |
 | `shared/<target>/<world>/bot-cells.jsonl` | The bot-cell registry. |

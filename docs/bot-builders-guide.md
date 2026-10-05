@@ -15,8 +15,8 @@ this guide disagree, the code wins: fix the guide in the same commit.
    a kid's body columns or the 1-column ring around them. It honours the stop signal (no edit within 16 of a kid who
    broke one of its blocks, for 10 min). Build sites keep 12 blocks from kid cells. Every edit goes through
    `judgeSafety` (directly or through `checkPlace`) and a `Tripwire`. No shortcut, no "just this once".
-   **One approved exception (Julien, 2026-10-04): the `city` bot lets a kid help.** It uses `LenientOwnership`
-   (`bots/src/town/kid-builds.ts`): only a kid's real builds (≥ 25 placed blocks within 2 of each other) are kid
+   **One approved exception (Julien, 2026-10-04): the `city` and `smartcity` bots let a kid help.** They use
+   `LenientOwnership` (`bots/src/build/engine/kid-builds.ts`): only a kid's real builds (≥ 25 placed blocks within 2 of each other) are kid
    cells; his stray blocks and every cell he dug count as natural ground, so the city may clear or build over them. It
    keeps 3 (not 12) from his builds, paves a path to each one near the city, and does not pause when he breaks one of
    its blocks (no stop signal). Still enforced: the kid body buffer, no blast with a player within 16, never water,
@@ -680,8 +680,8 @@ for (;;) {
   `MAX_H` 20, `MAX_CELLS` 400).
 - Decorations: `candidateDecorations`, `cellSafe` and `DECOR_BLOCKS` (`decorator/decor.ts`). Village themes are in
   `village/themes.data.ts`.
-- Town and city buildings (procedural, seeded, with rooms and stairs): see
-  [`building-generators.md`](building-generators.md).
+- Town and city buildings, and bots that build whole places (village, city, Smart City): see
+  [`bots/src/build/README.md`](../bots/src/build/README.md).
 
 ### Terrain with the game's own toys (read-only SDK exports)
 

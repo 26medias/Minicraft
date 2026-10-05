@@ -1,6 +1,6 @@
 # Build bots: one building library, one engine, many bots — design
 
-Status: **v2**, repaired after gate 1 (rigour, engine, migration and consumer reviews; findings folded in below, each
+Status: **implemented** (branch build-bots, 2026-10-04). v2, repaired after gate 1 (rigour, engine, migration and consumer reviews; findings folded in below, each
 marked *G1*). Branch `bot-brain`. Author: Claude, for Julien.
 
 ## Goal

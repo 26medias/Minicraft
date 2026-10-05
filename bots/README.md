@@ -55,7 +55,7 @@ npm --prefix bots run bot -- <command> --target local|live [--world <uuid|name>]
 ```
 
 Commands: `companion` (the default when the first argument is a flag), `builder`, `decorator`,
-`village`, `town`, `city`, `helper`, `architect`, `foreman`, `landscaper`, `revert`. Without `--world` a command lists
+`village`, `town`, `city`, `smartcity`, `helper`, `architect`, `foreman`, `landscaper`, `revert`. Without `--world` a command lists
 the target's worlds and exits.
 
 | Flag | Commands | Meaning |
@@ -234,7 +234,7 @@ npm --prefix bots run bot -- village --target local|live --world <uuid|name> --n
 
 ## The town bot
 
-`bots/src/town/`: real Minecraft-style villages from patterns, no model. `plan.ts` searches plaza centres 20–90 from
+`town` (the Village bot; code in `bots/src/build/`, see its README): real Minecraft-style villages from patterns, no model. `planners/village.ts` searches plaza centres 20–90 from
 the nearest kid (else spawn) by a quick score (the plaza fits: pavable, no water or ice, no trees, nothing a kid or a
 bot made, ≤ 2 high across, ≥ 12 from kid cells; how far four streets can run), lays out the best few in full and keeps
 the one with the most buildings (at least 5). Streets are 3 wide, follow the ground (≤ 1 up or down per step) and
@@ -258,8 +258,8 @@ npm --prefix bots run bot -- town --target local|live --world <uuid|name> --name
 
 ## The city bot
 
-`city` is the town bot in city mode (`bots/src/town/city-plan.ts`, `city-blueprints.ts`, `CITY_STYLES` in
-`styles.data.ts`). The search tries grid centres around the nearest kid, 3 × 3 blocks then 2 × 2 (blocks of 19,
+`city` is a build bot (`bots/src/build/`: `planners/city.ts`, the city buildings in `library/`, `CITY_STYLES` in
+`library/styles.data.ts`). The search tries grid centres around the nearest kid, 3 × 3 blocks then 2 × 2 (blocks of 19,
 avenues of 5). The whole grid sits on one level, the median ground under its avenues: an avenue may cut 3 into higher
 ground or stand on an embankment 5 over lower ground (a foundation under its outer edges only), and crosses water as a
 bridge deck when the water lies below the level (at most 35 % of it). A tree in an avenue's way is taken down whole.
@@ -278,13 +278,13 @@ blocks a kid placed (cells within 2 of each other join) is a protected build: ne
 path (sidewalk, a street light at his end) from his build to the nearest avenue (`linkPath`). Smaller kid edits and
 dug cells count as natural: they may be cleared or built over. No stop signal for this bot. Builds are re-scanned every
 minute while it works.
-Buildings (`city-blueprints.ts`, `city-landmarks.ts`): skyscraper, office, apartment, mansion, park, and the big ones:
+Buildings (`library/city.ts`, `library/landmarks.ts`): skyscraper, office, apartment, mansion, park, and the big ones:
 supertall (podium, shaft, crown, spire, up to ~100 high), round tower (spiral band, dome), hotel (balconies, rooftop
 pool), hospital (red cross, helipad), fire station (garages with trucks, hose tower), school (clock, flag), city hall
 (portico, copper dome), mall (four shops, billboard), stadium (pitch, three tiers, floodlights). Every multi-storey
 one has an `interior`: a corridor with rooms (walls with doorways, furniture by kind) on every floor, a lobby on the
 ground floor, and stairs of full blocks (one jump each; zig-zagging on 3-high floors) with the floor above cut open;
-`test/town/walk.test.ts` walks every building from its door and fails when a floor cannot be reached. `cityWishes`
+`test/build/walk.test.ts` walks every building from its door and fails when a floor cannot be reached. `cityWishes`
 fills a 4 × 4 grid (then 3 × 3, 2 × 2): the tallest in the middle, civic and shops around, homes, parks, the stadium
 outside, each landmark once per city. A city's next district is planned next to its last one and joined to the nearest
 older district by a 3-wide road (`connectorPath`, bridges over water: `roadOps`).
@@ -292,6 +292,25 @@ Preview: `CITY=1 npx tsx scripts/town-render.ts out.png [x z] [style]`.
 
 ```bash
 npm --prefix bots run bot -- city --target local|live --world <uuid|name> --name <n> [--skin <s>] \
+	[--when always|players] [--no-edits] [--i-deployed-the-server]
+```
+
+## The Smart City bot
+
+`smartcity` (`bots/src/build/planners/smart-city.ts`): the City bot's grid with Jev making the choices, each among
+options the code already judged safe, with the rules' answer when Jev is down:
+- **Where:** one of up to 3 sites that pass every rule.
+- **The look:** the district's style.
+- **What:** each block's building, among the library's city buildings for that ring that fit the lot. Once-only kinds
+  never repeat across districts (`pastKinds`).
+- **When:** which of the next buildings goes up first; it moves together with its unbuilt avenues.
+
+Every question is a `decision` log line. State: `bots/.state/smartcity/<target>/<world>/<name>.json`. It keeps clear
+only of its own districts: give it its own world. e2e leg: `smartcity`. How build bots work, and how to add one:
+[`bots/src/build/README.md`](src/build/README.md).
+
+```bash
+npm --prefix bots run bot -- smartcity --target local|live --world <uuid|name> --name <n> [--skin <s>] --brain jev \
 	[--when always|players] [--no-edits] [--i-deployed-the-server]
 ```
 
@@ -688,6 +707,6 @@ It needs `BOTS_E2E_SCRATCH` — there's no default — for the server build, its
 logs. A Laya leg runs automatically if Laya's health check passes at `127.0.0.1:8000`; otherwise
 it prints a clear `SKIP` line rather than failing. `-- --only <legs>` runs a comma-separated subset:
 `companion`, `idle`, `laya`, `cli`, `brain2-help`, `brain2-alone`, `brain2-mine`, `brain2-revert`,
-`brain2-follow-watch`, `brain2-cli`, `brain2-productive`, `builder`, `village`, `town`, `architect`,
+`brain2-follow-watch`, `brain2-cli`, `brain2-productive`, `builder`, `village`, `town`, `smartcity`, `architect`,
 `helper`, `decorator`, `foreman`, `landscaper`. The navigation leg runs alone:
 `BOTS_E2E_SCRATCH=<dir> node_modules/.bin/tsx bots/test/e2e-nav.ts`.

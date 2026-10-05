@@ -721,12 +721,13 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				};
 				const isPaused = (pg: Page) => pg.evaluate(() => (window as any).__mc.pause.isOpen() as boolean);
 				/** Esc → "Talk to friends" → back to the game. Returns the switch's label after the click. */
-				const menuVoice = async (pg: Page): Promise<string> => {
+				const menuVoice = async (pg: Page, shot?: string): Promise<string> => {
 					await pg.evaluate(() => document.exitPointerLock());
 					if (!(await isPaused(pg))) await pg.keyboard.press('Escape');
 					await until('the game menu opens', () => isPaused(pg), 5_000);
 					await pg.click('#pause-voice');
 					const label = (await pg.locator('#pause-voice').textContent()) ?? '';
+					if (shot) await pg.screenshot({ path: join(SCRATCH, shot) });
 					await pg.click('#pause-resume');
 					await until('the game menu closes', async () => !(await isPaused(pg)), 5_000);
 					return label;
@@ -763,7 +764,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				check(!(await hasMesh(a)) && (await rows(a))[0].icon === '🔇', 'M with voice off changes nothing');
 
 				// A opts in from the game menu: A can hear (🔈), but B is not in, so nothing connects yet.
-				check((await menuVoice(a)) === 'Talk to friends: On', "A's game menu switch reads On after the click");
+				check((await menuVoice(a, 'e14-game-menu.png')) === 'Talk to friends: On', "A's game menu switch reads On after the click");
 				check(await until('B sees Ana 🔈', async () => (await iconOf(b, 'Ana')) === '🔈'), "B's list shows Ana 🔈 (voice on, mic off)");
 				check((await rows(a))[0].icon === '🔈', "A's own row is 🔈");
 				await sleep(1_000);

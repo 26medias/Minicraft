@@ -13,7 +13,7 @@ import { avenueOps, lampOps, pavingOps, roadOps, waterTop } from '../engine/ops.
 import type { PlacedBuilding, Segment, Town, TownElement, TownPlan } from '../engine/state.js';
 import { KidMap, lotProblem, Terrain, type LotLimits } from '../engine/terrain.js';
 import { planPath } from '../../village/plan.js';
-import { element, type ExtrasCtx, type Planner } from './planner.js';
+import { element, type DecideCtx, type ExtrasCtx, type Planner } from './planner.js';
 
 export const CITY_ROAD_HALF = 2;
 
@@ -34,7 +34,7 @@ export const LAMP_SPOTS = [6, 18];
 
 export interface CityGrid { x0: number; z0: number; n: number }
 
-const span = (n: number) => n * PITCH + 2 * CITY_ROAD_HALF + 1;
+export const span = (n: number) => n * PITCH + 2 * CITY_ROAD_HALF + 1;
 
 /** The ground of a column an avenue may pave (a tree on it is fine: it will be taken down), or why not. */
 export function cityGround(t: Terrain, x: number, z: number): number | string {
@@ -58,7 +58,7 @@ export function citySegments(g: CityGrid): Segment[] {
 }
 
 /** Whether (x, z) is in a crossing of two avenues. */
-function inCrossing(g: CityGrid, x: number, z: number): boolean {
+export function inCrossing(g: CityGrid, x: number, z: number): boolean {
 	const lx = x - g.x0, lz = z - g.z0;
 	const road = (v: number) => v >= 0 && v < span(g.n) && v % PITCH < 2 * CITY_ROAD_HALF + 1;
 	return road(lx) && road(lz);
@@ -350,6 +350,17 @@ export function cityElements(plan: TownPlan): TownElement[] {
 	return out;
 }
 
+/** The elements with the road to the nearest older district inserted right after the first building (if any). */
+export function withConnector(plan: TownPlan, elements: TownElement[], ctx: DecideCtx): TownElement[] {
+	if (!ctx.olderBoxes.length) return elements;
+	const c = plan.centre;
+	const old = [...ctx.olderBoxes].sort((a, b) => Math.hypot((a.x0 + a.x1) / 2 - c.x, (a.z0 + a.z1) / 2 - c.z) - Math.hypot((b.x0 + b.x1) / 2 - c.x, (b.z0 + b.z1) / 2 - c.z))[0];
+	const road = connectorPath(plan, old, ctx.terrain, ctx.styles.find((s) => s.name === plan.style) as CityStyle);
+	ctx.log({ k: 'connector', t: ctx.clock(), to: old, cells: road?.length ?? null });
+	if (road) elements.splice(elements.findIndex((e) => e.kind === 'building') + 1, 0, element('road-to-old', 'road', 'a road to the next district', { cols: road }));
+	return elements;
+}
+
 /** How far from the city's box one of Noah's builds gets a path. */
 export const LINK_RANGE = 40;
 
@@ -362,16 +373,7 @@ export const cityPlanner = (): Planner<TownPlan> => ({
 		return r.plan ? { candidate: r.plan } : { candidate: null, counts: r.counts, tried: r.tried };
 	},
 	async decide(plan, ctx) {
-		const elements = cityElements(plan);
-		if (ctx.olderBoxes.length) {
-			// The road to the nearest older district, built right after the first building.
-			const c = plan.centre;
-			const old = [...ctx.olderBoxes].sort((a, b) => Math.hypot((a.x0 + a.x1) / 2 - c.x, (a.z0 + a.z1) / 2 - c.z) - Math.hypot((b.x0 + b.x1) / 2 - c.x, (b.z0 + b.z1) / 2 - c.z))[0];
-			const road = connectorPath(plan, old, ctx.terrain, ctx.styles.find((s) => s.name === plan.style) as CityStyle);
-			ctx.log({ k: 'connector', t: ctx.clock(), to: old, cells: road?.length ?? null });
-			if (road) elements.splice(elements.findIndex((e) => e.kind === 'building') + 1, 0, element('road-to-old', 'road', 'a road to the next district', { cols: road }));
-		}
-		return { plan, elements };
+		return { plan, elements: withConnector(plan, cityElements(plan), ctx) };
 	},
 	ops(e, t, s, ctx) {
 		if (e.kind === 'street') return avenueOps(ctx.world, ctx.own, segmentPaving(e.segment!, t.plan.grid!, s as CityStyle), t.plan.plazaY, s.foundation);

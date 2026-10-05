@@ -34,7 +34,7 @@
 import type { World } from '../engine/world/world';
 import type { Chunk } from '../engine/world/chunk';
 import { AIR, OBSIDIAN, WATER, LAVA, SPONGE, WET_SPONGE, isLiquid, BLOCK_BY_NAME } from '../data/blocks.data';
-import { CHUNK_SIZE_X, CHUNK_SIZE_Z, worldToChunk } from '../engine/world/coords';
+import { CHUNK_SIZE_X, CHUNK_SIZE_Z, worldToChunk, wrapCx } from '../engine/world/coords';
 
 /**
  * What a read returns for a voxel in a chunk that is outside the data ring AND not loaded (spec §3.E):
@@ -79,7 +79,10 @@ export class LiquidScheduler {
 
 	/** Every block read of a tick goes through here: inside the ring = World.getBlock; outside = loaded chunks only, else UNKNOWN_BLOCK. */
 	private read(x: number, y: number, z: number): number {
-		if (!this.world.inBounds(x, y, z)) return OUT_OF_WORLD;
+		// Planet spec §A2: resolve, never inBounds — on a wrap world x = 512 is x = 0.
+		const r = this.world.resolve(x, y, z);
+		if (!r) return OUT_OF_WORLD;
+		x = r.x;
 		if (this.withinData(x, z)) return this.world.getBlock(x, y, z);
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
 		const c = this.world.getChunk(cx, cz);
@@ -175,7 +178,7 @@ export class LiquidScheduler {
 		const visited = new Set<string>();
 		for (const t of snapshot) {
 			for (const [dx, dy, dz] of offsets) {
-				const x = t.x + dx, y = t.y + dy, z = t.z + dz;
+				const x = this.world.canonX(t.x + dx), y = t.y + dy, z = t.z + dz;
 				const k = `${x},${y},${z}`;
 				if (visited.has(k)) continue;
 				visited.add(k);
@@ -198,7 +201,7 @@ export class LiquidScheduler {
 			const n = queue[h];
 			if (n.hops >= SPONGE_RADIUS) continue;
 			for (const [dx, dy, dz] of dirs) {
-				const nx = n.x + dx, ny = n.y + dy, nz = n.z + dz;
+				const nx = this.world.canonX(n.x + dx), ny = n.y + dy, nz = n.z + dz;
 				const k = `${nx},${ny},${nz}`;
 				if (seen.has(k)) continue;
 				seen.add(k);
@@ -259,7 +262,7 @@ export class LiquidScheduler {
 					[1, 0], [-1, 0], [0, 1], [0, -1],
 				];
 				for (const [dx, dz] of sideDirs) {
-					const nx = x + dx, nz = z + dz;
+					const nx = this.world.canonX(x + dx), nz = z + dz;
 					if (this.read(nx, y, nz) !== AIR) continue;
 					if (drainedThisTick.has(`${nx},${y},${nz}`)) continue;  // don't refill what we just drained
 					pending.push({ x: nx, y, z: nz, id: here, flowDistance: distance + 1 });
@@ -288,7 +291,7 @@ export class LiquidScheduler {
 
 		for (const t of snapshot) {
 			for (const [dx, dy, dz] of offsets) {
-				const x = t.x + dx, y = t.y + dy, z = t.z + dz;
+				const x = this.world.canonX(t.x + dx), y = t.y + dy, z = t.z + dz;
 				const k = `${x},${y},${z}`;
 				if (visited.has(k)) continue;
 				visited.add(k);
@@ -299,7 +302,7 @@ export class LiquidScheduler {
 				for (const [ddx, ddy, ddz] of [
 					[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
 				] as [number, number, number][]) {
-					const wx = x + ddx, wy = y + ddy, wz = z + ddz;
+					const wx = this.world.canonX(x + ddx), wy = y + ddy, wz = z + ddz;
 					if (this.read(wx, wy, wz) === WATER) {
 						lavaWaterPairs.push({ x: wx, y: wy, z: wz });
 					}
@@ -374,7 +377,7 @@ export class LiquidScheduler {
 		for (let h = 0; h < queue.length; h++) {
 			const n = queue[h];
 			for (const [dx, dy, dz] of bfsDirs) {
-				const nx = n.x + dx, ny = n.y + dy, nz = n.z + dz;
+				const nx = this.world.canonX(n.x + dx), ny = n.y + dy, nz = n.z + dz;
 				const k = `${nx},${ny},${nz}`;
 				if (reachable.has(k)) continue;
 				if (this.read(nx, ny, nz) !== n.id) continue;
@@ -402,7 +405,7 @@ export class LiquidScheduler {
 			for (let h = 0; h < localQueue.length; h++) {
 				const n = localQueue[h];
 				for (const [dx, dy, dz] of bfsDirs) {
-					const nx = n.x + dx, ny = n.y + dy, nz = n.z + dz;
+					const nx = this.world.canonX(n.x + dx), ny = n.y + dy, nz = n.z + dz;
 					const k = `${nx},${ny},${nz}`;
 					if (localSeen.has(k)) continue;
 					if (this.read(nx, ny, nz) !== cand.id) continue;
@@ -490,8 +493,8 @@ export class LiquidScheduler {
 					continue;
 				}
 				const neighbours = [
-					this.read(x + 1, y, z),
-					this.read(x - 1, y, z),
+					this.read(this.world.canonX(x + 1), y, z),
+					this.read(this.world.canonX(x - 1), y, z),
 					this.read(x, y - 1, z),
 					this.read(x, y, z + 1),
 					this.read(x, y, z - 1),
@@ -557,9 +560,11 @@ export class LiquidScheduler {
 		const cz = Math.floor(z / CHUNK_SIZE_Z);
 		const lx = x - cx * CHUNK_SIZE_X;
 		const lz = z - cz * CHUNK_SIZE_Z;
+		// Canonical chunk x for the edge neighbour (planet spec §A2): chunk 31's east neighbour is chunk 0.
+		const ex = (c: number) => (this.world.wraps ? wrapCx(c) : c);
 		touched.add(`${cx},${cz}`);
-		if (lx === 0) touched.add(`${cx - 1},${cz}`);
-		else if (lx === CHUNK_SIZE_X - 1) touched.add(`${cx + 1},${cz}`);
+		if (lx === 0) touched.add(`${ex(cx - 1)},${cz}`);
+		else if (lx === CHUNK_SIZE_X - 1) touched.add(`${ex(cx + 1)},${cz}`);
 		if (lz === 0) touched.add(`${cx},${cz - 1}`);
 		else if (lz === CHUNK_SIZE_Z - 1) touched.add(`${cx},${cz + 1}`);
 	}

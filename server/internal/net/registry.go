@@ -144,6 +144,12 @@ func (r *Registry) Join(uuid string, h proto.Hello, s hub.Sender) (*hub.World, h
 	if err != nil {
 		return nil, hub.JoinResult{}, err
 	}
+	// Planet spec §4: an older client must not open a newer world (it would crash on its generator), and a
+	// world this server can't host is refused to everyone. Checked before e.w.Join, so a stale tab never
+	// takes over the kid's live session first. A newer client is never refused for its gen.
+	if g := e.w.Gen(); !supportedGen[g] || h.Gen < g {
+		return nil, hub.JoinResult{}, &hub.JoinError{Code: proto.CloseGenUnsupported, Message: "gen_unsupported"}
+	}
 	if r.afterGetBeforeJoin != nil {
 		r.afterGetBeforeJoin()
 	}

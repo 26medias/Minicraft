@@ -756,8 +756,12 @@ func TestG13Worlds(t *testing.T) {
 		made = append(made, row)
 		time.Sleep(3 * time.Millisecond) // distinct createdAt
 	}
-	if res, _ := h.do(http.MethodPost, "/worlds", map[string]any{"name": "future", "seed": 1, "gen": 4}); res.StatusCode != http.StatusBadRequest {
-		t.Fatalf("POST gen 4 = %d, want 400", res.StatusCode)
+	res4, b4 := h.do(http.MethodPost, "/worlds", map[string]any{"name": "planet", "seed": 1, "gen": 4})
+	if res4.StatusCode != http.StatusOK {
+		t.Fatalf("POST gen 4 = %d %s, want 200", res4.StatusCode, b4)
+	}
+	if res, _ := h.do(http.MethodPost, "/worlds", map[string]any{"name": "future", "seed": 1, "gen": 5}); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("POST gen 5 = %d, want 400", res.StatusCode)
 	}
 
 	// Join the oldest one: it must list first.
@@ -776,8 +780,8 @@ func TestG13Worlds(t *testing.T) {
 	for _, r := range rows {
 		order = append(order, r.Name)
 	}
-	if strings.Join(order, ",") != "one,three,two" {
-		t.Fatalf("order %v, want one,three,two (occupied first, then newest)", order)
+	if strings.Join(order, ",") != "one,planet,three,two" {
+		t.Fatalf("order %v, want one,planet,three,two (occupied first, then newest)", order)
 	}
 	if len(rows[0].Online) != 1 || rows[0].Online[0].Name != "Noah" || rows[0].Online[0].Skin != "red" {
 		t.Fatalf("online of the occupied world = %+v", rows[0].Online)
@@ -1062,7 +1066,7 @@ func TestRefusals(t *testing.T) {
 	}{
 		{"unknown world", hello("no-such-world", "Noah", "b"), proto.CloseUnknownWorld},
 		{"proto 2", func() proto.Hello { x := hello(w.UUID, "Noah", "b"); x.Proto = 2; return x }(), proto.CloseProto},
-		{"gen 4", func() proto.Hello { x := hello(w.UUID, "Noah", "b"); x.Gen = 4; return x }(), proto.CloseGenUnsupported},
+		{"gen 2", func() proto.Hello { x := hello(w.UUID, "Noah", "b"); x.Gen = 2; return x }(), proto.CloseGenUnsupported},
 		{"bad name", hello(w.UUID, "No<ah", "b"), proto.CloseBadName},
 	}
 	for _, c := range cases {
@@ -1537,4 +1541,105 @@ func TestDeleteBotRules(t *testing.T) {
 	if code := bot.closeCode(3 * time.Second); code != websocket.StatusCode(proto.CloseUnknownWorld) {
 		t.Fatalf("bot close code = %v, want 4006", code)
 	}
+}
+
+// ── planet worlds: generator rules (planet spec §4) ──
+
+// The shared client helpers fail through cl.t, which h.dial() sets to the parent test; each subtest rebinds
+// cl.t = t so a failure fails that subtest only and every failing case is reported.
+//
+// Red builds: today's conn.hello() check (`!supportedGen[h.Gen]`) refuses the gen-4 and gen-9 hellos on
+// the gen-3 world; a rule that only checks supportedGen admits the gen-3 hello into the gen-4 world.
+func TestPlanetGenRules(t *testing.T) {
+	h := newHarness(t)
+	w3 := h.world("three")
+	w4, err := h.st.CreateWorld("four", 42, 4, 256, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w5, err := h.st.CreateWorld("five", 42, 5, 256, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withGen := func(world, name string, gen int) proto.Hello {
+		x := hello(world, name, "b-"+name)
+		x.Gen = gen
+		return x
+	}
+	joins := []struct {
+		name    string
+		h       proto.Hello
+		wantGen int
+	}{
+		{"gen-3 hello into a gen-3 world", withGen(w3.UUID, "Ana", 3), 3},
+		{"gen-4 hello into a gen-3 world (a newer client)", withGen(w3.UUID, "Bo", 4), 3},
+		{"gen-9 hello into a gen-3 world (never refuse a newer client)", withGen(w3.UUID, "Cy", 9), 3},
+		{"gen-4 hello into a gen-4 world", withGen(w4.UUID, "Di", 4), 4},
+	}
+	for _, c := range joins {
+		t.Run(c.name, func(t *testing.T) {
+			cl := h.dial()
+			cl.t = t // fail this subtest, not the parent: every failing case prints
+			wel := cl.join(c.h)
+			if wel.World.Gen != c.wantGen || wel.World.Height != 256 {
+				t.Fatalf("welcome gen %d height %d, want gen %d height 256", wel.World.Gen, wel.World.Height, c.wantGen)
+			}
+		})
+	}
+	refusals := []struct {
+		name string
+		h    proto.Hello
+	}{
+		{"gen-3 hello into a gen-4 world (an old client)", withGen(w4.UUID, "Ed", 3)},
+		{"gen-2 hello into a gen-3 world", withGen(w3.UUID, "Flo", 2)},
+		{"any hello into a world whose gen this server cannot host", withGen(w5.UUID, "Gus", 9)},
+	}
+	for _, c := range refusals {
+		t.Run(c.name, func(t *testing.T) {
+			cl := h.dial()
+			cl.t = t
+			cl.send(c.h)
+			m := cl.until(proto.TError, 3*time.Second, nil)
+			var e proto.ErrorMsg
+			json.Unmarshal(m.data, &e)
+			if e.Code != proto.CloseGenUnsupported || e.Message != "gen_unsupported" {
+				t.Fatalf("error %d %q, want 4005 gen_unsupported", e.Code, e.Message)
+			}
+			if code := cl.closeCode(3 * time.Second); code != proto.CloseGenUnsupported {
+				t.Fatalf("close %v, want 4005", code)
+			}
+		})
+	}
+}
+
+// Red builds: (1) today's server, which refuses the live gen-4 hello itself (conn.hello's supportedGen check);
+// (2) the new gen check placed after e.w.Join, so a stale old-gen tab with the kid's name and browser id first
+// kicks his live session (4001), then is refused.
+func TestPlanetStaleTabRefusedBeforeTakeover(t *testing.T) {
+	h := newHarness(t)
+	kicks := h.logKicks()
+	w4, err := h.st.CreateWorld("four", 42, 4, 256, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := h.dial()
+	live.keepalive()
+	lh := hello(w4.UUID, "Noah", "X")
+	lh.Gen = 4
+	live.join(lh)
+
+	stale := h.dial()
+	sh := hello(w4.UUID, "Noah", "X")
+	sh.Gen = 3
+	stale.send(sh)
+	if code := stale.closeCode(3 * time.Second); code != proto.CloseGenUnsupported {
+		t.Fatalf("stale tab close %v, want 4005", code)
+	}
+	for _, c := range kicks.of("noah") {
+		if c == proto.CloseReplaced {
+			t.Fatalf("the live session was taken over (kicks %v)", kicks.of("noah"))
+		}
+	}
+	live.send(proto.Edit{T: proto.TEdit, Cid: 1, Ops: editOps(1, 1)})
+	live.waitEcho(1, 3*time.Second)
 }

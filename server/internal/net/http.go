@@ -19,10 +19,12 @@ import (
 )
 
 // supportedGen is the set of generator versions the server hosts, with each one's world height
-// (src/engine/world/generation.ts worldProfile).
-var supportedGen = map[int]bool{3: true}
+// (src/engine/world/generation.ts worldProfile). A hello is refused only when its gen is older than the
+// world's, or the world's gen is not hosted here (Registry.Join): a newer client is never refused (planet
+// spec §4).
+var supportedGen = map[int]bool{3: true, 4: true}
 
-var genHeight = map[int]int{3: 256}
+var genHeight = map[int]int{3: 256, 4: 256}
 
 // Server is the HTTP and WebSocket front of mcserver.
 type Server struct {

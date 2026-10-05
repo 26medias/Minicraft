@@ -275,10 +275,6 @@ func (c *Conn) hello() (*hub.World, int, bool) {
 		c.refuseOutdated(min)
 		return nil, 0, false
 	}
-	if !supportedGen[h.Gen] {
-		c.refuse(proto.CloseGenUnsupported, "gen_unsupported")
-		return nil, 0, false
-	}
 	key, err := proto.NameKey(h.Name)
 	if err != nil {
 		c.refuse(proto.CloseBadName, "bad_name")

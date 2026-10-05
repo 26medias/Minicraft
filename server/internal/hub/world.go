@@ -356,6 +356,9 @@ func (w *World) Online() []proto.PlayerInfo {
 // Empty reports whether no player is online. It never waits on run().
 func (w *World) Empty() bool { return w.count.Load() == 0 }
 
+// Gen is the world's generator version (its row never changes after NewWorld).
+func (w *World) Gen() int { return w.row.Gen }
+
 // HumanCount reports the number of online non-bot players. It never waits on run() (like Empty).
 func (w *World) HumanCount() int { return int(w.humanCount.Load()) }
 

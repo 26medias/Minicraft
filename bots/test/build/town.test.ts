@@ -40,7 +40,7 @@ describe('town styles and blueprints', () => {
 	it('every style uses real catalog blocks, never a liquid or TNT', () => {
 		for (const s of STYLES) for (const b of styleBlocks(s)) {
 			expect(known.has(b), `${s.name}: ${b}`).toBe(true);
-			expect(['water', 'lava', 'tnt', 'sand', 'red_sand'].includes(b), `${s.name}: ${b}`).toBe(false);
+			expect(['lava', 'tnt', 'sand', 'red_sand'].includes(b), `${s.name}: ${b}`).toBe(false);
 		}
 	});
 

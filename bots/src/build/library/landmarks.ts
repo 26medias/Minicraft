@@ -102,8 +102,8 @@ export function hotel(s: CityStyle, seed: number): Blueprint {
 	const top = n * fh;
 	dr.box(0, top, 0, w - 1, top, d - 1, s.trim);
 	for (let x = 0; x < w; x++) for (let z = 0; z < d; z++) if (edge(x, z, w, d)) dr.set(x, top + 1, z, s.trim);
-	// The pool, sunk into the roof, and two sunshades.
-	dr.box(3, top, 3, 9, top, 7, s.water);
+	// The pool on the roof, in its own rim (real water: walled in on every side, the roof under it), and two sunshades.
+	for (let x = 2; x <= 10; x++) for (let z = 2; z <= 8; z++) dr.set(x, top + 1, z, x === 2 || x === 10 || z === 2 || z === 8 ? s.trim : s.water);
 	for (const [x, z] of [[3, 9], [9, 9]]) {
 		dr.set(x, top + 1, z, 'iron_bars');
 		dr.box(x - 1, top + 2, z - 1, x + 1, top + 2, z + 1, shade);

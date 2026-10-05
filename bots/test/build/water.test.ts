@@ -10,6 +10,7 @@ import { runBuildBot } from '../../src/build/engine/engine.js';
 import { element, type Planner } from '../../src/build/planners/planner.js';
 import type { Town } from '../../src/build/engine/state.js';
 import { lotProblem, Terrain, type LotLimits } from '../../src/build/engine/terrain.js';
+import { buildingOps, floorColsOf, waterFillOps } from '../../src/build/engine/ops.js';
 import { blueprintOf } from '../../src/build/library/registry.js';
 import { STYLE_FAMILIES, type CityStyle } from '../../src/build/library/styles.data.js';
 import { ESTATE_LIMITS, placeFacing } from '../../src/build/planners/estate.js';
@@ -120,4 +121,47 @@ describe('the fill', () => {
 			else if (!near(c)) expect(v, `${c.x},${c.y},${c.z} filled`).toBe(id(style.foundation));
 		}
 	}, 180_000);
+});
+
+describe('a coastal building (the port): its front on land, the rest a deck over the water', () => {
+	const port = blueprintOf('roman_port', style, 1);
+	const pp = placeFacing(port, 'roman_port', 1, road, 1, 10, GROUND + 1);
+	// The sea: everything more than 20 back from the road side of the lot, 8 deep.
+	const sea = (x: number, z: number) => x >= pp.box.x0 - 5 && x <= pp.box.x1 + 5 && z >= pp.box.z0 + 20 && z <= pp.box.z1 + 5;
+	const rule = (w: FakeWorld, kindBp = port, p = pp) => lotProblem(terrain(w), kindBp, p, new Set(), ESTATE_LIMITS);
+	it('stands over deep water (8), though no other building may', () => {
+		expect(rule(new Pond(sea, 8))).toBeNull();
+		const villaHere = placeFacing(villa, 'roman_villa', 1, road, 1, 10, GROUND + 1);
+		expect(rule(new Pond(sea, 8), villa, villaHere)).toBe('deep water');
+	});
+	it('needs the shore: on dry land it does not fit', () => {
+		expect(rule(new Pond(() => false, 0))).toBe('not by the water');
+	});
+	it('never over lava, and never with the water up to its floor', () => {
+		expect(rule(new Pond(sea, 8, 'lava'))).toBe('liquid');
+		expect(rule(new Pond(sea, 8), port, { ...pp, floorY: GROUND })).toBe('liquid');
+	});
+	it('its basin is open to the real sea: no glass standing in for water, no floor there', () => {
+		for (const st of STYLE_FAMILIES.roman as readonly CityStyle[]) {
+			const bp = blueprintOf('roman_port', st, 1);
+			expect([...bp.cells.values()], 'no stand-in water block').not.toContain(st.water);
+			for (let x = 10; x <= 70; x += 6) for (let z = 14; z <= 53; z += 6) expect(bp.cells.has(`${x},0,${z}`), `${x},0,${z}`).toBe(false);
+		}
+	});
+	it('on a shallow shore, the fill goes under its floor only: the basin keeps its water', () => {
+		const shallow = new Pond(sea, 2);
+		const fill = waterFillOps(shallow, pp, style.foundation, 3, floorColsOf(port, pp));
+		expect(fill.length, 'the shallow water under the quay and the sheds is filled').toBeGreaterThan(0);
+		const floor = floorColsOf(port, pp);
+		for (const o of fill) expect(floor.has(`${o.x},${o.z}`)).toBe(true);
+		const basinCols = [...Array(10).keys()].map((i) => `${pp.box.x0 + 20 + i},${pp.box.z0 + 30}`).filter((k) => !floor.has(k));
+		expect(basinCols.length, 'basin columns over the sea').toBeGreaterThan(0);
+	});
+	it('its ops never place into the water', () => {
+		const w = new Pond(sea, 8);
+		const ops = buildingOps(w, { classify: () => 'natural' } as never, port, pp, style.foundation, ESTATE_LIMITS.maxFill);
+		const into = ops.filter((o) => w.isLiquid(w.getBlock(o.x, o.y, o.z)));
+		expect(into).toEqual([]);
+		expect(waterFillOps(w, pp, style.foundation, 3)).toEqual([]);
+	});
 });

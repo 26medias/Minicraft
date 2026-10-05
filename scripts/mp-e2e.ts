@@ -5,7 +5,8 @@
 // and E12 (the version gate: MC_MIN_CLIENT above the build; the SDK's OutdatedClientError and the
 // browser's one automatic reload; protocol-bots spec §9 rows 7–8, §12a). E13 (cheat codes: a code grants,
 // the stash has it at once, the server keeps it across a rejoin in a fresh context, and a granted Big TNT
-// places for real).
+// places for real). E14 (planet worlds: a friend crossing the east–west seam glides on the other screen,
+// and a block placed and mined across the seam is canonical and accepted, with no resync).
 //
 //   MP_E2E_SCRATCH=<your scratch dir> npx tsx scripts/mp-e2e.ts [--only E2,E6]
 //
@@ -32,6 +33,7 @@ import sharp from 'sharp';
 import { skinColor, skinOf } from '../src/data/skins.data';
 import { upgradeLegacySkin } from '../src/engine/render/skin-legacy';
 import { CLIENT_VERSION } from '../src/net/protocol';
+import { NEWEST_GEN_VERSION } from '../src/engine/world/generation';
 
 /**
  * The bot SDK's types come from its source; the code is the BUILT bundle, loaded at run time (the root
@@ -566,7 +568,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 	const created = await (await fetch(`${MP_URL}/worlds`, {
 		method: 'POST',
 		headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
-		body: JSON.stringify({ name: 'E2E', seed: SEED, mustMine: false, gen: 3 }),
+		body: JSON.stringify({ name: 'E2E', seed: SEED, mustMine: false, gen: NEWEST_GEN_VERSION }),
 	})).json() as { uuid: string };
 	const WORLD = created.uuid;
 	console.log(`world ${WORLD} (seed ${SEED})`);
@@ -577,7 +579,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 	const ctxB = await browser.newContext({ viewport: { width: 960, height: 600 } });
 	let A: Page | null = null;
 	let B: Page | null = null;
-	const needMp = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E9', 'E10', 'E11', 'E13', '4009'].some(want);
+	const needMp = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E9', 'E10', 'E11', 'E13', 'E14', '4009'].some(want);
 	try {
 		// ------------------------------------------------------------------ E7 (part 1)
 		if (want('E7')) {
@@ -1091,7 +1093,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 		}
 
 		// A comes back for everything after E2 (it left in E2).
-		if (needMp && A === null && ['E3', 'E5', 'E6', 'E13', '4009'].some(want)) {
+		if (needMp && A === null && ['E3', 'E5', 'E6', 'E13', 'E14', '4009'].some(want)) {
 			A = await newPage(ctxA, A_WHO, 'A');
 			await joinWorld(A, BASE, WORLD, '10 min');
 			await sleep(1_500);
@@ -1198,8 +1200,109 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				check(after.errors.length === 0, `no server error, no 4003 (${JSON.stringify(after.errors)})`);
 				// Clean up for the scenarios after this one (E3 compares hashes).
 				await a.evaluate(() => document.exitPointerLock());
+				// The unlock opens the Esc menu (judged 150 ms later), which pauses A's own movement; E14 needs A running.
+				await sleep(400);
+				if (await a.locator('#pause-resume').isVisible()) await a.click('#pause-resume');
 				await a.evaluate((c) => (window as any).__mc.world.setBlock(c[0], c[1], c[2], 0), cell);
 				await b.waitForFunction((c) => (window as any).__mc.world.getBlock(c[0], c[1], c[2]) === 0, cell, { timeout: 5_000 });
+			});
+		}
+
+		// ------------------------------------------------------------------ E14 (planet seam)
+		if (want('E14') && A && B) {
+			const a = A, b = B;
+			await scenario('E14', 'planet seam: a friend glides across x = 511 → 0; place and mine across the seam are canonical and accepted', async () => {
+				await loadBlocks(a);
+				// E3 derives its spot from where A and B stand, so put both back where they were when this ends.
+				const saved = async (p: Page) => p.evaluate(() => {
+					const mc = (window as any).__mc;
+					return { at: [...mc.player.position] as number[], yaw: mc.cam.yaw as number, pitch: mc.cam.pitch as number, flying: !!mc.player.flying };
+				});
+				const [a0, b0] = [await saved(a), await saved(b)];
+				const restore = (p: Page, o: typeof a0) => p.evaluate((o) => {
+					const mc = (window as any).__mc;
+					mc.player.position = o.at;
+					mc.player.vy = 0;
+					mc.player.flying = o.flying;
+					mc.cam.yaw = o.yaw;
+					mc.cam.pitch = o.pitch;
+				}, o);
+				try {
+					// SEED 7 (mp-e2e's seed), measured at gate 2 on the v3 generator: every column x 500…511, 0…6 at z 256
+					// and z 262 tops out at y 120 with water (the seam is open sea there), so y 150–153 is clear air for
+					// both watchers and the crossing. v4 (the phase-9 re-run) forces the strait, so it stays clear.
+					const Z = 256, Y = 150; // above sea level (120), below the old ceiling
+					const wrapD = (d: number) => ((((d + 256) % 512) + 512) % 512) - 256;
+					await a.evaluate(() => { (window as any).__marker = 14; });
+					// B watches from 6 blocks west of the seam, so A's nearest image never flips during the crossing.
+					await place(b, [505.5, Y, Z + 6.5], -Math.PI / 2);
+					await place(a, [506.5, Y, Z + 0.5], -Math.PI / 2);
+					await sleep(800);
+
+					// 1. A flies east 12 blocks across the seam (10 b/s); B samples A's avatar every frame.
+					const sampling = b.evaluate(async ([name, ms]) => {
+						const mc = (window as any).__mc;
+						const out: Array<{ pose: number; render: number }> = [];
+						const t = performance.now();
+						while (performance.now() - t < ms) {
+							let av: any = null;
+							for (const v of mc.mp.remote.avatars.values()) if (v.name === name) av = v;
+							if (av?.pose) out.push({ pose: av.pose.x, render: av.group.position.x });
+							await new Promise((r) => requestAnimationFrame(() => r(null)));
+						}
+						return out;
+					}, [A_WHO.name, 3_000] as const);
+					await a.evaluate(async () => {
+						const mc = (window as any).__mc;
+						for (let i = 0; i < 48; i++) {
+							const p = mc.player.position;
+							mc.player.position = [p[0] + 0.25, p[1], p[2]];
+							await new Promise((r) => setTimeout(r, 25));
+						}
+					});
+					const s = await sampling;
+					const ax = (await pos(a))[0];
+					check(ax > 5 && ax < 8, `A's own x is canonical after the crossing (${ax.toFixed(2)}, expected ≈ 6.5)`);
+					check(s.length > 60, `B sampled A's avatar (${s.length} frames)`);
+					const poseJump = Math.max(0, ...s.slice(1).map((q, i) => Math.abs(wrapD(q.pose - s[i].pose))));
+					check(poseJump < 2, `B's interpolated pose of A never jumps (max ${poseJump.toFixed(2)} per frame)`);
+					const renderJump = Math.max(0, ...s.slice(1).map((q, i) => Math.abs(q.render - s[i].render)));
+					check(renderJump < 2, `A's avatar never jumps on B's screen (max ${renderJump.toFixed(2)} render units per frame)`);
+					// The avatar's own buffer must be the wrap-aware one: the checks above cannot tell (the nearest-image
+					// placement hides a snap at this scale, measured), so this reads the flag the construction sets.
+					const bufWraps = await b.evaluate((name) => {
+						for (const v of (window as any).__mc.mp.remote.avatars.values()) if (v.name === name) return v.buffer.wraps as boolean;
+						return null;
+					}, A_WHO.name);
+					check(bufWraps === true, `B's pose buffer for A is wrap-aware (${bufWraps})`);
+
+					// 2. Place across the seam: A at x 511.5 facing +x writes x = 512 (cell 0) at eye height.
+					const DIRT = await a.evaluate(() => (window as any).__blocks.BLOCK_BY_NAME.dirt.id as number);
+					await place(a, [511.5, Y, Z + 0.5], -Math.PI / 2);
+					await sleep(300);
+					const logStart = await a.evaluate(() => (window as any).__mc.mp.log.length as number);
+					await a.evaluate(([y, z, id]) => (window as any).__mc.world.setBlock(512, y, z, id), [Y + 1, Z, DIRT] as const);
+					check(await a.evaluate(([y, z]) => (window as any).__mc.world.getBlock(0, y, z), [Y + 1, Z] as const) === DIRT, 'A: setBlock(512) landed in cell 0');
+					const placed = await b.waitForFunction(([y, z, id]) => (window as any).__mc.world.getBlock(0, y, z) === id, [Y + 1, Z, DIRT] as const, { timeout: 5_000 }).then(() => true, () => false);
+					check(placed, 'B sees the block at cell 0');
+
+					// 3. A mines it through the seam (the raycast hits x = 512; the removal must send cell 0).
+					await a.evaluate(() => (window as any).__mc.loop.setLeftMouseDown(true));
+					const minedA = await a.waitForFunction(([y, z]) => (window as any).__mc.world.getBlock(0, y, z) === 0, [Y + 1, Z] as const, { timeout: 8_000 }).then(() => true, () => false);
+					await a.evaluate(() => (window as any).__mc.loop.setLeftMouseDown(false));
+					check(minedA, 'A mined the block across the seam');
+					const minedB = await b.waitForFunction(([y, z]) => (window as any).__mc.world.getBlock(0, y, z) === 0, [Y + 1, Z] as const, { timeout: 5_000 }).then(() => true, () => false);
+					check(minedB, 'B sees cell 0 mined');
+
+					// 4. No refusal: no error message, no reconnect, no reload (a non-canonical op is a 4003 resync).
+					const errs = await a.evaluate((from) => (window as any).__mc.mp.log.slice(from).filter((m: any) => m.t === 'error').length as number, logStart);
+					check(errs === 0, `A received no error message (${errs})`);
+					check(await a.evaluate(() => (window as any).__marker === 14 && (window as any).__mc.mp != null && !document.querySelector('#mp-reconnecting')), 'A was never dropped (no resync, no reload, no Reconnecting)');
+				} finally {
+					await restore(a, a0).catch(() => {});
+					await restore(b, b0).catch(() => {});
+					await sleep(500);
+				}
 			});
 		}
 

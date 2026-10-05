@@ -21,6 +21,7 @@
 // aborts the whole run. The kid's worlds live at noah.leap-forward.ca: never point this there.
 import { chromium, type Page, type Route } from 'playwright';
 import { spawn, spawnSync } from 'node:child_process';
+import { NEWEST_GEN_VERSION } from '../src/engine/world/generation';
 
 function arg(name: string, def: string) {
 	const i = process.argv.indexOf(name);
@@ -103,7 +104,7 @@ function fakeMp(route: Route) {
 	}
 	if (path === '/worlds' && req.method() === 'POST') {
 		const b = JSON.parse(req.postData() ?? '{}') as { name: string; seed: number; mustMine: boolean; gen: number };
-		if (b.gen !== 3 || typeof b.seed !== 'number') return route.fulfill({ status: 400, headers: CORS });
+		if (b.gen !== NEWEST_GEN_VERSION || typeof b.seed !== 'number') return route.fulfill({ status: 400, headers: CORS });
 		const w = { uuid: `w-new-${mpRows.length}`, name: b.name, mustMine: b.mustMine, createdAt: Date.now(), online: [] };
 		mpRows = [...mpRows, w];
 		return route.fulfill({ status: 200, headers: { ...CORS, 'Content-Type': 'application/json' }, body: JSON.stringify(w) });

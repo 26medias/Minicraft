@@ -53,7 +53,7 @@ import { hotbarBadges, keycapLabel } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
 import { playerSave, resolvePlayerExtras } from './game/player-extras';
-import { shouldHandleKey, buildKeyToAction, sneakKeyChange } from './game/input-gate';
+import { shouldHandleKey, buildKeyToAction, sneakKeyChange, actionForKey } from './game/input-gate';
 import { isMultiBlock, nextOwnedTier } from './game/tools';
 import { isHandEdit } from './game/hand-edit';
 import type { MenuAction } from './ui/menu';
@@ -79,6 +79,7 @@ import { NEWEST_GEN_VERSION } from './engine/world/generation';
 import { RemotePlayers } from './engine/render/remote-players';
 import { colorTableFromAtlas } from './engine/render/block-colors';
 import { Minimap } from './ui/minimap';
+import { layoutLabel, loadKeyboardLayout } from './ui/keyboard-layout';
 import { WorldMap, type MapMarker } from './ui/world-map';
 import { WorldMapImage } from './ui/world-map-model';
 import { PlayerList } from './ui/player-list';
@@ -121,6 +122,7 @@ async function main() {
 	const mpApi = mpApiFromEnv();
 
 	const app = document.getElementById('app')!;
+	void loadKeyboardLayout();
 	const atlas = await loadAtlas();
 	const renderer = new Renderer(app, atlas);
 	// Graphics screen (Esc menu and main menu): applied now and on every change.
@@ -556,7 +558,7 @@ async function main() {
 		};
 		worldMap.onClose = () => closeMap(true);
 		const canvas = renderer.gl.domElement;
-		const pauseMenu = new PauseMenu(app, () => controlRows(opts.keybindings));
+		const pauseMenu = new PauseMenu(app, () => controlRows(opts.keybindings, layoutLabel));
 		const pauseState = (): PauseState => ({
 			locked: document.pointerLockElement === canvas,
 			pauseOpen,
@@ -637,7 +639,7 @@ async function main() {
 		inventory.onEquip = equipPickaxe; // the pickaxe row goes through the one equip path (C10)
 
 		const onKey = (down: boolean) => (e: KeyboardEvent) => {
-			const a = keyToAction[e.code];
+			const a = actionForKey(e.code, e.key, keyToAction);
 			if (!a) return;
 			if (!shouldHandleKey(down, a, { frozen, inventoryOpen, pickerOpen: colorPicker.isOpen, pauseOpen, mapOpen })) return;
 			switch (a) {

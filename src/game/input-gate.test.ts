@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { shouldHandleKey, buildKeyToAction, sneakKeyChange } from './input-gate';
+import { shouldHandleKey, buildKeyToAction, sneakKeyChange, actionForKey, bindingFromEvent } from './input-gate';
 import { DEFAULT_KEYBINDINGS } from '../data/keybindings.data';
 
 const free = { frozen: false, inventoryOpen: false, pickerOpen: false };
@@ -99,5 +99,44 @@ describe('the map (docs/map.md)', () => {
 		expect(shouldHandleKey(true, 'toggleMap', { ...base, pickerOpen: true })).toBe(false);
 		expect(shouldHandleKey(true, 'toggleMap', { ...base, pauseOpen: true })).toBe(false);
 		expect(shouldHandleKey(true, 'toggleMap', base)).toBe(true);
+	});
+});
+
+describe('actionForKey: letter actions follow the letter, movement stays physical', () => {
+	const map = buildKeyToAction({ ...DEFAULT_KEYBINDINGS });
+	it('QWERTY: every key does what it says', () => {
+		expect(actionForKey('KeyM', 'm', map)).toBe('toggleMap');
+		expect(actionForKey('KeyI', 'i', map)).toBe('inventory');
+		expect(actionForKey('KeyW', 'w', map)).toBe('forward');
+		expect(actionForKey('KeyM', 'M', map)).toBe('toggleMap'); // Shift held
+	});
+	it('AZERTY: the key labelled M (QWERTY ;) opens the map; the key at QWERTY M (,) does not', () => {
+		expect(actionForKey('Semicolon', 'm', map)).toBe('toggleMap');
+		expect(actionForKey('KeyM', ',', map)).toBeUndefined();
+		// Movement is physical: the key labelled Z (QWERTY W) walks forward, A (QWERTY Q) does nothing.
+		expect(actionForKey('KeyW', 'z', map)).toBe('forward');
+		expect(actionForKey('KeyQ', 'a', map)).toBeUndefined();
+		expect(actionForKey('KeyA', 'q', map)).toBe('left');
+		expect(actionForKey('Digit1', '&', map)).toBe('slot1');
+	});
+	it('a layout with no Latin letters keeps the physical position', () => {
+		expect(actionForKey('KeyM', 'ь', map)).toBe('toggleMap');
+		expect(actionForKey('KeyI', 'Dead', map)).toBe('inventory');
+	});
+	it('a letter action bound to a non-letter key works by position', () => {
+		const custom = buildKeyToAction({ ...DEFAULT_KEYBINDINGS, inventory: 'Tab', toggleMap: 'Digit0' });
+		expect(actionForKey('Tab', 'Tab', custom)).toBe('inventory');
+		expect(actionForKey('Digit0', '0', custom)).toBe('toggleMap');
+		expect(actionForKey('Digit0', 'à', custom)).toBe('toggleMap');
+	});
+});
+
+describe('bindingFromEvent', () => {
+	it('stores the typed letter for a letter action, the physical key otherwise', () => {
+		expect(bindingFromEvent('toggleMap', 'Semicolon', 'm')).toBe('KeyM'); // AZERTY M
+		expect(bindingFromEvent('inventory', 'KeyQ', 'a')).toBe('KeyA');
+		expect(bindingFromEvent('forward', 'KeyW', 'z')).toBe('KeyW'); // movement: physical
+		expect(bindingFromEvent('toggleMap', 'Digit5', '(')).toBe('Digit5');
+		expect(bindingFromEvent('toggleMap', 'KeyM', 'ь')).toBe('KeyM');
 	});
 });

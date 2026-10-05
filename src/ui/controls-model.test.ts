@@ -54,3 +54,13 @@ describe('controlRows (spec §3.5)', () => {
 		expect(row(rows, 'Fly')!.keys).toBe('Space');
 	});
 });
+
+describe('controlRows on another keyboard layout', () => {
+	const azerty: Record<string, string> = { KeyW: 'z', KeyA: 'q', KeyS: 's', KeyD: 'd', KeyM: ',', KeyQ: 'a' };
+	it('walking shows the printed letters, letter actions show their letter', () => {
+		const rows = controlRows({ ...DEFAULT_KEYBINDINGS }, (c) => azerty[c]?.toUpperCase() ?? null);
+		expect(row(rows, 'Walk')!.keys).toBe('Z Q S D');
+		expect(row(rows, 'Map')!.keys).toBe('M');
+		expect(row(rows, 'Inventory')!.keys).toBe('I');
+	});
+});

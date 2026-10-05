@@ -63,7 +63,7 @@ skins, the minimap, server internals, the running setup) see
 | `extras` | `data` | `{inventory, tools, hotbar, selected}`, debounced 5 s and on leave; opaque to the server, capped at `MaxExtrasBytes` (256 KiB) — a larger one is ignored |
 | `leaving` | `secondsLeft, by?` | the play-time countdown; `by` is the same shared type as the server's relay and is set only by the server |
 | `voice` | `to?, by?, kind, data?` | WebRTC signalling for [voice](voice.md), for player `to` only: `kind` is `req` (please send me an offer), `offer`, `answer` or `ice`; `data` is opaque to the server (`{sid, sdp}` or `{sid, c}`), at most `MaxVoiceDataBytes` (16 KiB), and it must be a JSON object. Dropped when `to` is the sender, unknown, or a bot. Bots never send it |
-| `vstate` | `on, ready, by?` | the sender's voice state: `ready` = voice is turned on in their game menu (they hear the others and take part in the mesh), `on` = they stream their microphone (the M key); `on` implies `ready` (the server enforces it); ignored from a bot |
+| `vstate` | `on, ready, by?` | the sender's voice state: `ready` = voice is turned on in their game menu (they hear the others and take part in the mesh), `on` = they stream their microphone (the V key); `on` implies `ready` (the server enforces it); ignored from a bot |
 
 ### Server → client
 

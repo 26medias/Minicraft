@@ -167,7 +167,7 @@ func ValidVoiceKind(k string) bool {
 }
 
 // Vstate is a player's voice state. Ready: voice is turned on in their game menu (they hear the
-// others and take part in the WebRTC mesh). On: they stream their microphone (the M key); On implies
+// others and take part in the WebRTC mesh). On: they stream their microphone (the V key); On implies
 // Ready. The server keeps both per player (PlayerInfo.VoiceReady, PlayerInfo.Voice) and relays a
 // change to the others with By set.
 type Vstate struct {

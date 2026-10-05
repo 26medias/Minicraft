@@ -1,0 +1,319 @@
+// The full-screen world map (docs/map.md), opened with M: drag to move, scroll to zoom, M or Esc to
+// close. North is up. The picture is WorldMapImage (what this session has seen); the maths is in
+// world-map-model.ts.
+import { skinColor } from '../data/skins.data';
+import { paintPreview } from './skin-preview';
+import {
+	MAP_H,
+	MAP_W,
+	type MapView,
+	WorldMapImage,
+	headingOnMap,
+	openingView,
+	panBy,
+	screenToWorld,
+	worldToScreen,
+	zoomAt,
+	clampView,
+} from './world-map-model';
+
+export type MapMe = { x: number; z: number; yaw: number };
+export type MapMarker = { id: number; name: string; skin: string; x: number; z: number; bot: boolean };
+
+/** One wheel notch (deltaY 100) zooms by this factor. */
+const WHEEL_ZOOM = 1.25;
+const BUTTON_ZOOM = 1.6;
+const KEY_PAN_PX = 60;
+
+export class WorldMap {
+	private readonly root: HTMLDivElement;
+	private readonly canvas: HTMLCanvasElement;
+	private readonly ctx: CanvasRenderingContext2D | null;
+	private readonly terrain: HTMLCanvasElement;
+	private readonly terrainCtx: CanvasRenderingContext2D | null;
+	private readonly coords: HTMLDivElement;
+	private readonly faces = new Map<string, HTMLCanvasElement>();
+	private view: MapView = { cx: MAP_W / 2, cz: MAP_H / 2, scale: 1 };
+	private uploaded = -1;
+	private drag: { id: number; x: number; y: number } | null = null;
+	private open_ = false;
+	private me: MapMe = { x: 0, z: 0, yaw: 0 };
+	/** M or Esc (or the ✕): main.ts closes the screen and takes the mouse back. */
+	onClose: (() => void) | null = null;
+
+	constructor(app: HTMLElement, private readonly image: WorldMapImage, title: string) {
+		this.root = document.createElement('div');
+		this.root.id = 'world-map';
+		this.root.classList.add('hidden');
+		this.canvas = document.createElement('canvas');
+		this.canvas.className = 'world-map-canvas';
+		this.ctx = this.canvas.getContext('2d');
+		this.terrain = document.createElement('canvas');
+		this.terrain.width = MAP_W;
+		this.terrain.height = MAP_H;
+		this.terrainCtx = this.terrain.getContext('2d');
+
+		const head = document.createElement('div');
+		head.className = 'world-map-head';
+		const name = document.createElement('div');
+		name.className = 'world-map-title';
+		name.textContent = title;
+		this.coords = document.createElement('div');
+		this.coords.className = 'world-map-coords';
+		head.append(name, this.coords);
+
+		const compass = document.createElement('div');
+		compass.className = 'world-map-compass';
+		compass.innerHTML = '<span>N</span>▲';
+
+		const tools = document.createElement('div');
+		tools.className = 'world-map-tools';
+		const tool = (id: string, text: string, title: string, f: () => void) => {
+			const b = document.createElement('button');
+			b.id = id;
+			b.textContent = text;
+			b.title = title;
+			b.onclick = (e) => {
+				e.stopPropagation();
+				f();
+			};
+			tools.appendChild(b);
+		};
+		tool('world-map-in', '+', 'Zoom in', () => this.zoomCentre(BUTTON_ZOOM));
+		tool('world-map-out', '−', 'Zoom out', () => this.zoomCentre(1 / BUTTON_ZOOM));
+		tool('world-map-me', '◎', 'Back to me', () => this.centreOnMe());
+		tool('world-map-close', '✕', 'Close the map', () => this.onClose?.());
+
+		const hint = document.createElement('div');
+		hint.className = 'world-map-hint';
+		hint.textContent = 'Drag to move · Scroll to zoom · M to close';
+
+		this.root.append(this.canvas, head, compass, tools, hint);
+		app.appendChild(this.root);
+		this.wireInput();
+	}
+
+	get isOpen(): boolean {
+		return this.open_;
+	}
+
+	/** Opens centred on the player. */
+	open(me: MapMe): void {
+		this.open_ = true;
+		this.me = me;
+		this.root.classList.remove('hidden');
+		this.resize();
+		this.view = openingView(me.x, me.z, this.w(), this.h());
+		this.coords.textContent = '';
+	}
+
+	close(): void {
+		this.open_ = false;
+		this.drag = null;
+		this.root.classList.add('hidden');
+	}
+
+	/** DEV/tests: the current view. */
+	viewState(): MapView {
+		return { ...this.view };
+	}
+
+	/** Every frame while open: the terrain if it changed, then the markers. */
+	draw(me: MapMe, others: readonly MapMarker[]): void {
+		if (!this.open_ || !this.ctx) return;
+		this.me = me;
+		this.resize();
+		if (this.uploaded !== this.image.version && this.terrainCtx) {
+			this.terrainCtx.putImageData(new ImageData(this.image.rgba, MAP_W, MAP_H), 0, 0);
+			this.uploaded = this.image.version;
+		}
+		const ctx = this.ctx;
+		const dpr = this.dpr();
+		const w = this.w(), h = this.h();
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		ctx.fillStyle = '#0b0d10';
+		ctx.fillRect(0, 0, w, h);
+
+		const o = worldToScreen(this.view, w, h, 0, 0);
+		const s = this.view.scale;
+		ctx.imageSmoothingEnabled = false;
+		ctx.drawImage(this.terrain, o.x, o.y, MAP_W * s, MAP_H * s);
+		// Chunk lines once a chunk is big enough on screen to tell apart.
+		if (s >= 6) {
+			ctx.strokeStyle = 'rgba(0, 0, 0, 0.12)';
+			ctx.lineWidth = 1;
+			ctx.beginPath();
+			for (let x = 16; x < MAP_W; x += 16) {
+				ctx.moveTo(Math.round(o.x + x * s) + 0.5, o.y);
+				ctx.lineTo(Math.round(o.x + x * s) + 0.5, o.y + MAP_H * s);
+			}
+			for (let z = 16; z < MAP_H; z += 16) {
+				ctx.moveTo(o.x, Math.round(o.y + z * s) + 0.5);
+				ctx.lineTo(o.x + MAP_W * s, Math.round(o.y + z * s) + 0.5);
+			}
+			ctx.stroke();
+		}
+		// The edge of the world.
+		ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+		ctx.lineWidth = 2;
+		ctx.strokeRect(o.x, o.y, MAP_W * s, MAP_H * s);
+
+		for (const m of others) this.drawFriend(ctx, m);
+		this.drawMe(ctx);
+	}
+
+	// ── input ──
+
+	private wireInput(): void {
+		const c = this.canvas;
+		c.addEventListener('pointerdown', (e) => {
+			if (e.button !== 0) return;
+			this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+			c.setPointerCapture(e.pointerId);
+			c.classList.add('dragging');
+		});
+		c.addEventListener('pointermove', (e) => {
+			this.setHover(e.clientX, e.clientY);
+			if (!this.drag || this.drag.id !== e.pointerId) return;
+			this.view = panBy(this.view, this.w(), this.h(), e.clientX - this.drag.x, e.clientY - this.drag.y);
+			this.drag.x = e.clientX;
+			this.drag.y = e.clientY;
+		});
+		const end = (e: PointerEvent) => {
+			if (this.drag?.id !== e.pointerId) return;
+			this.drag = null;
+			c.classList.remove('dragging');
+		};
+		c.addEventListener('pointerup', end);
+		c.addEventListener('pointercancel', end);
+		c.addEventListener('pointerleave', () => {
+			this.coords.textContent = '';
+		});
+		c.addEventListener(
+			'wheel',
+			(e) => {
+				e.preventDefault();
+				// Trackpads send small deltas: the factor follows the delta, so one notch = WHEEL_ZOOM.
+				const factor = Math.pow(WHEEL_ZOOM, -e.deltaY / 100);
+				this.view = zoomAt(this.view, this.w(), this.h(), factor, e.clientX, e.clientY);
+				this.setHover(e.clientX, e.clientY);
+			},
+			{ passive: false },
+		);
+		c.addEventListener('dblclick', (e) => {
+			this.view = zoomAt(this.view, this.w(), this.h(), 2, e.clientX, e.clientY);
+		});
+		window.addEventListener('keydown', (e) => {
+			if (!this.open_) return;
+			if (e.code === 'Escape') {
+				e.preventDefault();
+				this.onClose?.();
+			} else if (e.code === 'Equal' || e.code === 'NumpadAdd') {
+				this.zoomCentre(BUTTON_ZOOM);
+			} else if (e.code === 'Minus' || e.code === 'NumpadSubtract') {
+				this.zoomCentre(1 / BUTTON_ZOOM);
+			} else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+				e.preventDefault();
+				const dx = e.code === 'ArrowLeft' ? KEY_PAN_PX : e.code === 'ArrowRight' ? -KEY_PAN_PX : 0;
+				const dy = e.code === 'ArrowUp' ? KEY_PAN_PX : e.code === 'ArrowDown' ? -KEY_PAN_PX : 0;
+				this.view = panBy(this.view, this.w(), this.h(), dx, dy);
+			}
+		});
+	}
+
+	private zoomCentre(factor: number): void {
+		this.view = zoomAt(this.view, this.w(), this.h(), factor, this.w() / 2, this.h() / 2);
+	}
+
+	private centreOnMe(): void {
+		this.view = clampView({ cx: this.me.x, cz: this.me.z, scale: Math.max(this.view.scale, 4) }, this.w(), this.h());
+	}
+
+	private setHover(sx: number, sy: number): void {
+		const p = screenToWorld(this.view, this.w(), this.h(), sx, sy);
+		const x = Math.floor(p.x), z = Math.floor(p.z);
+		const inside = x >= 0 && z >= 0 && x < MAP_W && z < MAP_H;
+		this.coords.textContent = inside ? `X ${x} · Z ${z}` : '';
+	}
+
+	// ── markers ──
+
+	private drawMe(ctx: CanvasRenderingContext2D): void {
+		const p = worldToScreen(this.view, this.w(), this.h(), this.me.x, this.me.z);
+		const pulse = 10 + 4 * Math.sin(performance.now() / 300);
+		ctx.save();
+		ctx.translate(p.x, p.y);
+		ctx.beginPath();
+		ctx.arc(0, 0, pulse, 0, Math.PI * 2);
+		ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+		ctx.fill();
+		ctx.rotate(headingOnMap(this.me.yaw));
+		ctx.beginPath();
+		ctx.moveTo(0, -11);
+		ctx.lineTo(8, 8);
+		ctx.lineTo(0, 4);
+		ctx.lineTo(-8, 8);
+		ctx.closePath();
+		ctx.fillStyle = '#FFFFFF';
+		ctx.fill();
+		ctx.lineWidth = 2;
+		ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+		ctx.stroke();
+		ctx.restore();
+	}
+
+	private drawFriend(ctx: CanvasRenderingContext2D, m: MapMarker): void {
+		const p = worldToScreen(this.view, this.w(), this.h(), m.x, m.z);
+		const size = 22;
+		const color = skinColor(m.skin);
+		ctx.save();
+		ctx.translate(Math.round(p.x), Math.round(p.y));
+		ctx.fillStyle = color;
+		ctx.fillRect(-size / 2 - 3, -size / 2 - 3, size + 6, size + 6);
+		ctx.imageSmoothingEnabled = false;
+		ctx.drawImage(this.face(m.skin), -size / 2, -size / 2, size, size);
+		const label = m.bot ? `🤖 ${m.name}` : m.name;
+		ctx.font = '600 13px sans-serif';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'top';
+		const tw = ctx.measureText(label).width;
+		ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+		ctx.fillRect(-tw / 2 - 5, size / 2 + 6, tw + 10, 18);
+		ctx.fillStyle = '#FFFFFF';
+		ctx.fillText(label, 0, size / 2 + 8);
+		ctx.restore();
+	}
+
+	private face(skin: string): HTMLCanvasElement {
+		let c = this.faces.get(skin);
+		if (!c) {
+			c = document.createElement('canvas');
+			paintPreview(c, skin, 'face');
+			this.faces.set(skin, c);
+		}
+		return c;
+	}
+
+	// ── size ──
+
+	private dpr(): number {
+		return Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+	}
+
+	private w(): number {
+		return this.root.clientWidth || window.innerWidth;
+	}
+
+	private h(): number {
+		return this.root.clientHeight || window.innerHeight;
+	}
+
+	private resize(): void {
+		const dpr = this.dpr();
+		const w = Math.round(this.w() * dpr), h = Math.round(this.h() * dpr);
+		if (this.canvas.width !== w || this.canvas.height !== h) {
+			this.canvas.width = w;
+			this.canvas.height = h;
+		}
+	}
+}

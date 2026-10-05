@@ -1,6 +1,6 @@
 import { ACTIONS, type Action } from '../data/keybindings.data';
 
-export type GateState = { frozen: boolean; inventoryOpen: boolean; pickerOpen: boolean; pauseOpen?: boolean };
+export type GateState = { frozen: boolean; inventoryOpen: boolean; pickerOpen: boolean; pauseOpen?: boolean; mapOpen?: boolean };
 
 /**
  * Which key events main.ts acts on. Keyup is always processed so the held-key
@@ -10,8 +10,10 @@ export function shouldHandleKey(down: boolean, action: Action, s: GateState): bo
 	if (!down) return true;
 	if (s.frozen || s.pauseOpen) return false;
 	if (s.inventoryOpen) return action === 'inventory' || action.startsWith('slot');
-	// The colour picker is a modal too: neither the I screen nor a pickaxe switch may start behind it.
-	if (s.pickerOpen && (action === 'inventory' || action === 'cyclePickaxe')) return false;
+	// The map (docs/map.md) is a modal screen: only M, which closes it.
+	if (s.mapOpen) return action === 'toggleMap';
+	// The colour picker is a modal too: neither the I screen, a pickaxe switch nor the map may start behind it.
+	if (s.pickerOpen && (action === 'inventory' || action === 'cyclePickaxe' || action === 'toggleMap')) return false;
 	return true;
 }
 /**
@@ -39,6 +41,6 @@ const SNEAK_CODES: ReadonlySet<string> = new Set(['ShiftLeft', 'ShiftRight']);
 export function sneakKeyChange(code: string, down: boolean, s: GateState): boolean | null {
 	if (!SNEAK_CODES.has(code)) return null;
 	if (!down) return false;
-	if (s.frozen || s.inventoryOpen || s.pauseOpen) return null;
+	if (s.frozen || s.inventoryOpen || s.pauseOpen || s.mapOpen) return null;
 	return true;
 }

@@ -1,0 +1,69 @@
+# Map
+
+**M** opens a full-screen map of the world, in solo and in multiplayer. It is a modal screen like
+the inventory: it frees the mouse (the game menu does not open), the game's keys stop while it is
+up, and solo play pauses (multiplayer keeps going). **M** or **Esc** (or the ✕) closes it and takes
+the mouse back.
+
+## What it shows
+
+- **North up**, one pixel per column of the 512 × 512 world, inside a white border at the world's
+  edge. Each column has the colour of its highest block (the minimap's colours,
+  `colorTableFromAtlas`); water and lava are drawn at 70 % over what lies under them.
+- **Hill shading:** a column higher than its north-west neighbour is lit, a lower one shaded (6 %
+  per block, at most 35 %), like a paper map with the sun in the north-west. Water stays flat.
+- **Fog:** ground this session has never loaded is a slate fog with a faint diagonal hatch, so the
+  edge of the explored area reads apart from the edge of the world.
+- **You:** a white arrow pointing where you look, with a soft pulse.
+- **Friends** (multiplayer): their character's face in a square of their colour, with their name
+  under it (🤖 for a bot).
+- **Top left:** the world's name, and the coordinates under the mouse (`X 123 · Z 456`).
+- **Top right:** a compass. **Right side:** zoom in, zoom out, ◎ back to me, ✕ close.
+- **Bottom:** "Drag to move · Scroll to zoom · M to close".
+
+## Moving around
+
+- **Drag** with the left button: the ground follows the mouse.
+- **Scroll** to zoom around the mouse (the point under it stays put); a double-click zooms in ×2;
+  **+** / **-** and the buttons zoom around the centre; the arrow keys pan.
+- Zoom runs from the whole world on screen to 16 pixels per block. The centre never leaves the
+  world, so the map can't get lost. Chunk lines appear from 6 pixels per block.
+- The map opens centred on you at 4 pixels per block.
+
+## How the picture is kept
+
+`WorldMapImage` (`src/ui/world-map-model.ts`) holds one RGBA pixel and one height per column. A
+loaded chunk is painted when it is first seen and again whenever its `rev` changes; an unloaded
+chunk keeps its last picture. Painting reuses the minimap's `ColumnCache` (highest block, the
+floor under a liquid, and now the top's height for the shading).
+
+The game loop paints one chunk every 100 ms while the map is closed, and up to 8 per frame while it
+is open (plus up to 64 at once when it opens), nearest to the player first. So the map fills in as
+you explore. It is not saved: a new session (or a multiplayer reconnect, which reloads the page)
+starts with fog again, except for what loads around you.
+
+The screen is `src/ui/world-map.ts` (`WorldMap`); the pan/zoom maths is pure and unit tested in
+`src/ui/world-map-model.test.ts`. Its z-index sits above the inventory and under the game menu,
+the multiplayer toasts and the leaving countdown, so a friend's message still shows over it.
+
+## Keys
+
+M is `toggleMap` and V is `toggleVoice` (talking moved from M to V when the map arrived); both are
+rebindable in Options. While the map is open, `shouldHandleKey` lets only `toggleMap` through, and
+the map cannot open behind the I screen, the colour picker or the game menu. `PauseState.mapOpen`
+counts as owning the screen, so freeing the mouse for the map never opens the game menu.
+
+## Tests
+
+- Unit: `world-map-model.test.ts` (painting, keeping, repainting by `rev`, shading, fog; view
+  maths: inverse transforms, zoom around the cursor, clamping, drag, the arrow's heading),
+  `input-gate.test.ts` and `pause-model.test.ts` (the map's key gate and pause rules).
+- End to end: `E15` in `scripts/mp-e2e.ts` opens the map with M (no game menu), checks it is
+  centred on the player with their chunk explored and the far corners in fog, that B's name is
+  drawn, that the wheel zooms in and a drag moves the view, that W does not walk, that − zooms
+  out to the whole world and ◎ comes back, that Esc closes it without the game menu, and that M
+  does nothing behind the I screen. It saves `e15-map.png` and `e15-map-world.png`.
+
+## Not done
+
+- No markers or waypoints you can place, no legend of blocks, no saving the explored area.

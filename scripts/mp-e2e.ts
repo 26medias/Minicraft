@@ -6,7 +6,8 @@
 // browser's one automatic reload; protocol-bots spec §9 rows 7–8, §12a). E13 (cheat codes: a code grants,
 // the stash has it at once, the server keeps it across a rejoin in a fresh context, and a granted Big TNT
 // places for real). E14 (voice: opt-in from the game menu, then WebRTC between the players through a
-// fake microphone; M streams, the player list shows 🔊/🔈/🔇, audio bytes and energy arrive).
+// fake microphone; V streams, the player list shows 🔊/🔈/🔇, audio bytes and energy arrive). E15 (the M
+// map: full screen, explored world, friends' markers, zoom, drag, Esc).
 //
 //   MP_E2E_SCRATCH=<your scratch dir> npx tsx scripts/mp-e2e.ts [--only E2,E6]
 //
@@ -583,7 +584,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 	const ctxB = await browser.newContext({ viewport: { width: 960, height: 600 } });
 	let A: Page | null = null;
 	let B: Page | null = null;
-	const needMp = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E9', 'E10', 'E11', 'E13', 'E14', '4009'].some(want);
+	const needMp = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E9', 'E10', 'E11', 'E13', 'E14', 'E15', '4009'].some(want);
 	try {
 		// ------------------------------------------------------------------ E7 (part 1)
 		if (want('E7')) {
@@ -701,7 +702,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 		// ------------------------------------------------------------------ E14
 		if (want('E14') && A && B) {
 			const a = A, b = B;
-			await scenario('E14', 'voice is opt-in from the game menu; once both opt in, M streams each way; a newcomer connects only after opting in; a replaced tab hangs up; opting out hangs up', async () => {
+			await scenario('E14', 'voice is opt-in from the game menu; once both opt in, V streams each way; a newcomer connects only after opting in; a replaced tab hangs up; opting out hangs up', async () => {
 				type Row = { id: string; voice: string; name: string; icon: string };
 				const rows = (pg: Page) => pg.$$eval('#player-list .player-row', (els) => els.map((e) => ({
 					id: (e as HTMLElement).dataset.id!, voice: (e as HTMLElement).dataset.voice!,
@@ -733,15 +734,15 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 					return label;
 				};
 				/**
-				 * M in the game. Headless Chromium has one pointer lock for all pages: another page taking it
-				 * unlocks this one, which opens its game menu, and the menu (rightly) swallows M. Resume first.
+				 * V (the voice key) in the game. Headless Chromium has one pointer lock for all pages: another page taking it
+				 * unlocks this one, which opens its game menu, and the menu (rightly) swallows the key. Resume first.
 				 */
-				const pressM = async (pg: Page) => {
+				const pressV = async (pg: Page) => {
 					if (await isPaused(pg)) {
 						await pg.click('#pause-resume');
 						await until('back in the game', async () => !(await isPaused(pg)), 5_000);
 					}
-					await pg.keyboard.press('KeyM');
+					await pg.keyboard.press('KeyV');
 				};
 				const audioGrows = async (pg: Page, from: number, ms = 2_000) => {
 					const p0 = (await inbound(pg)).find((x) => x.id === from);
@@ -759,9 +760,9 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				check(ra.map((r) => r.name).join(',') === 'Ana,Bo' && rb.map((r) => r.name).join(',') === 'Bo,Ana', `lists: A ${ra.map((r) => r.name)}, B ${rb.map((r) => r.name)}`);
 				check([...ra, ...rb].every((r) => r.voice === 'off' && r.icon === '🔇'), 'everyone shows 🔇 (voice off)');
 				check(await a.locator('#player-list .player-row canvas.player-face').count() === 2, 'each row has a face canvas');
-				await pressM(a);
-				check(await until('the hint toast', () => a.evaluate(() => document.body.innerText.includes('in the menu (Esc) first'))), 'M with voice off: "Turn on “Talk to friends” in the menu (Esc) first"');
-				check(!(await hasMesh(a)) && (await rows(a))[0].icon === '🔇', 'M with voice off changes nothing');
+				await pressV(a);
+				check(await until('the hint toast', () => a.evaluate(() => document.body.innerText.includes('in the menu (Esc) first'))), 'V with voice off: "Turn on “Talk to friends” in the menu (Esc) first"');
+				check(!(await hasMesh(a)) && (await rows(a))[0].icon === '🔇', 'V with voice off changes nothing');
 
 				// A opts in from the game menu: A can hear (🔈), but B is not in, so nothing connects yet.
 				check((await menuVoice(a, 'e14-game-menu.png')) === 'Talk to friends: On', "A's game menu switch reads On after the click");
@@ -784,8 +785,8 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				const silent = await audioGrows(b, ida, 1_000);
 				check(silent.bytes < 2_000, `with A's microphone off, B receives (almost) no audio: +${silent.bytes} bytes`);
 
-				await pressM(a);
-				check(await until("A's own row 🔊", async () => (await rows(a))[0].voice === 'on'), "M: A's own row turns 🔊");
+				await pressV(a);
+				check(await until("A's own row 🔊", async () => (await rows(a))[0].voice === 'on'), "V: A's own row turns 🔊");
 				check(await until('B sees Ana 🔊', async () => (await iconOf(b, 'Ana')) === '🔊'), "B's list shows Ana 🔊");
 				const ab = await audioGrows(b, ida);
 				check(ab.bytes > 1_000 && ab.energy > 0, `B receives A's audio: +${ab.bytes} bytes, energy ${ab.energy.toFixed(4)}`);
@@ -793,8 +794,8 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				await b.screenshot({ path: join(SCRATCH, 'e14-player-list.png') });
 
 				// The other way: the answerer's microphone reaches the offerer.
-				await pressM(b);
-				check(await until('A sees Bo 🔊', async () => (await iconOf(a, 'Bo')) === '🔊'), "B's M: A's list shows Bo 🔊");
+				await pressV(b);
+				check(await until('A sees Bo 🔊', async () => (await iconOf(a, 'Bo')) === '🔊'), "B's V: A's list shows Bo 🔊");
 				const ba = await audioGrows(a, idb);
 				check(ba.bytes > 1_000 && ba.energy > 0, `A receives B's audio: +${ba.bytes} bytes, energy ${ba.energy.toFixed(4)}`);
 
@@ -817,7 +818,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				}
 
 				// C's tab is replaced (the same player opens the game again, voice remembered): the old tab hangs up.
-				await pressM(c);
+				await pressV(c);
 				check(await until('C streaming', () => c.evaluate(() => (window as any).__mc.mp.voice?.isOn() === true)), 'C streams');
 				const ctxC2 = await browser.newContext({ viewport: { width: 960, height: 600 }, storageState: await ctxC.storageState() });
 				const c2 = await newPage(ctxC2, null, 'C2');
@@ -839,11 +840,11 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				}
 
 				// M again stops the audio, and the row goes back to 🔈.
-				await pressM(a);
-				check(await until('B sees Ana 🔈', async () => (await iconOf(b, 'Ana')) === '🔈'), "M again: B's list shows Ana 🔈");
+				await pressV(a);
+				check(await until('B sees Ana 🔈', async () => (await iconOf(b, 'Ana')) === '🔈'), "V again: B's list shows Ana 🔈");
 				await sleep(500);
 				const stopped = await audioGrows(b, ida, 1_500);
-				check(stopped.bytes < 1_000, `after M again, A's audio stops reaching B: +${stopped.bytes} bytes in 1.5 s`);
+				check(stopped.bytes < 1_000, `after V again, A's audio stops reaching B: +${stopped.bytes} bytes in 1.5 s`);
 
 				// B opts out while talking: hung up on both sides, B shows 🔇, and B's microphone is released.
 				check((await menuVoice(b)) === 'Talk to friends: Off', "B's switch reads Off");
@@ -854,6 +855,89 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				// Put the shared pages back as they were for later scenarios: voice off on A too.
 				await menuVoice(a);
 				check(!(await hasMesh(a)), 'A turns voice off again');
+			});
+		}
+
+		// ------------------------------------------------------------------ E15
+		if (want('E15') && A && B) {
+			const a = A, b = B;
+			await scenario('E15', 'the M map: opens full screen without the pause menu, shows the explored world and B, zooms and drags, Esc closes', async () => {
+				const mapOpen = (pg: Page) => pg.evaluate(() => (window as any).__mc.map.isOpen() as boolean);
+				const view = (pg: Page) => pg.evaluate(() => (window as any).__mc.map.view() as { cx: number; cz: number; scale: number });
+				const paused = (pg: Page) => pg.evaluate(() => (window as any).__mc.pause.isOpen() as boolean);
+				if (await paused(a)) {
+					await a.click('#pause-resume');
+					await sleep(300);
+				}
+				const me = await a.evaluate(() => (window as any).__mc.player.position as number[]);
+				await a.keyboard.press('KeyM');
+				await sleep(300);
+				check(await mapOpen(a) && await a.locator('#world-map').isVisible(), 'M opens the full-screen map');
+				check(!(await paused(a)), 'freeing the mouse for the map does not open the game menu');
+				const v0 = await view(a);
+				check(Math.abs(v0.cx - me[0]) < 1 && Math.abs(v0.cz - me[2]) < 1, `the map opens centred on the player (${v0.cx.toFixed(1)}, ${v0.cz.toFixed(1)} vs ${me[0].toFixed(1)}, ${me[2].toFixed(1)})`);
+				const [pcx, pcz] = [Math.floor(me[0] / 16), Math.floor(me[2] / 16)];
+				check(await a.evaluate(([x, z]) => (window as any).__mc.map.explored(x, z) as boolean, [pcx, pcz]), "the player's own chunk is explored");
+				check(!(await a.evaluate(() => (window as any).__mc.map.explored(31, 0) && (window as any).__mc.map.explored(0, 31) && (window as any).__mc.map.explored(31, 31))), 'far corners stay unexplored');
+				await sleep(300);
+				const shot = await a.screenshot({ path: join(SCRATCH, 'e15-map.png') });
+				check(shot.length > 10_000, 'map screenshot taken');
+				// B's marker: its name is drawn on the map canvas.
+				check(await a.evaluate(() => (window as any).__fillTexts.has('Bo')), "B's name is drawn on A's map");
+
+				await a.mouse.move(300, 200);
+				await a.mouse.wheel(0, -300);
+				await sleep(200);
+				const v1 = await view(a);
+				check(v1.scale > v0.scale, `scrolling up zooms in (${v0.scale.toFixed(2)} → ${v1.scale.toFixed(2)})`);
+				await a.mouse.move(480, 300);
+				await a.mouse.down();
+				await a.mouse.move(380, 250, { steps: 5 });
+				await a.mouse.up();
+				const v2 = await view(a);
+				check(v2.cx > v1.cx && v2.cz > v1.cz, `dragging left and up moves the view east and south (${v1.cx.toFixed(1)},${v1.cz.toFixed(1)} → ${v2.cx.toFixed(1)},${v2.cz.toFixed(1)})`);
+				const pos0 = await a.evaluate(() => [...(window as any).__mc.player.position]);
+				await a.keyboard.down('KeyW');
+				await sleep(400);
+				await a.keyboard.up('KeyW');
+				const pos1 = await a.evaluate(() => [...(window as any).__mc.player.position]);
+				check(Math.hypot(pos1[0] - pos0[0], pos1[2] - pos0[2]) < 0.01, 'W does not walk while the map is up');
+				for (let i = 0; i < 8; i++) await a.click('#world-map-out');
+				await sleep(200);
+				const vOut = await view(a);
+				check(vOut.scale < 1.2, `− zooms out to the whole world (scale ${vOut.scale.toFixed(2)})`);
+				await a.screenshot({ path: join(SCRATCH, 'e15-map-world.png') });
+				await a.click('#world-map-me');
+				const v3 = await view(a);
+				check(Math.abs(v3.cx - pos1[0]) < 1 && Math.abs(v3.cz - pos1[2]) < 1, '◎ centres the map on the player again');
+
+				await a.keyboard.press('Escape');
+				await sleep(300);
+				check(!(await mapOpen(a)) && !(await a.locator('#world-map').isVisible()), 'Esc closes the map');
+				check(!(await paused(a)), 'closing the map with Esc does not open the game menu');
+
+				// M behind the I screen does nothing; M again on the map closes it.
+				await b.keyboard.press('KeyI');
+				await sleep(200);
+				await b.keyboard.press('KeyM');
+				await sleep(200);
+				check(!(await mapOpen(b)), 'M with the inventory open does not open the map');
+				// The I screen's search box has the focus, so I and M typed into it: the first Esc clears the
+				// text, the next one closes the screen.
+				for (let i = 0; i < 3 && await b.evaluate(() => document.activeElement?.tagName === 'INPUT'); i++) {
+					await b.keyboard.press('Escape');
+					await sleep(200);
+				}
+				if (await paused(b)) {
+					await b.click('#pause-resume');
+					await sleep(300);
+				}
+				await b.keyboard.press('KeyM');
+				await sleep(200);
+				const opened = await mapOpen(b);
+				await b.keyboard.press('KeyM');
+				await sleep(200);
+				check(opened && !(await mapOpen(b)), 'M opens the map and M closes it');
 			});
 		}
 

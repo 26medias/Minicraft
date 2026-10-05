@@ -84,3 +84,20 @@ describe('sneakKeyChange under the pause menu', () => {
 		expect(sneakKeyChange('ShiftLeft', false, { ...free, pauseOpen: true })).toBe(false);
 	});
 });
+
+describe('the map (docs/map.md)', () => {
+	const base = { frozen: false, inventoryOpen: false, pickerOpen: false, pauseOpen: false };
+	it('while open, only M (which closes it) gets through', () => {
+		const s = { ...base, mapOpen: true };
+		expect(shouldHandleKey(true, 'toggleMap', s)).toBe(true);
+		for (const a of ['forward', 'jump', 'inventory', 'toggleVoice', 'slot1', 'ignite'] as const) expect(shouldHandleKey(true, a, s)).toBe(false);
+		expect(shouldHandleKey(false, 'forward', s)).toBe(true); // keyup still clears held keys
+		expect(sneakKeyChange('ShiftLeft', true, s)).toBeNull();
+	});
+	it('cannot open behind the I screen, the colour picker or the pause menu', () => {
+		expect(shouldHandleKey(true, 'toggleMap', { ...base, inventoryOpen: true })).toBe(false);
+		expect(shouldHandleKey(true, 'toggleMap', { ...base, pickerOpen: true })).toBe(false);
+		expect(shouldHandleKey(true, 'toggleMap', { ...base, pauseOpen: true })).toBe(false);
+		expect(shouldHandleKey(true, 'toggleMap', base)).toBe(true);
+	});
+});

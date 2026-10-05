@@ -9,14 +9,16 @@ export type PauseState = {
 	quitting: boolean;
 	inventoryOpen: boolean;
 	pickerOpen: boolean;
+	/** The M map (docs/map.md): it frees the mouse on purpose, like the I screen. */
+	mapOpen?: boolean;
 	frozen: boolean;
 	/** The browser window has keyboard focus (document.hasFocus()). */
 	focused: boolean;
 };
 
-/** The I screen, the colour picker, a freeze or a quit in progress owns the screen. */
+/** The I screen, the map, the colour picker, a freeze or a quit in progress owns the screen. */
 function ownedElsewhere(s: PauseState): boolean {
-	return s.inventoryOpen || s.pickerOpen || s.frozen || s.quitting;
+	return s.inventoryOpen || s.mapOpen === true || s.pickerOpen || s.frozen || s.quitting;
 }
 
 /**

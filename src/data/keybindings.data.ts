@@ -20,7 +20,8 @@ export type Action =
 	| 'pickLightColor'
 	| 'inventory'
 	| 'cyclePickaxe'
-	| 'toggleVoice';
+	| 'toggleVoice'
+	| 'toggleMap';
 
 export const ACTIONS: Action[] = [
 	'forward',
@@ -45,6 +46,7 @@ export const ACTIONS: Action[] = [
 	'inventory',
 	'cyclePickaxe',
 	'toggleVoice',
+	'toggleMap',
 ];
 
 export const ACTION_LABEL: Record<Action, string> = {
@@ -70,6 +72,7 @@ export const ACTION_LABEL: Record<Action, string> = {
 	inventory: 'Open Inventory',
 	cyclePickaxe: 'Switch Pickaxe',
 	toggleVoice: 'Talk (multiplayer)',
+	toggleMap: 'Map',
 };
 
 export const DEFAULT_KEYBINDINGS: Record<Action, string> = {
@@ -94,7 +97,8 @@ export const DEFAULT_KEYBINDINGS: Record<Action, string> = {
 	pickLightColor: 'KeyC',
 	inventory: 'KeyI',
 	cyclePickaxe: 'KeyP',
-	toggleVoice: 'KeyM',
+	toggleVoice: 'KeyV',
+	toggleMap: 'KeyM',
 };
 
 export type Options = {

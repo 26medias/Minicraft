@@ -2,8 +2,8 @@
 
 In multiplayer, players can talk to each other. **Voice is opt-in:** it is off until the player
 turns on **Talk to friends** in the game menu (Esc), and the choice is remembered on that device.
-With it on, you hear the friends who have it on too, and **M** turns your microphone on or off.
-With it off there is no WebRTC at all, and M only says "Turn on “Talk to friends” in the menu (Esc)
+With it on, you hear the friends who have it on too, and **V** turns your microphone on or off.
+With it off there is no WebRTC at all, and V only says "Turn on “Talk to friends” in the menu (Esc)
 first".
 
 The player list on top of the minimap shows everyone in the world, one row each: their face, a
@@ -30,8 +30,8 @@ The research behind the choices is [`talking-research.md`](talking-research.md).
   up on that player. The switch is `pauseMenu.voiceItem` / `onVoiceToggle` in `src/main.ts`; the
   setting is `src/persistence/voice-settings.ts` (`minicraft:v1:voice`).
 - **Listening needs no microphone.** Each connection is negotiated once, when the pair connects,
-  with a send-and-receive audio slot. M only puts the microphone track into that slot or takes it out
-  (`replaceTrack`), with no renegotiation. The first M asks the browser for the microphone.
+  with a send-and-receive audio slot. V only puts the microphone track into that slot or takes it out
+  (`replaceTrack`), with no renegotiation. The first V asks the browser for the microphone.
 - **Echo.** The microphone is opened with `echoCancellation`, `noiseSuppression` and
   `autoGainControl`, because the kids play on laptop speakers.
 - **Bots** take no part: nothing is relayed to or from them, and they always show 🔇.
@@ -65,12 +65,12 @@ If `/ice` fails, the browser falls back to the same STUN list.
 
 Voice needs `RTCPeerConnection`, `navigator.mediaDevices.getUserMedia` and a secure page (https or
 localhost). A browser without them gets no voice at all: the menu switch reads "Talk to friends:
-doesn't work in this browser" and cannot be turned on, M shows "Talking doesn't work in this
+doesn't work in this browser" and cannot be turned on, V shows "Talking doesn't work in this
 browser", and the player shows 🔇 to everyone. A refused microphone shows "The microphone is
-blocked. Ask a grown-up to allow it." Pressing M again while the permission prompt is open cancels
+blocked. Ask a grown-up to allow it." Pressing V again while the permission prompt is open cancels
 the request.
 
-The first M, while the browser has not been asked yet, leaves pointer lock so the kid has a cursor
+The first V, while the browser has not been asked yet, leaves pointer lock so the kid has a cursor
 to click "Allow" (the pause menu opens behind the prompt) and says "Click “Allow” so your friends
 can hear you". Firefox cannot report whether it will ask, so there the kid presses Esc.
 
@@ -82,19 +82,19 @@ player list is hidden on windows shorter than 480 px, where the toasts would cov
 
 ## Testing
 
-- Unit: `src/net/voice.test.ts` (who offers, `req`, `sid` checks, ICE queueing, M, retries) with a
+- Unit: `src/net/voice.test.ts` (who offers, `req`, `sid` checks, ICE queueing, V, retries) with a
   fake `RTCPeerConnection`; `src/ui/player-list-model.test.ts`; Go
   `server/internal/hub/voice_test.go` (relay to the target only, invalid messages dropped, bots
   excluded, `vstate` relay, welcome flag, takeover reset) and `server/internal/net/ice_test.go`.
 - End to end: `E14` in `scripts/mp-e2e.ts`, headless Chromium with a fake microphone (a beep).
-  Voice starts off (no WebRTC, every row 🔇, M only shows the hint); A turns it on from the game
-  menu (🔈, remembered, no connection to B who is off); B turns it on and they connect; M makes
+  Voice starts off (no WebRTC, every row 🔇, V only shows the hint); A turns it on from the game
+  menu (🔈, remembered, no connection to B who is off); B turns it on and they connect; V makes
   each one's audio arrive at the other (bytes and audio energy from `getStats`); a newcomer with
   voice off sees 🔊 from `welcome` but gets no connection until it opts in, then hears both at
   once; its tab being replaced hangs the old tab up and the new tab comes back with voice on; its
-  leaving removes its row, connection and `<audio>`; M again stops the audio; B turning voice off
+  leaving removes its row, connection and `<audio>`; V again stops the audio; B turning voice off
   hangs up on both sides. Headless Chromium has one pointer lock for all pages, so the test returns
-  a page to the game (its menu opens when another page takes the lock) before pressing M.
+  a page to the game (its menu opens when another page takes the lock) before pressing V.
 
 ## Not done (on purpose, for now)
 

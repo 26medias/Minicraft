@@ -7,7 +7,7 @@
  *   offer. A reload (same id, no `left`/`join`) goes through the same path and replaces the pair.
  * - **Sessions:** each offer carries a fresh `sid`; `answer` and `ice` for any other sid are stale
  *   and dropped.
- * - **One transceiver, negotiated once:** the M key only swaps the microphone track in and out
+ * - **One transceiver, negotiated once:** the V key only swaps the microphone track in and out
  *   with `replaceTrack`, which needs no renegotiation. Listening needs no microphone.
  * - **Opt-in:** a VoiceMesh exists only while voice is turned on in the game menu. Turning it on
  *   connects to the players who have it on too (`start`); the others never get an offer.
@@ -151,7 +151,7 @@ export class VoiceMesh {
 		return this.on;
 	}
 
-	/** The M key: starts or stops streaming the microphone to everyone. */
+	/** The V key: starts or stops streaming the microphone to everyone. */
 	async toggle(): Promise<ToggleResult> {
 		if (this.disposed) return 'off';
 		const t = ++this.toggles;

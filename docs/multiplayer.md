@@ -152,7 +152,7 @@ Each has a name label with the character's colour as its border. The design is
 ### Voice and the player list
 
 Players can talk, once they turn on **Talk to friends** in the game menu (Esc; off by default,
-remembered per device): **M** then streams your microphone to the friends who have it on too,
+remembered per device): **V** then streams your microphone to the friends who have it on too,
 browser to browser over WebRTC (the server only relays the setup messages). On top of the minimap,
 a list shows every player, one row each: their face, 🔊 (talking), 🔈 (voice on) or 🔇 (voice off),
 their name; you are first. See

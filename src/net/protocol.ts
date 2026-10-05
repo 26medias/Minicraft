@@ -110,7 +110,7 @@ export type VoiceMsg = { t: 'voice'; to?: number; by?: number; kind: VoiceKind; 
 
 /**
  * A player's voice state. `ready`: voice is turned on in their game menu (they hear the others and
- * take part in the WebRTC mesh). `on`: they stream their microphone (the M key); `on` implies
+ * take part in the WebRTC mesh). `on`: they stream their microphone (the V key); `on` implies
  * `ready`. `by` is set by the server when it relays.
  */
 export type VstateMsg = { t: 'vstate'; on: boolean; ready: boolean; by?: number };

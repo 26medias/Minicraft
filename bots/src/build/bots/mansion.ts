@@ -16,5 +16,5 @@ export const mansionPlanner = estatePlanner(MANSION_LAYOUT);
 
 export const mansionBot: BotDef = {
 	id: 'mansion', title: 'Mansion bot', stateDir: 'mansion', family: 'mansion', planner: mansionPlanner, selector: 'rules',
-	blasting: true, fastBuild: true, anchor: 'last-district', cooldownMs: 15 * 60_000, what: 'mansion row', restWhere: '',
+	blasting: true, fastBuild: true, searchRadius: 150, anchor: 'last-district', cooldownMs: 15 * 60_000, what: 'mansion row', restWhere: '',
 };

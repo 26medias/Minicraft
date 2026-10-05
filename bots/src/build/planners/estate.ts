@@ -33,6 +33,9 @@ export interface EstateLayout {
  */
 export const ESTATE_LIMITS: LotLimits = { maxCut: 16, maxFill: 10, trees: true };
 
+/** How deep a dip under the boulevard may be filled (a city avenue: AVENUE_FILL). */
+export const BOULEVARD_FILL = 8;
+
 /** The boulevard's half width (5 wide: sidewalks, asphalt, a dashed centre line). */
 export const BOULEVARD_HALF = CITY_ROAD_HALF;
 /** The longest boulevard searched (two of the widest buildings a side, with gaps and ends). */
@@ -117,7 +120,7 @@ export function* searchEstate(t: Terrain, q: EstateSearchQ): Generator<void, { p
 	for (const L of [MAX_LEN, SHORT_LEN]) for (const c of centres) for (const dir of [{ x: 1, z: 0 }, { x: 0, z: 1 }]) {
 		tried++;
 		const full: Segment = { id: 'm', start: { x: c.x - dir.x * Math.floor(L / 2), z: c.z - dir.z * Math.floor(L / 2) }, dir, len: L, half: BOULEVARD_HALF };
-		const level = roadLevel(t, streetCols(full), q.blasting ? BLAST_AVENUE_CUT : AVENUE_CUT);
+		const level = roadLevel(t, streetCols(full), q.blasting ? BLAST_AVENUE_CUT : AVENUE_CUT, BOULEVARD_FILL);
 		yield;
 		if (typeof level === 'string') {
 			count(level);

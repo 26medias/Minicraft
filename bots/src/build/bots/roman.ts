@@ -25,5 +25,5 @@ export const romanPlanner = estatePlanner(ROMAN_LAYOUT);
 
 export const romanBot: BotDef = {
 	id: 'roman', title: 'Roman bot', stateDir: 'roman', family: 'roman', planner: romanPlanner, selector: 'rules',
-	blasting: true, fastBuild: true, anchor: 'last-district', cooldownMs: 15 * 60_000, what: 'Roman town', restWhere: '',
+	blasting: true, fastBuild: true, searchRadius: 150, anchor: 'last-district', cooldownMs: 15 * 60_000, what: 'Roman town', restWhere: '',
 };

@@ -248,7 +248,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		const anchor = last
 			? { x: Math.round((last.x0 + last.x1) / 2), z: Math.round((last.z0 + last.z1) / 2) }
 			: kid ? { x: Math.round(kid.x), z: Math.round(kid.z) } : { x: Math.round(o.spawn.x), z: Math.round(o.spawn.z) };
-		const maxR = o.maxRadius ?? 90;
+		const maxR = o.maxRadius ?? o.def.searchRadius ?? 90;
 		let lastTer: Terrain | null = null;
 		stats.current = `looking for a place for a ${what}`;
 		const styleOverride = o.style ? (styles.find((s) => s.name === o.style) ?? null) : null;

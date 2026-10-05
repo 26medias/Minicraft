@@ -102,7 +102,7 @@ export function cityLevel(t: Terrain, g: CityGrid, cut = AVENUE_CUT): number | s
 }
 
 /** One level for a set of road cells (the median ground under them), or why they cannot be laid there (see cityLevel). */
-export function roadLevel(t: Terrain, cells: readonly Col[], cut = AVENUE_CUT): number | string {
+export function roadLevel(t: Terrain, cells: readonly Col[], cut = AVENUE_CUT, fill = AVENUE_FILL): number | string {
 	const ys: number[] = [];
 	const water: Col[] = [];
 	for (const c of cells) {
@@ -120,7 +120,7 @@ export function roadLevel(t: Terrain, cells: readonly Col[], cut = AVENUE_CUT): 
 	for (const c of cells) {
 		const v = cityGround(t, c.x, c.z);
 		if (typeof v === 'number') {
-			if (y - v > AVENUE_FILL) return 'avenue: too low';
+			if (y - v > fill) return 'avenue: too low';
 			if (v - y > cut) return 'avenue: too high';
 		}
 	}

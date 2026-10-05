@@ -5,8 +5,11 @@
  * periods, to absorb jitter), linearly interpolated between the two `tick`
  * samples that bracket that render time. When two consecutive samples are more
  * than SNAP_DISTANCE blocks apart (a respawn, a teleport), the avatar holds the
- * older pose and then jumps, instead of sliding across the map.
+ * older pose and then jumps, instead of sliding across the map. On a wrap world
+ * the distance is measured the short way round the seam.
  */
+
+import { wrapDeltaX, wrapX } from '../engine/world/coords';
 
 /** A player's pose. Position is the feet; yaw and pitch are in radians. */
 export type Pose = { x: number; y: number; z: number; yaw: number; pitch: number };
@@ -26,8 +29,16 @@ function lerpAngle(a: number, b: number, f: number): number {
 	return a + d * f;
 }
 
+/** `wraps`: the world wraps east–west (planet spec §4): x = 511 is next to x = 0. */
+export type PoseBufferOptions = { wraps?: boolean };
+
 export class PoseBuffer {
 	private samples: Sample[] = [];
+	private readonly wraps: boolean;
+
+	constructor(opts: PoseBufferOptions = {}) {
+		this.wraps = opts.wraps ?? false;
+	}
 
 	/** Adds a sample received at time `t` (ms). Out-of-order samples are dropped. */
 	push(t: number, p: Pose): void {
@@ -51,13 +62,14 @@ export class PoseBuffer {
 		const a = s[0];
 		if (rt <= a.t || s.length === 1) return { ...a.p };
 		const b = s[1];
-		const dx = b.p.x - a.p.x;
+		const dx = this.wraps ? wrapDeltaX(b.p.x - a.p.x) : b.p.x - a.p.x;
 		const dy = b.p.y - a.p.y;
 		const dz = b.p.z - a.p.z;
 		if (dx * dx + dy * dy + dz * dz > SNAP_DISTANCE * SNAP_DISTANCE) return { ...a.p };
 		const f = (rt - a.t) / (b.t - a.t);
+		const x = a.p.x + dx * f;
 		return {
-			x: a.p.x + dx * f,
+			x: this.wraps ? wrapX(x) : x,
 			y: a.p.y + dy * f,
 			z: a.p.z + dz * f,
 			yaw: lerpAngle(a.p.yaw, b.p.yaw, f),

@@ -68,3 +68,48 @@ describe('PoseBuffer (T10)', () => {
 		expect(b.size()).toBeLessThan(10);
 	});
 });
+
+describe('PoseBuffer on a wrap world (planet spec §4)', () => {
+	const p = (x: number) => ({ x, y: 140, z: 256, yaw: 0, pitch: 0 });
+
+	it('glides east across the seam instead of holding then snapping', () => {
+		const b = new PoseBuffer({ wraps: true });
+		b.push(0, p(511.5));
+		b.push(100, p(0.5));
+		expect(b.sample(50 + INTERP_DELAY_MS)!.x).toBeCloseTo(0, 9); // halfway: 511.5 → 512 ≡ 0
+		expect(b.sample(75 + INTERP_DELAY_MS)!.x).toBeCloseTo(0.25, 9);
+		expect(b.sample(25 + INTERP_DELAY_MS)!.x).toBeCloseTo(511.75, 9);
+	});
+
+	it('glides west across the seam', () => {
+		const b = new PoseBuffer({ wraps: true });
+		b.push(0, p(0.5));
+		b.push(100, p(511.5));
+		expect(b.sample(75 + INTERP_DELAY_MS)!.x).toBeCloseTo(511.75, 9);
+	});
+
+	it('every sampled x is canonical', () => {
+		const b = new PoseBuffer({ wraps: true });
+		b.push(0, p(511.9));
+		b.push(100, p(0.3));
+		for (let t = 0; t <= 100; t += 5) {
+			const x = b.sample(t + INTERP_DELAY_MS)!.x;
+			expect(x).toBeGreaterThanOrEqual(0);
+			expect(x).toBeLessThan(512);
+		}
+	});
+
+	it('still snaps a real teleport (200 blocks the short way)', () => {
+		const b = new PoseBuffer({ wraps: true });
+		b.push(0, p(100));
+		b.push(100, p(300));
+		expect(b.sample(50 + INTERP_DELAY_MS)!.x).toBe(100);
+	});
+
+	it('a buffer without wraps keeps today’s behaviour at the seam (holds the old pose)', () => {
+		const b = new PoseBuffer();
+		b.push(0, p(511.5));
+		b.push(100, p(0.5));
+		expect(b.sample(50 + INTERP_DELAY_MS)!.x).toBe(511.5);
+	});
+});

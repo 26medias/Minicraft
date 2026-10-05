@@ -32,7 +32,7 @@
 1. `isKnownGen` is created in **G1** (knows 1, 2, 3); **G2** extends it to 4 (no second declaration). `worldWraps` is in G1. So A-tasks and B2 depend on G1 only. `NEWEST_GEN_VERSION` stays **3 until G3** (phase 8): no earlier task may assert or hard-code gen 4 for new worlds.
 2. `planet-view.ts` lives at `src/engine/world/planet-view.ts` (engine never imports game), as section C says.
 3. **C7b** must construct `new PoseBuffer({ wraps: world.wraps })` in `remote-players.ts` and feed the avatar's render-space x to `player-anim` `step()`; C7b depends on **B3**. Add to C7b's remote-players test: a friend crossing x 511.9 → 0.1 is drawn at render x within 1 block of the previous frame.
-4. Spec amendments (applied to the spec): v4 **clips** geodes at the seam instead of removing them; on save, player x is **wrapped**; remote avatars and labels are bent but **not squashed**; (gate 2) the strait banks **wander** along z; the vertical boost is scaled by `iy⁴` so diagonals follow his aim; out-of-world **ice tiles draw at every height**; saved/edited chunks are patched into the world map at load so **old builds show from orbit**; new chunk enqueues **pause above eye y ≈ 450**; refusal text changed; the old bundle for test 9 is the **live commit c4ed8d3**.
+4. Spec amendments (applied to the spec): v4 **clips** geodes at the seam instead of removing them; on save, player x is **wrapped**; remote avatars and labels are bent but **not squashed**; (gate 2) the strait banks **wander** along z; the vertical boost is scaled by `iy⁴` so diagonals follow his aim; out-of-world **ice tiles draw at every height** (while "See far away" is on); saved/edited chunks are patched into the world map at load so **old builds show from orbit**; new chunk enqueues **pause above eye y ≈ 450 while he is not descending** (a dive streams at once); refusal text changed; the old bundle for test 9 is the **live commit c4ed8d3**.
 6. The multiplayer unknown-gen refusal lives **only** in B2 (`MpClient`, fatal 4005 screen); A7 does not edit `main.ts`.
 5. `nearImageX(x, ref, wraps)` (A1, `coords.ts`) is `wraps ? x + WRAP_X * Math.round((ref - x) / WRAP_X) : x` (exact); consumed by A-tasks, C3 and C7b.
 
@@ -59,7 +59,7 @@ Tasks in one phase run in parallel and own disjoint files. A phase starts when e
 | 4 | A7, C7a, B5 | A7 owns persistence + `continue-policy.ts`, `apply-save.ts` (no `main.ts`); C7a owns `renderer.ts`, `camera.ts`, `loop.ts` (`tickBody` and the altitude enqueue pause) |
 | 5 | C7b, A9 | |
 | 6 | C7c | owns `main.ts`, `player.ts`, `renderer.ts` (farLand line), graphics settings (reuses A6's ceiling clamp; no `safe-spawn.ts` edit) |
-| 7 | B6, C8 | B6 owns `scripts/mp-e2e.ts`, `scripts/menu-smoke.ts`; C8 owns `main.ts` (`__mc.planetProbe`), `scripts/perf-bench.ts`, `package.json` |
+| 7 | B6, C8 | B6 owns `scripts/mp-e2e.ts`, `scripts/menu-smoke.ts`; C8 owns `main.ts` (`__mc.planetProbe`, `__mc.saveNow`), `scripts/perf-bench.ts`, `package.json` |
 | 8 | G3 | switch-on: `NEWEST_GEN_VERSION = 4` — only after A1, A7, B1, B6 |
 | 9 | B7, A10 + final verification | B7: `docs/planet.md` (new), `protocol.md`, `multiplayer.md`, `bots.md`, `persistence.md`, `movement.md`, `performance.md`, `server/README.md`; A10: repo-wide raw-coordinate grep audit; then full `npx vitest run`, `npx tsc --noEmit`, `go test ./...` in server/, bots tests, mp e2e incl. E14 re-run on a gen-4 world, picture tests, perf bench; whole-branch review |
 
@@ -2026,19 +2026,31 @@ differs from the stored record's. Consumes nothing from other tasks.
 
 - [ ] **Step 1: Write the failing test**
 
-Append to the `/v3` describe block of `api/src/handlers.test.ts` (it already has a `putV3(w, headers)` helper at
-≈ line 202 — use whatever that helper is named there):
+Insert into the `describe('worlds API v3', …)` block of `api/src/handlers.test.ts`, just before
+`it('applies the shrink guard on /v3', …)`. The block's PUT helper is `put3(w, headers)` (on staging c4ed8d3):
 ```ts
 	// Planet spec §A7: "v3 is frozen" insurance. Red on main: the 4 → 3 PUT answers 200 and relabels the world.
-	it('refuses a PUT that changes an existing world’s genVersion or height', async () => {
+	it('refuses a PUT that changes an existing world’s genVersion', async () => {
 		const w = validWireV3({ genVersion: 4 });
-		const first = await putV3(w).expect(200);
+		const first = await put3(w).expect(200);
 		const gen = String(first.body.generation);
-		const relabel = await putV3({ ...w, genVersion: 3, updatedAt: w.updatedAt + 1 }, { 'If-Match': gen }).expect(400);
+		const relabel = await put3({ ...w, genVersion: 3, updatedAt: w.updatedAt + 1 }, { 'If-Match': gen }).expect(400);
 		expect(relabel.body.code).toBe('IDENTITY_CHANGED');
 		const stored = await request(app).get(`/v3/worlds/${w.id}`).expect(200);
 		expect(stored.body.genVersion).toBe(4);
-		await putV3({ ...w, updatedAt: w.updatedAt + 2 }, { 'If-Match': gen }).expect(200);
+		await put3({ ...w, updatedAt: w.updatedAt + 2 }, { 'If-Match': gen }).expect(200);
+	});
+
+	// Red on main and on a guard that only compares genVersion: the 256 → 64 PUT (no chunks, so BAD_CHUNK cannot
+	// answer first) is accepted and the world's height is relabelled.
+	it('refuses a PUT that changes an existing world’s height', async () => {
+		const w = validWireV3({ genVersion: 4 });
+		const first = await put3(w).expect(200);
+		const gen = String(first.body.generation);
+		const shrunk = await put3({ ...w, height: 64, chunks: [], updatedAt: w.updatedAt + 1 }, { 'If-Match': gen }).expect(400);
+		expect(shrunk.body.code).toBe('IDENTITY_CHANGED');
+		const stored = await request(app).get(`/v3/worlds/${w.id}`).expect(200);
+		expect(stored.body.height).toBe(256);
 	});
 ```
 
@@ -2046,7 +2058,8 @@ Append to the `/v3` describe block of `api/src/handlers.test.ts` (it already has
 
 Run: `npx vitest run api/src/handlers.test.ts` (needs `api/node_modules` from A0 Step 2 — a `Cannot find package
 'supertest'` error is an environment problem, not the red)
-Expected: FAIL — `expected 400 "Bad Request", got 200 "OK"` (gate 2 measured red before, 51/51 green after).
+Expected: FAIL — both new tests, `expected 400 "Bad Request", got 200 "OK"` (final repair measured: 2 red on
+staging's handlers, 52/52 green after).
 
 - [ ] **Step 3: Implement**
 
@@ -2078,6 +2091,9 @@ In the PUT handler, right after the `shrink` check:
 
 Run: `npx vitest run api/src/ && (cd api && npx tsc --noEmit)`
 Expected: PASS, no type errors.
+
+Red check (then revert): make the guard loop over `['genVersion'] as const` only. The height test fails
+(`expected 400 "Bad Request", got 200 "OK"`); the genVersion test stays green — measured.
 
 - [ ] **Step 5: Commit**
 
@@ -2272,7 +2288,7 @@ console.log('PASS');
 ```
 Add to `package.json` `"scripts"`: `"check:gen-guard": "tsx scripts/planet-gen-guard.ts"`.
 
-- [ ] **Step 3: The two red demonstrations, then the two real checks (record all four in the commit body)**
+- [ ] **Step 3: The three red demonstrations, then the two real checks (record all five in the commit body)**
 
 ```bash
 LIVECO=/tmp/claude-1000/-home-julien-Projects-Minicraft/c0c05026-3142-4679-8301-faf01906ca5d/scratchpad/live-c4ed8d3
@@ -2283,13 +2299,24 @@ sed -i 's|^\(\t*\)const loaded = await adapter.loadWorld(worldId);$|&\n\1if (loa
 grep -n "RED DEMO" "$LIVECO/src/main.ts"                                    # expected: one line
 npx tsx scripts/planet-gen-guard.ts --root "$LIVECO" --gen 4 --expect old    # expected: FAIL ("chunk keys changed", "wrote to the world's id")
 git -C "$LIVECO" checkout -- src/main.ts
+# Red 1b — this branch with A7's refusal moved after arbitration (the two early checks deleted; only the late
+# worldFromSave guard is left): the `--expect new` key/write checks must catch the stamp and the fork, not just the
+# missing message.
+sed -i "/refuseUnknownGen(localCopy, 'local');/d; /refuseUnknownGen(cloudCopy, 'cloud');/d" src/persistence/dual.ts
+grep -c "refuseUnknownGen(" src/persistence/dual.ts                          # expected: 1 (the definition only)
+npx tsx scripts/planet-gen-guard.ts --root . --gen 99 --expect new           # expected: FAIL on "both, same chunks, cloud stamped" and "diverging" (localStorage changed / API writes)
+git checkout -- src/persistence/dual.ts
 # Spec test 9 — the live bundle:
 npx tsx scripts/planet-gen-guard.ts --root "$LIVECO" --gen 4 --expect old    # expected: PASS
 # Spec test 10 — this branch:
 npx tsx scripts/planet-gen-guard.ts --root . --gen 99 --expect new           # expected: PASS
 ```
 Measured at the gate-2 repair: test 9 PASS (the stamped and diverging fixtures change only the meta stamp and a fork's
-own keys, plus one PUT to the fork's id); test 10 PASS (8/8 message shown, nothing changed, no writes); both reds FAIL.
+own keys, plus one PUT to the fork's id); test 10 PASS (8/8 message shown, nothing changed, no writes); Reds 1 and 2
+FAIL. Red 1b was added at the final plan repair (re-gate rigour N-A9) and **not run there** (it needs the branch with
+A7 built in a browser): the implementer runs it and records which fixtures fail and on which check. It must fail on
+the cloud-stamped and diverging fixtures through the key/write checks — if it fails only on "message not shown", the
+key/write checks are not proven and that is a finding.
 The script stops its own vite; check with `ss -ltnp | grep vite` (expected: nothing). If something is left, stop it by
 port only: `fuser -k <port>/tcp` (never `pkill`).
 
@@ -2312,60 +2339,114 @@ git worktree remove --force /tmp/claude-1000/-home-julien-Projects-Minicraft/c0c
 
 **Depends on:** every other task of every section (phase 9): its allowlist must describe the final tree.
 
-The audit is a test, not a one-off grep, so it stays true: it scans every non-test `.ts` under `src/` (the generator
-`src/engine/world/v3/` and `src/dev/` excepted) for the shapes that turn an x into a key, a chunk-local offset or a
-chunk index — `- chunk.cx`, `cx * 16`, `` `${x}, ``, `x / 16` / `x / CHUNK_SIZE_X`, `% 512`, `Math.abs(c.cx` — and
-fails on any line that is not in its allowlist (file + substring + the reason its x is canonical). Expected output on
-the final tree: **no unlisted site**. The allowlist below was verified against A1–A7 at the gate-2 repair; sections B
-and C may add sites (render space, far land, world map): for each, wrap it or add a reviewed entry with its reason.
+The audit is a test, not a one-off grep, so it stays true. It scans every non-test `.ts` under `src/` (the generator
+`src/engine/world/v3/` and `src/dev/` excepted; comment lines skipped) for the shapes that turn an x into a key, a
+chunk-local offset, a chunk index or a distance:
+- the gate-2 shapes: `- chunk.cx`, `cx * 16`, `` `${x}, ``, `x / 16` / `x / CHUNK_SIZE_X`, `% 512`, `Math.abs(…cx`;
+- the re-gate shapes (the bug classes this project actually hit): `.inBounds(` (a guard that should be `resolve()`),
+  `chunkIndex(` / `chunkIndexOrNeg(` (unwrapped index), `chebyshev(` (must pass `wraps`), `* 4096` (numeric keys),
+  `Math.hypot(…x -` (the long way round).
+
+Each `ALLOWED` row is **the exact trimmed line**, **how many times it occurs in that file**, and **why its x is
+canonical** (naming the function that canonicalises it). The test fails on (a) any matching line that is not listed,
+(b) a listed line that now occurs more often (a copy-pasted raw key), (c) a **stale** row — a listed line that occurs
+fewer times or not at all (the site changed or moved: re-review it), and (d) an empty `why`.
+
+The rows below were generated and reviewed at the final plan repair on a tree with A1 (`World`), A3, A4, A5 (incl.
+C7a's stream guard) and A6 applied; `lighting.ts` (A2), `renderer.ts` (C7a), `player-anim.ts` (C7b) and anything
+sections B and C add will differ on the final tree. **Step 3 regenerates the list on the final tree** and every row's
+`why` is reviewed then — a row whose reason does not name a canonicalising function is a review finding.
 
 - [ ] **Step 1: Write the test**
 
 `src/engine/world/coord-audit.test.ts`:
 ```ts
 // Planet spec §A2: "the plan must re-verify by grep that the list is complete". This test IS that grep, kept
-// forever: every source line that turns an x into a key, a chunk-local offset or a chunk index must be listed
-// below with the reason its x is canonical. A new raw-coordinate site fails here until it is wrapped or listed.
+// forever: every source line that turns an x into a key, a chunk-local offset, a chunk index or a distance must be
+// listed below — exact trimmed text, how many times it appears in that file, and the reason its x is canonical (or
+// wrapped). A new raw-coordinate site fails here until it is wrapped or listed; a listed line that changed or went
+// away fails too, so the list cannot go stale.
+// Regenerate candidates with: AUDIT_PRINT=1 npx vitest run src/engine/world/coord-audit.test.ts
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** The shapes that turn a coordinate into a key, an offset or a chunk index (gate 2 audit list). */
+/** The shapes that turn a coordinate into a key, an offset, a chunk index or a distance (gate-2 + re-gate audit list). */
 const PATTERNS: RegExp[] = [
 	/- chunk\.cx\b/, // chunk-local offset from a world x
 	/\bcx \* 16\b/, // chunk origin
 	/`\$\{x\},/, // "x,y,z" keys
 	/[xX]\)? \/ (16|CHUNK_SIZE_X)\b/, // world x → chunk x
 	/% 512\b/, // hand-rolled wrap
-	/Math\.abs\(c\.cx/, // unwrapped chunk distance
+	/Math\.abs\([^)]*cx/, // unwrapped chunk distance
+	/\.inBounds\(/, // strict canonical guard: a caller that should resolve() instead treats the seam as a wall
+	/\bchunkIndex(OrNeg)?\(/, // unwrapped chunk index: −1 / aliasing across the seam
+	/\bchebyshev\(/, // ring distance: must pass `wraps`
+	/\* 4096\b/, // numeric x·4096 + z keys
+	/Math\.hypot\([^)]*\.x -/, // straight-line x distance: the long way round across the seam
 ];
 
 /** Not audited: the generator works on canonical chunk coordinates in its own frame; dev tools never ship. */
 const SKIP_DIRS = ['src/engine/world/v3/', 'src/dev/'];
 
-/** file + a substring of the line + why x is canonical there. Line numbers drift; substrings do not. */
-const ALLOWED: Array<{ file: string; line: string; why: string }> = [
-	{ file: 'src/engine/world/coords.ts', line: 'Math.floor(x / CHUNK_SIZE_X)', why: 'worldToChunk: positive modulo, any x' },
-	{ file: 'src/engine/world/lighting.ts', line: 'x - chunk.cx * CHUNK_SIZE_X', why: 'A2: every queue entry and updateLightsForBlockChange x is canonX-ed' },
-	{ file: 'src/engine/world/lighting.ts', line: 'wx - chunk.cx * CHUNK_SIZE_X', why: 'reSeedSkylightColumn: called with canonical queue x' },
-	{ file: 'src/engine/world/lighting.ts', line: 'Math.floor(x / CHUNK_SIZE_X)', why: 'chunkAtWorld: canonical x (A2)' },
-	{ file: 'src/engine/world/shadows.brute.ts', line: 'Math.floor(ix / CHUNK_SIZE_X)', why: 'test oracle, interior chunks only' },
-	{ file: 'src/engine/render/light-registry.ts', line: '`${x},${y},${z}`', why: 'callers pass canonical x (loop.placeBlock/replaceBlock canonX, remote ops canonical)' },
-	{ file: 'src/game/tnt.ts', line: '`${x},${y},${z}`', why: 'tntKey: detonate output and ignite hits are canonical (A1 raycast, A4)' },
-	{ file: 'src/game/liquid-scheduler.ts', line: '`${x},${y},${z}`', why: 'A3: every neighbour x is canonX-ed at creation' },
-	{ file: 'src/game/liquid-scheduler.ts', line: '`${x},${y - 1},${z}`', why: 'A3: canonical x' },
-	{ file: 'src/game/liquid-scheduler.ts', line: 'Math.floor(fc.x / CHUNK_SIZE_X)', why: 'frontier cells are canonical' },
-	{ file: 'src/game/liquid-scheduler.ts', line: 'Math.floor(x / CHUNK_SIZE_X)', why: 'markDirty/isFlowAt/flowDistanceAt: canonical x; markDirty wraps the ±1 neighbour' },
-	{ file: 'src/game/loop.ts', line: 'x - cx * 16', why: 'peek canonX-es first; batchCell gets resolved cells' },
-	{ file: 'src/game/loop.ts', line: 'wx - cx * 16', why: 'markChunkDirtyAround canonX-es first' },
-	{ file: 'src/game/loop.ts', line: 'Math.floor(x / 16)', why: 'peek / applyLightUpdate / batchCell / withinData: canonical or wrapped by chunkDistX' },
-	{ file: 'src/game/loop.ts', line: 'Math.floor(wx / 16)', why: 'markChunkDirtyAround canonX-es first' },
-	{ file: 'src/game/loop.ts', line: 'canonX(anchor.x) / 16', why: 'routeBatch: canonX' },
-	{ file: 'src/net/mp-sync.ts', line: '`${x},${y},${z}`', why: 'record canonX-es first (A4)' },
-	{ file: 'src/ui/minimap-model.ts', line: 'px / CHUNK_SIZE_X', why: 'window origin; getChunk wraps (A1)' },
-	{ file: 'src/ui/minimap-model.ts', line: 'Math.floor(wx / CHUNK_SIZE_X)', why: 'getChunk wraps; lx from a positive modulo' },
-	{ file: 'src/main.ts', line: 'world.getChunk(Math.floor(x / 16)', why: 'loadedBlock: getChunk/getBlock wrap (A1)' },
-	{ file: 'src/engine/render/renderer.ts', line: 'chunk.cx * 16', why: 'render space (section C places meshes at the nearest image)' },
+/** One row per distinct trimmed line per file: exact text, how many times it occurs there, and why x is canonical. */
+const ALLOWED: Array<{ file: string; line: string; count: number; why: string }> = [
+	{ file: "src/engine/render/light-registry.ts", line: "return `${x},${y},${z}`;", count: 1, why: "key of canonical x: loop.placeBlock/replaceBlock canonX first, remote ops are canonical" },
+	{ file: "src/engine/render/player-anim.ts", line: "const dist = Math.hypot(inp.x - lastX, inp.z - lastZ);", count: 1, why: "walk-cycle step length from render-space x (C7b feeds nearest-image x), not a world distance" },
+	{ file: "src/engine/render/renderer.ts", line: "m.position.set(chunk.cx * 16, 0, chunk.cz * 16);", count: 3, why: "chunk origin before C7a places it at its nearest image (C7a replaces this line; regenerate)" },
+	{ file: "src/engine/world/apply-remote.ts", line: "if (!world.inBounds(x, y, z)) return { applied: false, oldId: null };", count: 1, why: "remote ops are canonical (server ValidateOps 0 ≤ x < 512): strict guard is correct" },
+	{ file: "src/engine/world/coords.ts", line: "const cx = Math.floor(x / CHUNK_SIZE_X);", count: 1, why: "definitions: worldToChunk (positive modulo) / chunkIndex / chunkIndexOrNeg themselves" },
+	{ file: "src/engine/world/coords.ts", line: "export function chunkIndex(cx: number, cz: number): number {", count: 1, why: "definitions: worldToChunk (positive modulo) / chunkIndex / chunkIndexOrNeg themselves" },
+	{ file: "src/engine/world/coords.ts", line: "export function chunkIndexOrNeg(cx: number, cz: number): number {", count: 1, why: "definitions: worldToChunk (positive modulo) / chunkIndex / chunkIndexOrNeg themselves" },
+	{ file: "src/engine/world/lighting.ts", line: "const lx = x - chunk.cx * CHUNK_SIZE_X;", count: 4, why: "A2: chunkAtWorld and every queue entry carry canonX-ed x (regenerate after A2)" },
+	{ file: "src/engine/world/lighting.ts", line: "const cx = Math.floor(x / CHUNK_SIZE_X);", count: 1, why: "A2: chunkAtWorld and every queue entry carry canonX-ed x (regenerate after A2)" },
+	{ file: "src/engine/world/lighting.ts", line: "const lx = wx - chunk.cx * CHUNK_SIZE_X;", count: 1, why: "A2: chunkAtWorld and every queue entry carry canonX-ed x (regenerate after A2)" },
+	{ file: "src/engine/world/overlay.ts", line: "const ci = chunkIndexOrNeg(cx, cz);", count: 3, why: "A4: set/get/applyTo/colorsIn canonX x before computing cx; cx canonical" },
+	{ file: "src/engine/world/overlay.ts", line: "const cells = this.chunks.get(chunkIndex(c.cx, c.cz));", count: 1, why: "A4: set/get/applyTo/colorsIn canonX x before computing cx; cx canonical" },
+	{ file: "src/engine/world/overlay.ts", line: "const cells = this.chunks.get(chunkIndex(cx, cz));", count: 1, why: "A4: set/get/applyTo/colorsIn canonX x before computing cx; cx canonical" },
+	{ file: "src/engine/world/shadows.brute.ts", line: "const cx = Math.floor(ix / CHUNK_SIZE_X);", count: 1, why: "test oracle, interior chunks only" },
+	{ file: "src/engine/world/world.ts", line: "return chunkIndexOrNeg(this.canonCx(cx), cz);", count: 1, why: "A1: chunkIndexOf wraps cx first" },
+	{ file: "src/engine/world/world.ts", line: "const i = chunkIndexOrNeg(cx, cz);", count: 1, why: "A1: getChunk/ensureChunk/dropChunk wrap cx (canonCx) first" },
+	{ file: "src/engine/world/world.ts", line: "if (!this.inBounds(x, y, z)) return AIR;", count: 1, why: "A1: x = this.canonX(x) is the first line of the method, so inBounds sees canonical x" },
+	{ file: "src/engine/world/world.ts", line: "if (!this.inBounds(x, y, z)) return;", count: 3, why: "A1: x = this.canonX(x) is the first line of the method, so inBounds sees canonical x" },
+	{ file: "src/engine/world/world.ts", line: "if (!this.inBounds(x, y, z)) return false;", count: 1, why: "A1: x = this.canonX(x) is the first line of the method, so inBounds sees canonical x" },
+	{ file: "src/game/blast-shapes.ts", line: "if (world.inBounds(ox, oy, oz) && isSolid(world.getBlock(ox, oy, oz))) destroyed.push({ x: ox, y: oy, z: oz });", count: 1, why: "A4: the blast origin comes from a canonical tntKey; the rest of the shape resolves" },
+	{ file: "src/game/chunk-scheduler.ts", line: "export function chebyshev(index: number, playerCx: number, playerCz: number, wraps = false): number {", count: 1, why: "chebyshev definition / call with wraps (A5)" },
+	{ file: "src/game/chunk-scheduler.ts", line: "for (const i of stream) items.push({ i, d: chebyshev(i, playerCx, playerCz, wraps), k: k++ });", count: 1, why: "chebyshev definition / call with wraps (A5)" },
+	{ file: "src/game/liquid-scheduler.ts", line: "const k = `${x},${y},${z}`;", count: 2, why: "A3: every neighbour x is canonX-ed at creation, so keys and chunk x are canonical" },
+	{ file: "src/game/liquid-scheduler.ts", line: "if (this.orphansThisTick.has(`${x},${y},${z}`)) continue;", count: 1, why: "A3: every neighbour x is canonX-ed at creation, so keys and chunk x are canonical" },
+	{ file: "src/game/liquid-scheduler.ts", line: "if (below === AIR && !drainedThisTick.has(`${x},${y - 1},${z}`)) {", count: 1, why: "A3: every neighbour x is canonX-ed at creation, so keys and chunk x are canonical" },
+	{ file: "src/game/liquid-scheduler.ts", line: "flowSet.add(`${x},${y},${z}`);", count: 1, why: "A3: every neighbour x is canonX-ed at creation, so keys and chunk x are canonical" },
+	{ file: "src/game/liquid-scheduler.ts", line: "const cx = Math.floor(fc.x / CHUNK_SIZE_X);", count: 1, why: "A3: every neighbour x is canonX-ed at creation, so keys and chunk x are canonical" },
+	{ file: "src/game/liquid-scheduler.ts", line: "if (!this.world.inBounds(x, y, z)) continue; // defence in depth: nothing lives outside the map", count: 1, why: "A3: defence in depth on canonical frontier cells" },
+	{ file: "src/game/liquid-scheduler.ts", line: "const cx = Math.floor(x / CHUNK_SIZE_X);", count: 3, why: "A3: every neighbour x is canonX-ed at creation, so keys and chunk x are canonical" },
+	{ file: "src/game/loop.ts", line: "const cx = Math.floor(x / 16), cz = Math.floor(z / 16);", count: 2, why: "A5: peek / markChunkDirtyAround / batchCell / applyLightUpdate canonX x first" },
+	{ file: "src/game/loop.ts", line: "return this.world.getChunk(cx, cz)?.get(x - cx * 16, y, z - cz * 16) ?? 0;", count: 1, why: "A5: peek / markChunkDirtyAround / batchCell / applyLightUpdate canonX x first" },
+	{ file: "src/game/loop.ts", line: "return Math.max(chunkDistX(Math.floor(x / 16), pcx, this.world.wraps), Math.abs(Math.floor(z / 16) - pcz)) <= DATA_RADIUS;", count: 1, why: "A5: wrapped ring distance (passes this.world.wraps)" },
+	{ file: "src/game/loop.ts", line: "return chebyshev(i, Math.floor(this.player.position[0] / 16), Math.floor(this.player.position[2] / 16), this.world.wraps) <= MESH_RADIUS;", count: 1, why: "A5: wrapped ring distance (passes this.world.wraps)" },
+	{ file: "src/game/loop.ts", line: "const idx = chunkIndex(c.cx, c.cz);", count: 1, why: "index of an existing Chunk object (c.cx/n.cx are canonical) or of a resolved cell" },
+	{ file: "src/game/loop.ts", line: "if (n && this.mountedChunks.has(chunkIndex(n.cx, n.cz))) {", count: 1, why: "index of an existing Chunk object (c.cx/n.cx are canonical) or of a resolved cell" },
+	{ file: "src/game/loop.ts", line: "const idx = chunkIndex(cx, cz);", count: 1, why: "index of an existing Chunk object (c.cx/n.cx are canonical) or of a resolved cell" },
+	{ file: "src/game/loop.ts", line: "const edited = this.world.getChunk(Math.floor(x / 16), Math.floor(z / 16));", count: 1, why: "A5: peek / markChunkDirtyAround / batchCell / applyLightUpdate canonX x first" },
+	{ file: "src/game/loop.ts", line: "const cx = Math.floor(wx / 16);", count: 1, why: "A5: peek / markChunkDirtyAround / batchCell / applyLightUpdate canonX x first" },
+	{ file: "src/game/loop.ts", line: "const lx = wx - cx * 16,", count: 1, why: "A5: peek / markChunkDirtyAround / batchCell / applyLightUpdate canonX x first" },
+	{ file: "src/game/loop.ts", line: "dirty.add(chunkIndex(c.cx, c.cz));", count: 1, why: "index of an existing Chunk object (c.cx/n.cx are canonical) or of a resolved cell" },
+	{ file: "src/game/loop.ts", line: "const lx = x - cx * 16, lz = z - cz * 16;", count: 1, why: "A5: peek / markChunkDirtyAround / batchCell / applyLightUpdate canonX x first" },
+	{ file: "src/game/loop.ts", line: "dirty.add(chunkIndex(cx, cz));", count: 1, why: "index of an existing Chunk object (c.cx/n.cx are canonical) or of a resolved cell" },
+	{ file: "src/game/loop.ts", line: "shadow.set(chunkIndex(n.cx, n.cz), n);", count: 1, why: "index of an existing Chunk object (c.cx/n.cx are canonical) or of a resolved cell" },
+	{ file: "src/game/loop.ts", line: "const a = this.world.chunkIndexOf(Math.floor(this.world.canonX(anchor.x) / 16), Math.floor(anchor.z / 16));", count: 1, why: "A5: routeBatch canonX + chunkIndexOf" },
+	{ file: "src/game/loop.ts", line: "if (chebyshev(i, pcx, pcz, this.world.wraps) > UNMOUNT_RADIUS) {", count: 1, why: "A5: wrapped ring distance (passes this.world.wraps)" },
+	{ file: "src/game/loop.ts", line: "for (const i of this.streamSet) if (chebyshev(i, pcx, pcz, this.world.wraps) > MESH_RADIUS) this.streamSet.delete(i);", count: 1, why: "A5: wrapped ring distance (passes this.world.wraps)" },
+	{ file: "src/game/loop.ts", line: "for (const i of this.shadowOnly) if (chebyshev(i, pcx, pcz, this.world.wraps) > MESH_RADIUS) this.shadowOnly.delete(i);", count: 1, why: "A5: wrapped ring distance (passes this.world.wraps)" },
+	{ file: "src/game/loop.ts", line: "for (const i of this.bulkLane) if (chebyshev(i, pcx, pcz, this.world.wraps) > MESH_RADIUS) this.bulkLane.delete(i);", count: 1, why: "A5: wrapped ring distance (passes this.world.wraps)" },
+	{ file: "src/game/loop.ts", line: "const i = chunkIndex(c.cx, c.cz);", count: 2, why: "index of an existing Chunk object (c.cx/n.cx are canonical) or of a resolved cell" },
+	{ file: "src/game/mp-spawn.ts", line: "const key = world.canonX(bx) * 4096 + bz;", count: 1, why: "A6: key of canonX(bx)" },
+	{ file: "src/game/mp-spawn.ts", line: "if (!world.inBounds(x, y, z)) continue;", count: 1, why: "A6: the cell was resolved (canonical) before this guard" },
+	{ file: "src/game/tnt.ts", line: "return `${x},${y},${z}`;", count: 1, why: "tntKey: detonate output and ignite hits are canonical (A1 raycast, A4)" },
+	{ file: "src/main.ts", line: "world.getChunk(Math.floor(x / 16), Math.floor(z / 16)) ? world.getBlock(x, y, z) : -1;", count: 1, why: "loadedBlock: getChunk/getBlock wrap (A1)" },
+	{ file: "src/net/mp-sync.ts", line: "this.touched.set(`${x},${y},${z}`, snap);", count: 1, why: "A4: record canonX-es first" },
+	{ file: "src/ui/minimap-model.ts", line: "const pcx = px / CHUNK_SIZE_X - 0.5;", count: 1, why: "window origin / lookup; getChunk wraps (A1), lx from a positive modulo" },
+	{ file: "src/ui/minimap-model.ts", line: "const cx = Math.floor(wx / CHUNK_SIZE_X);", count: 1, why: "window origin / lookup; getChunk wraps (A1), lx from a positive modulo" },
 ];
 
 function sources(dir: string, out: string[] = []): string[] {
@@ -2377,43 +2458,79 @@ function sources(dir: string, out: string[] = []): string[] {
 	return out;
 }
 
-describe('raw-coordinate audit (planet spec §A2)', () => {
-	it('every key / offset / chunk-index site is wrapped or listed with its reason', () => {
-		const unlisted: string[] = [];
-		for (const file of sources('src')) {
-			if (SKIP_DIRS.some((d) => file.startsWith(d))) continue;
-			readFileSync(file, 'utf8').split('\n').forEach((text, i) => {
-				if (!PATTERNS.some((re) => re.test(text))) return;
-				if (/^\s*(\/\/|\*)/.test(text)) return; // comments
-				if (ALLOWED.some((a) => a.file === file && text.includes(a.line))) return;
-				unlisted.push(`${file}:${i + 1}: ${text.trim()}`);
-			});
+/** file → (trimmed line → occurrences) for every non-comment line matching a pattern. */
+function scan(): Map<string, Map<string, number>> {
+	const found = new Map<string, Map<string, number>>();
+	for (const file of sources('src')) {
+		if (SKIP_DIRS.some((d) => file.startsWith(d))) continue;
+		for (const text of readFileSync(file, 'utf8').split('\n')) {
+			if (!PATTERNS.some((re) => re.test(text))) continue;
+			if (/^\s*(\/\/|\*|\/\*)/.test(text)) continue; // comments
+			const line = text.trim();
+			let m = found.get(file);
+			if (!m) found.set(file, (m = new Map()));
+			m.set(line, (m.get(line) ?? 0) + 1);
 		}
+	}
+	return found;
+}
+
+describe('raw-coordinate audit (planet spec §A2)', () => {
+	it('every key / offset / chunk-index / distance site is wrapped or listed with its reason, and no row is stale', () => {
+		const found = scan();
+		if (process.env.AUDIT_PRINT) {
+			for (const [file, m] of found) for (const [line, count] of m) console.log(JSON.stringify({ file, line, count, why: '' }) + ',');
+		}
+		const allowed = new Map(ALLOWED.map((a) => [`${a.file}\u0000${a.line}`, a]));
+		const unlisted: string[] = [];
+		for (const [file, m] of found) {
+			for (const [line, count] of m) {
+				const a = allowed.get(`${file}\u0000${line}`);
+				if (!a) unlisted.push(`${file}: ${line}`);
+				else if (count > a.count) unlisted.push(`${file}: ${line} (×${count}, listed ×${a.count})`);
+			}
+		}
+		const stale = ALLOWED.filter((a) => (found.get(a.file)?.get(a.line) ?? 0) < a.count).map(
+			(a) => `${a.file}: ${a.line} (listed ×${a.count}, found ×${found.get(a.file)?.get(a.line) ?? 0})`,
+		);
+		expect(ALLOWED.every((a) => a.why.trim().length > 0)).toBe(true);
 		expect(unlisted).toEqual([]);
+		expect(stale).toEqual([]);
 	});
 });
 ```
 
-- [ ] **Step 2: Prove it can go red**
+- [ ] **Step 2: Prove it can go red** (each probe applied, run, then reverted; all measured at the final repair on the
+  tree described above):
+
+| Probe | Fails with |
+|---|---|
+| `boxHitsSolid` back on `this.world.inBounds(bx, by, bz)` | unlisted `src/game/loop.ts: if (cellInBox(bx, by, bz, box) && this.world.inBounds(…` |
+| `loadNearbyChunks` with `const i = chunkIndex(pcx + dx, pcz + dz);` | unlisted `src/game/loop.ts: const i = chunkIndex(pcx + dx, pcz + dz);` |
+| evict's UNMOUNT check as `chebyshev(i, pcx, pcz)` (no `wraps`) | unlisted `…if (chebyshev(i, pcx, pcz) > UNMOUNT_RADIUS) {` |
+| a function with ``const k = `${x},${y},${z}`;`` appended to `liquid-scheduler.ts` | ``…const k = `${x},${y},${z}`; (×3, listed ×2)`` |
+| new file with `Math.hypot(a.x - b.x, …)` and `x * 4096 + z` | both lines unlisted |
+| `light-registry.ts` key rewritten as `[x, y, z].join(',')` | stale row (listed ×1, found ×0) |
 
 ```bash
-mkdir -p src/zz && printf 'export const k = (x: number, y: number, z: number) => `${x},${y},${z}`;\n' > src/zz/raw.ts
-npx vitest run src/engine/world/coord-audit.test.ts   # expected: FAIL listing "src/zz/raw.ts:1: …"
+mkdir -p src/zz && printf 'export const key = (x: number, z: number) => x * 4096 + z;\n' > src/zz/raw.ts
+npx vitest run src/engine/world/coord-audit.test.ts   # expected: FAIL listing "src/zz/raw.ts: export const key = …"
 rm -r src/zz
 ```
 
-- [ ] **Step 3: Run on the final tree; wrap or list every new site**
+- [ ] **Step 3: Regenerate on the final tree; wrap or list every site**
 
-Run: `npx vitest run src/engine/world/coord-audit.test.ts`
-Expected: PASS. For each unlisted site it reports: either make the x canonical at that site (preferred) or add an
-`ALLOWED` row whose `why` names the function that canonicalises x before it reaches the line. A row without a real
-reason is a review finding.
+Run: `AUDIT_PRINT=1 rtk proxy npx vitest run src/engine/world/coord-audit.test.ts 2>&1 | grep '^{"file"'` (the raw
+`console.log` output; `rtk proxy` stops the output filter from hiding it). It prints one JSON row per distinct
+matching line with its count. For each line: make the x canonical at that site (preferred), or keep/add an `ALLOWED`
+row with a real `why`. Delete rows the run no longer prints. Then
+`npx vitest run src/engine/world/coord-audit.test.ts` — Expected: PASS.
 
 - [ ] **Step 4: Commit**
 
 ```bash
 git add src/engine/world/coord-audit.test.ts
-git commit -m "test(world): raw-coordinate audit keeps every key and chunk offset canonical"
+git commit -m "test(world): raw-coordinate audit keeps every key, chunk offset and distance canonical"
 ```
 
 ---
@@ -3090,8 +3207,14 @@ Expected: 4 failures (each got 3).
 
 - [ ] **Step 3: Run the full suite and the multiplayer e2e**
 
-Run: `npx vitest run`, then the mp e2e as section B's runbook describes. It uses a local `mcserver` on a temp DB
-and never the live server.
+Run, in order (each must pass; every one uses its own local servers, never the live server or production):
+1. `npx vitest run`
+2. `npm run e2e:mp` (the mp e2e incl. E14, on a local `mcserver` with a temp DB; new worlds are now gen 4)
+3. `npm run smoke:menu` (B6's menu-smoke edit follows `NEWEST_GEN_VERSION`: this is where it is first seen green on
+   gen 4)
+4. `npm run test:bot` (rebuilds the SDK; its welcome fixture is now gen 4)
+5. `npm run bots:test` (needs `npm run bots:install` once, B5)
+
 Expected: all pass. Any failure that names gen 3 is a hard-code section B missed: fix it in that file, don't
 loosen the test.
 
@@ -4299,17 +4422,19 @@ runs as part of `go test` below, so a build that brought deletion back fails bef
 1. **Server first.**
 
    ```bash
+   cp ~/minicraft-mp/mcserver ~/minicraft-mp/mcserver.bak-preplanet   # FIRST: the live binary, for the rollback
    cd /tmp/mc-ship/server
    ~/.local/go/bin/go test -race ./...
-   ~/.local/go/bin/go build -o ~/minicraft-mp/mcserver ./cmd/mcserver
+   ~/.local/go/bin/go build -o ~/minicraft-mp/mcserver.new ./cmd/mcserver
+   mv -f ~/minicraft-mp/mcserver.new ~/minicraft-mp/mcserver   # rename into place: cp onto a running binary fails ("Text file busy")
    systemctl --user restart minicraft-server
    journalctl --user -u minicraft-server -n 20
    ```
 
-   It now hosts gen {3, 4}, refuses only a client older than the world (4005, checked before any takeover), and
-   never refuses a newer client. Old clients keep playing gen-3 worlds; nothing else changes yet. Keep the
-   previous binary (`cp ~/minicraft-mp/mcserver ~/minicraft-mp/mcserver.bak-preplanet` **before** the build) for the
-   rollback.
+   The backup line comes first on purpose: taken after the build, `.bak-preplanet` would hold the planet binary and
+   a rollback would restore the same bug. It now hosts gen {3, 4}, refuses only a client older than the world
+   (4005, checked before any takeover), and never refuses a newer client. Old clients keep playing gen-3 worlds;
+   nothing else changes yet.
 
 2. **Bots second** — only after step 1 is running. The live `mcbot-*` units are transient units started by the bot
    panel (`systemd-run`, `Restart=on-failure`, `RestartSec=60`, at most 5 starts an hour); they run `npm --prefix
@@ -4318,7 +4443,8 @@ runs as part of `go test` below, so a build that brought deletion back fails bef
    1. In the panel (http://127.0.0.1:7777) press **Stop** on each running bot. Note which ones ran. (The panel
       stops each unit by its exact name and clears its failed state. Never use a `minicraft-*` or `mcbot-*` glob
       by hand: `minicraft-*` matches the live server and tunnel.)
-   2. In the `bot-brain` worktree, merge the planet branch. Expect conflicts in `docs/bots.md` and
+   2. In the `bot-brain` worktree, note `git rev-parse HEAD` (the rollback resets to it), then merge the planet
+      branch. Expect conflicts in `docs/bots.md` and
       `bots/src/brain2/runner.ts`: `bot-brain` has 15 town-bot commits that are not on `main`. Keep both sides.
    3. `npm run bots:install` (rebuilds the SDK into `packages/minicraft-bot/dist` and installs `bots/`).
    4. `npm run bots:test` — must pass before anything starts.
@@ -4329,9 +4455,27 @@ runs as part of `go test` below, so a build that brought deletion back fails bef
    New-SDK bots send `hello.gen 4` and `ver 2`; the step-1 server admits them everywhere. Old-bundle kids and
    new bots can share a world: the SDK runs no liquid simulation, so there is no ping-pong.
 
-3. **Site and `MC_MIN_CLIENT=2` together.** Build and deploy the site from `/tmp/mc-ship` as in "Building and
-   deploying the site for it", check that the bare `/minicraft/` URL serves the new bundle hash ("Forcing a client
-   update", step 3; purge `/minicraft/` in Cloudflare if not), then add `MC_MIN_CLIENT=2` to `~/minicraft-mp/env` and
+3. **Site and `MC_MIN_CLIENT=2` together.** Build the site in `/tmp/mc-ship`. A fresh worktree has no
+   `node_modules` and no `.env.local`, and the cloud-save address lives only in the main checkout's `.env.local` —
+   built without it the site would ship **local-only** (no cloud saves, cloud-only worlds missing on other devices,
+   no play log). Pass it on the command line with the multiplayer variables; **never copy `.env.local` into a
+   worktree** (that points its dev server at the production save API):
+
+   ```bash
+   cd /tmp/mc-ship
+   npm ci
+   API_URL=$(grep '^VITE_MINICRAFT_API_URL=' ~/Projects/Minicraft/.env.local | cut -d= -f2-)
+   test -n "$API_URL" || { echo "no VITE_MINICRAFT_API_URL in ~/Projects/Minicraft/.env.local"; exit 1; }
+   VITE_MINICRAFT_API_URL=$API_URL \
+   VITE_MINICRAFT_MP_URL=https://minicraft-server.leap-forward.ca \
+   VITE_MINICRAFT_MP_TOKEN=$(cat ~/minicraft-mp/token) npm run build
+   grep -l minicraft-server.leap-forward.ca dist/assets/index-*.js                      # must print the bundle
+   grep -l "$(echo "$API_URL" | sed -E 's#^https?://([^/]+).*#\1#')" dist/assets/index-*.js   # must print the bundle too
+   ```
+
+   Then upload as in "Building and deploying the site for it" (assets first, `index.html` last), check that the
+   bare `/minicraft/` URL serves the new bundle hash ("Forcing a client update", step 3; purge `/minicraft/` in
+   Cloudflare if not), then add `MC_MIN_CLIENT=2` to `~/minicraft-mp/env` and
    `systemctl --user restart minicraft-server`. Open tabs on the old bundle get 4004 and reload once into the new
    one. From here on, new worlds are gen 4, and every gen-3 and gen-4 world wraps.
 
@@ -4345,13 +4489,27 @@ gen-4 world (which then crashes on its generator), and a new site on an old serv
 2. Remove the `MC_MIN_CLIENT=2` line from `~/minicraft-mp/env` (or set `MC_MIN_CLIENT=1`). The old binary honours
    it too: left at 2, every old-bundle tab is refused 4004, reloads into the same old bundle and lands on the
    click-to-reload screen — multiplayer would be dead for the kids.
-3. `cp ~/minicraft-mp/mcserver.bak-preplanet ~/minicraft-mp/mcserver && systemctl --user restart minicraft-server`.
-4. Redeploy the previous site bundle (its `index.html`, assets first, as for any release).
-5. Revert the planet merge in `bot-brain`, `npm run bots:install`, `npm run bots:test`, then **Start** the bots in the
-   panel.
+3. Restore the old binary by renaming a copy into place (a plain `cp` onto the running binary fails with "Text file
+   busy", and with `&&` the restart would then be skipped, leaving the planet server running):
 
-After a rollback, gen-4 worlds are refused (4005 in multiplayer, "This world needs a newer game…" solo), not
-damaged: re-deploying planet opens them again. Rolling back the site alone (server untouched) is safe for solo
+   ```bash
+   cp ~/minicraft-mp/mcserver.bak-preplanet ~/minicraft-mp/mcserver.new \
+     && mv -f ~/minicraft-mp/mcserver.new ~/minicraft-mp/mcserver \
+     && systemctl --user restart minicraft-server
+   journalctl --user -u minicraft-server -n 20
+   ```
+4. Redeploy the previous site bundle (its `index.html`, assets first, as for any release).
+5. Undo the planet merge in `bot-brain`, `npm run bots:install`, `npm run bots:test`, then **Start** the bots in the
+   panel. `bot-brain` is local-only (never pushed), so prefer `git reset --hard <the commit before the merge>` (note
+   it before merging). If you use `git revert -m 1 <merge>` instead, remember that re-merging planet later brings
+   **nothing** back until that revert is itself reverted.
+
+What the rolled-back stack does with gen-4 worlds (they are **not damaged**: planet test 9 shows the old bundle
+writes nothing to them; re-deploying planet opens them again):
+- multiplayer: the old server admits an old client into a gen-4 world, and the client then crashes on its generator
+  ("Unknown generator version 4") — tell the kids not to open gen-4 multiplayer worlds until planet is back;
+- solo: the old bundle shows "Couldn't open <world> (RangeError). Nothing was changed.", and a gen-4 world with no
+  saved chunks opens to a blank screen (nothing written). Rolling back the site alone (server untouched) is safe for solo
 saves, but in multiplayer the old bundle meets `MC_MIN_CLIENT=2` and is refused 4004 — so for multiplayer always do
 steps 2–4 together.
 ````
@@ -4402,8 +4560,8 @@ seabed floods it the first time that area loads (harmless; a change in that worl
   Within reach (6 blocks) the bend moves nothing by more than 0.05 block, so aiming is unchanged.
 - **Far land**: beyond the chunk ring, a low-detail land built from the whole-world map (one texel per column) shows
   the rest of the planet. Edited chunks, including ones saved in earlier sessions, are drawn in their real colours,
-  so builds show from orbit. Beyond the z walls the map draws polar ice at every height, so the wall reads as an
-  ice edge.
+  so builds show from orbit. Beyond the z walls the map draws polar ice at every height (while the switch below is
+  on), so the wall reads as an ice edge.
 - **Going up**: on a wrap world with "See far away when flying high (slower)" on (Graphics), the ceiling is y 600
   (otherwise 312). Vertical fly speed gets an altitude boost (straight up from y 140 to 600 in about 12 s at the
   default fly speed); it is scaled by how steeply you fly, so a diagonal flight still lands where you aim.
@@ -4424,7 +4582,7 @@ seabed floods it the first time that area loads (harmless; a change in that worl
 - Gen-3 worlds keep their imperfect seam (above).
 - Clouds are sampled in render space: after laps around the world, two players no longer see identical clouds.
 - Bots other than brain2 follow may walk the long way round near the seam.
-- Render x grows by 512 per lap; float precision only matters after thousands of laps in one session.
+- Render x grows by 512 per lap; float32 precision costs about 0.001 block at ~20 laps and 0.004 at ~100, so it only matters after hundreds of laps in one session (a fresh world load resets the lap).
 - An old (pre-planet) bundle that opens a gen-4 world shows "Couldn't open … Nothing was changed", or a blank screen
   for a world with no saved chunks; it never changes or deletes that world's saved chunks (it may make a "copy from
   this device" fork). Fixed by reloading into the new bundle.
@@ -4530,10 +4688,14 @@ boosted.
   ground level pays nothing. Its shaders are precompiled with the chunk materials (no first-climb hitch).
 - **World map**: the whole-world estimate is built in a worker from the column function (236 ms on a fast desktop;
   expect 3–5× on Noah's laptop), then patched with real top blocks for loaded and saved chunks.
-- **Streaming at altitude**: above eye y ≈ 450, new chunk enqueues pause — the far land covers what the chunk ring
-  would show, and fast flight at the ceiling would otherwise keep the mesher saturated.
+- **Streaming at altitude**: above eye y ≈ 450, new chunk enqueues pause while he is not descending — the far land
+  covers what the chunk ring would show, and fast flight at the ceiling would otherwise keep the mesher saturated.
+  As soon as he dives, streaming resumes; after a long flight in orbit the ring is refilled during the dive
+  (`refillSeconds` in the `dive` bench phase; record the measured value here). Collision is always real
+  (`getBlock` generates), so at worst holes show at the edge of view for a moment.
 - Bench phases (`scripts/perf-bench.ts`): ground walking on a v3 world (within 5 % of the pre-planet build), the
-  climb from the ground to 600 at tier 2, and 10 s of horizontal flight at the ceiling at tier 5.
+  climb from the ground to 600 at tier 2, 10 s of horizontal flight at the ceiling at tier 5, and a dive from the
+  ceiling to the ground at tier 5 after that flight.
 ```
 
 - [ ] **Step 9: Check.**
@@ -5801,13 +5963,14 @@ git commit -m "feat(planet): world map — column estimate in a worker, real top
     `selectTiles(camX, camY, camZ, isMounted): TilePick[]`.
   - `far-land.ts`:
     - `type FarLandEdits = { chunks?: Iterable<Chunk>; cells?: Array<[number, number, number, number]> }`;
-    - `overlayCells(o: ChunkOverlay | null): Array<[x, y, z, id]>`;
+    - `overlayEditCells(o: ChunkOverlay | null): Array<[x, y, z, id]>`;
     - `class FarLand` with:
       - `readonly group: THREE.Group`, `readonly material: THREE.MeshBasicMaterial`;
       - `setWorld(w: { seed: number; gen: 3 | 4 } | null, table: Uint8Array, edits?: FarLandEdits): void`;
       - `setSeaColor(rgbSrgb: [number, number, number]): void`;
       - `patch(chunk: Chunk): void`;
-      - `update(cam: THREE.Vector3, isMounted: (i: number) => boolean, mountedVersion: number, visible: boolean): void`.
+      - `update(cam: THREE.Vector3, isMounted: (i: number) => boolean, mountedVersion: number, visible: boolean, iceOn = true): void`
+        (`iceOn` false: the "See far away" switch is off, so nothing at all is drawn, ice included).
         `visible` = the fog has opened up. The ice shelf beyond the z walls is drawn whatever `visible` says.
       - `stats(): { tiles: number; iceTiles: number; triangles: number; ready: boolean }`;
       - `get mapData(): WorldMapData` (test seam).
@@ -6039,7 +6202,7 @@ type Region = { mesh: THREE.Mesh; sig: string };
 export type FarLandEdits = { chunks?: Iterable<Chunk>; cells?: Array<[number, number, number, number]> };
 
 /** Every edited cell of a multiplayer overlay, [x, y, z, id] (main passes these to setPlanetWorld). */
-export function overlayCells(o: ChunkOverlay | null): Array<[number, number, number, number]> {
+export function overlayEditCells(o: ChunkOverlay | null): Array<[number, number, number, number]> {
 	const out: Array<[number, number, number, number]> = [];
 	if (!o) return out;
 	for (let cx = 0; cx < 32; cx++) for (let cz = 0; cz < 32; cz++) {
@@ -6174,16 +6337,16 @@ export class FarLand {
 	 * Once per frame. `cam` is the render-space camera; `isMounted(cx * 32 + cz)` says a real chunk mesh is there.
 	 * Rebuilds at most REBUILDS_PER_FRAME regions, nearest first.
 	 */
-	update(cam: THREE.Vector3, isMounted: (i: number) => boolean, mountedVersion: number, visible: boolean): void {
+	update(cam: THREE.Vector3, isMounted: (i: number) => boolean, mountedVersion: number, visible: boolean, iceOn = true): void {
 		if (!this.active) { this.group.visible = false; return; }
-		// The ice shelf beyond the z walls is drawn at every height (walking at z = 2 he sees the ice edge, spec §C3);
-		// the land only when the fog opens up (`visible`) and the map exists.
+		// The ice shelf beyond the z walls is drawn at every height (walking at z = 2 he sees the ice edge, spec §C3)
+		// while "See far away" is on (`iceOn`); the land only when the fog opens up (`visible`) and the map exists.
 		const land = visible && this.ready;
-		const key = `${land ? 1 : 0},${Math.floor(cam.x / 4)},${Math.floor(cam.z / 4)},${Math.floor(cam.y / 8)},${mountedVersion},${this.mapVersion}`;
+		const key = `${land ? 1 : 0},${iceOn ? 1 : 0},${Math.floor(cam.x / 4)},${Math.floor(cam.z / 4)},${Math.floor(cam.y / 8)},${mountedVersion},${this.mapVersion}`;
 		if (key === this.lastKey && !this.pending) return;
 		this.lastKey = key;
 		let picks = selectTiles(cam.x, cam.y, cam.z, isMounted);
-		if (!land) picks = picks.filter((p) => p.tz < 0 || p.tz >= 32);
+		if (!land) picks = iceOn ? picks.filter((p) => p.tz < 0 || p.tz >= 32) : [];
 		this.group.visible = picks.length > 0;
 		const byRegion = new Map<string, TilePick[]>();
 		for (const p of picks) {
@@ -6277,7 +6440,7 @@ export class FarLand {
 ```ts
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { FarLand, overlayCells } from './far-land';
+import { FarLand, overlayEditCells } from './far-land';
 import { buildTile, selectTiles } from './far-land-tiles';
 import { BLOCKS, BLOCK_BY_NAME } from '../../data/blocks.data';
 import { Chunk } from '../world/chunk';
@@ -6330,6 +6493,10 @@ describe('FarLand', () => {
 		f.update(new THREE.Vector3(256, 141.6, 256), ring(16, 16, 6), 2, false);
 		expect(f.stats().triangles).toBe(0);
 		expect(f.group.visible).toBe(false);
+		// "See far away" off: no ice either (the switch means off).
+		f.update(new THREE.Vector3(256, 141.6, 2), ring(16, 0, 6), 3, false, false);
+		expect(f.stats().iceTiles).toBe(0);
+		expect(f.group.visible).toBe(false);
 	});
 
 	it('an old build shows from orbit without being visited this session (seed 3, a 10×10 roof at y 230 in chunk (5,5))', { timeout: 30_000 }, () => {
@@ -6354,7 +6521,7 @@ describe('FarLand', () => {
 		const stone = BLOCK_BY_NAME['stone'].id;
 		for (let x = 300; x < 304; x++) o.set(x, 240, 200, stone, 0, 0);
 		o.set(310, 100, 200, 0, 0, 0); // a dug cell: never lowers the map
-		const cells = overlayCells(o);
+		const cells = overlayEditCells(o);
 		expect(cells).toHaveLength(5);
 		const f = new FarLand(null);
 		f.setWorld({ seed: 3, gen: 3 }, table, { cells });
@@ -6378,6 +6545,8 @@ Expected: PASS (7 + 5 tests) and tsc clean for these files.
   - Make the far-land `begin_vertex` replace a no-op (`'#include <begin_vertex>XX'`). The shader-text test fails.
   - In `update`, replace the ice filter with `if (!land) picks = [];` (today's "hide at ground"). The
     walking-height test fails.
+  - Ignore `iceOn` (`if (!land) picks = picks.filter(…)` unconditionally). The walking-height test fails on the
+    switch-off lines ("expected N to be +0").
   - Delete `for (const c of edits.chunks ?? []) this.patch(c);`. The old-build test fails: the estimate's hill
     shows instead of the roof.
   - Delete the `this.raise();` in `adoptEstimate`. The friend's-build test fails: the estimate overwrites it.
@@ -6723,7 +6892,7 @@ installPlanetBend();
 ```ts
 		this.planet.update(dt, this.camera, this.submerged !== null, this.scene.fog as THREE.Fog);
 		this.reimage();
-		this.farLand.update(this.camera.position, (i) => this.mounted.has(i), this.mountedVersion, this.planet.farLandVisible);
+		this.farLand.update(this.camera.position, (i) => this.mounted.has(i), this.mountedVersion, this.planet.farLandVisible, this.planet.farLandOn);
 ```
 
 (`GraphicsSettings.farLand` is added in C7c. Until then, keep C7a's `applyGraphics` line as
@@ -6762,8 +6931,9 @@ engine N4: at y 600 the full ring would keep streaming and meshing under the far
 
 ```ts
 		// Planet worlds (gate-2 engine N4): high above the world the far land covers the ground, so nothing new is
-		// streamed or meshed under it; mounted chunks stay until evict() drops them.
-		if (this.world.wraps && this.player.eyePosition()[1] > STREAM_PAUSE_EYE_Y) return;
+		// streamed or meshed under it; mounted chunks stay until evict() drops them. Not while he is coming down
+		// (re-gate kid N1): a dive from orbit starts refilling the ring at once, ~2 s earlier than waiting for 450.
+		if (this.world.wraps && this.player.eyePosition()[1] > STREAM_PAUSE_EYE_Y && this.player.vy >= 0) return;
 ```
 
 The eye only gets above 450 on a wrap world with far land on (otherwise the ceiling is 312), so v1/v2 worlds and the
@@ -6787,10 +6957,29 @@ describe('streaming on a planet world', () => {
 		for (let i = 0; i < 60; i++) tick(1 / 60);
 		expect(mounts()).toBeGreaterThan(0);
 	});
+
+	it('streams again as soon as he dives, while the eye is still above STREAM_PAUSE_EYE_Y', () => {
+		const { player, cam, keys, tick, mounts } = makeLoop({ seed: 3, genVersion: 3 });
+		player.flying = true;
+		player.ceiling = 600;
+		player.position = [256.5, 500, 256.5];
+		for (let i = 0; i < 30; i++) tick(1 / 60); // hovering: paused
+		expect(mounts()).toBe(0);
+		cam.pitch = -Math.PI / 2 + 0.02; // straight down
+		keys.forward = true;
+		for (let i = 0; i < 60; i++) tick(1 / 60);
+		expect(player.vy).toBeLessThan(0);
+		expect(player.eyePosition()[1]).toBeGreaterThan(STREAM_PAUSE_EYE_Y);
+		expect(mounts()).toBeGreaterThan(0);
+	});
 });
 ```
 
-Red: delete the guard line. The test fails with "expected 11 to be +0": 11 chunks mount at y 500.
+Reds (each run, then reverted):
+- Delete the guard line. Both tests fail on their hover assertion ("expected 10 to be +0": 10–12 chunks mount at
+  y 500, measured 10 at the final repair, 11–12 by earlier reviewers).
+- Drop `&& this.player.vy >= 0`. Only the dive test fails ("expected 0 to be greater than 0"): nothing streams until
+  the eye is below 450 (measured at the final repair).
 
 - [ ] **Step 7: Run the suites that touch these files**
 
@@ -7007,7 +7196,7 @@ this phase), C7a.
 - Test: `src/persistence/graphics-settings.test.ts`, `src/game/player.test.ts` (append; the file exists)
 
 **Interfaces:**
-- Consumes: `ceilingFor`, `flyBoost` (C1); `overlayCells` (C6); A6's `Player.ceiling: number | null` and
+- Consumes: `ceilingFor`, `flyBoost` (C1); `overlayEditCells` (C6); A6's `Player.ceiling: number | null` and
   `sanitizeSpawn(pos, height, opts: { wraps?, ceiling? })`.
 - Produces:
   - `GraphicsSettings.farLand: boolean` (default true).
@@ -7146,16 +7335,24 @@ on.
 `renderer.ts` (C7a's line): `this.planet.farLandOn = s.farLand;`.
 
 `main.ts`:
-1. Right after `renderer.setCloudAltitude(cloudAltitude(world.height));`:
+1. **After** the whole `if (save) { … applySave(world, save); … }` block (i.e. immediately before the
+   `// Multiplayer: the extras the player comes back with.` comment), never next to `setCloudAltitude`: in solo,
+   `worldFromSave(save)` is an empty `World`; the saved chunks (and their `modified` flags) only enter it in
+   `applySave`. Called earlier, `world.modifiedChunks()` is always empty and old builds never reach the globe
+   (gate-2 re-gate N-B2). Multiplayer is unaffected by the move: `world.overlay` is set at world creation.
 
 ```ts
 		// Planet worlds (spec §C): wrap worlds bend, open up when high and show the globe; v1/v2 worlds stay flat. The
-		// edits put Noah's saved builds (solo) and the server's edited cells (multiplayer) on the globe at once.
+		// edits put Noah's saved builds (solo: after applySave, so the chunks are in) and the server's edited cells
+		// (multiplayer) on the globe at once.
 		renderer.setPlanetWorld(
 			world.wraps ? { seed: world.seed, gen: world.genVersion, height: world.height } : null,
-			{ chunks: world.modifiedChunks(), cells: overlayCells(world.overlay) },
+			{ chunks: world.modifiedChunks(), cells: overlayEditCells(world.overlay) },
 		);
 ```
+
+   The far-land export is `overlayEditCells`, not `overlayCells`: `main.ts` already imports `overlayCells` from
+   `./dev/mp-oracle` (used by `mpDebug`), and a second import of that name fails tsc with TS2300.
 
 2. Next to `loop.setGraphics(getGraphicsSettings()); onGraphicsSettings((g) => loop.setGraphics(g));`:
 
@@ -7168,7 +7365,7 @@ on.
 		onGraphicsSettings(applyPlanet);
 ```
 
-   (import `ceilingFor` from `./engine/world/planet-view`, `overlayCells` from `./engine/render/far-land` and
+   (import `ceilingFor` from `./engine/world/planet-view`, `overlayEditCells` from `./engine/render/far-land` and
    `type GraphicsSettings` from `./persistence/graphics-settings`). `applyPlanet` sets
    `player.ceiling = ceilingFor(...)`, a number. A6's clamp reads it. Setting it back to `null` (switch off) would
    also give 312; the explicit number keeps one rule.
@@ -7199,15 +7396,15 @@ git commit -m "feat(planet): fly up to 600 with a vertical boost; 'See far away 
 **Files:**
 - Create: `src/dev/planet-probe.ts`
 - Create: `scripts/planet-shots.ts`
-- Modify: `src/main.ts` (`__mc.planetProbe` only)
-- Modify: `scripts/perf-bench.ts` (phases `climb`, `orbit`; `--baseline`)
+- Modify: `src/main.ts` (`__mc.planetProbe` and `__mc.saveNow` only)
+- Modify: `scripts/perf-bench.ts` (phases `climb`, `orbit`, `dive`; `--baseline`)
 - Modify: `package.json` (`"smoke:planet": "tsx scripts/planet-shots.ts"`)
 
 **Interfaces:**
 - Consumes: everything above; `__mc` (`world`, `player`, `loop`, `cam`, `keys`, `renderer`, `planetUniforms`,
   `renderSpace`).
 - Produces: `npm run smoke:planet` (exit 0 = every assertion passed; screenshots in `planet-shots-out/`, which is
-  gitignored — add it to `.gitignore`), and `npm run perf:bench -- --phases climb,orbit`.
+  gitignored — add it to `.gitignore`), and `npm run perf:bench -- --phases climb,orbit,dive`.
 
 - [ ] **Step 1: The GPU twin check** — `src/dev/planet-probe.ts`
 
@@ -7258,7 +7455,9 @@ export function planetProbe(renderer: Renderer, points: Array<[number, number, n
 ```
 
 `main.ts` `__mc`: add `planetProbe: (pts: Array<[number, number, number]>) => planetProbe(renderer, pts),` (import
-from `./dev/planet-probe`; DEV-only, so it is tree-shaken from the build).
+from `./dev/planet-probe`; DEV-only, so it is tree-shaken from the build) and
+`saveNow: async () => { autosave.markDirty(); await autosave.flush(); },` (the old-build check saves, reloads and
+looks from orbit; `autosave` is declared well above the `__mc` literal).
 
 - [ ] **Step 2: The picture script** — `scripts/planet-shots.ts`
 
@@ -7285,7 +7484,7 @@ type Mc = {
 	renderer: {
 		camera: { position: { x: number; z: number }; far: number };
 		scene: { fog: { near: number; far: number } };
-		farLand: { group: { visible: boolean }; stats(): { tiles: number; iceTiles: number; triangles: number; ready: boolean } };
+		farLand: { group: { visible: boolean }; stats(): { tiles: number; iceTiles: number; triangles: number; ready: boolean }; mapData: { rgba: Uint8Array } };
 		planet: { forceFlat: boolean };
 		isMounted(i: number): boolean;
 		/** private in TS, readable at runtime: the mounted opaque chunk meshes. */
@@ -7294,6 +7493,7 @@ type Mc = {
 	planetUniforms: { uCurve: { value: number }; uSquash: { value: number }; uSpace: { value: number } };
 	renderSpace: { lap: number; wraps: boolean };
 	planetProbe(p: Array<[number, number, number]>): Array<{ gpu: [number, number] | null; ts: [number, number] }>;
+	saveNow(): Promise<void>;
 };
 
 async function main() {
@@ -7449,6 +7649,29 @@ async function main() {
 		await page.evaluate(() => { (window as unknown as { __mc: Mc }).__mc.keys.forward = false; });
 		const z = await page.evaluate(() => (window as unknown as { __mc: Mc }).__mc.player.position[2]);
 		check(z >= 0.5, `the z wall still stops him (z ${z.toFixed(2)})`);
+
+		// --- an old build shows on the globe after a reload (re-gate engine N-B2) ---
+		// A 10×10 stone roof at y 230 in chunk (5, 5) (seed 3's hill there tops out at y 221), saved while he is at
+		// (256, ~600, ~1) by the z wall: 11 chunks away, so after the reload the chunk is in the save but never mounted.
+		// Only setPlanetWorld's edits (called after applySave) can put it on the map.
+		await page.evaluate(async () => {
+			const m = (window as unknown as { __mc: Mc & { world: { setBlock(x: number, y: number, z: number, id: number): void } } }).__mc;
+			for (let x = 80; x < 90; x++) for (let z = 80; z < 90; z++) m.world.setBlock(x, 230, z, 3); // 3 = stone
+			await m.saveNow();
+		});
+		await page.reload();
+		await page.click('#home-single');
+		await page.locator('.world-row').first().click();
+		await page.click('#single-play');
+		await page.waitForFunction(() => (window as unknown as { __mc?: unknown }).__mc !== undefined, null, { timeout: 90_000 });
+		await page.waitForFunction(() => (window as unknown as { __mc: Mc }).__mc.renderer.farLand.stats().ready, null, { timeout: 60_000 });
+		const old = await page.evaluate(() => {
+			const m = (window as unknown as { __mc: Mc }).__mc;
+			return { y: m.renderer.farLand.mapData.rgba[(85 * 512 + 85) * 4 + 3], mounted: m.renderer.isMounted(5 * 32 + 5), py: m.player.position[1] };
+		});
+		// findSafeSpawn may set him down on the ground by the z wall; chunk (5,5) is 11 chunks away either way.
+		check(!old.mounted, `after the reload chunk (5,5) is not mounted (player y ${old.py.toFixed(0)})`);
+		check(old.y === 230, `an old build is on the globe after a reload (map y at (85,85): ${old.y}, roof 230)`);
 	} finally {
 		await browser.close();
 		stop();
@@ -7537,15 +7760,18 @@ Red checks (each one temporary, then revert):
 - `PLANET_L = 60` (C1; the curve ~15× at the ground): the ground-diff check fails.
 - `selectTiles` skips `tz < 0`: the ice check fails.
 - `ceilingFor` returns `height + 56` always: the y 600 checks fail (the player stops at 312).
+- Move `renderer.setPlanetWorld(…)` in `main.ts` back next to `setCloudAltitude` (before `applySave`): the old-build
+  check fails ("map y at (85,85): 221" or lower — the estimate, not the roof).
 
 - [ ] **Step 4: Perf phases** — `scripts/perf-bench.ts`
 
-Add to `PHASES`' default list after `fly`: `climb,orbit`. Add to `GATES`: `climbSeconds: 14, orbitOver50: 5`. Add the
-phases next to `fly` in the runner loop:
+Add to `PHASES`' default list after `fly`: `climb,orbit,dive`. Add to `GATES`: `climbSeconds: 14, orbitOver50: 5,
+diveOver50: 5`. Add the phases next to `fly` in the runner loop:
 
 ```ts
 					if (phase === 'climb') runs.push(await climb(page));
 					if (phase === 'orbit') runs.push(await move(page, 'orbit', dir.dirX, dir.dirZ, 25, 10));
+					if (phase === 'dive') runs.push(await dive(page, dir.dirX, dir.dirZ));
 ```
 
 and these functions:
@@ -7567,6 +7793,39 @@ async function climb(page: Page): Promise<PhaseResult & { seconds: number }> {
 	});
 	return { ...summarise(r.raw, r.t0, r.t1), seconds: (r.t1 - r.t0) / 1000 };
 }
+
+/**
+ * Planet worlds (re-gate kid N1 / engine): orbit at tier 5 for 10 s toward a far spot (the ring behind is evicted, the
+ * pause keeps the new ground unstreamed), then straight down at tier 5 to the ground. Records the dive's frame
+ * health and `refillSeconds`: from the start of the dive until the mounted count reaches the full ring (13 × 13).
+ */
+async function dive(page: Page, dirX: number, dirZ: number): Promise<PhaseResult & { refillSeconds: number }> {
+	await move(page, 'orbit', dirX, dirZ, 25, 10);
+	const r = await page.evaluate(async () => {
+		const mc = (window as unknown as { __mc: { player: { position: number[]; flying: boolean; flySpeedTier: number }; cam: { pitch: number }; keys: { forward: boolean }; loop: { stats: { mounted: number } } } }).__mc;
+		const b = (window as unknown as { __bench: { reset(): void; take(): Raw } }).__bench;
+		mc.player.flying = true; mc.player.flySpeedTier = 5; mc.cam.pitch = -Math.PI / 2 + 0.02;
+		b.reset();
+		const t0 = performance.now();
+		let full = -1;
+		mc.keys.forward = true;
+		await new Promise<void>((done) => {
+			const step = () => {
+				const now = performance.now();
+				if (full < 0 && mc.loop.stats.mounted >= 169) full = now;
+				const landed = mc.player.position[1] <= 150;
+				if (landed) mc.keys.forward = false;
+				if ((landed && full >= 0) || now - t0 > 30_000) return done();
+				requestAnimationFrame(step);
+			};
+			requestAnimationFrame(step);
+		});
+		mc.keys.forward = false;
+		const t1 = performance.now();
+		return { raw: b.take(), t0, t1, full };
+	});
+	return { ...summarise(r.raw, r.t0, r.t1), refillSeconds: r.full < 0 ? Infinity : (r.full - r.t0) / 1000 };
+}
 ```
 
 In `move`, accept the mode `'orbit'`: it is `fly` with `mc.player.position[1] = 600` and tier 5. Its signature type
@@ -7578,6 +7837,7 @@ Report rows:
 ```ts
 	if (out.climb) rows.push(`| climb ground → 600, tier 2 (${med('climb', 'seconds').toFixed(1)} s) | ${med('climb', 'longTaskMs').toFixed(0)} | ${med('climb', 'over50')} | ${med('climb', 'fps').toFixed(1)} | ${med('climb', 'p95').toFixed(1)} | ${gate(med('climb', 'seconds') <= GATES.climbSeconds && med('climb', 'over50') <= GATES.flyOver50)} |`);
 	if (out.orbit) rows.push(`| orbit y 600, tier 5, 10 s | ${med('orbit', 'longTaskMs').toFixed(0)} | ${med('orbit', 'over50')} | ${med('orbit', 'fps').toFixed(1)} | ${med('orbit', 'p95').toFixed(1)} | ${gate(med('orbit', 'over50') <= GATES.orbitOver50 && med('orbit', 'longTaskMs') <= GATES.flyLongTaskMs)} |`);
+	if (out.dive) rows.push(`| dive 600 → ground, tier 5 (ring full after ${med('dive', 'refillSeconds').toFixed(1)} s) | ${med('dive', 'longTaskMs').toFixed(0)} | ${med('dive', 'over50')} | ${med('dive', 'fps').toFixed(1)} | ${med('dive', 'p95').toFixed(1)} | ${gate(med('dive', 'over50') <= GATES.diveOver50)} |`);
 ```
 
 `--baseline <bench-out/…json>` compares ground level with `main` (spec §7 test 14, "within 5 %"). After the table:
@@ -7600,16 +7860,20 @@ Report rows:
 Procedure, documented at the top of `perf-bench.ts`:
 1. In a checkout of **c4ed8d3** (`staging`, what is live: `git worktree add <tmp> c4ed8d3`), run
    `xvfb-run -a npm run perf:bench -- --phases still,walk --port 5174`.
-2. In `planet`, run `xvfb-run -a npm run perf:bench -- --phases still,walk,fly,climb,orbit --baseline <c4ed8d3's bench-out json>`.
+2. In `planet`, run `xvfb-run -a npm run perf:bench -- --phases still,walk,fly,climb,orbit,dive --baseline <c4ed8d3's bench-out json>`.
 
 Both use seed 3, which is a wrap world on `planet` (gen 4) and a flat v3 world on c4ed8d3.
 
 - [ ] **Step 5: Run the bench**
 
-Run (planet worktree): `xvfb-run -a npm run perf:bench -- --phases still,walk,fly,climb,orbit --reps 4 --baseline <path>`
+Run (planet worktree): `xvfb-run -a npm run perf:bench -- --phases still,walk,fly,climb,orbit,dive --reps 4 --baseline <path>`
 Expected:
 - every row `ok`;
 - `climb` ≈ 12 s (gate 14 s);
+- `dive`: `over50` within the gate; `refillSeconds` is a **recorded number, not a gate** — write it in the commit
+  message and in `docs/performance.md`. It is how long, after a dive from orbit, holes may show at the edge of view
+  (collision is always real: `getBlock` generates). If it exceeds the dive's own duration by more than 3 s, that is a
+  finding for Julien;
 - `still`/`walk` within 5 % fps of c4ed8d3. Far land is hidden at ground level away from the z walls, so the only
   per-frame cost is `reimage` plus the uniform writes. `orbit` streams no new chunks above `STREAM_PAUSE_EYE_Y`.
 

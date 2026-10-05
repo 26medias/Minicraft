@@ -28,6 +28,7 @@ import { idlePaused, PresenceGate, type WhenMode } from '../../shared/when.js';
 import { blueprintOf } from '../library/registry.js';
 import { STYLE_FAMILIES, styleBlocksOf, type TownStyle } from '../library/styles.data.js';
 import type { BotDef } from '../bots/bot.js';
+import { BOT_DEFS } from '../bots/index.js';
 import type { SearchCtx } from '../planners/planner.js';
 import { rulesSelector, type Selector } from '../selectors/selector.js';
 import { streetCols, type Box, type Col } from './geometry.js';
@@ -170,6 +171,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			...planAvoidBoxes(o.planPath),
 			...file.past.map((b) => box(b, 8)),
 			...otherTowns().map((b) => box(b, 8)),
+			...siblingBots().map((b) => box(b, 8)),
 		];
 	}
 
@@ -187,6 +189,33 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			const other = loadTownFile(join(dir, f));
 			if (other.town) out.push(other.town.plan.box);
 			out.push(...other.past);
+		}
+		return out;
+	}
+
+	/**
+	 * What the other build bots (other stateDirs: a City bot beside a Smart City bot) have planned or built in this
+	 * world: never planned over. (Their built cells are protected anyway; this keeps their unbuilt lots free.)
+	 */
+	function siblingBots(): Box[] {
+		const worldDir = dirname(o.statePath);
+		const root = dirname(dirname(dirname(worldDir)));
+		const rel = worldDir.slice(dirname(dirname(worldDir)).length);   // /<target>/<world>
+		const out: Box[] = [];
+		for (const d of BOT_DEFS) {
+			if (d.stateDir === o.def.stateDir) continue;
+			const dir = join(root, d.stateDir) + rel;
+			let names: string[] = [];
+			try {
+				names = readdirSync(dir).filter((f) => f.endsWith('.json'));
+			} catch {
+				continue;
+			}
+			for (const f of names) {
+				const other = loadTownFile(join(dir, f));
+				if (other.town) out.push(other.town.plan.box);
+				out.push(...other.past);
+			}
 		}
 		return out;
 	}
@@ -705,7 +734,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		if (prev?.status === 'done' && prev.doneAt !== undefined && clock() - prev.doneAt >= o.def.cooldownMs) {
 			file.past.push(prev.plan.box);
 			// Kinds built so far, for a planner's 'once' buildings across districts.
-			file.pastKinds = [...(file.pastKinds ?? []), ...prev.plan.buildings.map((b) => b.kind)];
+			file.pastKinds = [...(file.pastKinds ?? []), ...prev.elements.filter((e) => e.kind === 'building' && e.status === 'done').map((e) => e.building!.kind)];
 			file.town = null;
 			save();
 		}

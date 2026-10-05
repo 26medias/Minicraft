@@ -101,6 +101,30 @@ export class Terrain {
 		if (this.c.kids.near(x, z, this.c.kidDist ?? LIMITS.SITE_KID_DIST)) return 'kid-cells';
 		return g;
 	}
+
+	/**
+	 * The y of a deck (a pier, a dock, a bridge) one block above the water in this column, or why not: 'land' where
+	 * there is no water, else the same reasons as `surface` (spawn, builds, kid-cells). Use it for any cell over water.
+	 */
+	deck(x: number, z: number): number | string {
+		const v = this.surface(x, z);
+		if (v !== 'liquid') return typeof v === 'number' ? 'land' : v;
+		const w = waterTop(this.c.world, x, z);
+		if (w === null) return 'liquid';
+		if (this.c.kids.near(x, z, this.c.kidDist ?? LIMITS.SITE_KID_DIST)) return 'kid-cells';
+		return w + 1;
+	}
+}
+
+/** The y of the highest liquid (or ice) cell in a column of water, or null when its top is not water. */
+export function waterTop(world: WorldView, x: number, z: number): number | null {
+	for (let y = 255; y > 0; y--) {
+		const v = world.getBlock(x, y, z);
+		if (v === 0) continue;
+		const n = world.blockName(v);
+		return world.isLiquid(v) || n === 'ice' || n === 'packed_ice' || n === 'blue_ice' ? y : null;
+	}
+	return null;
 }
 
 /** Why a building cannot stand at this placement (null: it can). */

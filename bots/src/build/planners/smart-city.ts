@@ -110,7 +110,9 @@ function* search(ctx: SearchCtx): Generator<void, { candidate: SmartCandidate } 
 }
 
 /** "has a supertall, a hospital; no school, no park": what the city has and still lacks (the state for a question). */
-export function cityState(has: readonly string[]): string {
+export function cityState(hasAll: readonly string[]): string {
+	// Kinds no longer in the library (renamed or removed since they were saved) are left out, never fatal.
+	const has = hasAll.filter((k) => LIBRARY.some((d) => d.kind === k));
 	const names = (ks: readonly string[]) => [...new Set(ks)].map((k) => def(k).name.replace(/^(a|an|the) /, '')).join(', ');
 	const lacks = ['school', 'hospital', 'park', 'fire_station', 'stadium', 'city_hall', 'mall'].filter((k) => !has.includes(k));
 	return `The city has ${has.length ? names(has) : 'nothing yet'}.${lacks.length ? ` It has no ${names(lacks.slice(0, 4))}.` : ''}`;
@@ -132,17 +134,20 @@ async function decide(c: SmartCandidate, ctx: DecideCtx): Promise<{ plan: TownPl
 		styles.map((s): Choice<CityStyle> => ({ label: `${s.name}: ${s.concrete[0].replace(/_/g, ' ')} and ${s.glass[0].replace(/_/g, ' ')}`, value: s })),
 		Math.max(0, styles.findIndex((s) => s.name === ctx.style.name)));
 	// What, block by block from the middle out.
-	const used = new Set(ctx.pastKinds);
+	// The least-built kinds come first, so every library building gets offered (only the first 3 are).
+	const built = new Map<string, number>();
+	for (const k of ctx.pastKinds) built.set(k, (built.get(k) ?? 0) + 1);
 	const buildings: PlacedBuilding[] = [];
 	for (const b of site.blocks) {
-		const allowed = b.fits.filter((f) => !(def(f.kind).once && used.has(f.kind)));
+		const allowed = b.fits.filter((f) => !(def(f.kind).once && built.has(f.kind)))
+			.sort((x, y) => (built.get(x.kind) ?? 0) - (built.get(y.kind) ?? 0));
 		if (!allowed.length) continue;
 		const pick = ctx.stopped() || allowed.length === 1 ? allowed[0] : await sel.choose('building',
-			`A block ${RINGS[b.ring].name} of the district. ${cityState([...used])}`,
+			`A block ${RINGS[b.ring].name} of the district. ${cityState([...built.keys()])}`,
 			'Which building should go on this block?',
 			allowed.slice(0, 3).map((f): Choice<PlacedBuilding> => ({ label: def(f.kind).describe, value: f })), 0);
 		buildings.push(pick);
-		used.add(pick.kind);
+		built.set(pick.kind, (built.get(pick.kind) ?? 0) + 1);
 	}
 	const g = site.g;
 	const segs = citySegments(g);

@@ -56,6 +56,11 @@ The three bots today:
    pure function `(style, seed) => Blueprint` that uses `library/draft.ts`. A full example:
 
    ```ts
+   // In library/city.ts, next to its other imports:
+   import { Draft, entrance, floors, pick, seeded, type Blueprint } from './draft.js';
+   import { interior } from './interior.js';
+   import type { CityStyle } from './styles.data.js';
+
    export function bakery(s: CityStyle, seed: number): Blueprint {
    	const rng = seeded(seed);                                   // all randomness from the seed
    	const w = 11, d = 9, fh = 4, n = 2 + Math.floor(rng() * 2);
@@ -121,6 +126,12 @@ one with choices.
     re-checks at build time.
   - Pave with `pavingOps` (follows the ground), `avenueOps` (graded to one level, bridges over water) or `roadOps`
     (paving, with decks over water).
+  - **A building facing a road:** lay the road as a `Segment` (`start`, `dir`, `len`, `half`; `segmentCols` lists its
+    cells) and place the building with `placeAlong(bp, kind, seed, segment, side, along, terrain)` (`village.ts`).
+    `side` is ±1 (`1` is the side at (−dir.z, dir.x) from the road, `-1` the other); `along` is how many cells along the road the box starts;
+    the door faces the road. It returns `null` if the lot fails. `streetLength` measures how far a road can run, `DIRS`
+    lists the four directions, and `seedOf` (`smart-city.ts`) makes a stable seed from a site and a block. Import them
+    from there.
 - **`decide(candidate, ctx)`** is async: ask questions here (see "Jev questions" below). It returns the plan and the
   elements in build order. Make elements with `element(id, kind, label, extra)`.
   - Check `ctx.stopped()` between questions.
@@ -140,7 +151,17 @@ one with choices.
     signal. Choose lenient only for a bot Julien agreed should let Noah help.
 - **`lotLimits(blasting)`:** how deep a lot may be cut and filled.
 - **Water:** the engine never places into water and never breaks it. Docks, piers and bridges are decks one block
-  above the water (`waterTop` + 1, as `roadOps` does).
+  above the water. `terrain.surface(x, z)` says `'liquid'` for water and stops there, so it does **not** check kids
+  for a water cell. Judge every cell over water with **`terrain.deck(x, z)`** instead: the deck's y, or why not
+  (`'land'`, `'spawn'`, `'builds'`, `'kid-cells'`). Draw a pier or a quay as a road: `roadOps` paves the land cells
+  and decks the water cells.
+- **The plan (`TownPlan`)** is yours to fill, but the engine reads some fields:
+  - `box`: the whole place's footprint. Later plans, of this bot and of every other build bot in the world, keep
+    clear of it, so it must cover everything you build.
+  - `centre` and `plazaY`: where the bot rests once the place is done and where the firework goes. With lenient kid
+    rules, `centre` is also where the scan for Noah's builds is centred.
+  - `segments`, `buildings`, `lamps`, `grid`, `style`: yours; the engine only logs them. (Past kinds for `once` come
+    from the done `building` elements, not from the plan.)
 - **rng:** draw from `ctx.rng` only for choices that must reproduce. For seeds of buildings whose options a selector
   may change, hash the site and block (`seedOf` in `smart-city.ts`), so one answer never changes another question's
   options.
@@ -161,8 +182,8 @@ one with choices.
 | Docs | the type table in `docs/bots.md`, a section in `bots/README.md`, and this README's table |
 | Checks | `cd bots && npx tsc -p tsconfig.json --noEmit && npx eslint . && npx vitest run`, and your e2e leg |
 
-**One build bot per world.** A bot keeps clear of the places other bots *of the same `stateDir`* have planned
-(`otherTowns()`), but not of other build bots' plans. Every build bot records its blocks in the shared registry
+**Several build bots may share a world.** A bot keeps clear of every place planned by itself, by the other bots of
+its `stateDir` (`otherTowns()`) and by the other `BOT_DEFS` bots in the same world (`siblingBots()`). Every build bot records its blocks in the shared registry
 (`bots/.state/shared/…/bot-cells.jsonl`), so none mistakes another's blocks for a kid's.
 
 ## Jev questions
@@ -177,6 +198,10 @@ A planner asks through `ctx.selector.choose(what, state, question, options, fall
   last sentences to fit and logs `question-trimmed`. Write short state instead.
 - **`fallback`** is the index the code would pick. It is used when Jev is down, slow or answers nonsense, so the bot
   always builds.
+- **Order matters:** only the first 3 options reach Jev. Order them so the interesting ones come first (Smart City
+  offers the least-built buildings first, so a new library building gets its turn).
+- **Check the budget** of a new planner's questions in its test, as `test/build/smartcity.test.ts` does ("asks only
+  real questions"): a recording selector, then `words(state + question + labels) <= QUESTION_WORDS`.
 - **Ask per decision, never per tick.** Jev is paid. A 4 × 4 Smart City district asks 1 + 1 + 16 + up to 16
   questions, about 3–4 cents.
 - **Logs:** every question is logged as a `decision` line (`makeAsk`): `jq -c 'select(.k=="decision") | [.what,
@@ -194,6 +219,14 @@ A planner asks through `ctx.selector.choose(what, state, question, options, fall
 | `test/build/{town,city,kid-builds,smartcity}.test.ts` | The planners' and the kid-help rules, Jev questions, fallbacks, `once`, build order |
 | `test/e2e-{town,smartcity}.ts` | A real local mcserver: the bot plans, blasts, builds, never halts, and the kid sees it all |
 
+- **What `bots.test.ts` does not catch:** it proves a plan exists and every element is drawable and grounded. It
+  won't catch a pier on dry land, a building facing away from its road or a wrong choice. Your planner test checks
+  those.
+- **The fake world** (`test/fake-port.ts`, `FakeWorld`): the tests start the Village bots at (296, 260) and the city
+  bots at (120, 300), with "Noah" standing there. Water is scarce near both. The nearest usable shore from the city
+  start is around (117, 348), found only by a search radius of 225 or more (`maxRadius` in the test's options).
+- **Timeouts:** a planning test takes seconds to minutes. Give each such test its own timeout (the existing ones use
+  120 000 to 600 000 ms). Under a loaded machine the default 5 s fails tests that pass alone.
 - **Don't regenerate the golden fixtures to make a test pass.** They exist to catch an unintended change. Regenerate
   them only for an intended change to the Village or City bot, and say so in the commit.
 - **Preview:** `npx tsx scripts/town-render.ts out.png [x z] [style]` for a village; with `CITY=1` for a city.

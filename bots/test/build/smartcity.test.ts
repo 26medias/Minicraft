@@ -90,7 +90,18 @@ describe('Smart City: Jev chooses where, the look, what and when', () => {
 		expect(offered.length).toBeGreaterThan(0);
 		for (const d of onceDefs) expect(offered, d.kind).not.toContain(d.describe);
 		// And within one district: never twice (the first district has no past kinds).
-		const fresh = await plan(recording((n) => n - 1), undefined, [], 240);
+		// A chooser that takes a once-only building whenever one is offered.
+		const onceLabels = new Set(onceDefs.map((d) => d.describe));
+		const greedy: Selector & { took: number } = {
+			name: 'rules', took: 0,
+			async choose<T>(_w: string, _s: string, _q: string, options: readonly Choice<T>[], fallback: number) {
+				const i = options.findIndex((o) => onceLabels.has(o.label));
+				if (i >= 0) greedy.took++;
+				return options[i >= 0 ? i : fallback].value;
+			},
+		};
+		const fresh = await plan(greedy, undefined, [], 240);
+		expect(greedy.took).toBeGreaterThan(0);
 		for (const k of once) expect(fresh.plan.buildings.filter((b) => b.kind === k).length, k).toBeLessThanOrEqual(1);
 	}, 600_000);
 
@@ -109,5 +120,24 @@ describe('Smart City: Jev chooses where, the look, what and when', () => {
 				expect(si, `${e.id} needs street-${s} first`).toBeLessThan(i);
 			}
 		}
+	}, 600_000);
+
+	it('the least-built buildings are offered first, so every library building gets its turn', async () => {
+		const kindOf = new Map(LIBRARY.filter((d) => d.family === 'city').map((d) => [d.describe, d.kind]));
+		// A past full of the library's first kinds: with library order they would still be offered first.
+		const common = LIBRARY.filter((d) => d.family === 'city' && !d.once).slice(0, 4).map((d) => d.kind);
+		const pastKinds = common.flatMap((k) => [k, k, k]);
+		const asked = recording(() => 0);
+		const t = await plan(asked, { v: 1, town: null, past: [], owned: {}, pastKinds }, [], 240);
+		const built = new Map<string, number>();
+		for (const k of pastKinds) built.set(k, (built.get(k) ?? 0) + 1);
+		const qs = asked.asked.filter((q) => q.what === 'building');
+		expect(qs.length).toBeGreaterThan(0);
+		// The first question's counts are exactly the past (later ones also count unasked single-option picks).
+		const counts = qs[0].labels.map((l) => built.get(kindOf.get(l)!) ?? 0);
+		expect(counts, qs[0].labels.join(' / ')).toEqual([...counts].sort((a, b) => a - b));
+		const sawNew = qs.some((q) => !common.includes(kindOf.get(q.labels[0])!));
+		expect(sawNew).toBe(true);
+		expect(t.plan.buildings.some((b) => !common.includes(b.kind))).toBe(true);
 	}, 600_000);
 });

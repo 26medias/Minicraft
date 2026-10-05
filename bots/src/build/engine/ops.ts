@@ -5,7 +5,9 @@ import type { WorldView } from '../../port.js';
 import type { Blueprint } from '../library/draft.js';
 import { ck, toWorld, type Col } from './geometry.js';
 import type { PlacedBuilding } from './state.js';
-import { isTree, MAX_FILL } from './terrain.js';
+import { isTree, MAX_FILL, waterTop } from './terrain.js';
+
+export { waterTop };
 
 /** One edit: place `b`, or clear the cell when `b` is null. */
 export interface Op { x: number; y: number; z: number; b: string | null }
@@ -141,16 +143,6 @@ export function lampOps(world: WorldView, c: Col, post: string, light: string): 
 	return [{ x: c.x, y: g + 1, z: c.z, b: post }, { x: c.x, y: g + 2, z: c.z, b: post }, { x: c.x, y: g + 3, z: c.z, b: light }];
 }
 
-/** The y of the highest liquid (or ice) cell in a column of water, or null when its top is not water. */
-export function waterTop(world: WorldView, x: number, z: number): number | null {
-	for (let y = 255; y > 0; y--) {
-		const v = world.getBlock(x, y, z);
-		if (v === 0) continue;
-		const n = world.blockName(v);
-		return world.isLiquid(v) || n === 'ice' || n === 'packed_ice' || n === 'blue_ice' ? y : null;
-	}
-	return null;
-}
 
 /**
  * An avenue's edits at the city's level `y`: per column, natural cells above the level cleared (a whole tree first),

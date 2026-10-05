@@ -283,3 +283,66 @@ Cost: about 1 + 16 + 16 questions for a 4 × 4 district, about 3–4 cents at ~$
 4. Restart the units one at a time (Mayor first, watched). The check script reads each bot's `start` and `lot` lines to
    confirm it resumed at `from = next`.
 5. After Julien creates "Smart City World": start `smartcity` there (`--brain jev --when players`), watched.
+
+## Gate 2 amendments (binding; they override the text above where they differ)
+
+**Engine and state**
+- **`nearKid` default** is derived from the kind: `e.nearKid ?? (lamps → 'trim', link → 'allow', else 'abandon')`. The
+  live state files have `lamps` elements still to build, with no `nearKid` field. A compat test uses a `lamps` element
+  that is still to build from the Mason fixture, next to a kid cell, and it must be trimmed. (The build-time `nearBuild`
+  skip still applies to lamps.)
+- **Kid rules:** strict means stop signal on and 12 from any kid cell. Lenient means no stop signal and
+  `LenientOwnership` (the city kid-help rule).
+- **Style override:** `SearchCtx` gets `styleOverride?`. When it is set, no style is drawn and village land styling is
+  replaced, as today.
+- **Style lookup:** styles resolve against the **full** family. An unknown name is logged, and the bot idles without
+  crash-looping. This is engine code (T3), not a move.
+- **Status text:** the rest text ("resting in the plaza") comes from the `BotDef` (`restWhere`).
+- **Element ownership:**
+  - The village planner's `ops` owns `plaza`, `street` and `well` (the well is drawn with `buildingOps`, skips
+    `lotProblem` and is not counted as a building, as today).
+  - Every planner-owned element must carry `cols` or `segment`, so the engine's kid check sees its ground.
+    `bots.test` asserts it for every bot.
+- **`drawStyle`:** it reproduces today's draw from the bot's own style set. Today the draw is cast to `CityStyle`; it
+  does not draw a city style for villages, as v2 wrongly said.
+- **Registry:** `size` and `needs` are dropped (no consumer; YAGNI). `describe` is at most 6 words.
+  `byTags(family, all, none)` filters by family.
+
+**Smart City**
+- **Where (kept, Julien asked for it):** Jev picks among up to 3 candidate sites, the first 3 grids that pass every
+  rule, in today's search order. Each is described by its size, the lots that fit, and its distance to Noah.
+  Fallback: the first.
+- **What:**
+  - **Options:** per block, up to 3 kinds from family-filtered tag pools that fit the lot.
+  - **The `once` rule:** the search keeps every fitting kind per block and guarantees one that is not `once`. The decide
+    step filters out kinds already used (`pastKinds` plus this plan), and the fallback is the first fitting kind still
+    allowed.
+  - **`pastKinds`** is written where `past.push` happens.
+  - **Seeds:** each building's seed is `hash(gridId incl. n, bi, bj, kind)`. Pools are in fixed order, and ties are
+    broken by `(d, bi, bj)`.
+- **Order:** the engine asks only when the next element is a building still to build. It moves the chosen building to
+  that index, puts its unbuilt `street-<id>` pieces (from `building.streets`) just before it, saves, then builds. A
+  resume never asks again. `order` gets its own small context: selector, log, kid position.
+- **Budget:** the selector counts state + question + options, at most 60 words, with 2–3 options. `decide` checks
+  `stopped` between questions.
+
+**Golden and compat tests**
+- **Plan captures:**
+  - **Seeds:** the CLI's `seededRng` with spread seeds; assert the captures cover at least 2 styles.
+  - **Cases:**
+    - fresh, village and city;
+    - a second district: a `past` box, plus a sibling state file;
+    - forced radius widening (a small `maxRadius` so at least one `search-failed`).
+  - **Where captured:** from **unmodified bot-brain code**, in a throwaway detached worktree.
+- **Compat:** all four village state files and Mayor's, with `owned` trimmed to the cells of the element in progress.
+
+**Plan and rollout**
+- **T3.7:** delete `capture.ts` (its fixtures stay). Update `bots/test/e2e-town.ts` and `scripts/town-render.ts`.
+  Checks include the **root** typecheck.
+- **New task: the check script.** It snapshots each unit's `elements[i].next` before a restart and compares it with the
+  first `lot` line's `from`. A test checks that the state path for `town` and `city` equals today's.
+- **Rollout:**
+  - Record bot-brain's SHA and the rollback (`git -C <bot-brain> reset --keep <sha>`, then restart the units).
+  - Fast-forward while nobody is playing, after confirming bot-brain is still an ancestor of build-bots.
+  - Restart and check **all six units** that run from bot-brain, including `mcbot-enderman-3` (companion).
+  - With `--when players`, a `lot` line can take hours: the check reads the `start` line and the state snapshot.

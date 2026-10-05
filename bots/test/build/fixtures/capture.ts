@@ -37,7 +37,7 @@ const plans = await capturePlan(run);
 writeFileSync(join(here, 'plans.json'), JSON.stringify(plans, null, 1));
 
 const blueprints = captureBlueprints(
-	(kind, style, seed) => (STYLES.some((s) => s.name === style.name) ? blueprint(kind as never, style, seed) : anyBlueprint(kind as never, style, seed)),
+	(kind, style, seed) => (STYLES.some((s) => s.name === style.name) ? blueprint(kind as never, style as never, seed) : anyBlueprint(kind as never, style as never, seed)),
 	{ village: STYLES, city: CITY_STYLES },
 );
 writeFileSync(join(here, 'blueprints.json'), JSON.stringify(blueprints, null, 1));

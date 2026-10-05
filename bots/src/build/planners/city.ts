@@ -6,10 +6,12 @@
  */
 import { LIMITS } from '../../brain2/data/limits.data.js';
 import { blueprintOf, def } from '../library/registry.js';
-import type { CityStyle } from '../library/styles.data.js';
+import type { CityStyle, TownStyle } from '../library/styles.data.js';
+import type { Ownership } from '../../brain2/ownership.js';
+import type { WorldView } from '../../port.js';
 import { ck, worldBox, type Box, type Col } from '../engine/geometry.js';
 import type { KidBuild } from '../engine/kid-builds.js';
-import { avenueOps, lampOps, pavingOps, roadOps, waterTop } from '../engine/ops.js';
+import { avenueOps, lampOps, pavingOps, roadOps, waterTop, type Op } from '../engine/ops.js';
 import type { PlacedBuilding, Segment, Town, TownElement, TownPlan } from '../engine/state.js';
 import { KidMap, lotProblem, Terrain, type LotLimits } from '../engine/terrain.js';
 import { planPath } from '../../village/plan.js';
@@ -365,6 +367,11 @@ export function withConnector(plan: TownPlan, elements: TownElement[], ctx: Deci
 	return elements;
 }
 
+/** A path to one of Noah's builds (the 'link' elements linkBuilds inserts): paving, and a lamp where it starts. */
+export function linkOps(e: TownElement, s: TownStyle, ctx: { world: WorldView; own: Ownership }): Op[] {
+	return [...pavingOps(ctx.world, ctx.own, e.cols!, (s as CityStyle).sidewalk ?? s.road, { trees: true }), ...lampOps(ctx.world, e.cols![0], s.post, s.light)];
+}
+
 /** How far from the city's box one of Noah's builds gets a path. */
 export const LINK_RANGE = 40;
 
@@ -382,7 +389,7 @@ export const cityPlanner = (): Planner<TownPlan> => ({
 	ops(e, t, s, ctx) {
 		if (e.kind === 'street') return avenueOps(ctx.world, ctx.own, segmentPaving(e.segment!, t.plan.grid!, s as CityStyle), t.plan.plazaY, s.foundation);
 		if (e.kind === 'road') return roadOps(ctx.world, ctx.own, e.cols!, s.road);
-		if (e.kind === 'link') return [...pavingOps(ctx.world, ctx.own, e.cols!, (s as CityStyle).sidewalk ?? s.road, { trees: true }), ...lampOps(ctx.world, e.cols![0], s.post, s.light)];
+		if (e.kind === 'link') return linkOps(e, s, ctx);
 		return null;
 	},
 	extras: linkBuilds,

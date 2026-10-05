@@ -11,7 +11,7 @@ import { ck, streetCols, toWorld, worldBox, type Box, type Col, type Dir } from 
 import { avenueOps, roadOps } from '../engine/ops.js';
 import type { PlacedBuilding, Segment, TownElement, TownPlan } from '../engine/state.js';
 import { lotProblem, type LotLimits, type Terrain } from '../engine/terrain.js';
-import { AVENUE_CUT, BLAST_AVENUE_CUT, CITY_LIMITS, CITY_ROAD_HALF, linkBuilds, roadLevel, withConnector } from './city.js';
+import { AVENUE_CUT, BLAST_AVENUE_CUT, CITY_LIMITS, CITY_ROAD_HALF, linkBuilds, linkOps, roadLevel, withConnector } from './city.js';
 import { element, type Planner } from './planner.js';
 
 export interface EstateLayout {
@@ -228,7 +228,8 @@ export const estatePlanner = (layout: EstateLayout) => (): Planner<TownPlan> => 
 	ops(e, t, s, ctx) {
 		if (e.kind === 'street') return avenueOps(ctx.world, ctx.own, boulevardPaving(e.segment!, s as CityStyle), t.plan.plazaY, s.foundation);
 		if (e.kind === 'road') return roadOps(ctx.world, ctx.own, e.cols!, s.road);
-		if (e.kind === 'link') return null;
+		// Paths to Noah's builds: linkBuilds (extras, below) inserts them, as in a city.
+		if (e.kind === 'link') return linkOps(e, s, ctx);
 		return null;
 	},
 	extras: linkBuilds,

@@ -10,7 +10,7 @@ import { runBuildBot } from '../../src/build/engine/engine.js';
 import { element, type Planner } from '../../src/build/planners/planner.js';
 import type { Town } from '../../src/build/engine/state.js';
 import { lotProblem, Terrain, type LotLimits } from '../../src/build/engine/terrain.js';
-import { buildingOps, waterFillOps } from '../../src/build/engine/ops.js';
+import { buildingOps, floorColsOf, waterFillOps } from '../../src/build/engine/ops.js';
 import { blueprintOf } from '../../src/build/library/registry.js';
 import { STYLE_FAMILIES, type CityStyle } from '../../src/build/library/styles.data.js';
 import { ESTATE_LIMITS, placeFacing } from '../../src/build/planners/estate.js';
@@ -140,6 +140,22 @@ describe('a coastal building (the port): its front on land, the rest a deck over
 	it('never over lava, and never with the water up to its floor', () => {
 		expect(rule(new Pond(sea, 8, 'lava'))).toBe('liquid');
 		expect(rule(new Pond(sea, 8), port, { ...pp, floorY: GROUND })).toBe('liquid');
+	});
+	it('its basin is open to the real sea: no glass standing in for water, no floor there', () => {
+		for (const st of STYLE_FAMILIES.roman as readonly CityStyle[]) {
+			const bp = blueprintOf('roman_port', st, 1);
+			expect([...bp.cells.values()], 'no stand-in water block').not.toContain(st.water);
+			for (let x = 10; x <= 70; x += 6) for (let z = 14; z <= 53; z += 6) expect(bp.cells.has(`${x},0,${z}`), `${x},0,${z}`).toBe(false);
+		}
+	});
+	it('on a shallow shore, the fill goes under its floor only: the basin keeps its water', () => {
+		const shallow = new Pond(sea, 2);
+		const fill = waterFillOps(shallow, pp, style.foundation, 3, floorColsOf(port, pp));
+		expect(fill.length, 'the shallow water under the quay and the sheds is filled').toBeGreaterThan(0);
+		const floor = floorColsOf(port, pp);
+		for (const o of fill) expect(floor.has(`${o.x},${o.z}`)).toBe(true);
+		const basinCols = [...Array(10).keys()].map((i) => `${pp.box.x0 + 20 + i},${pp.box.z0 + 30}`).filter((k) => !floor.has(k));
+		expect(basinCols.length, 'basin columns over the sea').toBeGreaterThan(0);
 	});
 	it('its ops never place into the water', () => {
 		const w = new Pond(sea, 8);

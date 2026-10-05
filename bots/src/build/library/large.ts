@@ -132,7 +132,8 @@ export function romanTemple(s: CityStyle, seed: number): Blueprint {
 export function romanPort(s: CityStyle, seed: number): Blueprint {
 	const dr = new Draft(), w = 81, d = 65, rng = seeded(seed);
 	dr.box(0, 0, 0, 80, 0, 64, s.plaza);
-	dr.box(10, 0, 14, 70, 0, 53, s.water);
+	// The basin is open: a port stands on the shore (registry: coastal), so the real sea shows below its piers.
+	for (let x = 10; x <= 70; x++) for (let z = 14; z <= 53; z++) dr.clear(x, 0, z);
 	for (const x of [17, 37, 57]) {
 		dr.box(x, 1, 8, x + 6, 1, 45, s.floor);
 		for (let z = 16; z <= 44; z += 7) for (const xx of [x, x + 6]) dr.set(xx, 2, z, s.post);

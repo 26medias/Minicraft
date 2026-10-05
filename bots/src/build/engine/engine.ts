@@ -33,7 +33,7 @@ import type { SearchCtx } from '../planners/planner.js';
 import { rulesSelector, type Selector } from '../selectors/selector.js';
 import { streetCols, type Box, type Col } from './geometry.js';
 import { KID_BUILD_GAP, LenientOwnership, nearBuild, type KidBuild } from './kid-builds.js';
-import { buildingOps, lampOps, waterFillOps, type Op } from './ops.js';
+import { buildingOps, floorColsOf, lampOps, waterFillOps, type Op } from './ops.js';
 import { loadTownFile, nearKidOf, saveTownFile, type Town, type TownElement, type TownFile } from './state.js';
 import { KidMap, lotProblem, Terrain } from './terrain.js';
 
@@ -797,7 +797,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 				}
 			}
 			e.ops = opsFor(t, e);
-			if (e.kind === 'building' && lotLimits.shallowWater && o.placeMany) e.water = waterFillOps(o.world, e.building!, styleOf(t).foundation, lotLimits.shallowWater);
+			if (e.kind === 'building' && lotLimits.shallowWater && o.placeMany) e.water = waterFillOps(o.world, e.building!, styleOf(t).foundation, lotLimits.shallowWater, floorColsOf(blueprintOf(e.building!.kind, styleOf(t), e.building!.seed), e.building!));
 			if (blasting) {
 				// Every clear goes in the flattening blasts first; then the placements, block by block.
 				e.blast = e.ops.filter((op) => op.b === null);

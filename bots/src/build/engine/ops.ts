@@ -81,13 +81,22 @@ export function buildingOps(world: WorldView, own: Ownership, bp: Blueprint, p: 
 	return [...clears, ...places];
 }
 
+/** The columns of a placed building that have a block on its floor layer. */
+export function floorColsOf(bp: Blueprint, p: PlacedBuilding): Set<string> {
+	const out = new Set<string>();
+	for (const c of worldCells(bp, p).values()) if (c.y === p.floorY) out.add(ck(c.x, c.z));
+	return out;
+}
+
 /**
  * The water cells over the ground of a building's lot, in columns at most `maxDepth` deep (the shallow water the lot
  * check allowed), bottom up, each to be filled with `foundation` before anything else is built there. Never lava.
  */
-export function waterFillOps(world: WorldView, p: PlacedBuilding, foundation: string, maxDepth: number): Op[] {
+export function waterFillOps(world: WorldView, p: PlacedBuilding, foundation: string, maxDepth: number, floorCols?: ReadonlySet<string>): Op[] {
 	const out: Op[] = [];
 	for (let x = p.box.x0; x <= p.box.x1; x++) for (let z = p.box.z0; z <= p.box.z1; z++) {
+		// Only under the building's floor: an open basin (a port) keeps its water.
+		if (floorCols && !floorCols.has(ck(x, z))) continue;
 		const col: Op[] = [];
 		for (let y = groundTop(world, x, z) + 1; y < p.floorY; y++) {
 			const v = world.getBlock(x, y, z);

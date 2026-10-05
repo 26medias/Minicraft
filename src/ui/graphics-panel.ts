@@ -9,6 +9,7 @@ const ROWS: { key: Switch; label: string }[] = [
 	{ key: 'sparkle', label: 'Water sparkles in the sun' },
 	{ key: 'embers', label: 'Lava sparks' },
 	{ key: 'clouds', label: 'Clouds' },
+	{ key: 'farLand', label: 'See far away when flying high (slower)' },
 ];
 
 /**

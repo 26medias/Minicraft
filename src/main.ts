@@ -30,7 +30,11 @@ import { crackStage, RemoteMining } from './game/crack';
 import { FaceHighlight } from './engine/render/face-highlight';
 import { BLOCKS, BLOCK_BY_NAME, type BlockId } from './data/blocks.data';
 import { loadOptions, saveOptions } from './persistence/options';
-import { getGraphicsSettings, onGraphicsSettings } from './persistence/graphics-settings';
+import { getGraphicsSettings, onGraphicsSettings, type GraphicsSettings } from './persistence/graphics-settings';
+import { ceilingFor } from './engine/world/planet-view';
+import { overlayEditCells } from './engine/render/far-land';
+import { PLANET_UNIFORMS } from './engine/render/planet-bend';
+import { RENDER_SPACE } from './engine/render/render-space';
 import { LightRegistry } from './engine/render/light-registry';
 import { ColorPicker } from './ui/color-picker';
 import { LIGHT_PALETTE } from './data/light-palette.data';
@@ -408,6 +412,14 @@ async function main() {
 				for (const l of save.lights) lights.add(l.x, l.y, l.z, l.color);
 			}
 		}
+
+		// Planet worlds (spec §C): wrap worlds bend, open up when high and show the globe; v1/v2 worlds stay flat. The
+		// edits put Noah's saved builds (solo: after applySave, so the chunks are in) and the server's edited cells
+		// (multiplayer) on the globe at once.
+		renderer.setPlanetWorld(
+			world.wraps ? { seed: world.seed, gen: world.genVersion, height: world.height } : null,
+			{ chunks: world.modifiedChunks(), cells: overlayEditCells(world.overlay) },
+		);
 
 		// Multiplayer: the extras the player comes back with. The stash from before a reconnect
 		// reload may be newer than `welcome.extras` (C4 handoff), so it wins.
@@ -800,6 +812,12 @@ async function main() {
 		// One loop per page (quitting reloads), so one listener.
 		loop.setGraphics(getGraphicsSettings());
 		onGraphicsSettings((g) => loop.setGraphics(g));
+		const applyPlanet = (g: GraphicsSettings) => {
+			player.ceiling = ceilingFor(world.wraps, g.farLand, world.height);
+			player.planetBoost = world.wraps && g.farLand;
+		};
+		applyPlanet(getGraphicsSettings());
+		onGraphicsSettings(applyPlanet);
 		// Sound (docs/sound.md). The Play click already counts as the page's user gesture; any later
 		// click or key also resumes a context the browser kept suspended.
 		const audio = new GameAudio(world, player);
@@ -1230,6 +1248,7 @@ async function main() {
 			// `worldHash` and `refReplay` are the two-client suite's oracles (plan I2, scripts/mp-e2e.ts).
 			(window as unknown as { __mc: unknown }).__mc = {
 				world, player, loop, apiUrl, cam, highlight, mustMine, syncHotbar, keys, audio,
+				renderer, planetUniforms: PLANET_UNIFORMS, renderSpace: RENDER_SPACE,
 				playtime, mp: mpDebug, cracks, camera: renderer.camera, cloudUniforms: CLOUD_UNIFORMS,
 				markDirtyCalls: () => markDirtyCalls,
 				pause: { isOpen: () => pauseOpen, controlsShown: () => pauseMenu.controlsShown, quitting: () => quitting },

@@ -199,7 +199,7 @@ export class Renderer {
 		MOTION_UNIFORMS.uSway.value = s.sway ? 1 : 0;
 		MOTION_UNIFORMS.uLiquidMotion.value = s.liquidMotion ? 1 : 0;
 		MOTION_UNIFORMS.uSparkle.value = s.sparkle ? 1 : 0;
-		this.planet.farLandOn = (s as { farLand?: boolean }).farLand ?? true;
+		this.planet.farLandOn = s.farLand;
 		this.cloudsOn = s.clouds;
 		this.clouds.mesh.visible = s.clouds;
 		CLOUD_UNIFORMS.cloudShadowScale.value = s.clouds ? 1 : 0;

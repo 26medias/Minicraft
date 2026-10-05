@@ -15,11 +15,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('graphics settings', () => {
 	it('defaults to everything on at full resolution', () => {
-		expect(loadGraphicsSettings()).toEqual({ tufts: true, sway: true, liquidMotion: true, sparkle: true, embers: true, clouds: true, resolution: 'full' });
+		expect(loadGraphicsSettings()).toEqual({ tufts: true, sway: true, liquidMotion: true, sparkle: true, embers: true, clouds: true, farLand: true, resolution: 'full' });
 	});
 
 	it('round-trips', () => {
-		const s = { tufts: false, sway: true, liquidMotion: false, sparkle: false, embers: true, clouds: false, resolution: 'half' as const };
+		const s = { tufts: false, sway: true, liquidMotion: false, sparkle: false, embers: true, clouds: false, farLand: false, resolution: 'half' as const };
 		saveGraphicsSettings(s);
 		expect(loadGraphicsSettings()).toEqual(s);
 	});
@@ -33,4 +33,10 @@ describe('graphics settings', () => {
 		store['minicraft:v1:graphics'] = '{nope';
 		expect(loadGraphicsSettings()).toEqual(GRAPHICS_DEFAULTS);
 	});
+});
+
+it('far land is a switch, on by default, saved like the others', () => {
+	expect(GRAPHICS_DEFAULTS.farLand).toBe(true);
+	store['minicraft:v1:graphics'] = JSON.stringify({ farLand: false });
+	expect(loadGraphicsSettings().farLand).toBe(false);
 });

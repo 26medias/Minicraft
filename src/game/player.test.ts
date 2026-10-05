@@ -9,6 +9,7 @@ import {
 	findSafeSpawn,
 } from './player';
 import { World } from '../engine/world/world';
+import { wrapDeltaX } from '../engine/world/coords';
 import { AIR, BLOCK_BY_NAME } from '../data/blocks.data';
 
 const stone = BLOCK_BY_NAME['stone'].id;
@@ -367,5 +368,80 @@ describe('below the world floor (Noah #1 ended up under the bedrock)', () => {
 		p.position = [300.5, -10, 300.5];
 		p.update(0.05, w, noKeys(), FWD, RIGHT);
 		expect(p.position[1]).toBeLessThan(0);
+	});
+});
+
+describe('planet ceiling and vertical boost', () => {
+	const up = new THREE.Vector3(0, 1, 0);
+	const fwdKeys = (): Keys => ({ ...noKeys(), forward: true });
+
+	it('flies straight up to 600 in about 12 s at the default tier on a planet world, and stops there', () => {
+		const world = World.create(3); // a gen >= 3 world: wraps
+		const p = new Player([256.5, 140, 256.5], world.height);
+		p.flying = true;
+		p.ceiling = 600;
+		p.planetBoost = true;
+		let t = 0;
+		while (p.position[1] < 599.9 && t < 30) { p.update(1 / 60, world, fwdKeys(), up, RIGHT); t += 1 / 60; }
+		expect(t).toBeGreaterThan(10);
+		expect(t).toBeLessThan(13.5);
+		for (let i = 0; i < 60; i++) p.update(1 / 60, world, fwdKeys(), up, RIGHT);
+		expect(p.position[1]).toBe(600);
+	});
+
+	it('keeps today\u2019s 312 ceiling and plain speed without the planet flags', () => {
+		const world = World.create(3);
+		const p = new Player([256.5, 300, 256.5], world.height);
+		p.flying = true;
+		for (let i = 0; i < 120; i++) p.update(1 / 60, world, fwdKeys(), up, RIGHT);
+		expect(p.position[1]).toBe(312);
+	});
+
+	it('never boosts sideways', () => {
+		const world = World.create(3);
+		const p = new Player([256.5, 140, 256.5], world.height);
+		p.flying = true; p.ceiling = 600; p.planetBoost = true;
+		p.position = [256.5, 500, 256.5]; // after the ceiling: the constructor clamps a spawn to today's 312
+		const x0 = p.position[0];
+		p.update(0.1, world, fwdKeys(), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1));
+		expect(p.position[0] - x0).toBeCloseTo(1.0, 5); // 10 b/s x 0.1 s, no boost
+	});
+
+	it('a diagonal goes where he aims: a 20 degree glide from y 600 reaches y 260 within 15 % of the aimed distance', () => {
+		const world = World.create(3);
+		const p = new Player([256.5, 140, 256.5], world.height);
+		p.flying = true; p.ceiling = 600; p.planetBoost = true;
+		p.position = [256.5, 600, 256.5]; // after the ceiling: the constructor clamps a spawn to today's 312
+		const a = (20 * Math.PI) / 180, aim = new THREE.Vector3(Math.cos(a), -Math.sin(a), 0);
+		let travelled = 0, prev = p.position[0], t = 0;
+		// Above y 256 there is only air, so nothing but the boost shapes the path (x wraps round the world on the way).
+		while (p.position[1] > 260 && t < 200) {
+			p.update(1 / 60, world, fwdKeys(), aim, new THREE.Vector3(0, 0, 1));
+			travelled += wrapDeltaX(p.position[0] - prev);
+			prev = p.position[0];
+			t += 1 / 60;
+		}
+		const aimed = (600 - 260) / Math.tan(a);
+		expect(travelled / aimed).toBeGreaterThan(0.85);
+	});
+
+	it('switching far land off while above 312 brings him down to 312 at once, still flying (Review Focus #2)', () => {
+		const world = World.create(3);
+		const p = new Player([256.5, 140, 256.5], world.height);
+		p.flying = true; p.ceiling = 600; p.planetBoost = true;
+		p.position = [256.5, 500, 256.5];
+		p.update(1 / 60, world, noKeys(), up, RIGHT);
+		expect(p.position[1]).toBe(500); // up there with the switch on
+		p.ceiling = null; p.planetBoost = false; // what main's applyPlanet does when the switch goes off
+		p.update(1 / 60, world, noKeys(), up, RIGHT);
+		expect(p.position[1]).toBe(312);
+		expect(p.flying).toBe(true);
+		for (let i = 0; i < 60; i++) p.update(1 / 60, world, { ...fwdKeys(), jump: true }, up, RIGHT);
+		expect(p.position[1]).toBe(312);
+	});
+
+	it('a save made at y 450, opened with the switch off, loads at 312 (Review Focus #3)', () => {
+		expect(sanitizeSpawn([100, 450, 100], 256, { wraps: true, ceiling: 312 })[1]).toBe(312);
+		expect(sanitizeSpawn([100, 450, 100], 256, { wraps: true })[1]).toBe(312);
 	});
 });

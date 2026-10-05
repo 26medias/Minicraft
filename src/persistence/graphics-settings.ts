@@ -10,6 +10,8 @@ export type GraphicsSettings = {
 	sparkle: boolean;
 	embers: boolean;
 	clouds: boolean;
+	/** Planet worlds: far land, fog that opens up and the 600 ceiling when flying high. */
+	farLand: boolean;
 	resolution: 'full' | 'half';
 };
 
@@ -21,10 +23,11 @@ export const GRAPHICS_DEFAULTS: GraphicsSettings = {
 	sparkle: true,
 	embers: true,
 	clouds: true,
+	farLand: true,
 	resolution: 'full',
 };
 
-const SWITCHES = ['tufts', 'sway', 'liquidMotion', 'sparkle', 'embers', 'clouds'] as const;
+const SWITCHES = ['tufts', 'sway', 'liquidMotion', 'sparkle', 'embers', 'clouds', 'farLand'] as const;
 
 export function loadGraphicsSettings(): GraphicsSettings {
 	try {

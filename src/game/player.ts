@@ -5,6 +5,7 @@ import type { BlockId } from '../data/blocks.data';
 import { isLiquid } from '../data/blocks.data';
 import type { Inventory, PlayerTools } from '../data/crafting.data';
 import { GRAVITY, JUMP_SPEED, MIN_BOUNCE_VY, padResponse, padUnderFeet } from './pads';
+import { flyBoost } from '../engine/world/planet-view';
 import { EYE_HEIGHT, FLY_SPEED, FLY_TIER_DEFAULT, WALK_SPEED } from './player-constants';
 import { findSafeSpawn, sanitizeSpawn, VOID_FLOOR_Y } from './safe-spawn';
 
@@ -46,6 +47,8 @@ export class Player {
 	launchedFrom: [number, number] | null = null;
 	/** Planet spec §C4: the y clamp; null = skyCeilingY(height). Set by main.ts on wrap worlds with far land on. */
 	ceiling: number | null = null;
+	/** Planet worlds with far land on: flying up and down is boosted with altitude, a shallow glide barely (never sideways). */
+	planetBoost = false;
 	readonly height: number;
 
 	constructor(spawn: [number, number, number], height = 64) {
@@ -153,7 +156,7 @@ export class Player {
 
 		let vyStep: number;
 		if (this.flying || this.swimming) {
-			this.vy = iy * speed; // cursor-driven vertical; no gravity
+			this.vy = iy * speed * (this.flying && this.planetBoost ? flyBoost(this.position[1], iy) : 1); // cursor-driven vertical; no gravity
 			vyStep = this.vy * dt;
 		} else {
 			this.vy -= GRAVITY * dt;

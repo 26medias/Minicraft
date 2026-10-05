@@ -27,6 +27,11 @@ type Config struct {
 	// MinClient is the lowest client build version admitted (spec §4); 0 admits all. Set by
 	// -min-client or MC_MIN_CLIENT; the flag wins only when it is explicitly passed.
 	MinClient int
+	// TurnKeyID and TurnKeyToken are a Cloudflare Realtime TURN key (env MC_TURN_KEY_ID and
+	// MC_TURN_KEY_TOKEN, never flags, so the token stays out of `ps`). Both empty: GET /ice
+	// returns STUN servers only.
+	TurnKeyID    string
+	TurnKeyToken string
 }
 
 // FromFlags parses args (without the program name). -token falls back to the
@@ -79,6 +84,11 @@ func FromFlags(args []string) (Config, error) {
 	}
 	if c.MinClient < 0 {
 		return Config{}, errors.New("-min-client must be non-negative")
+	}
+	c.TurnKeyID = os.Getenv("MC_TURN_KEY_ID")
+	c.TurnKeyToken = os.Getenv("MC_TURN_KEY_TOKEN")
+	if (c.TurnKeyID == "") != (c.TurnKeyToken == "") {
+		return Config{}, errors.New("MC_TURN_KEY_ID and MC_TURN_KEY_TOKEN must be set together")
 	}
 	c.Origins = splitList(origins)
 	return c, nil

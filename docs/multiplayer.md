@@ -52,6 +52,7 @@ is unset, the Multiplayer button is hidden.
 | Client | `src/game/boot.ts`, `src/game/mp-reconnect.ts`, `src/game/mp-exit.ts` | autojoin reloads, retries, fatal closes |
 | Client | `src/game/mp-spawn.ts`, `src/game/leaving.ts` | spawn resolution, the leaving countdown |
 | Client | `src/engine/render/remote-players.ts`, `src/ui/minimap.ts` | avatars and the minimap |
+| Client | `src/net/voice.ts`, `src/ui/player-list.ts` | voice (WebRTC) and the player list |
 | Tests | `scripts/mp-e2e.ts` (`npm run e2e:mp`) | the two-client headless suite against a local `mcserver` |
 
 ## Protocol
@@ -156,6 +157,15 @@ Each has a name label with the character's colour as its border. The design is
 `docs/superpowers/specs/2026-09-24-player-skins-design.md`. A bot's label carries a 🤖 badge
 (`🤖 name`); see `docs/protocol.md` for the rest of what sets a bot apart (never listed in
 `GET /worlds`' `online`, never a `near` spawn target, and so on).
+
+### Voice and the player list
+
+Players can talk, once they turn on **Talk to friends** in the game menu (Esc; off by default,
+remembered per device): **V** then streams your microphone to the friends who have it on too,
+browser to browser over WebRTC (the server only relays the setup messages). On top of the minimap,
+a list shows every player, one row each: their face, 🔊 (talking), 🔈 (voice on) or 🔇 (voice off),
+their name; you are first. See
+[`voice.md`](voice.md).
 
 ### Minimap
 

@@ -69,6 +69,8 @@ export type ColumnEntry = {
 	top: Uint16Array;
 	/** For a liquid top: the first non-air, non-liquid block below it (AIR if none). */
 	floor: Uint16Array;
+	/** The height of `top` per column (0 for an empty column): the full map's hill shading. */
+	topY: Uint16Array;
 };
 
 /** The highest layer holding any non-air block, or −1; reads two cells at a time when aligned. */
@@ -90,10 +92,12 @@ function highestNonEmptyLayer(blocks: Uint16Array, height: number): number {
 	return -1;
 }
 
-function buildColumns(chunk: Chunk): ColumnEntry {
+/** The column summary of one chunk (the map worker calls it on generated chunks too). */
+export function buildColumns(chunk: Chunk): ColumnEntry {
 	const layer = CHUNK_SIZE_X * CHUNK_SIZE_Z;
 	const top = new Uint16Array(layer);
 	const floor = new Uint16Array(layer);
+	const topY = new Uint16Array(layer);
 	// 0 = looking for the top, 1 = under a liquid looking for its floor, 2 = done.
 	const state = new Uint8Array(layer);
 	const blocks = chunk.blocks;
@@ -108,6 +112,7 @@ function buildColumns(chunk: Chunk): ColumnEntry {
 			if (id === AIR) continue;
 			if (s === 0) {
 				top[col] = id;
+				topY[col] = y;
 				if (isLiquid(id)) state[col] = 1;
 				else { state[col] = 2; open--; }
 			} else if (!isLiquid(id)) {
@@ -117,7 +122,7 @@ function buildColumns(chunk: Chunk): ColumnEntry {
 			}
 		}
 	}
-	return { rev: chunk.rev, top, floor };
+	return { rev: chunk.rev, top, floor, topY };
 }
 
 /**

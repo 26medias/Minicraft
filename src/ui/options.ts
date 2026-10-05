@@ -1,5 +1,6 @@
 import { ACTIONS, ACTION_LABEL, DEFAULT_KEYBINDINGS, type Options } from '../data/keybindings.data';
 import { loadOptions, saveOptions } from '../persistence/options';
+import { bindingFromEvent } from '../game/input-gate';
 
 /** A binding as the Options screen shows it: the unbound value '' reads as a dash (spec §11). */
 export function bindingLabel(code: string): string {
@@ -45,8 +46,10 @@ export class OptionsMenu {
 				btn.textContent = 'Press a key…';
 				const capture = (e: KeyboardEvent) => {
 					e.preventDefault();
-					this.current.keybindings[action] = e.code;
-					btn.textContent = e.code;
+					// A letter action keeps the letter typed (layout-proof), the rest the physical key.
+					const code = bindingFromEvent(action, e.code, e.key);
+					this.current.keybindings[action] = code;
+					btn.textContent = bindingLabel(code);
 					window.removeEventListener('keydown', capture, true);
 				};
 				window.addEventListener('keydown', capture, true);

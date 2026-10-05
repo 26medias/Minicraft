@@ -37,7 +37,10 @@ export function loadOptions(): Options {
 		// valid Actions (e.g. stale 'flyUp' / 'flyDown' from older saves). Without
 		// this filter, a stale key like { flyUp: 'Space' } would overwrite the
 		// jump binding during keyToAction construction in main.ts.
-		const saved = (parsed.keybindings ?? {}) as Record<string, unknown>;
+		const saved = { ...((parsed.keybindings ?? {}) as Record<string, unknown>) };
+		// Voice started on M before the map took M (docs/map.md). A save from then (talk on M, no map
+		// key yet) forgets that talk binding, so talk gets its new default (V) and M is free for the map.
+		if (!('toggleMap' in saved) && saved.toggleVoice === 'KeyM') delete saved.toggleVoice;
 		// A default for an action missing from the save (one added since, like cyclePickaxe) is
 		// used only if no saved binding already holds that key; otherwise the new action loads
 		// unbound (''), so the key keeps doing what the player chose (spec §11).

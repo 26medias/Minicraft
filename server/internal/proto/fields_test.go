@@ -27,6 +27,8 @@ func wireRoots() map[string]any {
 		"fx":         Fx{},
 		"extras":     Extras{},
 		"leaving":    Leaving{},
+		"voice":      Voice{},
+		"vstate":     Vstate{},
 		"welcome":    Welcome{},
 		"tick":       Tick{},
 		"join":       Join{},

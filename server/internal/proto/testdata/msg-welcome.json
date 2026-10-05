@@ -30,7 +30,9 @@
 			"yaw": 3.14,
 			"pitch": 0.1,
 			"hasPos": true,
-			"bot": true
+			"bot": true,
+			"voice": true,
+			"voiceReady": true
 		}
 	],
 	"seq": 4242,

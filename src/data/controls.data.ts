@@ -22,6 +22,8 @@ export const CONTROL_ROWS: ControlRow[] = [
 	{ does: 'Fly faster / slower', actions: ['flySpeedUp', 'flySpeedDown'], sep: ' / ' },
 	{ does: 'Light TNT', actions: ['ignite'], sep: ' ' },
 	{ does: 'Lamp color', actions: ['pickLightColor'], sep: ' ' },
+	{ does: 'Map', actions: ['toggleMap'], sep: ' ' },
+	{ does: 'Talk to friends (on / off)', actions: ['toggleVoice'], sep: ' ' },
 	// Shift only stops the bounce pads here; "Sneak" would promise Minecraft's edge protection.
 	{ does: 'Stop bouncing', fixed: 'Hold Shift' },
 	{ does: 'Menu', fixed: 'Esc' },

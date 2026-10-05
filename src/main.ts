@@ -59,7 +59,7 @@ import { hotbarBadges, keycapLabel } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
 import { playerSave, resolvePlayerExtras } from './game/player-extras';
-import { shouldHandleKey, buildKeyToAction, sneakKeyChange } from './game/input-gate';
+import { shouldHandleKey, buildKeyToAction, sneakKeyChange, actionForKey } from './game/input-gate';
 import { isMultiBlock, nextOwnedTier } from './game/tools';
 import { isHandEdit } from './game/hand-edit';
 import type { MenuAction } from './ui/menu';
@@ -85,6 +85,14 @@ import { NEWEST_GEN_VERSION } from './engine/world/generation';
 import { RemotePlayers } from './engine/render/remote-players';
 import { colorTableFromAtlas } from './engine/render/block-colors';
 import { Minimap } from './ui/minimap';
+import { layoutLabel, loadKeyboardLayout } from './ui/keyboard-layout';
+import { WorldMap, type MapMarker } from './ui/world-map';
+import { WorldMapImage } from './ui/world-map-model';
+import { drawOrder, type GenColumns } from './ui/world-map-gen';
+import { PlayerList } from './ui/player-list';
+import { playerRows } from './ui/player-list-model';
+import { VoiceMesh, browserVoiceDeps, micNeedsPrompt, voiceSupported } from './net/voice';
+import { loadVoiceEnabled, saveVoiceEnabled } from './persistence/voice-settings';
 import { MpOverlays } from './ui/mp-overlays';
 import { CHEAT_TOAST_COLOR, Toasts } from './ui/toasts';
 import { applyCheat, matchCheat } from './game/cheats';
@@ -121,6 +129,7 @@ async function main() {
 	const mpApi = mpApiFromEnv();
 
 	const app = document.getElementById('app')!;
+	void loadKeyboardLayout();
 	const atlas = await loadAtlas();
 	const renderer = new Renderer(app, atlas);
 	// Graphics screen (Esc menu and main menu): applied now and on every change.
@@ -489,13 +498,15 @@ async function main() {
 		let inventoryOpen = false;
 		/** Pause menu spec §3.2: the Esc menu is up. */
 		let pauseOpen = false;
+		/** The M map is up (docs/map.md). */
+		let mapOpen = false;
 		/** Spec §3.6: Quit was clicked; the reload is coming and nothing else may start. */
 		let quitting = false;
 		/** Sound spec: created with the loop below; the pause menu and inventory duck it to half. */
 		let gameAudio: GameAudio | null = null;
 		const updatePaused = () => {
-			loop.paused = frozen || inventoryOpen || pauseOpen;
-			gameAudio?.setPaused(inventoryOpen || pauseOpen);
+			loop.paused = frozen || inventoryOpen || pauseOpen || mapOpen;
+			gameAudio?.setPaused(inventoryOpen || pauseOpen || mapOpen);
 		};
 		const resetKeys = () => {
 			keys.forward = keys.back = keys.left = keys.right = keys.jump = keys.sneak = false;
@@ -532,8 +543,57 @@ async function main() {
 			resetKeys();
 		};
 		inventory.onClose = closeInventory;
+		// The M map (docs/map.md): what this session has seen, painted chunk by chunk as it loads.
+		const mapImage = new WorldMapImage(colorTableFromAtlas(atlas));
+		const worldMap = new WorldMap(app, mapImage, worldName);
+		/** Multiplayer: the other players for the map (set once the session is wired). null in solo. */
+		let mpMarkers: (() => MapMarker[]) | null = null;
+		// The whole world, generated from the seed in a worker (docs/map.md): 10 s into the game, or at
+		// once when the map is opened before that. Nearest chunks first.
+		let mapGen: Worker | null = null;
+		const startMapGen = () => {
+			if (mapGen) return;
+			try {
+				mapGen = new Worker(new URL('./ui/map.worker.ts', import.meta.url), { type: 'module' });
+			} catch (err) {
+				console.warn('map worker', err);
+				return;
+			}
+			const w = mapGen;
+			w.onmessage = (ev: MessageEvent<GenColumns | { done: true }>) => {
+				if ('done' in ev.data) w.terminate();
+				else mapImage.paintGenerated(ev.data.cx, ev.data.cz, ev.data);
+			};
+			w.postMessage({ seed: world.seed, genVersion: world.genVersion, height: world.height, order: drawOrder(player.position[0], player.position[2]) });
+		};
+		setTimeout(startMapGen, 10_000);
+		const openMap = () => {
+			if (mapOpen || inventoryOpen || frozen || colorPicker.isOpen || pauseOpen) return;
+			mapOpen = true;
+			updatePaused();
+			loop.setLeftMouseDown(false);
+			hud.setMiningProgress(0);
+			resetKeys();
+			mapImage.update(world, player.position[0], player.position[2], 64);
+			startMapGen();
+			worldMap.open({ x: player.position[0], z: player.position[2], yaw: cam.yaw });
+			if (document.pointerLockElement) document.exitPointerLock();
+		};
+		/** `relock`: back to the game from M or Esc (a key press may take the mouse back); not on a freeze. */
+		const closeMap = (relock: boolean) => {
+			if (!mapOpen) return;
+			worldMap.close();
+			mapOpen = false;
+			updatePaused();
+			resetKeys();
+			if (relock && !frozen) {
+				const p = renderer.gl.domElement.requestPointerLock() as unknown;
+				if (p instanceof Promise) p.catch(() => {});
+			}
+		};
+		worldMap.onClose = () => closeMap(true);
 		const canvas = renderer.gl.domElement;
-		const pauseMenu = new PauseMenu(app, () => controlRows(opts.keybindings));
+		const pauseMenu = new PauseMenu(app, () => controlRows(opts.keybindings, layoutLabel));
 		const pauseState = (): PauseState => ({
 			locked: document.pointerLockElement === canvas,
 			pauseOpen,
@@ -541,6 +601,7 @@ async function main() {
 			quitting,
 			inventoryOpen,
 			pickerOpen: colorPicker.isOpen,
+			mapOpen,
 			frozen,
 			focused: document.hasFocus(),
 		});
@@ -593,6 +654,10 @@ async function main() {
 		const keyToAction: Record<string, Action> = buildKeyToAction(opts.keybindings);
 		/** Multiplayer: sends one cosmetic `fx` (set below once the session is wired). null in solo. */
 		let mpFx: ((kind: FxKind, x: number, y: number, z: number, tier: number) => void) | null = null;
+		/** Multiplayer: the V key, voice on/off (set once the session is wired). null in solo. */
+		let mpToggleVoice: (() => void) | null = null;
+		/** Multiplayer: hangs up voice and releases the microphone when the game ends on this screen. */
+		let mpStopVoice: (() => void) | null = null;
 		/**
 		 * Spec §5: the one equip path (P here; the I screen's pickaxe row in Phase D). An owned tier
 		 * other than the equipped one: equip it, re-arm the mining floor and restart any mine in
@@ -609,9 +674,9 @@ async function main() {
 		inventory.onEquip = equipPickaxe; // the pickaxe row goes through the one equip path (C10)
 
 		const onKey = (down: boolean) => (e: KeyboardEvent) => {
-			const a = keyToAction[e.code];
+			const a = actionForKey(e.code, e.key, keyToAction);
 			if (!a) return;
-			if (!shouldHandleKey(down, a, { frozen, inventoryOpen, pickerOpen: colorPicker.isOpen, pauseOpen })) return;
+			if (!shouldHandleKey(down, a, { frozen, inventoryOpen, pickerOpen: colorPicker.isOpen, pauseOpen, mapOpen })) return;
 			switch (a) {
 				case 'forward':
 					keys.forward = down;
@@ -630,6 +695,15 @@ async function main() {
 					break;
 				case 'toggleFly':
 					if (down && !e.repeat) player.toggleFly();
+					break;
+				case 'toggleVoice':
+					if (down && !e.repeat) mpToggleVoice?.();
+					break;
+				case 'toggleMap':
+					if (down && !e.repeat) {
+						if (mapOpen) closeMap(true);
+						else openMap();
+					}
 					break;
 				case 'flySpeedUp':
 					if (down && !e.repeat) player.adjustFlySpeed(+1);
@@ -695,7 +769,7 @@ async function main() {
 		// Toys spec §4: Shift is sneak (it stops pads). Its own listener, because onKey returns early for a key
 		// with no action. Shift-replace reads e.shiftKey on the click and Shift+Tab reads it on Tab: no clash.
 		const onSneak = (down: boolean) => (e: KeyboardEvent) => {
-			const v = sneakKeyChange(e.code, down, { frozen, inventoryOpen, pickerOpen: colorPicker.isOpen, pauseOpen });
+			const v = sneakKeyChange(e.code, down, { frozen, inventoryOpen, pickerOpen: colorPicker.isOpen, pauseOpen, mapOpen });
 			if (v !== null) keys.sneak = v;
 		};
 		window.addEventListener('keydown', onSneak(true));
@@ -724,7 +798,7 @@ async function main() {
 		const perfOverlay = new PerfOverlay(app);
 		window.addEventListener('keydown', (e) => {
 			if (e.code !== 'F3') return;
-			if (frozen || inventoryOpen || colorPicker.isOpen || pauseOpen) return;
+			if (frozen || inventoryOpen || colorPicker.isOpen || pauseOpen || mapOpen) return;
 			if ((document.activeElement as HTMLElement | null)?.tagName === 'INPUT') return;
 			e.preventDefault();
 			perfOverlay.toggle();
@@ -829,6 +903,7 @@ async function main() {
 		let mpFrame: ((now: number) => void) | null = null;
 		/** Multiplayer: told the local mining target every frame, to send `fx mine` / `mine-stop`. null in solo. */
 		let mpMine: ((mi: ReturnType<typeof loop.miningInfo>) => void) | null = null;
+		let lastMapPaint = -Infinity;
 		loop.onFrame = (_dt, tickMs, frameMs) => {
 			const now = performance.now();
 			const mi = loop.miningInfo();
@@ -836,6 +911,12 @@ async function main() {
 			else cracks.clearGroup('local');
 			mpMine?.(mi);
 			mpFrame?.(now);
+			// The map paints new or changed chunks: a few per frame while it is up, one every 100 ms otherwise.
+			if (mapOpen || now - lastMapPaint >= 100) {
+				lastMapPaint = now;
+				mapImage.update(world, player.position[0], player.position[2], mapOpen ? 8 : 1);
+			}
+			if (mapOpen) worldMap.draw({ x: player.position[0], z: player.position[2], yaw: cam.yaw }, mpMarkers?.() ?? []);
 			audio.frame(now, mi, loop.paused);
 			perfOverlay.tick(now, { t: now, frameMs, tickMs }, () => {
 				const mem = (performance as { memory?: { usedJSHeapSize: number } }).memory;
@@ -919,6 +1000,7 @@ async function main() {
 					playLog?.end('timeup');
 					gameAudio?.silence();
 					closeInventory();
+					closeMap(false);
 					if (!quitting) closePause();
 					loop.setLeftMouseDown(false);
 					frozen = true;
@@ -928,6 +1010,7 @@ async function main() {
 					hud.setMiningProgress(0);
 					if (document.pointerLockElement) document.exitPointerLock();
 					if (mp) {
+						mpStopVoice?.();
 						// Spec §7.4 at 0: "went home" for the others, then the extras, then a normal close.
 						// The flag goes first: nothing may rejoin a finished session.
 						clearAutojoin(sessionStorage);
@@ -970,7 +1053,7 @@ async function main() {
 			document.addEventListener('visibilitychange', tickPlaytime);
 		}
 		/** DEV oracle (plan I2): the session's parts, and every server message but `tick`, in arrival order. */
-		let mpDebug: { sync: MpSync; client: MpClient; remote: RemotePlayers; overlay: ChunkOverlay; log: ServerMsg[]; overlayCells: () => number[] } | null = null;
+		let mpDebug: { sync: MpSync; client: MpClient; remote: RemotePlayers; overlay: ChunkOverlay; log: ServerMsg[]; overlayCells: () => number[]; voice: VoiceMesh | null } | null = null;
 		if (mp && mpSync) wireMultiplayer(mp, mpSync);
 
 		/**
@@ -984,17 +1067,90 @@ async function main() {
 			loop.mp = { overlay: mp.overlay };
 			const remote = new RemotePlayers(renderer.scene);
 			const minimap = new Minimap(app, colorTableFromAtlas(atlas), world.wraps);
-			const who = new Map<number, { name: string; skin: string }>();
-			const addPlayer = (id: number, name: string, skin: string, bot: boolean) => {
+			const who = new Map<number, { name: string; skin: string; bot: boolean; voice: boolean; ready: boolean }>();
+			const addPlayer = (id: number, name: string, skin: string, bot: boolean, voiceOn = false, ready = false) => {
 				if (id === you) return;
-				who.set(id, { name, skin });
+				who.set(id, { name, skin, bot, voice: voiceOn, ready: ready || voiceOn });
 				remote.upsert(id, name, skin, bot);
 			};
 			for (const p of welcome.players) {
-				addPlayer(p.id, p.name, p.skin, p.bot ?? false);
+				addPlayer(p.id, p.name, p.skin, p.bot ?? false, p.voice ?? false, p.voiceReady ?? false);
 				const pose = welcomePose(p);
 				if (p.id !== you && pose) remote.pushPose(p.id, performance.now(), pose);
 			}
+			// Voice (docs/voice.md): opt-in from the game menu, remembered per device. While it is on,
+			// WebRTC connects us to the players who have it on too, and M streams the microphone. A
+			// browser without WebRTC, a microphone API or a secure page gets no voice at all.
+			const canTalk = mpApi !== null && voiceSupported();
+			let voice: VoiceMesh | null = null;
+			/** Set once the game has ended on this screen: voice stays off. */
+			let voiceEnded = false;
+			const playerList = new PlayerList(app);
+			const me = { id: you, name: mp.args.name.trim(), skin: mp.args.skin, bot: false };
+			const refreshPlayerList = () =>
+				playerList.set(playerRows(
+					{ ...me, voice: voice?.isOn() ?? false, ready: voice !== null },
+					[...who].map(([id, p]) => ({ id, ...p })),
+				));
+			const setVoiceEnabled = (on: boolean) => {
+				if (on === (voice !== null) || (on && (!canTalk || voiceEnded || !mpApi))) return;
+				if (on && mpApi) {
+					const api = mpApi;
+					voice = new VoiceMesh(you, browserVoiceDeps((m) => void client.send(m), () => api.iceServers()));
+					client.send({ t: 'vstate', on: false, ready: true });
+					voice.start([...who].filter(([, p]) => p.ready && !p.bot).map(([id]) => id));
+				} else if (voice) {
+					voice.dispose();
+					voice = null;
+					client.send({ t: 'vstate', on: false, ready: false });
+				}
+				refreshPlayerList();
+			};
+			setVoiceEnabled(loadVoiceEnabled());
+			refreshPlayerList();
+			// The game menu's "Talk to friends" switch (multiplayer only).
+			pauseMenu.voiceItem = () => ({
+				label: !canTalk ? "Talk to friends: doesn't work in this browser" : `Talk to friends: ${voice ? 'On' : 'Off'}`,
+				disabled: !canTalk || voiceEnded,
+			});
+			pauseMenu.onVoiceToggle = () => {
+				const next = voice === null;
+				saveVoiceEnabled(next);
+				setVoiceEnabled(next);
+			};
+			mpToggleVoice = () => {
+				if (!canTalk) {
+					ui.toast("Talking doesn't work in this browser", skinColor(me.skin));
+					return;
+				}
+				const v = voice;
+				if (!v) {
+					ui.toast('Turn on “Talk to friends” in the menu (Esc) first', skinColor(me.skin));
+					return;
+				}
+				if (!v.isOn()) {
+					void micNeedsPrompt().then((ask) => {
+						if (!ask) return;
+						// The browser's prompt needs a cursor: leave pointer lock (the pause menu opens behind it).
+						if (document.pointerLockElement) document.exitPointerLock();
+						ui.toast('Click “Allow” so your friends can hear you', skinColor(me.skin));
+					});
+				}
+				void v.toggle().then((r) => {
+					if (r === 'denied') ui.toast('The microphone is blocked. Ask a grown-up to allow it.', skinColor(me.skin));
+					refreshPlayerList();
+				});
+			};
+
+			mpMarkers = () => remote.positions().map((p) => ({ id: p.id, name: p.name, skin: p.skin, x: p.x, z: p.z, bot: p.bot }));
+
+			mpStopVoice = () => {
+				voiceEnded = true;
+				voice?.dispose();
+				voice = null;
+				refreshPlayerList();
+			};
+
 			// Extras mined just before a reconnect reload (C4 handoff).
 			sync.resendStashed();
 
@@ -1080,13 +1236,31 @@ async function main() {
 					}
 					case 'join':
 						addPlayer(m.id, m.name, m.skin, m.bot ?? false);
+						refreshPlayerList();
 						break;
 					case 'left':
 						// Re-gate I1: a plain `left` shows no toast; "went home" comes only from `leaving 0`.
 						who.delete(m.id);
 						remote.remove(m.id);
 						remoteMining.forget(m.id);
+						voice?.left(m.id);
+						refreshPlayerList();
 						break;
+					case 'voice':
+						voice?.receive(m);
+						break;
+					case 'vstate': {
+						const p = m.by !== undefined ? who.get(m.by) : undefined;
+						if (p && m.by !== undefined) {
+							const wasReady = p.ready;
+							p.voice = m.on;
+							p.ready = m.ready || m.on;
+							// They turned voice off: hang up. (One who turns it on calls us; see VoiceMesh.)
+							if (wasReady && !p.ready) voice?.left(m.by);
+							refreshPlayerList();
+						}
+						break;
+					}
 					case 'fx':
 						onFx(m);
 						break;
@@ -1143,8 +1317,10 @@ async function main() {
 			const freezeForNetwork = () => {
 				if (loop.mpDisconnected) return;
 				loop.mpDisconnected = true;
+				mpStopVoice?.();
 				audio.silence();
 				closeInventory();
+				closeMap(false);
 				if (!quitting) closePause();
 				loop.setLeftMouseDown(false);
 				frozen = true;
@@ -1172,7 +1348,7 @@ async function main() {
 				}).start();
 			}, freezeForNetwork);
 
-			if (import.meta.env.DEV) mpDebug = { sync, client, remote, overlay: mp.overlay, log: debugLog, overlayCells: () => overlayCells(mp.overlay) };
+			if (import.meta.env.DEV) mpDebug = { sync, client, remote, overlay: mp.overlay, log: debugLog, overlayCells: () => overlayCells(mp.overlay), get voice() { return voice; } };
 		}
 		// Pause menu (spec §3). Return to Game asks for the lock and leaves the menu up: the menu
 		// closes only when the lock is really granted, so a refusal (Chromium's ~1.5 s cooldown after
@@ -1255,6 +1431,7 @@ async function main() {
 				planetProbe: (pts: Array<[number, number, number]>) => planetProbe(renderer, pts),
 				saveNow: async () => { autosave.markDirty(); await autosave.flush(); },
 				pause: { isOpen: () => pauseOpen, controlsShown: () => pauseMenu.controlsShown, quitting: () => quitting },
+				map: { isOpen: () => mapOpen, view: () => worldMap.viewState(), explored: (cx: number, cz: number) => mapImage.explored(cx, cz), drawn: (cx: number, cz: number) => mapImage.drawn(cx, cz), generated: () => mapImage.generatedCount },
 				worldHash: (chunks: Array<[number, number]>) => worldHash(world, chunks),
 				refReplay: (actions: RefAction[], o: Omit<RefReplayOpts, 'seed' | 'height' | 'gen'>) =>
 					refReplay(actions, { ...o, seed: world.seed, height: world.height, gen: world.genVersion }),

@@ -904,7 +904,13 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				check(Math.abs(v0.cx - me[0]) < 1 && Math.abs(v0.cz - me[2]) < 1, `the map opens centred on the player (${v0.cx.toFixed(1)}, ${v0.cz.toFixed(1)} vs ${me[0].toFixed(1)}, ${me[2].toFixed(1)})`);
 				const [pcx, pcz] = [Math.floor(me[0] / 16), Math.floor(me[2] / 16)];
 				check(await a.evaluate(([x, z]) => (window as any).__mc.map.explored(x, z) as boolean, [pcx, pcz]), "the player's own chunk is explored");
-				check(!(await a.evaluate(() => (window as any).__mc.map.explored(31, 0) && (window as any).__mc.map.explored(0, 31) && (window as any).__mc.map.explored(31, 31))), 'far corners stay unexplored');
+				check(!(await a.evaluate(() => (window as any).__mc.map.explored(31, 0) && (window as any).__mc.map.explored(0, 31) && (window as any).__mc.map.explored(31, 31))), 'far corners are not loaded');
+				// The whole world is generated in a worker from the seed: every chunk gets drawn.
+				const tGen = Date.now();
+				await a.waitForFunction(() => (window as any).__mc.map.generated() === 1024, null, { timeout: 90_000 });
+				console.log(`   the whole world was drawn ${Date.now() - tGen} ms after the map opened`);
+				check(await a.evaluate(() => [[0, 0], [31, 0], [0, 31], [31, 31]].every(([x, z]) => (window as any).__mc.map.drawn(x, z))), 'the far corners show terrain, not fog');
+				check(await a.locator('.world-map-progress').innerText() === '', 'the "Drawing the whole world…" label is gone once done');
 				await sleep(300);
 				const shot = await a.screenshot({ path: join(SCRATCH, 'e15-map.png') });
 				check(shot.length > 10_000, 'map screenshot taken');
@@ -933,6 +939,12 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				const vOut = await view(a);
 				check(vOut.scale < 1.2, `− zooms out to the whole world (scale ${vOut.scale.toFixed(2)})`);
 				await a.screenshot({ path: join(SCRATCH, 'e15-map-world.png') });
+				check(await a.evaluate(() => {
+					// A pixel near the far corner of the screen-sized whole-world view is terrain, not fog.
+					const c = document.querySelector('.world-map-canvas') as HTMLCanvasElement;
+					const d = c.getContext('2d')!.getImageData(Math.round(c.width * 0.5 - c.height * 0.4), Math.round(c.height * 0.12), 1, 1).data;
+					return !(d[0] === 46 && d[1] === 52 && d[2] === 62) && !(d[0] === 56 && d[1] === 63 && d[2] === 75);
+				}), 'zoomed out, the far north-west of the world is drawn terrain');
 				await a.click('#world-map-me');
 				const v3 = await view(a);
 				check(Math.abs(v3.cx - pos1[0]) < 1 && Math.abs(v3.cz - pos1[2]) < 1, '◎ centres the map on the player again');
@@ -941,6 +953,25 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				await sleep(300);
 				check(!(await mapOpen(a)) && !(await a.locator('#world-map').isVisible()), 'Esc closes the map');
 				check(!(await paused(a)), 'closing the map with Esc does not open the game menu');
+
+				// AZERTY: the key labelled M sits on QWERTY's ; and types "m"; the key at QWERTY's M types ",".
+				const azerty = (pg: Page, code: string, key: string) => pg.evaluate(([c, k]) => {
+					window.dispatchEvent(new KeyboardEvent('keydown', { code: c, key: k, bubbles: true }));
+					window.dispatchEvent(new KeyboardEvent('keyup', { code: c, key: k, bubbles: true }));
+				}, [code, key]);
+				if (await paused(b)) {
+					await b.click('#pause-resume');
+					await sleep(300);
+				}
+				await azerty(b, 'KeyM', ',');
+				await sleep(200);
+				check(!(await mapOpen(b)), 'AZERTY: the "," key (QWERTY M position) does not open the map');
+				await azerty(b, 'Semicolon', 'm');
+				await sleep(200);
+				check(await mapOpen(b), 'AZERTY: the key labelled M opens the map');
+				await azerty(b, 'Semicolon', 'm');
+				await sleep(200);
+				check(!(await mapOpen(b)), 'AZERTY: and closes it');
 
 				// M behind the I screen does nothing; M again on the map closes it.
 				await b.keyboard.press('KeyI');

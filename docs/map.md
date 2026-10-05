@@ -1,6 +1,7 @@
 # Map
 
-**M** opens a full-screen map of the world, in solo and in multiplayer. It is a modal screen like
+**M** opens a full-screen map of the whole world, in solo and in multiplayer, so the player can see
+where things are and where to go. It is a modal screen like
 the inventory: it frees the mouse (the game menu does not open), the game's keys stop while it is
 up, and solo play pauses (multiplayer keeps going). **M** or **Esc** (or the ✕) closes it and takes
 the mouse back.
@@ -12,8 +13,12 @@ the mouse back.
   `colorTableFromAtlas`); water and lava are drawn at 70 % over what lies under them.
 - **Hill shading:** a column higher than its north-west neighbour is lit, a lower one shaded (6 %
   per block, at most 35 %), like a paper map with the sun in the north-west. Water stays flat.
-- **Fog:** ground this session has never loaded is a slate fog with a faint diagonal hatch, so the
-  edge of the explored area reads apart from the edge of the world.
+- **The whole world:** a worker generates every chunk from the seed, exactly as the game would, and
+  the map draws it; nearest chunks first, with "Drawing the whole world… 37 %" at the top until it
+  is done (a few seconds). Chunks the player has loaded are drawn from the live world instead, so
+  they show the edits; the generated picture never paints over them.
+- **Fog:** only until the worker reaches it: a slate fog with a faint diagonal hatch, apart from
+  the darker area outside the world.
 - **You:** a white arrow pointing where you look, with a soft pulse.
 - **Friends** (multiplayer): their character's face in a square of their colour, with their name
   under it (🤖 for a bot).
@@ -28,7 +33,8 @@ the mouse back.
   **+** / **-** and the buttons zoom around the centre; the arrow keys pan.
 - Zoom runs from the whole world on screen to 16 pixels per block. The centre never leaves the
   world, so the map can't get lost. Chunk lines appear from 6 pixels per block.
-- The map opens centred on you at 4 pixels per block.
+- The map opens centred on you at 2 pixels per block (most of the world on screen); ◎ comes back to
+  you at 4 or closer.
 
 ## How the picture is kept
 
@@ -37,10 +43,17 @@ loaded chunk is painted when it is first seen and again whenever its `rev` chang
 chunk keeps its last picture. Painting reuses the minimap's `ColumnCache` (highest block, the
 floor under a liquid, and now the top's height for the shading).
 
-The game loop paints one chunk every 100 ms while the map is closed, and up to 8 per frame while it
-is open (plus up to 64 at once when it opens), nearest to the player first. So the map fills in as
-you explore. It is not saved: a new session (or a multiplayer reconnect, which reloads the page)
-starts with fog again, except for what loads around you.
+The game loop paints one loaded chunk every 100 ms while the map is closed, and up to 8 per frame
+while it is open (plus up to 64 at once when it opens), nearest to the player first.
+
+The rest comes from `src/ui/map.worker.ts`: 10 s into the game (or at once if the map is opened
+before), it generates each chunk with `generateChunk` (`src/ui/world-map-gen.ts`, the same
+generator and version as the world, so the picture matches), reduces it to its column summary and
+posts it; `WorldMapImage.paintGenerated` draws it unless a loaded chunk already has. Each column's
+unshaded colour is kept, so when a chunk arrives its east and south neighbours' edge columns are
+re-shaded (the chunks come in any order). In multiplayer, edits in chunks this session never loaded
+are not on the map (the generator draws the world as generated). Nothing is saved; a new session
+draws it again.
 
 The screen is `src/ui/world-map.ts` (`WorldMap`); the pan/zoom maths is pure and unit tested in
 `src/ui/world-map-model.test.ts`. Its z-index sits above the inventory and under the game menu,
@@ -49,7 +62,15 @@ the multiplayer toasts and the leaving countdown, so a friend's message still sh
 ## Keys
 
 M is `toggleMap` and V is `toggleVoice` (talking moved from M to V when the map arrived); both are
-rebindable in Options. While the map is open, `shouldHandleKey` lets only `toggleMap` through, and
+rebindable in Options.
+
+**Letter keys follow the keyboard layout.** The actions named after a letter (M map, I inventory, E
+TNT, C lamp colour, F fly, P pickaxe, V talk; `LETTER_ACTIONS` in `src/game/input-gate.ts`) fire
+on the key that *types* that letter, so M works on an AZERTY keyboard (where it sits on QWERTY's
+`;`), and the key at QWERTY's M position (AZERTY `,`) does not open the map. Movement, jump and the
+hotbar digits stay physical: on AZERTY, walking is Z Q S D. The Controls view shows the letters the
+keyboard prints when the browser can tell (Chromium's Keyboard Map API). A layout that types no
+Latin letter keeps the physical position. Options records a letter action as the letter typed. While the map is open, `shouldHandleKey` lets only `toggleMap` through, and
 the map cannot open behind the I screen, the colour picker or the game menu. `PauseState.mapOpen`
 counts as owning the screen, so freeing the mouse for the map never opens the game menu.
 
@@ -59,11 +80,13 @@ counts as owning the screen, so freeing the mouse for the map never opens the ga
   maths: inverse transforms, zoom around the cursor, clamping, drag, the arrow's heading),
   `input-gate.test.ts` and `pause-model.test.ts` (the map's key gate and pause rules).
 - End to end: `E15` in `scripts/mp-e2e.ts` opens the map with M (no game menu), checks it is
-  centred on the player with their chunk explored and the far corners in fog, that B's name is
+  centred on the player with their chunk loaded, that the worker draws all 1,024 chunks (far
+  corners terrain, not fog; also checked on the zoomed-out canvas), that an AZERTY M opens and
+  closes it while AZERTY `,` does not, that B's name is
   drawn, that the wheel zooms in and a drag moves the view, that W does not walk, that − zooms
   out to the whole world and ◎ comes back, that Esc closes it without the game menu, and that M
   does nothing behind the I screen. It saves `e15-map.png` and `e15-map-world.png`.
 
 ## Not done
 
-- No markers or waypoints you can place, no legend of blocks, no saving the explored area.
+- No markers or waypoints you can place, no legend of blocks.

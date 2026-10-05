@@ -2,6 +2,7 @@
 // close. North is up. The picture is WorldMapImage (what this session has seen); the maths is in
 // world-map-model.ts.
 import { skinColor } from '../data/skins.data';
+import { WORLD_CHUNKS_X, WORLD_CHUNKS_Z } from '../engine/world/coords';
 import { paintPreview } from './skin-preview';
 import {
 	MAP_H,
@@ -32,6 +33,7 @@ export class WorldMap {
 	private readonly terrain: HTMLCanvasElement;
 	private readonly terrainCtx: CanvasRenderingContext2D | null;
 	private readonly coords: HTMLDivElement;
+	private readonly progress: HTMLDivElement;
 	private readonly faces = new Map<string, HTMLCanvasElement>();
 	private view: MapView = { cx: MAP_W / 2, cz: MAP_H / 2, scale: 1 };
 	private uploaded = -1;
@@ -84,11 +86,14 @@ export class WorldMap {
 		tool('world-map-me', '◎', 'Back to me', () => this.centreOnMe());
 		tool('world-map-close', '✕', 'Close the map', () => this.onClose?.());
 
+		this.progress = document.createElement('div');
+		this.progress.className = 'world-map-progress';
+
 		const hint = document.createElement('div');
 		hint.className = 'world-map-hint';
 		hint.textContent = 'Drag to move · Scroll to zoom · M to close';
 
-		this.root.append(this.canvas, head, compass, tools, hint);
+		this.root.append(this.canvas, head, compass, tools, this.progress, hint);
 		app.appendChild(this.root);
 		this.wireInput();
 	}
@@ -160,6 +165,9 @@ export class WorldMap {
 
 		for (const m of others) this.drawFriend(ctx, m);
 		this.drawMe(ctx);
+		const done = this.image.generatedCount;
+		const total = WORLD_CHUNKS_X * WORLD_CHUNKS_Z;
+		this.progress.textContent = done < total ? `Drawing the whole world… ${Math.floor((done * 100) / total)} %` : '';
 	}
 
 	// ── input ──

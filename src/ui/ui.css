@@ -788,6 +788,21 @@
 	background: rgba(40, 40, 40, 0.85);
 	border-color: #fff;
 }
+.world-map-progress {
+	position: absolute;
+	top: 22px;
+	left: 50%;
+	transform: translateX(-50%);
+	padding: 6px 14px;
+	border-radius: 999px;
+	background: rgba(0, 0, 0, 0.6);
+	font-size: 14px;
+	font-weight: 600;
+	pointer-events: none;
+}
+.world-map-progress:empty {
+	display: none;
+}
 .world-map-hint {
 	position: absolute;
 	bottom: 20px;

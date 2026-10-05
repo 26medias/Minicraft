@@ -2,7 +2,7 @@
 import { AIR } from '../data/blocks.data';
 import type { Chunk } from '../engine/world/chunk';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z, WORLD_CHUNKS_X, WORLD_CHUNKS_Z } from '../engine/world/coords';
-import { ColumnCache, LIQUID_ALPHA, type MapWorld } from './minimap-model';
+import { ColumnCache, LIQUID_ALPHA, type ColumnEntry, type MapWorld } from './minimap-model';
 
 /** The world is finite: the map image is one pixel per column. */
 export const MAP_W = CHUNK_SIZE_X * WORLD_CHUNKS_X;
@@ -25,14 +25,23 @@ export function shade(dy: number): number {
 }
 
 /**
- * Everything the player has seen this session, one pixel per column. A chunk is painted when it is
- * first loaded and again whenever its `rev` changes; an unloaded chunk keeps its last picture.
+ * The world map, one pixel per column. Two sources: the whole world generated from the seed (the
+ * map worker, `paintGenerated`), and the chunks this session has loaded (`update`), which win: they
+ * carry the edits. A loaded chunk is painted when first seen and again whenever its `rev` changes; an
+ * unloaded chunk keeps its last picture. Columns from neither are fog.
  */
 export class WorldMapImage {
 	readonly rgba = new Uint8ClampedArray(MAP_W * MAP_H * 4);
-	/** Height per column, for the shading; −1 = not seen. */
+	/** Height per column, for the shading; −1 = not drawn yet (fog). */
 	private readonly heights = new Int16Array(MAP_W * MAP_H).fill(-1);
+	/** Unshaded colour per column (RGB), so a neighbour arriving later can re-shade the edge. */
+	private readonly base = new Uint8ClampedArray(MAP_W * MAP_H * 3);
+	/** 1 = never shaded (water, lava, empty). */
+	private readonly flat = new Uint8Array(MAP_W * MAP_H);
 	private readonly painted: ({ chunk: Chunk; rev: number } | undefined)[] = new Array(WORLD_CHUNKS_X * WORLD_CHUNKS_Z);
+	private readonly generated = new Uint8Array(WORLD_CHUNKS_X * WORLD_CHUNKS_Z);
+	/** Chunks drawn from the generator so far (the "Drawing the world…" progress). */
+	generatedCount = 0;
 	private readonly cache = new ColumnCache();
 	/** Bumped on every paint: the canvas re-uploads when it changes. */
 	version = 0;
@@ -50,9 +59,25 @@ export class WorldMapImage {
 		}
 	}
 
-	/** Whether chunk (cx, cz) has ever been painted. */
+	/** Whether chunk (cx, cz) has been painted from a loaded chunk. */
 	explored(cx: number, cz: number): boolean {
 		return this.painted[cx * WORLD_CHUNKS_Z + cz] !== undefined;
+	}
+
+	/** Whether chunk (cx, cz) shows terrain at all (loaded or generated), not fog. */
+	drawn(cx: number, cz: number): boolean {
+		return this.explored(cx, cz) || this.generated[cx * WORLD_CHUNKS_Z + cz] === 1;
+	}
+
+	/** A chunk from the map worker. Never over a loaded chunk's picture: that one has the edits. */
+	paintGenerated(cx: number, cz: number, e: Pick<ColumnEntry, 'top' | 'floor' | 'topY'>): void {
+		const i = cx * WORLD_CHUNKS_Z + cz;
+		if (this.generated[i] === 1) return;
+		this.generated[i] = 1;
+		this.generatedCount++;
+		if (this.painted[i] !== undefined) return;
+		this.paintColumns(cx, cz, e);
+		this.version++;
 	}
 
 	/** Paints up to `budget` loaded chunks that are new or changed, nearest to (px, pz) first. Returns the count. */
@@ -81,44 +106,59 @@ export class WorldMapImage {
 		const e = this.cache.lookup(c);
 		if (!e) return;
 		this.painted[c.cx * WORLD_CHUNKS_Z + c.cz] = { chunk: c, rev: e.rev };
+		this.paintColumns(c.cx, c.cz, e);
+	}
+
+	private paintColumns(cx: number, cz: number, e: Pick<ColumnEntry, 'top' | 'floor' | 'topY'>): void {
 		const t = this.table;
-		const x0 = c.cx * CHUNK_SIZE_X;
-		const z0 = c.cz * CHUNK_SIZE_Z;
-		// Heights first, so the shading below sees this chunk's own north-west neighbours.
+		const x0 = cx * CHUNK_SIZE_X;
+		const z0 = cz * CHUNK_SIZE_Z;
 		for (let lz = 0; lz < CHUNK_SIZE_Z; lz++) {
 			for (let lx = 0; lx < CHUNK_SIZE_X; lx++) {
 				const col = lz * CHUNK_SIZE_X + lx;
-				this.heights[(z0 + lz) * MAP_W + x0 + lx] = e.top[col] === AIR ? 0 : e.topY[col];
-			}
-		}
-		for (let lz = 0; lz < CHUNK_SIZE_Z; lz++) {
-			for (let lx = 0; lx < CHUNK_SIZE_X; lx++) {
-				const col = lz * CHUNK_SIZE_X + lx;
-				const wx = x0 + lx;
-				const wz = z0 + lz;
-				const o = (wz * MAP_W + wx) * 4;
+				const i = (z0 + lz) * MAP_W + x0 + lx;
 				const top = e.top[col];
 				const floor = e.floor[col];
-				let r: number, g: number, b: number;
+				const o = i * 3;
 				if (top === AIR) {
-					// An empty column (nothing at all, down to the bottom): drawn like fog.
-					[r, g, b] = unexploredAt(wx, wz);
+					// An empty column (nothing down to the bottom): fog, never shaded.
+					const f = unexploredAt(x0 + lx, z0 + lz);
+					this.base[o] = f[0]; this.base[o + 1] = f[1]; this.base[o + 2] = f[2];
+					this.heights[i] = 0;
+					this.flat[i] = 1;
 				} else if (floor !== AIR) {
-					// Water stays flat: no shading, so lakes read as lakes.
-					const a = top * 3, f = floor * 3;
-					r = LIQUID_ALPHA * t[a] + (1 - LIQUID_ALPHA) * t[f];
-					g = LIQUID_ALPHA * t[a + 1] + (1 - LIQUID_ALPHA) * t[f + 1];
-					b = LIQUID_ALPHA * t[a + 2] + (1 - LIQUID_ALPHA) * t[f + 2];
+					// Water and lava over their floor, kept flat so lakes read as lakes.
+					const a = top * 3, fl = floor * 3;
+					this.base[o] = LIQUID_ALPHA * t[a] + (1 - LIQUID_ALPHA) * t[fl];
+					this.base[o + 1] = LIQUID_ALPHA * t[a + 1] + (1 - LIQUID_ALPHA) * t[fl + 1];
+					this.base[o + 2] = LIQUID_ALPHA * t[a + 2] + (1 - LIQUID_ALPHA) * t[fl + 2];
+					this.heights[i] = e.topY[col];
+					this.flat[i] = 1;
 				} else {
 					const a = top * 3;
-					const h = this.heights[wz * MAP_W + wx];
-					const nw = wx > 0 && wz > 0 ? this.heights[(wz - 1) * MAP_W + wx - 1] : -1;
-					const k = nw < 0 ? 1 : shade(h - nw);
-					r = t[a] * k; g = t[a + 1] * k; b = t[a + 2] * k;
+					this.base[o] = t[a]; this.base[o + 1] = t[a + 1]; this.base[o + 2] = t[a + 2];
+					this.heights[i] = e.topY[col];
+					this.flat[i] = 0;
 				}
-				this.rgba[o] = r;
-				this.rgba[o + 1] = g;
-				this.rgba[o + 2] = b;
+			}
+		}
+		// This chunk, plus the first column and row of its east and south neighbours: their shading
+		// reads this chunk's heights, and the chunks may arrive in any order.
+		this.shadeRect(x0, z0, Math.min(MAP_W, x0 + CHUNK_SIZE_X + 1), Math.min(MAP_H, z0 + CHUNK_SIZE_Z + 1));
+	}
+
+	private shadeRect(x0: number, z0: number, x1: number, z1: number): void {
+		for (let z = z0; z < z1; z++) {
+			for (let x = x0; x < x1; x++) {
+				const i = z * MAP_W + x;
+				const h = this.heights[i];
+				if (h < 0) continue; // fog: left as it is
+				const nw = x > 0 && z > 0 ? this.heights[(z - 1) * MAP_W + x - 1] : -1;
+				const k = this.flat[i] === 1 || nw < 0 ? 1 : shade(h - nw);
+				const o = i * 3, p = i * 4;
+				this.rgba[p] = this.base[o] * k;
+				this.rgba[p + 1] = this.base[o + 1] * k;
+				this.rgba[p + 2] = this.base[o + 2] * k;
 			}
 		}
 	}
@@ -170,7 +210,7 @@ export function headingOnMap(yaw: number): number {
 	return -yaw;
 }
 
-/** The view a map opens with: centred on the player, close enough to see the neighbourhood. */
+/** The view a map opens with: centred on the player, far enough out to see most of the world. */
 export function openingView(px: number, pz: number, w: number, h: number): MapView {
-	return clampView({ cx: px, cz: pz, scale: 4 }, w, h);
+	return clampView({ cx: px, cz: pz, scale: 2 }, w, h);
 }

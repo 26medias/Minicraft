@@ -18,7 +18,7 @@ import {
 	worldToScreen,
 	zoomAt,
 } from './world-map-model';
-import type { MapWorld } from './minimap-model';
+import { ColumnCache, type MapWorld } from './minimap-model';
 
 const STONE = BLOCK_BY_NAME['stone'].id;
 const GRASS = BLOCK_BY_NAME['grass_block'].id;
@@ -135,6 +135,40 @@ describe('map view', () => {
 		// yaw 0 looks −z (north, up); yaw π/2 looks −x (west, left): −90° clockwise from up.
 		expect(headingOnMap(0)).toBeCloseTo(0);
 		expect(headingOnMap(Math.PI / 2)).toBeCloseTo(-Math.PI / 2);
-		expect(openingView(10, 20, W, H)).toEqual({ cx: 10, cz: 20, scale: 4 });
+		expect(openingView(10, 20, W, H)).toEqual({ cx: 10, cz: 20, scale: 2 });
+	});
+});
+
+describe('the generated whole-world layer', () => {
+	const cols = (top: number, y: number) => {
+		const c = flatChunk(0, 0, top, y);
+		const e = (() => { const cache = new ColumnCache(); cache.prepare([c], 1); return cache.lookup(c)!; })();
+		return { top: e.top, floor: e.floor, topY: e.topY };
+	};
+
+	it('fills fog with generated terrain, but never paints over a loaded chunk', () => {
+		const img = new WorldMapImage(greyTable());
+		img.paintGenerated(3, 3, cols(GRASS, 10));
+		expect(img.drawn(3, 3) && !img.explored(3, 3)).toBe(true);
+		expect(img.generatedCount).toBe(1);
+		expect(px(img, 3 * 16 + 5, 3 * 16 + 5)).toEqual([100, 100, 100]);
+
+		// A loaded chunk with a bump wins, and a later generated message for it changes nothing.
+		const real = flatChunk(5, 5, GRASS, 10);
+		real.set(4, 14, 4, STONE);
+		img.update(worldOf([real]), 88, 88, 4);
+		const bump = px(img, 5 * 16 + 4, 5 * 16 + 4);
+		img.paintGenerated(5, 5, cols(GRASS, 10));
+		expect(px(img, 5 * 16 + 4, 5 * 16 + 4)).toEqual(bump);
+		expect(bump[0]).toBeGreaterThan(100);
+	});
+
+	it('re-shades a neighbour edge when the chunk next to it arrives later', () => {
+		const img = new WorldMapImage(greyTable());
+		img.paintGenerated(1, 0, cols(GRASS, 20)); // east chunk first: its west edge has no NW yet
+		expect(px(img, 16, 5)).toEqual([100, 100, 100]);
+		img.paintGenerated(0, 0, cols(GRASS, 10)); // now its NW neighbours are 10 lower: lit
+		expect(px(img, 16, 5)[0]).toBeGreaterThan(100);
+		expect(px(img, 17, 5)).toEqual([100, 100, 100]); // inside the flat chunk: unchanged
 	});
 });

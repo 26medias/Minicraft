@@ -82,6 +82,7 @@ import { Minimap } from './ui/minimap';
 import { layoutLabel, loadKeyboardLayout } from './ui/keyboard-layout';
 import { WorldMap, type MapMarker } from './ui/world-map';
 import { WorldMapImage } from './ui/world-map-model';
+import { drawOrder, type GenColumns } from './ui/world-map-gen';
 import { PlayerList } from './ui/player-list';
 import { playerRows } from './ui/player-list-model';
 import { VoiceMesh, browserVoiceDeps, micNeedsPrompt, voiceSupported } from './net/voice';
@@ -533,6 +534,25 @@ async function main() {
 		const worldMap = new WorldMap(app, mapImage, worldName);
 		/** Multiplayer: the other players for the map (set once the session is wired). null in solo. */
 		let mpMarkers: (() => MapMarker[]) | null = null;
+		// The whole world, generated from the seed in a worker (docs/map.md): 10 s into the game, or at
+		// once when the map is opened before that. Nearest chunks first.
+		let mapGen: Worker | null = null;
+		const startMapGen = () => {
+			if (mapGen) return;
+			try {
+				mapGen = new Worker(new URL('./ui/map.worker.ts', import.meta.url), { type: 'module' });
+			} catch (err) {
+				console.warn('map worker', err);
+				return;
+			}
+			const w = mapGen;
+			w.onmessage = (ev: MessageEvent<GenColumns | { done: true }>) => {
+				if ('done' in ev.data) w.terminate();
+				else mapImage.paintGenerated(ev.data.cx, ev.data.cz, ev.data);
+			};
+			w.postMessage({ seed: world.seed, genVersion: world.genVersion, height: world.height, order: drawOrder(player.position[0], player.position[2]) });
+		};
+		setTimeout(startMapGen, 10_000);
 		const openMap = () => {
 			if (mapOpen || inventoryOpen || frozen || colorPicker.isOpen || pauseOpen) return;
 			mapOpen = true;
@@ -541,6 +561,7 @@ async function main() {
 			hud.setMiningProgress(0);
 			resetKeys();
 			mapImage.update(world, player.position[0], player.position[2], 64);
+			startMapGen();
 			worldMap.open({ x: player.position[0], z: player.position[2], yaw: cam.yaw });
 			if (document.pointerLockElement) document.exitPointerLock();
 		};
@@ -1360,7 +1381,7 @@ async function main() {
 				playtime, mp: mpDebug, cracks, camera: renderer.camera, cloudUniforms: CLOUD_UNIFORMS,
 				markDirtyCalls: () => markDirtyCalls,
 				pause: { isOpen: () => pauseOpen, controlsShown: () => pauseMenu.controlsShown, quitting: () => quitting },
-				map: { isOpen: () => mapOpen, view: () => worldMap.viewState(), explored: (cx: number, cz: number) => mapImage.explored(cx, cz) },
+				map: { isOpen: () => mapOpen, view: () => worldMap.viewState(), explored: (cx: number, cz: number) => mapImage.explored(cx, cz), drawn: (cx: number, cz: number) => mapImage.drawn(cx, cz), generated: () => mapImage.generatedCount },
 				worldHash: (chunks: Array<[number, number]>) => worldHash(world, chunks),
 				refReplay: (actions: RefAction[], o: Omit<RefReplayOpts, 'seed' | 'height' | 'gen'>) =>
 					refReplay(actions, { ...o, seed: world.seed, height: world.height, gen: world.genVersion }),

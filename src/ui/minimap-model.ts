@@ -92,7 +92,8 @@ function highestNonEmptyLayer(blocks: Uint16Array, height: number): number {
 	return -1;
 }
 
-function buildColumns(chunk: Chunk): ColumnEntry {
+/** The column summary of one chunk (the map worker calls it on generated chunks too). */
+export function buildColumns(chunk: Chunk): ColumnEntry {
 	const layer = CHUNK_SIZE_X * CHUNK_SIZE_Z;
 	const top = new Uint16Array(layer);
 	const floor = new Uint16Array(layer);

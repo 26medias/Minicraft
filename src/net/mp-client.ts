@@ -5,7 +5,7 @@
  *   when nothing was sent for 2 s, and 6 s without any message closes the socket as `lost`.
  * - Reconnecting is the caller's job (a page reload, spec §7.5); this class reports the state once.
  */
-import { CLOSE, type ErrorMsg, type Hello, type ServerMsg, type Welcome } from './protocol';
+import { CLOSE, type ErrorMsg, type Hello, type ServerMsg, type TagLimits, type Welcome } from './protocol';
 import type { StorageLike } from './mp-sync';
 import { isKnownGen } from '../engine/world/generation';
 
@@ -68,6 +68,8 @@ export class MpClient {
 	private done = false;
 	/** `welcome.you`, once known. */
 	private you: number | null = null;
+	/** `welcome.tags`: the server's geotag limits, or null (not welcomed yet, or a server without tags). */
+	private limits: TagLimits | null = null;
 	/** The last `error` message received, for the fatal-close handler (spec §5). */
 	private lastError: ErrorMsg | undefined = undefined;
 
@@ -98,6 +100,11 @@ export class MpClient {
 		return true;
 	}
 
+	/** The server's geotag limits from `welcome`, or null: the site draws tags only when this is set. */
+	get tagLimits(): TagLimits | null {
+		return this.limits;
+	}
+
 	/** A deliberate, normal close (freeze, Menu): no state is reported. */
 	close(code = 1000): void {
 		if (this.done) return;
@@ -108,7 +115,8 @@ export class MpClient {
 	private onOpen(): void {
 		if (this.done) return;
 		this.lastRecv = this.clock.now();
-		this.send(this.hello);
+		// Geotags (docs/geotags.md): opt in on every hello. An old server ignores the field.
+		this.send({ ...this.hello, tags: true });
 		this.handlers.onState('open');
 	}
 
@@ -137,6 +145,7 @@ export class MpClient {
 				return;
 			}
 			this.you = m.you;
+			this.limits = m.tags ?? null;
 			this.handlers.onWelcome(m);
 			return;
 		}

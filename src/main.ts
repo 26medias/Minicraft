@@ -74,6 +74,8 @@ import { LeavingCountdown, leavingText } from './game/leaving';
 import { resolveMpSpawn } from './game/mp-spawn';
 import { tntKey } from './game/tnt';
 import { MpClient } from './net/mp-client';
+import { GeotagStore } from './net/geotags';
+import { geotagsEnabled } from './net/geotag-switch';
 import { MpSync } from './net/mp-sync';
 import { mpApiFromEnv } from './net/mp-api';
 import { decodeSnapshot } from './net/snapshot';
@@ -100,7 +102,7 @@ import { loadMpPrefs } from './persistence/mp-prefs';
 import { skinColor } from './data/skins.data';
 import type { PlayerSave } from './persistence/adapter';
 import { overlayCells, refReplay, worldHash, type RefAction, type RefReplayOpts } from './dev/mp-oracle';
-import type { ServerMsg } from './net/protocol';
+import type { GeoTag, ServerMsg } from './net/protocol';
 
 const REACH = 6;
 /** Gate-2 K1: no `welcome` (plus its snapshot) within this long → the Multiplayer screen, sleeping. */
@@ -548,6 +550,8 @@ async function main() {
 		const worldMap = new WorldMap(app, mapImage, worldName);
 		/** Multiplayer: the other players for the map (set once the session is wired). null in solo. */
 		let mpMarkers: (() => MapMarker[]) | null = null;
+		/** Multiplayer with geotags on: the visible geotags for the map (set once the session is wired). null in solo, and when hidden. */
+		let mpTags: (() => readonly GeoTag[]) | null = null;
 		// The whole world, generated from the seed in a worker (docs/map.md): 10 s into the game, or at
 		// once when the map is opened before that. Nearest chunks first.
 		let mapGen: Worker | null = null;
@@ -916,7 +920,7 @@ async function main() {
 				lastMapPaint = now;
 				mapImage.update(world, player.position[0], player.position[2], mapOpen ? 8 : 1);
 			}
-			if (mapOpen) worldMap.draw({ x: player.position[0], z: player.position[2], yaw: cam.yaw }, mpMarkers?.() ?? []);
+			if (mapOpen) worldMap.draw({ x: player.position[0], z: player.position[2], yaw: cam.yaw }, mpMarkers?.() ?? [], mpTags?.() ?? []);
 			audio.frame(now, mi, loop.paused);
 			perfOverlay.tick(now, { t: now, frameMs, tickMs }, () => {
 				const mem = (performance as { memory?: { usedJSHeapSize: number } }).memory;
@@ -1053,7 +1057,7 @@ async function main() {
 			document.addEventListener('visibilitychange', tickPlaytime);
 		}
 		/** DEV oracle (plan I2): the session's parts, and every server message but `tick`, in arrival order. */
-		let mpDebug: { sync: MpSync; client: MpClient; remote: RemotePlayers; overlay: ChunkOverlay; log: ServerMsg[]; overlayCells: () => number[]; voice: VoiceMesh | null } | null = null;
+		let mpDebug: { sync: MpSync; client: MpClient; remote: RemotePlayers; overlay: ChunkOverlay; log: ServerMsg[]; overlayCells: () => number[]; voice: VoiceMesh | null; tags: GeotagStore | null } | null = null;
 		if (mp && mpSync) wireMultiplayer(mp, mpSync);
 
 		/**
@@ -1067,6 +1071,9 @@ async function main() {
 			loop.mp = { overlay: mp.overlay };
 			const remote = new RemotePlayers(renderer.scene);
 			const minimap = new Minimap(app, colorTableFromAtlas(atlas), world.wraps);
+			// Geotags (docs/geotags.md): only here, in multiplayer, and only if the server sent welcome.tags and the
+			// device has not hidden them (localStorage mc.hideGeotags). No store means nothing is routed and nothing is drawn.
+			const tagStore = geotagsEnabled(client.tagLimits, (k) => localStorage.getItem(k)) ? new GeotagStore() : null;
 			const who = new Map<number, { name: string; skin: string; bot: boolean; voice: boolean; ready: boolean }>();
 			const addPlayer = (id: number, name: string, skin: string, bot: boolean, voiceOn = false, ready = false) => {
 				if (id === you) return;
@@ -1143,6 +1150,7 @@ async function main() {
 			};
 
 			mpMarkers = () => remote.positions().map((p) => ({ id: p.id, name: p.name, skin: p.skin, x: p.x, z: p.z, bot: p.bot }));
+			if (tagStore) mpTags = () => tagStore.all();
 
 			mpStopVoice = () => {
 				voiceEnded = true;
@@ -1249,6 +1257,11 @@ async function main() {
 					case 'voice':
 						voice?.receive(m);
 						break;
+					case 'tags':
+					case 'tag':
+					case 'tag-gone':
+						tagStore?.apply(m);
+						break;
 					case 'vstate': {
 						const p = m.by !== undefined ? who.get(m.by) : undefined;
 						if (p && m.by !== undefined) {
@@ -1297,7 +1310,7 @@ async function main() {
 				}
 				cracks.retain(keep);
 				remote.update(now, renderer.camera, miners);
-				minimap.update(now, world, player, cam.yaw, remote.positions());
+				minimap.update(now, world, player, cam.yaw, remote.positions(), tagStore ? tagStore.all() : []);
 				if (now - lastPosAt < POS_EVERY_MS) return;
 				const [x, y, z] = player.position;
 				const key = `${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)},${cam.yaw.toFixed(3)},${cam.pitch.toFixed(3)}`;
@@ -1318,6 +1331,7 @@ async function main() {
 				if (loop.mpDisconnected) return;
 				loop.mpDisconnected = true;
 				mpStopVoice?.();
+				tagStore?.clear();
 				audio.silence();
 				closeInventory();
 				closeMap(false);
@@ -1348,7 +1362,7 @@ async function main() {
 				}).start();
 			}, freezeForNetwork);
 
-			if (import.meta.env.DEV) mpDebug = { sync, client, remote, overlay: mp.overlay, log: debugLog, overlayCells: () => overlayCells(mp.overlay), get voice() { return voice; } };
+			if (import.meta.env.DEV) mpDebug = { sync, client, remote, overlay: mp.overlay, log: debugLog, overlayCells: () => overlayCells(mp.overlay), get voice() { return voice; }, tags: tagStore };
 		}
 		// Pause menu (spec §3). Return to Game asks for the lock and leaves the menu up: the menu
 		// closes only when the lock is really granted, so a refusal (Chromium's ~1.5 s cooldown after

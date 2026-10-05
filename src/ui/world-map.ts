@@ -2,6 +2,8 @@
 // close. North is up. The picture is WorldMapImage (what this session has seen); the maths is in
 // world-map-model.ts.
 import { skinColor } from '../data/skins.data';
+import type { GeoTag } from '../net/protocol';
+import { tagColor } from './geotag-style';
 import { WORLD_CHUNKS_X, WORLD_CHUNKS_Z } from '../engine/world/coords';
 import { paintPreview } from './skin-preview';
 import {
@@ -13,6 +15,8 @@ import {
 	openingView,
 	panBy,
 	screenToWorld,
+	showTagLabel,
+	tagOnScreen,
 	worldToScreen,
 	zoomAt,
 	clampView,
@@ -123,8 +127,8 @@ export class WorldMap {
 		return { ...this.view };
 	}
 
-	/** Every frame while open: the terrain if it changed, then the markers. */
-	draw(me: MapMe, others: readonly MapMarker[]): void {
+	/** Every frame while open: the terrain if it changed, then the geotags, then the markers. */
+	draw(me: MapMe, others: readonly MapMarker[], tags: readonly GeoTag[] = []): void {
 		if (!this.open_ || !this.ctx) return;
 		this.me = me;
 		this.resize();
@@ -163,6 +167,7 @@ export class WorldMap {
 		ctx.lineWidth = 2;
 		ctx.strokeRect(o.x, o.y, MAP_W * s, MAP_H * s);
 
+		for (const t of tags) this.drawTag(ctx, t);
 		for (const m of others) this.drawFriend(ctx, m);
 		this.drawMe(ctx);
 		const done = this.image.generatedCount;
@@ -245,6 +250,32 @@ export class WorldMap {
 	}
 
 	// ── markers ──
+
+	/** A visible geotag's footprint (each half of a seam box), a label when zoomed in. No tooltip. */
+	private drawTag(ctx: CanvasRenderingContext2D, t: GeoTag): void {
+		const s = tagOnScreen(this.view, this.w(), this.h(), t.box);
+		if (!s) return;
+		const color = tagColor(t.type);
+		for (const r of s.rects) {
+			ctx.fillStyle = color;
+			ctx.globalAlpha = s.large ? 0.18 : 0.8;
+			ctx.fillRect(r.x, r.y, r.w, r.h);
+			ctx.globalAlpha = 1;
+			ctx.lineWidth = s.large ? 2 : 1;
+			ctx.strokeStyle = s.large ? color : 'rgba(0, 0, 0, 0.7)';
+			ctx.strokeRect(r.x + 0.5, r.y + 0.5, Math.max(0, r.w - 1), Math.max(0, r.h - 1));
+		}
+		if (!showTagLabel(this.view.scale, t.label)) return;
+		if (s.anchor.x < 0 || s.anchor.x > this.w() || s.anchor.y < 0 || s.anchor.y > this.h()) return;
+		ctx.font = '600 12px sans-serif';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'bottom';
+		const tw = ctx.measureText(t.label).width;
+		ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+		ctx.fillRect(s.anchor.x - tw / 2 - 4, s.anchor.y - 18, tw + 8, 16);
+		ctx.fillStyle = '#FFFFFF';
+		ctx.fillText(t.label, s.anchor.x, s.anchor.y - 3);
+	}
 
 	private drawMe(ctx: CanvasRenderingContext2D): void {
 		const p = worldToScreen(this.view, this.w(), this.h(), this.me.x, this.me.z);

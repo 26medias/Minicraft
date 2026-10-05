@@ -1,6 +1,8 @@
 // The round, rotating multiplayer minimap (spec §7.6). Geometry and colouring live in minimap-model.ts.
 import { skinColor } from '../data/skins.data';
 import { nearImageX } from '../engine/world/coords';
+import type { GeoTag } from '../net/protocol';
+import { tagColor } from './geotag-style';
 import {
 	ColumnCache,
 	MAP_CELLS,
@@ -9,6 +11,7 @@ import {
 	fillMap,
 	heightArrow,
 	mapRotation,
+	minimapTagRect,
 	toMap,
 	type MapWorld,
 } from './minimap-model';
@@ -50,7 +53,14 @@ export class Minimap {
 	}
 
 	/** Call every frame; redraws at 10 Hz. `yaw` is the camera's. */
-	update(now: number, world: MapWorld, player: MinimapPlayer, yaw: number, others: readonly MinimapOther[]): void {
+	update(
+		now: number,
+		world: MapWorld,
+		player: MinimapPlayer,
+		yaw: number,
+		others: readonly MinimapOther[],
+		tags: readonly GeoTag[] = [],
+	): void {
 		if (now - this.lastDraw < REDRAW_MS) return;
 		this.lastDraw = now;
 		const ctx = this.ctx;
@@ -80,6 +90,8 @@ export class Minimap {
 			MAP_CELLS * cell,
 			MAP_CELLS * cell,
 		);
+		// Geotags: inside the same clipped, rotated frame as the terrain, so they turn with it and the circle clips them.
+		this.drawTags(ctx, px, pz, tags);
 		ctx.restore();
 
 		ctx.save();
@@ -87,6 +99,23 @@ export class Minimap {
 		for (const o of others) this.drawDot(ctx, px, py, pz, yaw, o);
 		this.drawSelf(ctx);
 		ctx.restore();
+	}
+
+	/** Visible geotags as footprints (docs/geotags.md): a solid chip, or an outline plus a faint fill when large. No label. */
+	private drawTags(ctx: CanvasRenderingContext2D, px: number, pz: number, tags: readonly GeoTag[]): void {
+		const cell = RADIUS / MAP_RADIUS_BLOCKS;
+		for (const t of tags) {
+			const r = minimapTagRect(t.box, px, pz, this.wraps, cell);
+			if (!r) continue;
+			const color = tagColor(t.type);
+			ctx.fillStyle = color;
+			ctx.globalAlpha = r.large ? 0.18 : 0.85;
+			ctx.fillRect(r.x, r.y, r.w, r.h);
+			ctx.globalAlpha = 1;
+			ctx.lineWidth = 1;
+			ctx.strokeStyle = r.large ? color : 'rgba(0, 0, 0, 0.6)';
+			ctx.strokeRect(r.x + 0.5, r.y + 0.5, Math.max(0, r.w - 1), Math.max(0, r.h - 1));
+		}
 	}
 
 	remove(): void {

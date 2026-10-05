@@ -95,7 +95,7 @@ describe('MpClient transport', () => {
 		expect(ws.binaryType).toBe('arraybuffer');
 		expect(states).toEqual([['connecting', undefined]]);
 		ws.open();
-		expect(JSON.parse(ws.sent[0])).toEqual(hello);
+		expect(JSON.parse(ws.sent[0])).toEqual({ ...hello, tags: true });
 		expect(states.at(-1)).toEqual(['open', undefined]);
 	});
 
@@ -290,5 +290,41 @@ describe('MpClient close codes (spec §5)', () => {
 		clock.advance(6000);
 		ws.serverClose(4009);
 		expect(states.filter(([s]) => s === 'lost' || s === 'fatal')).toHaveLength(1);
+	});
+});
+
+describe('MpClient geotags', () => {
+	// Red on: MpClient sending the caller's hello untouched (the site would never be sent a tag).
+	it('opts in to tags on every hello, without touching the caller hello', () => {
+		const { ws } = make();
+		ws.open();
+		expect(JSON.parse(ws.sent[0]).tags).toBe(true);
+		expect(hello).not.toHaveProperty('tags');
+	});
+
+	// Red on: a tagLimits that is true/non-null before the welcome (or always), so the kill switch cannot tell an old server.
+	it('tagLimits is null until a welcome that carries tags', () => {
+		const { client, ws } = make();
+		expect(client.tagLimits).toBeNull();
+		ws.open();
+		ws.recv(welcome);
+		expect(client.tagLimits).toBeNull();
+	});
+
+	// Red on: tagLimits read from the hello, or never recorded.
+	it('tagLimits is the welcome.tags of a server that supports tags', () => {
+		const { client, ws } = make();
+		const limits = { maxPerWorld: 4000, maxPerTagger: 2000, maxData: 4096, maxBytesWorld: 2097152, maxBytesTagger: 1048576 };
+		ws.open();
+		ws.recv({ ...welcome, tags: limits });
+		expect(client.tagLimits).toEqual(limits);
+	});
+
+	// Red on: recording the limits of a welcome the gen gate refused.
+	it('a refused welcome (unknown generator) records no limits', () => {
+		const { client, ws } = make();
+		ws.open();
+		ws.recv({ ...welcome, world: { ...welcome.world, gen: 99 }, tags: { maxPerWorld: 1, maxPerTagger: 1, maxData: 1, maxBytesWorld: 1, maxBytesTagger: 1 } });
+		expect(client.tagLimits).toBeNull();
 	});
 });

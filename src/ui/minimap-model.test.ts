@@ -4,15 +4,19 @@ import { AIR, BLOCK_BY_NAME, WATER } from '../data/blocks.data';
 import {
 	ColumnCache,
 	DARK_GREY,
+	LARGE_TAG_BLOCKS,
 	MAP_CELLS,
 	MAP_RADIUS_BLOCKS,
+	MIN_TAG_PX,
 	columnColor,
 	fillMap,
 	heightArrow,
 	mapRotation,
+	minimapTagRect,
 	toMap,
 	type MapWorld,
 } from './minimap-model';
+import type { GeoBox } from '../net/geotag-box';
 
 const R_PX = 80;
 const STONE = BLOCK_BY_NAME['stone'].id;
@@ -248,5 +252,79 @@ describe('fillMap', () => {
 		const home = chunks.find((c) => c.cx === 5 && c.cz === 5)!;
 		expect(cache.lookup(home)).toBeDefined();
 		expect(chunks.filter((c) => cache.lookup(c)).length).toBe(1);
+	});
+});
+
+describe('minimapTagRect (geotags)', () => {
+	const CELL = R_PX / MAP_RADIUS_BLOCKS; // px per block, as Minimap computes it (RADIUS / MAP_RADIUS_BLOCKS)
+	// The reference seam box: x 505..511 and 0..6 (14 wide), z 100..104.
+	const SEAM: GeoBox = [505, 10, 100, 6, 12, 104];
+
+	// Red on: placing the box by its raw x0 (505) instead of the nearest image of its centre: from x = 2 the box is
+	// then 503 blocks away and is culled (null), so the seam box vanishes exactly where the player stands.
+	it('a seam box seen from just east of the seam is drawn across it', () => {
+		const r = minimapTagRect(SEAM, 2, 102, true, CELL);
+		expect(r).not.toBeNull();
+		expect(r!.x).toBeCloseTo(-9 * CELL, 6); // image at x = -7 .. 7, player at 2
+		expect(r!.w).toBeCloseTo(14 * CELL, 6);
+		expect(r!.y).toBeCloseTo(-2 * CELL, 6);
+		expect(r!.h).toBeCloseTo(5 * CELL, 6);
+		expect(r!.large).toBe(false);
+	});
+
+	// Red on: wrapping the player instead of the box (or using the x1 end for the image): from x = 509 the box is
+	// 505..518 and starts 4 blocks west of the player; a mutant that picks the image by x1 puts it 508 blocks away.
+	it('the same seam box seen from just west of the seam is drawn at its upper image', () => {
+		const r = minimapTagRect(SEAM, 509, 102, true, CELL);
+		expect(r).not.toBeNull();
+		expect(r!.x).toBeCloseTo(-4 * CELL, 6);
+		expect(r!.w).toBeCloseTo(14 * CELL, 6);
+	});
+
+	// Red on: any code that treats a seam box as "the other way round" (width x1 - x0 + 1 < 0).
+	it('a seam box is far away from the middle of the world: culled', () => {
+		expect(minimapTagRect(SEAM, 300, 102, true, CELL)).toBeNull();
+	});
+
+	// Red on: wrapping only boxes that look like they wrap (x0 > x1): box 10..20 seen from x = 508 is 14 blocks east.
+	it('a plain box just across the seam is drawn at its near image', () => {
+		const r = minimapTagRect([10, 0, 0, 20, 0, 0], 508, 0, true, CELL);
+		expect(r).not.toBeNull();
+		expect(r!.x).toBeCloseTo(14 * CELL, 6);
+		expect(r!.w).toBeCloseTo(11 * CELL, 6);
+	});
+
+	it('a plain box is placed by plain subtraction', () => {
+		const r = minimapTagRect([100, 0, 0, 110, 0, 0], 105, 0, true, CELL);
+		expect(r!.x).toBeCloseTo(-5 * CELL, 6);
+		expect(r!.w).toBeCloseTo(11 * CELL, 6);
+	});
+
+	// Red on: no culling, or culling on x0 only (a box whose near edge is off the square but whose far edge is in).
+	it('culls by bounding box: wholly outside is null, a partial overlap is drawn', () => {
+		expect(minimapTagRect([200, 0, 100, 210, 0, 110], 105, 105, true, CELL)).toBeNull(); // far east
+		expect(minimapTagRect([0, 0, 100, 4, 0, 110], 105, 105, true, CELL)).toBeNull(); // far west
+		expect(minimapTagRect([100, 0, 200, 110, 0, 210], 105, 105, true, CELL)).toBeNull(); // far south
+		const partial = minimapTagRect([50, 0, 100, 60, 0, 110], 105, 105, true, CELL); // right edge at -45 blocks
+		expect(partial).not.toBeNull();
+		expect(partial!.x).toBeCloseTo(-55 * CELL, 6);
+	});
+
+	// Red on: no minimum size (a one-block door tag is 1.7 px and cannot be seen), or growing it off-centre.
+	it('a one-block tag grows to MIN_TAG_PX around its own centre', () => {
+		const r = minimapTagRect([50, 0, 50, 50, 0, 50], 45, 45, true, CELL);
+		expect(r!.w).toBe(MIN_TAG_PX);
+		expect(r!.h).toBe(MIN_TAG_PX);
+		expect(r!.x + r!.w / 2).toBeCloseTo(5.5 * CELL, 6); // centre of the cell at +5 blocks
+		expect(r!.y + r!.h / 2).toBeCloseTo(5.5 * CELL, 6);
+	});
+
+	// Red on: a large flag that ignores z, or one set from the pixel size (which changes with the map size).
+	it('large means more than LARGE_TAG_BLOCKS on either side', () => {
+		expect(LARGE_TAG_BLOCKS).toBe(24);
+		expect(minimapTagRect([100, 0, 100, 109, 0, 109], 105, 105, true, CELL)!.large).toBe(false); // 10 x 10
+		expect(minimapTagRect([100, 0, 100, 139, 0, 109], 105, 105, true, CELL)!.large).toBe(true); // 40 wide
+		expect(minimapTagRect([100, 0, 100, 100, 0, 129], 105, 105, true, CELL)!.large).toBe(true); // 30 deep
+		expect(minimapTagRect([100, 0, 100, 123, 0, 109], 105, 105, true, CELL)!.large).toBe(false); // 24 wide: not over
 	});
 });

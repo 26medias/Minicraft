@@ -1,7 +1,8 @@
 // Pure minimap geometry and terrain colouring (spec §7.6). No DOM: the canvas lives in minimap.ts.
 import { AIR, isLiquid } from '../data/blocks.data';
 import type { Chunk } from '../engine/world/chunk';
-import { CHUNK_SIZE_X, CHUNK_SIZE_Z } from '../engine/world/coords';
+import { CHUNK_SIZE_X, CHUNK_SIZE_Z, nearImageX } from '../engine/world/coords';
+import { boxCentreX, boxSpanX, type GeoBox } from '../net/geotag-box';
 
 /** The map covers a radius of 48 blocks around the player. */
 export const MAP_RADIUS_BLOCKS = 48;
@@ -222,4 +223,49 @@ export function fillMap(
 			}
 		}
 	}
+}
+
+/** A tag never draws smaller than this, in px: a one-block door would be under 2 px. */
+export const MIN_TAG_PX = 3;
+/** More than this many blocks on either side: drawn as an outline plus a faint fill. */
+export const LARGE_TAG_BLOCKS = 24;
+
+/** A tag footprint in px in the rotated map frame: origin at the player, x right, y down (+z). */
+export type TagRect = { x: number; y: number; w: number; h: number; large: boolean };
+
+/**
+ * Where a geotag's footprint sits on the minimap, or null when it cannot touch the map. The box is
+ * placed by the nearest image of its centre (`nearImageX`, the same trick as another player across the
+ * seam), so a seam box (x0 > x1) is one rectangle straight across the seam, and a box 512 blocks away
+ * is never drawn twice: the box span cap (256) means at most one image is ever within 48 blocks.
+ * The centre is C1's `boxCentreX` (block-edge units, `x0 + span / 2` mod 512: the box covers [x0, x0 + span));
+ * `nearImageX` only reads it modulo 512, so a seam box 505..6 (centre 0) and a plain box pick their image the
+ * same way. `cell` is px per block. Do not use `toMap` for the corners: it pins to the rim.
+ */
+export function minimapTagRect(
+	box: GeoBox,
+	px: number,
+	pz: number,
+	wraps: boolean,
+	cell: number,
+	radiusBlocks: number = MAP_RADIUS_BLOCKS,
+): TagRect | null {
+	const spanX = boxSpanX(box);
+	const spanZ = box[5] - box[2] + 1;
+	const centreX = nearImageX(boxCentreX(box), px, wraps);
+	let w = spanX * cell;
+	let h = spanZ * cell;
+	let x = (centreX - spanX / 2 - px) * cell;
+	let y = (box[2] - pz) * cell;
+	if (w < MIN_TAG_PX) {
+		x -= (MIN_TAG_PX - w) / 2;
+		w = MIN_TAG_PX;
+	}
+	if (h < MIN_TAG_PX) {
+		y -= (MIN_TAG_PX - h) / 2;
+		h = MIN_TAG_PX;
+	}
+	const lim = radiusBlocks * cell;
+	if (x >= lim || x + w <= -lim || y >= lim || y + h <= -lim) return null;
+	return { x, y, w, h, large: spanX > LARGE_TAG_BLOCKS || spanZ > LARGE_TAG_BLOCKS };
 }

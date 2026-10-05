@@ -3,6 +3,7 @@ import { AIR } from '../data/blocks.data';
 import type { Chunk } from '../engine/world/chunk';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z, WORLD_CHUNKS_X, WORLD_CHUNKS_Z } from '../engine/world/coords';
 import { ColumnCache, LIQUID_ALPHA, type ColumnEntry, type MapWorld } from './minimap-model';
+import { splitSeam, type GeoBox } from '../net/geotag-box';
 
 /** The world is finite: the map image is one pixel per column. */
 export const MAP_W = CHUNK_SIZE_X * WORLD_CHUNKS_X;
@@ -213,4 +214,84 @@ export function headingOnMap(yaw: number): number {
 /** The view a map opens with: centred on the player, far enough out to see most of the world. */
 export function openingView(px: number, pz: number, w: number, h: number): MapView {
 	return clampView({ cx: px, cz: pz, scale: 2 }, w, h);
+}
+
+// ── geotags ──
+
+/** A tag never draws smaller than this, in screen px. */
+export const MIN_TAG_PX_MAP = 4;
+/** A footprint bigger than this on screen (either side) is an outline plus a faint fill. */
+export const LARGE_TAG_PX = 48;
+/** Labels appear once the scale (px per block) reaches this, the same zoom where chunk lines appear. */
+export const TAG_LABEL_SCALE = 6;
+
+/** A footprint in blocks, half-open: x in [x0, x1), z in [z0, z1). */
+export type MapRect = { x0: number; x1: number; z0: number; z1: number };
+export type ScreenRect = { x: number; y: number; w: number; h: number };
+export type TagScreen = { rects: ScreenRect[]; large: boolean; anchor: { x: number; y: number } };
+
+/**
+ * The box seen from above. The map is one non-repeating image, so a seam box is two rectangles
+ * (`splitSeam`: [x0, 512) and [0, x1 + 1)); drawing it at x +/- 512 would land in the dark margin.
+ */
+export function tagFootprints(box: GeoBox): MapRect[] {
+	return splitSeam(box).map(([from, to]) => ({ x0: from, x1: to, z0: box[2], z1: box[5] + 1 }));
+}
+
+/**
+ * A cheap test (a few multiplications, no objects created): false means no part of the box can be on the w x h screen (it may say true
+ * for a box that then turns out to be off screen, never the reverse). `tagOnScreen` runs it first, so with the M
+ * map open and thousands of tags in the world, a tag that is off screen costs a few multiplications and no
+ * objects (no seam ranges, no screen rectangles). The padding covers the growth to MIN_TAG_PX_MAP.
+ */
+export function tagMayShow(v: MapView, w: number, h: number, box: GeoBox): boolean {
+	const s = v.scale;
+	const ox = w / 2 - v.cx * s;
+	const oz = h / 2 - v.cz * s;
+	const pad = MIN_TAG_PX_MAP;
+	if (oz + (box[5] + 1) * s + pad <= 0 || oz + box[2] * s - pad >= h) return false;
+	if (box[0] <= box[3]) return ox + (box[3] + 1) * s + pad > 0 && ox + box[0] * s - pad < w;
+	// A seam box is [x0, 512) and [0, x1 + 1): it may show if either half may.
+	return (ox + 512 * s + pad > 0 && ox + box[0] * s - pad < w) || (ox + (box[3] + 1) * s + pad > 0 && ox - pad < w);
+}
+
+/**
+ * The footprint's screen rectangles (each half of a seam box on its own, culled against the w x h
+ * screen), whether it is large on screen, and where its label hangs (the top centre of the widest
+ * rectangle). Null when nothing is on screen.
+ */
+export function tagOnScreen(v: MapView, w: number, h: number, box: GeoBox): TagScreen | null {
+	if (!tagMayShow(v, w, h, box)) return null;
+	const rects: ScreenRect[] = [];
+	let large = false;
+	let widest = -1;
+	let anchor = { x: 0, y: 0 };
+	for (const f of tagFootprints(box)) {
+		const p = worldToScreen(v, w, h, f.x0, f.z0);
+		let rw = (f.x1 - f.x0) * v.scale;
+		let rh = (f.z1 - f.z0) * v.scale;
+		let x = p.x;
+		let y = p.y;
+		if (rw > LARGE_TAG_PX || rh > LARGE_TAG_PX) large = true;
+		if (rw < MIN_TAG_PX_MAP) {
+			x -= (MIN_TAG_PX_MAP - rw) / 2;
+			rw = MIN_TAG_PX_MAP;
+		}
+		if (rh < MIN_TAG_PX_MAP) {
+			y -= (MIN_TAG_PX_MAP - rh) / 2;
+			rh = MIN_TAG_PX_MAP;
+		}
+		if (x >= w || x + rw <= 0 || y >= h || y + rh <= 0) continue;
+		rects.push({ x, y, w: rw, h: rh });
+		if (rw > widest) {
+			widest = rw;
+			anchor = { x: x + rw / 2, y };
+		}
+	}
+	return rects.length > 0 ? { rects, large, anchor } : null;
+}
+
+/** A label only when zoomed in and the tag has one. */
+export function showTagLabel(scale: number, label: string): boolean {
+	return scale >= TAG_LABEL_SCALE && label.length > 0;
 }

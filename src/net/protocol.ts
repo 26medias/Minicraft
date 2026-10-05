@@ -5,6 +5,7 @@
  */
 import type { PlayerSave } from '../persistence/adapter';
 import type { Face } from '../data/blocks.data';
+import type { GeoBox } from './geotag-box';
 
 /** Protocol version sent in `hello`. The server accepts [1, 1]. */
 export const PROTO = 1;
@@ -74,6 +75,8 @@ export type Hello = {
 	ver: number;
 	/** Only `true` marks a bot; the game never sends this field. */
 	bot?: boolean;
+	/** Only `true`: opts in to geotags (`welcome.tags`, the tag frames). An older server ignores it. */
+	tags?: boolean;
 };
 
 export type Pos = { t: 'pos'; x: number; y: number; z: number; yaw: number; pitch: number };
@@ -114,6 +117,64 @@ export type VoiceMsg = { t: 'voice'; to?: number; by?: number; kind: VoiceKind; 
  * `ready`. `by` is set by the server when it relays.
  */
 export type VstateMsg = { t: 'vstate'; on: boolean; ready: boolean; by?: number };
+
+/** One geotag as it travels (geotags spec §3.1). `data` is always an object (`{}` when empty). */
+export type GeoTag = {
+	id: number;
+	type: string;
+	key: string;
+	box: GeoBox;
+	visible: boolean;
+	label: string;
+	/** The tagger's NameKey. */
+	tagger: string;
+	/** The tagger's display name. */
+	by: string;
+	rev: number;
+	/** Unix ms. */
+	created: number;
+	updated: number;
+	data: Record<string, unknown>;
+};
+
+/** Every `err` of a `tag-ack` (spec §3.5). The bot SDK adds `unsupported`, `timeout` and `closed` on its own. */
+export const TAG_ERR_CODES = [
+	'denied',
+	'not-yours',
+	'no-such-tag',
+	'bad-msg',
+	'bad-box',
+	'bad-type',
+	'bad-key',
+	'bad-label',
+	'bad-data',
+	'too-big',
+	'full',
+	'stale',
+] as const;
+export type TagErrCode = (typeof TAG_ERR_CODES)[number];
+
+/**
+ * Creates or replaces a geotag (bot clients that sent `hello.tags` only). `rid` (> 0) is echoed in
+ * the `tag-ack`. Without `id`, a `key` the sender already has replaces that tag, so a retry never
+ * duplicates. A replace is total: an omitted `visible` is false, an omitted `data` is `{}`.
+ * `expectRev` fails the replace with `stale` unless the stored `rev` equals it.
+ */
+export type TagSetMsg = {
+	t: 'tag-set';
+	rid: number;
+	id?: number;
+	type: string;
+	key?: string;
+	box: GeoBox;
+	visible?: boolean;
+	label?: string;
+	data?: Record<string, unknown>;
+	expectRev?: number;
+};
+
+/** Removes the sender's own tag. */
+export type TagRmMsg = { t: 'tag-rm'; rid: number; id: number };
 
 // ── server → client ──
 
@@ -171,6 +232,17 @@ export type Welcome = {
 	players: PlayerInfo[];
 	seq: number;
 	catalogMax: number;
+	/** The geotag limits: present only when the hello had `tags: true` and the server supports tags. */
+	tags?: TagLimits;
+};
+
+/** `welcome.tags`: the server's geotag limits (spec §3.3). */
+export type TagLimits = {
+	maxPerWorld: number;
+	maxPerTagger: number;
+	maxData: number;
+	maxBytesWorld: number;
+	maxBytesTagger: number;
 };
 
 /** A server-ordered edit, sent to everyone, author included. */
@@ -188,16 +260,59 @@ export type Left = { t: 'left'; id: number };
 /** Followed by a close with the same code. `min` (the server's minimum client version) is only sent with the "outdated" refusal. */
 export type ErrorMsg = { t: 'error'; code: number; message: string; min?: number };
 
-export type ClientMsg = Hello | Pos | Ping | EditMsg | FxMsg | ExtrasMsg | LeavingMsg | VoiceMsg | VstateMsg;
-export type ServerMsg = Welcome | EditOut | Tick | Join | Left | FxMsg | LeavingMsg | VoiceMsg | VstateMsg | Ping | ErrorMsg;
+/** The reply to every `tag-set` / `tag-rm`: on success `tag` is the stored tag, else `err` says why. */
+export type TagAckMsg = { t: 'tag-ack'; rid: number; ok: boolean; tag?: GeoTag; err?: TagErrCode };
+
+/** One page of the join's full tag list (sent inside the join, ≤ 128 KiB); `tags` is `[]`, never null. */
+export type TagsMsg = { t: 'tags'; tags: GeoTag[]; last: boolean };
+
+/** An upsert of one tag. */
+export type TagMsg = { t: 'tag'; tag: GeoTag };
+
+/** A tag removed (or no longer visible to this client). */
+export type TagGoneMsg = { t: 'tag-gone'; id: number };
+
+export type ClientMsg = Hello | Pos | Ping | EditMsg | FxMsg | ExtrasMsg | LeavingMsg | VoiceMsg | VstateMsg | TagSetMsg | TagRmMsg;
+export type ServerMsg =
+	| Welcome
+	| EditOut
+	| Tick
+	| Join
+	| Left
+	| FxMsg
+	| LeavingMsg
+	| VoiceMsg
+	| VstateMsg
+	| Ping
+	| ErrorMsg
+	| TagAckMsg
+	| TagsMsg
+	| TagMsg
+	| TagGoneMsg;
 
 /** `true` only when A and B are the same union. */
 type SameUnion<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
 /** Every client → server `t`, at run time. `src/net/protocol-docs.test.ts` checks the docs table against it. */
-export const CLIENT_MSG_TYPES = ['hello', 'pos', 'ping', 'edit', 'fx', 'extras', 'leaving', 'voice', 'vstate'] as const;
+export const CLIENT_MSG_TYPES = ['hello', 'pos', 'ping', 'edit', 'fx', 'extras', 'leaving', 'voice', 'vstate', 'tag-set', 'tag-rm'] as const;
 /** Every server → client `t` (the binary snapshot frame has none). */
-export const SERVER_MSG_TYPES = ['welcome', 'edit', 'tick', 'join', 'left', 'fx', 'leaving', 'voice', 'vstate', 'ping', 'error'] as const;
+export const SERVER_MSG_TYPES = [
+	'welcome',
+	'edit',
+	'tick',
+	'join',
+	'left',
+	'fx',
+	'leaving',
+	'voice',
+	'vstate',
+	'ping',
+	'error',
+	'tag-ack',
+	'tags',
+	'tag',
+	'tag-gone',
+] as const;
 
 /** Compile-time proof that the two lists above name exactly the `t` of each union. */
 export const MSG_TYPES_MATCH: [

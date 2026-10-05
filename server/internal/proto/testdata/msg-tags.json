@@ -1,0 +1,31 @@
+{
+	"t": "tags",
+	"tags": [
+		{
+			"id": 42,
+			"type": "road",
+			"key": "city-1/seg-3/road",
+			"box": [
+				505,
+				60,
+				100,
+				6,
+				70,
+				110
+			],
+			"visible": true,
+			"label": "Main St",
+			"tagger": "mayor",
+			"by": "Mayor",
+			"rev": 3,
+			"created": 1790000000000,
+			"updated": 1790000005000,
+			"data": {
+				"segment": "s3",
+				"dir": "e",
+				"half": 2
+			}
+		}
+	],
+	"last": true
+}

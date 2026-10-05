@@ -55,7 +55,7 @@ skins, the minimap, server internals, the running setup) see
 
 | `t` | fields | notes |
 |---|---|---|
-| `hello` | `world, name, skin, bid, proto, gen, resume, ver, bot?` | first message; `skin` is a character id (`milo`, `jj`, …; unknown ids fall back to Milo on the client); a `skin` over 32 bytes, not UTF-8 or with a control character is stored as `""` (Milo); `gen` is the client's generator version; `resume: true` on a reconnect; `ver` is the client build (`CLIENT_VERSION`), missing counts as 0; `bot: true` marks a bot connection (the game never sends this field) |
+| `hello` | `world, name, skin, bid, proto, gen, resume, ver, bot?, tags?` | first message; `skin` is a character id (`milo`, `jj`, …; unknown ids fall back to Milo on the client); a `skin` over 32 bytes, not UTF-8 or with a control character is stored as `""` (Milo); `gen` is the client's generator version; `resume: true` on a reconnect; `ver` is the client build (`CLIENT_VERSION`), missing counts as 0; `bot: true` marks a bot connection (the game never sends this field); `tags: true` opts in to [geotags](#10-geotags) (the site and the bot SDK send it; a server that predates tags ignores it) |
 | `pos` | `x, y, z, yaw, pitch` | at most 10 Hz, only while moving or turning |
 | `ping` |  | every 2 s when nothing else was sent; driven by `setInterval`, so a hidden tab stays alive |
 | `edit` | `cid, ops` | ≤ 2,000 ops (`MAX_OPS_PER_EDIT`); `cid` increases per connection; a batch may touch one cell more than once and is applied in order |
@@ -63,13 +63,15 @@ skins, the minimap, server internals, the running setup) see
 | `extras` | `data` | `{inventory, tools, hotbar, selected}`, debounced 5 s and on leave; opaque to the server, capped at `MaxExtrasBytes` (256 KiB) — a larger one is ignored |
 | `leaving` | `secondsLeft, by?` | the play-time countdown; `by` is the same shared type as the server's relay and is set only by the server |
 | `voice` | `to?, by?, kind, data?` | WebRTC signalling for [voice](voice.md), for player `to` only: `kind` is `req` (please send me an offer), `offer`, `answer` or `ice`; `data` is opaque to the server (`{sid, sdp}` or `{sid, c}`), at most `MaxVoiceDataBytes` (16 KiB), and it must be a JSON object. Dropped when `to` is the sender, unknown, or a bot. Bots never send it |
+| `tag-set` | `rid, id?, type, key?, box, visible?, label?, data?, expectRev?` | create or replace a geotag (§10): bot clients that sent `hello.tags: true` only. An opted-in client that is not a bot gets `tag-ack` `denied`; a client that did not send `hello.tags: true` gets no answer at all. `rid` (> 0) is echoed in the `tag-ack` (a missing or non-positive `rid` is answered with `rid: 0`); without `id` a `key` the sender already has replaces that tag; a replace is total; `expectRev` fails with `stale` unless it equals the stored `rev`. An opted-in bot's request is always answered with a `tag-ack`, even when the body is malformed |
+| `tag-rm` | `rid, id` | remove the sender's own geotag (§10); answered with a `tag-ack`. A missing or non-positive `id` is `bad-msg` (the ack still echoes a positive `rid`); an id already gone is `no-such-tag` |
 | `vstate` | `on, ready, by?` | the sender's voice state: `ready` = voice is turned on in their game menu (they hear the others and take part in the mesh), `on` = they stream their microphone (the V key); `on` implies `ready` (the server enforces it); ignored from a bot |
 
 ### Server → client
 
 | `t` | fields | notes |
 |---|---|---|
-| `welcome` | `you, world{uuid,name,seed,gen,height,mustMine}, spawn{mode,x,y,z,yaw,pitch,target?}, extras, players[{id,name,skin,x,y,z,yaw,pitch,hasPos,bot?,voice?,voiceReady?}], seq, catalogMax` | then one binary snapshot frame as of `seq` (§5); blocks with ids above `catalogMax` are hidden from the inventory; `spawn.target` is the near-spawn player's id (`near` mode only); a `players[]` entry with `hasPos: false` has meaningless `x`..`pitch` — it hasn't sent `pos` yet; `voice: true` marks a player streaming their microphone, `voiceReady: true` one with voice turned on |
+| `welcome` | `you, world{uuid,name,seed,gen,height,mustMine}, spawn{mode,x,y,z,yaw,pitch,target?}, extras, players[{id,name,skin,x,y,z,yaw,pitch,hasPos,bot?,voice?,voiceReady?}], seq, catalogMax, tags{maxPerWorld,maxPerTagger,maxData,maxBytesWorld,maxBytesTagger}?` | then one binary snapshot frame as of `seq` (§5); blocks with ids above `catalogMax` are hidden from the inventory; `spawn.target` is the near-spawn player's id (`near` mode only); a `players[]` entry with `hasPos: false` has meaningless `x`..`pitch` — it hasn't sent `pos` yet; `voice: true` marks a player streaming their microphone, `voiceReady: true` one with voice turned on; `tags` (the geotag limits, §10) is present only when the hello had `tags: true` and the server supports tags |
 | `edit` | `seq, by, cid?, ops` | server order; sent to everyone, author included; `cid` (present only for the author's own echo) lets a client suppress it per the echo rule |
 | `tick` | `poses` | `poses: [[id, x, y, z, yaw, pitch], …]`, one entry per player with a pose; every 100 ms while 2 or more players are online; excludes the recipient's own pose |
 | `join` | `id, name, skin, bot?` | a new player (a same-browser takeover sends none) |
@@ -78,6 +80,10 @@ skins, the minimap, server internals, the running setup) see
 | `leaving` | `by?, secondsLeft` | relayed to the others, not echoed; `by` is the sender's player id |
 | `voice` | `by?, kind, data?, to?` | relayed to its `to` player only, with `by` set and `to` removed |
 | `vstate` | `by?, on, ready` | a change, relayed to the others, not echoed; a takeover (a reload) sends `on: false, ready: false` for that player if either was set |
+| `tag-ack` | `rid, ok, tag{id,type,key,box,visible,label,tagger,by,rev,created,updated,data}?, err?` | the reply to every `tag-set` / `tag-rm`: `ok` with `tag` the stored tag, or `ok: false` with `err` (§10). A rejection never closes the connection |
+| `tags` | `tags[{id,type,key,box,visible,label,tagger,by,rev,created,updated,data}], last` | the full list this client may see, as pages of at most 128 KiB sent inside the join (§10); `last: true` on the final page, which may be empty (`tags: []`, never null) |
+| `tag` | `tag{id,type,key,box,visible,label,tagger,by,rev,created,updated,data}` | an upsert of one tag, to every opted-in client entitled to its new state |
+| `tag-gone` | `id` | a tag was removed, or is no longer visible to this client |
 | `ping` |  | every 2 s while fewer than 2 players are online |
 | `error` | `code, message, min?` | followed by a close with the same code; `min` (the server's minimum client build) is present only on the "outdated" refusal (§5, §6) |
 
@@ -226,3 +232,40 @@ codec, echo rule) so a bot's view of the world matches the kids' exactly. Start 
 duplicate. Only point a bot at a server built from this branch or later. An older server ignores
 `bot`: the bot shows without 🤖, is listed online, can be a spawn target for kids (possibly mid-air
 or inside stone), and blocks world deletion. Deploy the server first.
+
+## 10. Geotags
+
+Additive (`proto` stays 1, no `MC_MIN_CLIENT` change). A geotag is a persistent, shared 3D box with a JSON payload,
+written by bot clients and read by every opted-in client. The design is
+[`docs/superpowers/specs/2026-10-05-geotags-design.md`](superpowers/specs/2026-10-05-geotags-design.md); the
+conventions bots agree on are in `docs/geotags.md`. A client that did not send `hello.tags: true` never receives
+a tag message.
+
+**The tag** (the same shape in `tags`, `tag` and the `tag-ack` body):
+`{id, type, key, box, visible, label, tagger, by, rev, created, updated, data}`.
+
+| Field | Rules |
+|---|---|
+| `id` | server-assigned positive integer, unique across the server, never reused |
+| `type` | `[a-z0-9-]{1,24}` |
+| `key` | `""` or `[A-Za-z0-9._/:-]{1,64}`, unique per tagger per world |
+| `box` | `[x0, y0, z0, x1, y1, z1]`, six integers, inclusive: `0 ≤ x, z ≤ 511`, `0 ≤ y ≤ height − 1`, `y0 ≤ y1`, `z0 ≤ z1`. `x0 > x1` is a **seam box** (covers `x0..511` and `0..x1`). The span on each axis is at most 256 blocks (x span: `((x1 − x0 + 512) mod 512) + 1`). Anything else is `bad-box`. `src/net/geotag-box.ts` (`boxError`) and `proto.BoxCheck` implement it and both load `src/net/geotag-box.vectors.json` |
+| `visible` | drawn on the minimap and the M map; invisible tags go only to `bot: true` clients |
+| `label` | at most 32 characters (runes) from letters, digits, space and `. , : ; ' # ( ) / & + -`, else `bad-label` |
+| `tagger`, `by` | stamped by the server from the sender (`NameKey`, display name); a client-supplied value is ignored |
+| `rev`, `created`, `updated` | `rev` starts at 1 and counts replaces; times are unix ms |
+| `data` | always a JSON object (`{}` when empty, never null), at most 4 KiB once compacted: not valid UTF-8, not an object (or an explicit `null`) is `bad-data`, too big is `too-big` |
+
+**Limits** (`welcome.tags`, `proto.DefaultTagLimits`): 4,000 tags and 2 MiB of `data` per world; 2,000 tags and 1 MiB
+per tagger per world; past them `full`.
+
+**`tag-ack.err`**: `denied` (an opted-in client that is not a bot; a client that did not send `hello.tags: true` gets no
+answer at all), `not-yours` (not the tagger), `no-such-tag`, `bad-msg` (a malformed body, a wrong JSON type for `type`,
+`visible`, `label` or `id`, a missing or non-positive `rid`, or a `tag-rm` without a positive `id`; the ack echoes `rid`
+when it is a positive integer, otherwise `0`),
+`bad-box`, `bad-type`, `bad-key`, `bad-label`, `bad-data`, `too-big`, `full`, `stale`. Validation order is type, key,
+box, label, data. The bot SDK adds three codes of its own that never appear on the wire: `unsupported` (the server's
+`welcome` has no `tags`), `timeout` (no ack in time) and `closed` (the socket closed before the ack).
+
+**Frames are encoded with HTML escaping off** (`proto.Marshal`; the hub's `enc` uses it), so `<`, `>` and `&` in
+`data` and `label` travel as themselves, not as six-byte `\u00xx` escapes. It is the same JSON value to any reader.

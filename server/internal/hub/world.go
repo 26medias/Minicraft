@@ -899,10 +899,10 @@ func (w *World) cellSlice() []proto.Cell {
 	return out
 }
 
-// enc marshals a server message. Every type is fixed and every RawMessage is validated before it
-// gets here, so an error is a programming error.
+// enc marshals a server message, with HTML escaping off (proto.Marshal). Every type is fixed and
+// every RawMessage is validated before it gets here, so an error is a programming error.
 func enc(v any) []byte {
-	b, err := json.Marshal(v)
+	b, err := proto.Marshal(v)
 	if err != nil {
 		panic(fmt.Sprintf("hub: marshal %T: %v", v, err))
 	}

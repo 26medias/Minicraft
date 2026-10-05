@@ -1,0 +1,23 @@
+{
+	"t": "tag-set",
+	"rid": 9,
+	"id": 42,
+	"type": "road",
+	"key": "city-1/seg-3/road",
+	"box": [
+		505,
+		60,
+		100,
+		6,
+		70,
+		110
+	],
+	"visible": true,
+	"label": "Main St",
+	"data": {
+		"segment": "s3",
+		"dir": "e",
+		"half": 2
+	},
+	"expectRev": 2
+}

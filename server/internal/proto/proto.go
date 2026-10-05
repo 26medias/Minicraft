@@ -54,6 +54,12 @@ const (
 	TJoin    = "join"
 	TLeft    = "left"
 	TError   = "error"
+	TTagSet  = "tag-set"
+	TTagRm   = "tag-rm"
+	TTagAck  = "tag-ack"
+	TTags    = "tags"
+	TTag     = "tag"
+	TTagGone = "tag-gone"
 )
 
 // Spawn modes (spec §7.2).
@@ -87,6 +93,9 @@ type Hello struct {
 	Ver int `json:"ver"`
 	// Bot marks a bot connection (spec §4). Only true is sent.
 	Bot bool `json:"bot,omitempty"`
+	// Tags opts in to geotags: only true is sent. A server that supports tags then answers with
+	// Welcome.Tags and the tag frames; an older server ignores the field.
+	Tags bool `json:"tags,omitempty"`
 }
 
 type Pos struct {
@@ -177,6 +186,31 @@ type Vstate struct {
 	By    int    `json:"by,omitempty"`
 }
 
+// TagSet creates or replaces a geotag (spec §3.5). Rid is the client's request id (> 0), echoed in
+// the TagAck. ID is 0 for "create" (ids are positive); a Key that the sender already has replaces
+// that tag. Box is kept raw so a malformed one is `bad-box` rather than a decode error: see
+// DecodeTagSet and ValidateTag. Visible, Label and Data are optional (a replace is total: omitted
+// means false, "" and {}). ExpectRev is 0 for "no check" (revisions start at 1).
+type TagSet struct {
+	T         string          `json:"t"`
+	Rid       int64           `json:"rid"`
+	ID        int64           `json:"id,omitempty"`
+	Type      string          `json:"type"`
+	Key       string          `json:"key,omitempty"`
+	Box       json.RawMessage `json:"box"`
+	Visible   bool            `json:"visible,omitempty"`
+	Label     string          `json:"label,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
+	ExpectRev int64           `json:"expectRev,omitempty"`
+}
+
+// TagRm removes the sender's own tag.
+type TagRm struct {
+	T   string `json:"t"`
+	Rid int64  `json:"rid"`
+	ID  int64  `json:"id"`
+}
+
 // ── server → client ──
 
 type Welcome struct {
@@ -188,6 +222,8 @@ type Welcome struct {
 	Players    []PlayerInfo    `json:"players"`
 	Seq        uint32          `json:"seq"`
 	CatalogMax int             `json:"catalogMax"`
+	// Tags is the geotag limits, sent only to a client whose hello had tags: true.
+	Tags *TagLimits `json:"tags,omitempty"`
 }
 
 type WorldInfo struct {
@@ -265,6 +301,64 @@ type ErrorMsg struct {
 	Message string `json:"message"`
 	// Min is the server's minimum client version (spec §4), sent only with the "outdated" refusal.
 	Min int `json:"min,omitempty"`
+}
+
+// Tag is one geotag as it travels (spec §3.1): the tags pages, the tag upsert and the tag-ack body.
+// Box is [x0 y0 z0 x1 y1 z1]; x0 > x1 is a box across the east–west seam. Tagger is the tagger's
+// NameKey, By their display name. Data is always a JSON object: a nil Data marshals as {} (see
+// Tag.MarshalJSON in tags.go).
+type Tag struct {
+	ID      int64           `json:"id"`
+	Type    string          `json:"type"`
+	Key     string          `json:"key"`
+	Box     [6]int32        `json:"box"`
+	Visible bool            `json:"visible"`
+	Label   string          `json:"label"`
+	Tagger  string          `json:"tagger"`
+	By      string          `json:"by"`
+	Rev     int64           `json:"rev"`
+	Created int64           `json:"created"`
+	Updated int64           `json:"updated"`
+	Data    json.RawMessage `json:"data"`
+}
+
+// TagAck answers every TagSet and TagRm. On success Ok is true and Tag is the stored tag; on a
+// rejection Err is one of the TagErr… codes (the connection stays open).
+type TagAck struct {
+	T   string `json:"t"`
+	Rid int64  `json:"rid"`
+	Ok  bool   `json:"ok"`
+	Tag *Tag   `json:"tag,omitempty"`
+	Err string `json:"err,omitempty"`
+}
+
+// Tags is one page of the join's full tag list (≤ MaxTagPageBytes). Last is true on the final
+// page, which may be empty (`tags: []`, never null: see Tags.MarshalJSON).
+type Tags struct {
+	T    string `json:"t"`
+	Tags []Tag  `json:"tags"`
+	Last bool   `json:"last"`
+}
+
+// TagMsg is an upsert of one tag, to every opted-in client entitled to see its new state.
+type TagMsg struct {
+	T   string `json:"t"`
+	Tag Tag    `json:"tag"`
+}
+
+// TagGone removes a tag from the clients that could have seen it.
+type TagGone struct {
+	T  string `json:"t"`
+	ID int64  `json:"id"`
+}
+
+// TagLimits is Welcome.Tags: the numbers of MaxTags… and MaxTagData.
+type TagLimits struct {
+	MaxPerWorld    int `json:"maxPerWorld"`
+	MaxPerTagger   int `json:"maxPerTagger"`
+	MaxData        int `json:"maxData"`
+	MaxBytesWorld  int `json:"maxBytesWorld"`
+	MaxBytesTagger int `json:"maxBytesTagger"`
 }
 
 // ── HTTP ──

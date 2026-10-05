@@ -36,5 +36,12 @@
 		}
 	],
 	"seq": 4242,
-	"catalogMax": 1008
+	"catalogMax": 1008,
+	"tags": {
+		"maxPerWorld": 4000,
+		"maxPerTagger": 2000,
+		"maxData": 4096,
+		"maxBytesWorld": 2097152,
+		"maxBytesTagger": 1048576
+	}
 }

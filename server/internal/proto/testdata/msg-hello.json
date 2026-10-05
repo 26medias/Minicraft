@@ -8,5 +8,6 @@
 	"gen": 3,
 	"resume": true,
 	"ver": 1,
-	"bot": true
+	"bot": true,
+	"tags": true
 }

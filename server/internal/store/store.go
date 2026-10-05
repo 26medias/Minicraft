@@ -37,6 +37,18 @@ CREATE TABLE IF NOT EXISTS players (
 	last_seen INTEGER NOT NULL,
 	PRIMARY KEY (wid, name_key)
 );
+CREATE TABLE IF NOT EXISTS geotags (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	wid INTEGER NOT NULL, tagger TEXT NOT NULL, by TEXT NOT NULL,
+	type TEXT NOT NULL, key TEXT NOT NULL DEFAULT '',
+	x0 INTEGER NOT NULL, y0 INTEGER NOT NULL, z0 INTEGER NOT NULL,
+	x1 INTEGER NOT NULL, y1 INTEGER NOT NULL, z1 INTEGER NOT NULL,
+	visible INTEGER NOT NULL, label TEXT NOT NULL DEFAULT '',
+	rev INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+	data TEXT NOT NULL DEFAULT '{}'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS geotags_key ON geotags (wid, tagger, key) WHERE key != '';
+CREATE INDEX IF NOT EXISTS geotags_wid ON geotags (wid);
 `
 
 // CellKey addresses one cell of a world.
@@ -66,13 +78,28 @@ type PlayerRow struct {
 	LastSeen            int64
 }
 
+// TagRow is one row of the geotags table (geotags spec §3.6). Box is x0, y0, z0, x1, y1, z1; Data is
+// the compacted JSON object of the tag (empty means '{}'); Created and Updated are Unix milliseconds.
+type TagRow struct {
+	ID                    int64
+	Tagger, By, Type, Key string
+	Box                   [6]int32
+	Visible               bool
+	Label                 string
+	Rev, Created, Updated int64
+	Data                  []byte
+}
+
 // FlushBatch is what the world goroutine hands the persistence writer: a copy of the cells and
-// players dirtied since the last flush, and the world's seq as of the copy.
+// players dirtied since the last flush, and the world's seq as of the copy. Tags are upserted by id
+// and TagDel ids are deleted, in the same transaction as the cells.
 type FlushBatch struct {
 	WID     int64
 	LastSeq uint32
 	Cells   []proto.Cell
 	Players []PlayerRow
+	Tags    []TagRow
+	TagDel  []int64
 }
 
 // Store is an open SQLite database.
@@ -178,7 +205,7 @@ func (s *Store) GetWorld(uuid string) (WorldRow, bool, error) {
 	return w, true, nil
 }
 
-// DeleteWorld removes a world's rows from all three tables in one transaction.
+// DeleteWorld removes a world's rows from all four tables in one transaction.
 func (s *Store) DeleteWorld(wid int64) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -188,6 +215,7 @@ func (s *Store) DeleteWorld(wid int64) error {
 	for _, q := range []string{
 		`DELETE FROM cells WHERE wid = ?`,
 		`DELETE FROM players WHERE wid = ?`,
+		`DELETE FROM geotags WHERE wid = ?`,
 		`DELETE FROM worlds WHERE wid = ?`,
 	} {
 		if _, err := tx.Exec(q, wid); err != nil {
@@ -226,6 +254,52 @@ func (s *Store) LoadCells(wid int64) (map[CellKey]proto.Cell, uint32, error) {
 	return out, uint32(lastSeq), nil
 }
 
+// LoadTags returns every geotag of a world, ordered by id. Any error fails the world's load.
+func (s *Store) LoadTags(wid int64) ([]TagRow, error) {
+	rows, err := s.db.Query(`SELECT id, tagger, by, type, key, x0, y0, z0, x1, y1, z1, visible, label, rev, created, updated, data
+		FROM geotags WHERE wid = ? ORDER BY id`, wid)
+	if err != nil {
+		return nil, fmt.Errorf("store: load tags: %w", err)
+	}
+	defer rows.Close()
+	var out []TagRow
+	for rows.Next() {
+		var t TagRow
+		var visible int
+		var data string
+		if err := rows.Scan(&t.ID, &t.Tagger, &t.By, &t.Type, &t.Key,
+			&t.Box[0], &t.Box[1], &t.Box[2], &t.Box[3], &t.Box[4], &t.Box[5],
+			&visible, &t.Label, &t.Rev, &t.Created, &t.Updated, &data); err != nil {
+			return nil, fmt.Errorf("store: load tags: %w", err)
+		}
+		t.Visible = visible != 0
+		t.Data = []byte(data)
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: load tags: %w", err)
+	}
+	return out, nil
+}
+
+// tagIDGap is added to the highest tag id ever assigned when the id counter is seeded: it covers an id
+// handed out in memory whose row never reached the disk before a crash (geotags spec §3.6).
+const tagIDGap = 10000
+
+// TagIDSeed returns the value to seed the server's tag id counter with: the first id handed out is
+// the seed plus one. It is max(sqlite_sequence, MAX(id)) + 10,000. AUTOINCREMENT's sequence survives
+// the deletion of the highest row, so an id is never reused across restarts.
+func (s *Store) TagIDSeed() (int64, error) {
+	var seq, maxID int64
+	if err := s.db.QueryRow(`SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'geotags'), 0)`).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("store: tag id seed: %w", err)
+	}
+	if err := s.db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM geotags`).Scan(&maxID); err != nil {
+		return 0, fmt.Errorf("store: tag id seed: %w", err)
+	}
+	return max(seq, maxID) + tagIDGap, nil
+}
+
 // LoadPlayer returns a world's saved player by name key. A missing player is (zero, false, nil).
 func (s *Store) LoadPlayer(wid int64, nameKey string) (PlayerRow, bool, error) {
 	var p PlayerRow
@@ -248,7 +322,8 @@ func (s *Store) LoadPlayer(wid int64, nameKey string) (PlayerRow, bool, error) {
 	return p, true, nil
 }
 
-// Flush upserts exactly b.Cells, b.Players and worlds.last_seq in one transaction, and returns
+// Flush upserts exactly b.Cells, b.Players and b.Tags, deletes b.TagDel, and sets worlds.last_seq, all in
+// one transaction, and returns
 // the number of cell rows written. It never touches cells outside the batch (the differential
 // rule, spec §4). Each cell row records b.LastSeq as its seq: the batch does not carry per-cell
 // seqs, and the batch's seq is an upper bound on each cell's last write.
@@ -304,6 +379,9 @@ func (s *Store) Flush(b FlushBatch) (int, error) {
 		}
 	}
 
+	if err := flushTags(tx, b); err != nil {
+		return 0, err
+	}
 	res, err := tx.Exec(`UPDATE worlds SET last_seq = ? WHERE wid = ?`, int64(b.LastSeq), b.WID)
 	if err != nil {
 		return 0, fmt.Errorf("store: flush last_seq: %w", err)
@@ -315,6 +393,53 @@ func (s *Store) Flush(b FlushBatch) (int, error) {
 		return 0, fmt.Errorf("store: flush commit: %w", err)
 	}
 	return upserts, nil
+}
+
+// flushTags applies a batch's tag deletions, then its upserts. Every upserted row first has its key
+// cleared (all of them, before any upsert), so a batch that moves a key from one tag to another, or
+// swaps two, never trips the unique (wid, tagger, key) index half-way: the in-memory set is
+// consistent, and so are the final rows.
+func flushTags(tx *sql.Tx, b FlushBatch) error {
+	for _, id := range b.TagDel {
+		if _, err := tx.Exec(`DELETE FROM geotags WHERE id = ? AND wid = ?`, id, b.WID); err != nil {
+			return fmt.Errorf("store: flush tag delete: %w", err)
+		}
+	}
+	if len(b.Tags) == 0 {
+		return nil
+	}
+	unkey, err := tx.Prepare(`UPDATE geotags SET key = '' WHERE id = ? AND wid = ?`)
+	if err != nil {
+		return fmt.Errorf("store: flush tags: %w", err)
+	}
+	defer unkey.Close()
+	up, err := tx.Prepare(`INSERT INTO geotags (id, wid, tagger, by, type, key, x0, y0, z0, x1, y1, z1, visible, label, rev, created, updated, data)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET tagger = excluded.tagger, by = excluded.by, type = excluded.type, key = excluded.key,
+			x0 = excluded.x0, y0 = excluded.y0, z0 = excluded.z0, x1 = excluded.x1, y1 = excluded.y1, z1 = excluded.z1,
+			visible = excluded.visible, label = excluded.label, rev = excluded.rev, created = excluded.created,
+			updated = excluded.updated, data = excluded.data`)
+	if err != nil {
+		return fmt.Errorf("store: flush tags: %w", err)
+	}
+	defer up.Close()
+	for _, t := range b.Tags {
+		if _, err := unkey.Exec(t.ID, b.WID); err != nil {
+			return fmt.Errorf("store: flush tag: %w", err)
+		}
+	}
+	for _, t := range b.Tags {
+		data := string(t.Data)
+		if data == "" {
+			data = "{}"
+		}
+		if _, err := up.Exec(t.ID, b.WID, t.Tagger, t.By, t.Type, t.Key,
+			t.Box[0], t.Box[1], t.Box[2], t.Box[3], t.Box[4], t.Box[5],
+			boolInt(t.Visible), t.Label, t.Rev, t.Created, t.Updated, data); err != nil {
+			return fmt.Errorf("store: flush tag: %w", err)
+		}
+	}
+	return nil
 }
 
 func boolInt(b bool) int {

@@ -31,7 +31,7 @@ var connIDs atomic.Int64
 type frame struct {
 	typ    websocket.MessageType
 	data   []byte
-	forced bool // the snapshot: exempt from the cap and not counted
+	forced bool // the snapshot and the geotag pages: exempt from the cap and not counted
 }
 
 // Conn is one WebSocket connection: a reader goroutine (serve) and a writer goroutine
@@ -108,6 +108,19 @@ func (c *Conn) SendSnapshot(b []byte) {
 		return
 	}
 	c.queue = append(c.queue, frame{typ: websocket.MessageBinary, data: b, forced: true})
+	c.mu.Unlock()
+	c.wake()
+}
+
+// SendForced queues a text frame exempt from the cap and not counted toward it: the geotag pages of
+// a join, which for a full world total about 2.5 MB. Only the join step calls it.
+func (c *Conn) SendForced(b []byte) {
+	c.mu.Lock()
+	if c.code != 0 {
+		c.mu.Unlock()
+		return
+	}
+	c.queue = append(c.queue, frame{typ: websocket.MessageText, data: b, forced: true})
 	c.mu.Unlock()
 	c.wake()
 }
@@ -345,6 +358,16 @@ func (c *Conn) route(w *hub.World, id int, b []byte) {
 		if json.Unmarshal(b, &m) == nil {
 			w.Submit(hub.CmdVstate{ID: id, S: c, On: m.On, Ready: m.Ready})
 		}
+	case proto.TTagSet:
+		// Unlike the cases above, a tag request always gets an answer: tagSetOf (tagroute.go) uses C1's
+		// decoder, which keeps whatever rid the frame had and the box raw, so a body that is wrong
+		// elsewhere is a bad-msg ack, a bad box is the validator's bad-box, and a frame over maxTagFrame
+		// is a too-big ack that was never decoded. Silence only for a frame that is not JSON at all.
+		m, code := tagSetOf(b)
+		w.Submit(hub.CmdTagSet{ID: id, S: c, In: m, Err: code})
+	case proto.TTagRm:
+		m, code := tagRmOf(b)
+		w.Submit(hub.CmdTagRm{ID: id, S: c, Rm: m, Err: code})
 	}
 	// ping and anything unknown: the read itself renewed the deadline.
 }

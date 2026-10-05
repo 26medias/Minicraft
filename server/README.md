@@ -251,6 +251,131 @@ writes nothing to them; re-deploying planet opens them again):
 saves, but in multiplayer the old bundle meets `MC_MIN_CLIENT=2` and is refused 4004 — so for multiplayer always do
 steps 2–4 together.
 
+### Geotags rollout and housekeeping
+
+Geotags (`docs/geotags.md`, `docs/superpowers/specs/2026-10-05-geotags-design.md`) add a `geotags` table and
+six wire messages (`tag-set`, `tag-rm` up; `tag-ack`, `tags`, `tag`, `tag-gone` down). Planet is live
+(`MC_MIN_CLIENT=2`); geotags ships **after** it, from a branch that contains planet's wrap and gen-4 rules.
+There is no `MC_MIN_CLIENT` bump: an old client is never sent a tag message, and an old server ignores
+`hello.tags` and drops `tag-set`. Julien runs every step by hand; no agent or test touches `~/minicraft-mp/mc.sqlite`.
+Do the steps in order, in one sitting.
+
+**Which commit.** Build everything from the exact merge commit, never from whatever the shared checkout
+`~/Projects/Minicraft` happens to have checked out (other sessions switch its branch):
+
+```bash
+git -C ~/Projects/Minicraft rev-parse <geotags-merge-ref>      # the commit you are shipping
+git -C ~/Projects/Minicraft worktree add /tmp/mc-ship <that-commit>
+```
+
+1. **Server first.**
+
+   ```bash
+   cp -n ~/minicraft-mp/mcserver ~/minicraft-mp/mcserver.bak-pregeotags   # FIRST: the live (planet) binary, for the rollback (-n: re-running this block never overwrites the backup with the geotags binary)
+   cd /tmp/mc-ship/server
+   ~/.local/go/bin/go test -race ./...
+   ~/.local/go/bin/go build -o ~/minicraft-mp/mcserver.new ./cmd/mcserver
+   mv -f ~/minicraft-mp/mcserver.new ~/minicraft-mp/mcserver   # rename into place: cp onto a running binary fails ("Text file busy")
+   systemctl --user restart minicraft-server
+   journalctl --user -u minicraft-server -n 20
+   ```
+
+   If a `.bak-pregeotags` already exists from an older attempt, check it is the pre-geotags binary (or remove it by
+   hand) before running the block. The backup line comes first on purpose: taken after the build, it would hold the
+   geotags binary and a rollback would restore the same bug (the older `.bak-preplanet` would undo planet). The new
+   binary creates the `geotags` table by itself on start (`CREATE TABLE IF NOT EXISTS`, no migration). Until the
+   bots and the site are deployed nothing opts in, so nothing sends or receives a tag.
+
+2. **Bots second** (only after step 1 is running). The live `mcbot-<slug-of-name>` units are transient units
+   started by the bot panel from the checkout it lives in (today the `bot-brain` worktree, `docs/bots.md`), so merging
+   the geotags branch there is a live deploy at the next restart. A restart between the merge and the SDK rebuild
+   crash-loops the bots, so stop first:
+   1. List what runs (the `mcbot-*` glob is safe; never use `minicraft-*`, it matches the live server and tunnel):
+      `systemctl --user list-units 'mcbot-*'`. Note the names. In the panel (http://127.0.0.1:7777) press **Stop** on
+      each; or by exact name, `systemctl --user stop mcbot-<slug>` then `systemctl --user reset-failed mcbot-<slug>`.
+   2. In the panel's checkout `git status --short` must print nothing. Then merge the geotags branch.
+   3. `npm run bots:install` (rebuilds the SDK into `packages/minicraft-bot/dist` and installs `bots/`).
+   4. `npm --prefix bots run typecheck && npm run bots:test` — both must pass before anything starts. (One test,
+      `test/landscaper/blast-plan.test.ts` "holds over 300 random worlds", takes about 3.5 s against its 5 s limit and
+      can time out when the machine is busy: if that is the only failure, rerun it alone in `bots/`.)
+   5. In the panel press **Start** on the bots you noted. (A stopped transient unit is unloaded, so `systemctl
+      --user start mcbot-<slug>` cannot bring it back; the panel's Start recreates it with the same arguments.)
+
+3. **Site** (no `MC_MIN_CLIENT` change; it can go before or after step 2). Build in `/tmp/mc-ship`. A fresh
+   worktree has no `node_modules` and no `.env.local`, and the cloud-save address lives only in the main
+   checkout's `.env.local`: built without it the site would ship **local-only**. Pass it on the command line with the
+   multiplayer variables; **never copy `.env.local` into a worktree**:
+
+   ```bash
+   (   # a subshell: a failed check ends this block, not your terminal
+     set -e
+     cd /tmp/mc-ship
+     npm ci
+     API_URL=$(grep '^VITE_MINICRAFT_API_URL=' ~/Projects/Minicraft/.env.local | cut -d= -f2-)
+     test -n "$API_URL" || { echo "no VITE_MINICRAFT_API_URL in ~/Projects/Minicraft/.env.local"; exit 1; }
+     VITE_MINICRAFT_API_URL=$API_URL \
+     VITE_MINICRAFT_MP_URL=https://minicraft-server.leap-forward.ca \
+     VITE_MINICRAFT_MP_TOKEN=$(cat ~/minicraft-mp/token) npm run build
+     grep -l minicraft-server.leap-forward.ca dist/assets/index-*.js                      # must print the bundle
+     grep -l "$(echo "$API_URL" | sed -E 's#^https?://([^/]+).*#\1#')" dist/assets/index-*.js   # must print the bundle too
+   )
+   ```
+
+   Then upload, assets first and `index.html` last, and check the bare URL serves the new bundle hash (purge
+   `/minicraft/` in Cloudflare if not, as in "Forcing a client update", step 3):
+
+   ```bash
+   export CLOUDSDK_CORE_ACCOUNT=julien@leap-forward.ca
+   gcloud storage cp --cache-control="public, max-age=31536000, immutable" /tmp/mc-ship/dist/assets/* gs://noah.leap-forward.ca/minicraft/assets/
+   gcloud storage cp --cache-control="no-cache, must-revalidate" /tmp/mc-ship/dist/index.html gs://noah.leap-forward.ca/minicraft/index.html
+   curl -s https://noah.leap-forward.ca/minicraft/ | grep -o 'index-[A-Za-z0-9_]*\.js'
+   ```
+
+   Open tabs on the old bundle keep working (they never opt in) and pick the new one up on their next load. Then
+   `git -C ~/Projects/Minicraft worktree remove /tmp/mc-ship`.
+
+**Rollback.** The server alone is enough; bots and site need none, because an old server ignores `hello.tags`: a
+new site on an old server draws nothing, and a new SDK on an old server rejects tagging with `unsupported`. Rename a
+copy of the backup into place (a plain `cp` onto the running binary fails with "Text file busy", and with `&&` the
+restart would then be skipped), leaving `.bak-pregeotags` in place for a second rollback:
+
+```bash
+cp ~/minicraft-mp/mcserver.bak-pregeotags ~/minicraft-mp/mcserver.new \
+  && mv -f ~/minicraft-mp/mcserver.new ~/minicraft-mp/mcserver \
+  && systemctl --user restart minicraft-server
+journalctl --user -u minicraft-server -n 20
+```
+
+An old server ignores the extra table; its rows are still there when geotags is deployed again, which is intended.
+
+**Removing a retired bot's tags (or a deleted world's).** No client path does this: only the tagger may remove
+its tags, and a world is never deleted from the site. The hub serves the tags it holds in memory, so deleting
+rows under a running server does nothing, and the next update of a tag rewrites it. Stop the server first
+(SIGTERM: it flushes, then writes `backup.sqlite`; see "Backups at home"), copy that backup somewhere dated, count,
+delete, start. Replace `<wid>` and `<tagger>` before pasting (if you forget, `sqlite3` rejects the literal `<wid>` with a syntax
+error, and the `set -e` subshell stops before the DELETE: nothing is deleted); the tagger is the bot's NameKey, its name NFC-lowercased:
+
+```bash
+(   # a subshell with set -e: if the stop or the backup fails, nothing is deleted
+  set -e
+  systemctl --user stop minicraft-tunnel minicraft-server      # SIGTERM: flushes and backs up first; never kill -9
+  mkdir -p ~/minicraft-mp-backups
+  ls -l --time-style=full-iso ~/minicraft-mp/backup.sqlite     # written just now by the stop
+  find ~/minicraft-mp/backup.sqlite -mmin -5 | grep -q .       # fails (and stops here) unless it was written in the last 5 minutes
+  cp ~/minicraft-mp/backup.sqlite ~/minicraft-mp-backups/mc-pre-tagdelete-$(date +%F-%H%M).sqlite
+  sqlite3 ~/minicraft-mp/mc.sqlite "SELECT wid, name FROM worlds"                                      # find the wid
+  sqlite3 ~/minicraft-mp/mc.sqlite "SELECT tagger, count(*) FROM geotags WHERE wid = <wid> GROUP BY tagger"
+  sqlite3 ~/minicraft-mp/mc.sqlite "SELECT count(*) FROM geotags WHERE wid = <wid> AND tagger = '<tagger>'"   # what the DELETE will remove
+  sqlite3 ~/minicraft-mp/mc.sqlite "DELETE FROM geotags WHERE wid = <wid> AND tagger = '<tagger>'"
+)
+systemctl --user start minicraft-server minicraft-tunnel
+```
+
+A world's `wid` is reused after a manual `DELETE FROM worlds`, so deleting a world by hand must also run
+`DELETE FROM geotags WHERE wid = <wid>`; otherwise the next world given that `wid` inherits its tags. Tag ids are
+never reused (the registry's counter is seeded from `max(sqlite_sequence, MAX(id)) + 10000`), so deleting rows
+by hand is safe. A kill -9 or a crash loses up to about a second of recent tags and removals, as it does blocks.
+
 ### Voice (TURN relay)
 
 Voice ([`docs/voice.md`](../docs/voice.md)) connects the players' browsers directly; the audio never

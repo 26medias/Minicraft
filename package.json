@@ -5,6 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
+		"check:gen-guard": "tsx scripts/planet-gen-guard.ts",
 		"prebuild": "npm run build-atlas",
 		"build": "tsc -b && vite build",
 		"build:bot": "vite build -c packages/minicraft-bot/vite.config.ts && dts-bundle-generator --silent --no-banner --project packages/minicraft-bot/tsconfig.json -o packages/minicraft-bot/dist/index.d.ts packages/minicraft-bot/src/index.ts",

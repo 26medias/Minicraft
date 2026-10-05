@@ -58,8 +58,8 @@ export interface WorldView {
 	editedCellsInChunk(cx: number, cz: number): Array<[number, number, number]>;
 	/** The world's `mustMine` flag, from its `listWorlds()` row. */
 	readonly mustMine: boolean;
-	/** The world wraps east–west (gen ≥ 3, planet spec §4): x = 511 is next to x = 0. */
-	readonly wraps: boolean;
+	/** The world wraps east–west (gen ≥ 3, planet spec §4): x = 511 is next to x = 0. Optional (absent = false) so a hand-built view, such as the town bot's `asAir`, stays valid. */
+	readonly wraps?: boolean;
 }
 
 export interface Port {

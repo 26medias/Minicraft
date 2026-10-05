@@ -245,9 +245,9 @@ function updateKid(state: PerceptionState, p: PlayerView, world: WorldView, now:
 	tr.samples.push({ t: now, x: p.x, y: p.y, z: p.z });
 	while (tr.samples.length > 1 && tr.samples[0].t < now - SAMPLE_KEEP_MS) tr.samples.shift();
 
-	const velocity = velocityOver(tr.samples, now, 1000, world.wraps);
+	const velocity = velocityOver(tr.samples, now, 1000, (world.wraps ?? false));
 	const speedLast1s = Math.hypot(velocity.x, velocity.z);
-	const v03 = velocityOver(tr.samples, now, 300, world.wraps);
+	const v03 = velocityOver(tr.samples, now, 300, (world.wraps ?? false));
 	const speedLast0_3s = Math.hypot(v03.x, v03.z);
 	if (speedLast1s >= IDLE_SPEED_THRESHOLD) tr.lastActiveMs = now;
 
@@ -345,8 +345,8 @@ export function perceive(state: PerceptionState, body: Body, world: WorldView, n
 	const onlineNames = new Set(online.map((p) => p.name));
 	for (const [name, tr] of state.kids) if (!onlineNames.has(name)) tr.present = false;
 	const kids = online.map((p) => updateKid(state, p, world, nowMs));
-	const target = selectTarget(state, kids, botPose, nowMs, world.wraps);
-	const others = kids.filter((k) => k !== target).sort(byDistance(botPose, world.wraps));
+	const target = selectTarget(state, kids, botPose, nowMs, (world.wraps ?? false));
+	const others = kids.filter((k) => k !== target).sort(byDistance(botPose, (world.wraps ?? false)));
 	const snapshot: Snapshot = {
 		nowMs,
 		followDist: state.tuning.followDist,

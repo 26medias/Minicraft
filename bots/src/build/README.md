@@ -217,7 +217,9 @@ one with choices.
     (3 blocks kept clear, and a path to them is welcome). Small edits and dug holes count as ground. There is no stop
     signal. Choose lenient only for a bot Julien agreed should let Noah help.
 - **`lotLimits(blasting)`:** how deep a lot may be cut and filled.
-- **Water:** the engine never places into water and never breaks it. Docks, piers and bridges are decks one block
+- **Water:** the engine never breaks water, and places into it only for a planner whose `lotLimits` sets
+  `shallowWater` (the estate bots, Julien's exception: water at most 3 deep in a lot, filled with the foundation
+  first; see the guide's rule 1). Docks, piers and bridges are decks one block
   above the water. `terrain.surface(x, z)` says `'liquid'` for water and stops there, so it does **not** check kids
   for a water cell. Judge every cell over water with **`terrain.deck(x, z)`** instead: the deck's y, or why not
   (`'land'`, `'spawn'`, `'builds'`, `'kid-cells'`). Draw a pier or a quay as a road: `roadOps` paves the land cells

@@ -80,6 +80,22 @@ export function buildingOps(world: WorldView, own: Ownership, bp: Blueprint, p: 
 }
 
 /**
+ * The water cells over the ground of a building's lot (shallow water the lot check allowed), bottom up, each to be
+ * filled with `foundation` before anything else is built there. Never lava.
+ */
+export function waterFillOps(world: WorldView, p: PlacedBuilding, foundation: string): Op[] {
+	const out: Op[] = [];
+	for (let x = p.box.x0; x <= p.box.x1; x++) for (let z = p.box.z0; z <= p.box.z1; z++) {
+		for (let y = groundTop(world, x, z) + 1; y < p.floorY; y++) {
+			const v = world.getBlock(x, y, z);
+			if (!world.isLiquid(v)) break;
+			if (world.blockName(v) === 'water') out.push({ x, y, z, b: foundation });
+		}
+	}
+	return out.sort((a, b) => a.y - b.y || a.x - b.x || a.z - b.z);
+}
+
+/**
  * The natural log and leaf cells of a tree standing on column (x, z) above ground g (connected, within 4 across and 20
  * up, at most 300 cells), top down: a street through a wood takes the whole tree, never just its foot.
  */

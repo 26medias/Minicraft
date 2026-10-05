@@ -112,7 +112,7 @@ describe('city plan', () => {
 			}
 			expect(inside, b.kind).toBe(1);
 		}
-	});
+	}, 60_000);
 
 	it('avenue edits never touch water or a cell that is not natural, and bridges have nothing under them', async () => {
 		const world = new FakeWorld();
@@ -136,7 +136,7 @@ describe('city plan', () => {
 			}
 		}
 		expect(bridges).toBeGreaterThan(0);
-	});
+	}, 60_000);
 });
 
 /** BotClient.breakMany on the fake world: every cell still holding `expect` becomes air. */

@@ -22,6 +22,11 @@ this guide disagree, the code wins: fix the guide in the same commit.
    keeps 3 (not 12) from his builds, paves a path to each one near the city, and does not pause when he breaks one of
    its blocks (no stop signal). Still enforced: the kid body buffer, no blast with a player within 16, never water,
    never another bot's cells, the Tripwire. No other bot gets this without Julien's say-so.
+   **Second approved exception (Julien, 2026-10-05): `mansion` and `roman` may fill shallow water.** A lot may cover
+   water at most 3 deep, below the building's floor, never lava (`LotLimits.shallowWater`, `lotProblem`). The engine
+   fills it with the foundation before any blast (`fillWater`), each cell judged by `checkPlace` as if it were air
+   (every rule above still applies) and still holding water when placed; a cell a kid stands in stays water. Nothing
+   ever breaks water, and no other bot fills it.
 2. **Never touch the live server from tests or agents.** Never `minicraft-server.leap-forward.ca`, never port 8080
    (`loadConfig` refuses it), never `~/minicraft-mp/` (the live database and `~/minicraft-mp/token`), never the live
    token (`MC_LIVE_TOKEN`, `bots/.env.live`). Tests start their own `mcserver` on a free port. Never SIGKILL the

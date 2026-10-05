@@ -38,6 +38,8 @@ export interface TownElement {
 	deferred?: number[];
 	/** Clears still to blast away in batches (cities with flattening blasts), before `ops`. */
 	blast?: Op[];
+	/** Shallow water in a building's lot, filled with its foundation before the blasts (estate bots). */
+	water?: Op[];
 	/**
 	 * How the element starts when a kid's cell is near its ground: 'abandon' it, 'trim' the columns near (lamps), or
 	 * 'allow' it (a path that joins Noah's build). Unset: by kind (lamps trim, link allow, otherwise abandon).

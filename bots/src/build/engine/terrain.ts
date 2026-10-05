@@ -129,7 +129,14 @@ export function waterTop(world: WorldView, x: number, z: number): number | null 
 
 /** Why a building cannot stand at this placement (null: it can). */
 /** How much a lot's ground may differ from its floor, and whether trees in it may be cut (cities) or refuse it (villages). */
-export interface LotLimits { maxCut: number; maxFill: number; trees: boolean }
+export interface LotLimits {
+	maxCut: number; maxFill: number; trees: boolean;
+	/**
+	 * Water a lot may cover, at most this deep (estate bots, Julien 2026-10-05): the bot fills it with its foundation
+	 * before anything else. Never lava, and only below the building's floor. Absent: no water at all.
+	 */
+	shallowWater?: number;
+}
 
 export const VILLAGE_LIMITS: LotLimits = { maxCut: MAX_CUT, maxFill: MAX_FILL, trees: false };
 
@@ -149,7 +156,16 @@ export function lotProblem(t: Terrain, bp: Blueprint, p: PlacedBuilding, taken: 
 		if (isIce(world.blockName(world.getBlock(x, g, z))) || world.isLiquid(world.getBlock(x, g - 1, z))) return 'liquid';
 		if (g - p.floorY > lim.maxCut) return 'too steep (cut)';
 		if (p.floorY - g > lim.maxFill) return 'too steep (fill)';
+		// Shallow water over the ground: allowed for a bot that fills it, if it is water, shallow and below the floor.
+		let wet = g;
+		while (lim.shallowWater && world.isLiquid(world.getBlock(x, wet + 1, z))) {
+			if (world.blockName(world.getBlock(x, wet + 1, z)) !== 'water') return 'liquid';
+			wet++;
+		}
+		if (wet - g > (lim.shallowWater ?? 0)) return 'deep water';
+		if (wet > g && wet >= p.floorY) return 'liquid';
 		for (let y = Math.min(g, p.floorY); y <= top; y++) {
+			if (y > g && y <= wet) continue;
 			const v = world.getBlock(x, y, z);
 			if (world.isLiquid(v)) return 'liquid';
 			if (v === 0) continue;

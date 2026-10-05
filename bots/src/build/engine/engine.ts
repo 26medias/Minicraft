@@ -33,7 +33,7 @@ import type { SearchCtx } from '../planners/planner.js';
 import { rulesSelector, type Selector } from '../selectors/selector.js';
 import { streetCols, type Box, type Col } from './geometry.js';
 import { KID_BUILD_GAP, LenientOwnership, nearBuild, type KidBuild } from './kid-builds.js';
-import { buildingOps, lampOps, type Op } from './ops.js';
+import { buildingOps, lampOps, waterFillOps, type Op } from './ops.js';
 import { loadTownFile, nearKidOf, saveTownFile, type Town, type TownElement, type TownFile } from './state.js';
 import { KidMap, lotProblem, Terrain } from './terrain.js';
 
@@ -103,7 +103,7 @@ export interface TownOpts {
 	 * it, the bot lays each element's blocks in batches (every cell judged as a single place would be) at super-human
 	 * speed, instead of block by block.
 	 */
-	placeMany?: (cells: ReadonlyArray<{ x: number; y: number; z: number; name: string }>) => Promise<Array<{ x: number; y: number; z: number; name: string }>>;
+	placeMany?: (cells: ReadonlyArray<{ x: number; y: number; z: number; name: string; expect?: number }>) => Promise<Array<{ x: number; y: number; z: number; name: string }>>;
 	/** A style by name instead of the drawn one (tests). */
 	style?: string;
 }
@@ -111,6 +111,19 @@ export interface TownOpts {
 export interface TownStats { placed: number; cleared: number; refused: number; failed: number; built: number; abandoned: number; current: string }
 
 export interface TownHandle { stop(): Promise<void>; stats: TownStats; file: TownFile; done: Promise<void> }
+
+/** `w`, with cell `c` read as air: a fill of a water cell is judged exactly as a place into air there would be. */
+export function asAir(w: WorldView, c: Vec3): WorldView {
+	return {
+		getBlock: (x, y, z) => (x === c.x && y === c.y && z === c.z ? 0 : w.getBlock(x, y, z)),
+		blockName: (id) => w.blockName(id), isSolid: (id) => w.isSolid(id), isLiquid: (id) => w.isLiquid(id),
+		groundY: (x, z, n) => w.groundY(x, z, n), raycast: (o, d, m) => w.raycast(o, d, m), generatedBlock: (x, y, z) => w.generatedBlock(x, y, z),
+		isEdited: (x, y, z) => w.isEdited(x, y, z), editedCellsInChunk: (cx, cz) => w.editedCellsInChunk(cx, cz),
+		get mustMine() {
+			return w.mustMine;
+		},
+	};
+}
 
 export function runBuildBot(o: TownOpts): TownHandle {
 	const planner = o.def.planner();
@@ -573,6 +586,80 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		return 'done';
 	}
 
+	/** A batch's placed cells: the Tripwire (one edit), ownership, the shared registry, the counts. Returns its time. */
+	function recordPlaced(placed: ReadonlyArray<{ x: number; y: number; z: number; name: string }>, e: TownElement): number {
+		const now = clock();
+		lastEditT = now;
+		trip.recordBatch(placed, now);
+		const byId = new Map<number, Vec3[]>();
+		for (const q of placed) {
+			const id = blockId(q.name)!;
+			file.owned[`${q.x},${q.y},${q.z}`] = id;
+			own.ownWrite(q.x, q.y, q.z, id);
+			byId.set(id, [...(byId.get(id) ?? []), { x: q.x, y: q.y, z: q.z }]);
+		}
+		for (const [id, list] of byId) o.shared?.appendMany(list, id);
+		stats.placed += placed.length;
+		e.placed += placed.length;
+		return now;
+	}
+
+	/**
+	 * The water fill (estate bots, Julien 2026-10-05): the shallow water in a lot, filled with the foundation before the
+	 * blasts, in placeMany batches. Each cell is judged by checkPlace as if it were air (every kid rule, the stop signal,
+	 * --no-edits, the Tripwire) and must still hold water; a cell a kid or the bot stands in is tried again after the
+	 * others, and left as water when only those remain. Never lava.
+	 */
+	async function fillWater(t: Town, e: TownElement, cityR: number): Promise<'done' | 'pause' | 'stopped'> {
+		while (e.water!.length) {
+			if (!alive()) return 'stopped';
+			refreshBuilds(t.plan.centre, cityR);
+			const batch = e.water!.slice(0, PLACE_BATCH);
+			const go: Array<{ x: number; y: number; z: number; name: string; expect: number }> = [];
+			const later: Op[] = [];
+			for (const op of batch) {
+				const cur = o.world.getBlock(op.x, op.y, op.z);
+				if (!o.world.isLiquid(cur) || o.world.blockName(cur) !== 'water') continue;
+				if (lenient && nearBuild(kidBuilds, op.x, op.y, op.z)) continue;
+				const cell = { x: op.x, y: op.y, z: op.z };
+				const v = checkPlace(cell, op.b!, { world: asAir(o.world, cell), own, kids: kidsNow(), stop, now: clock(), lastEditT: null, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose() });
+				if (!v.ok) {
+					if (v.reason.startsWith('stop signal') || v.reason === '--no-edits' || v.reason.startsWith('edits halted')) return 'pause';
+					if (v.reason === 'kid body buffer' || v.reason === 'own body') later.push(op);
+					else {
+						stats.refused++;
+						o.log({ k: 'refused', t: clock(), cell, b: op.b, reason: v.reason, water: true });
+					}
+					continue;
+				}
+				go.push({ ...cell, name: op.b!, expect: cur });
+			}
+			stats.current = `filling the water in ${e.label}'s lot (${e.water!.length} blocks to go)`;
+			if (go.length) {
+				let placed: Array<{ x: number; y: number; z: number; name: string }> = [];
+				try {
+					placed = await o.placeMany!(go);
+				} catch (err) {
+					o.log({ k: 'edit-error', t: clock(), err: err instanceof Error ? err.message : String(err) });
+				}
+				const now = recordPlaced(placed, e);
+				o.log({ k: 'water-fill', t: now, el: e.id, planned: go.length, placed: placed.length, later: later.length });
+			}
+			e.water = [...later, ...e.water!.slice(batch.length)];
+			save();
+			if (trip.halted) return 'stopped';
+			// Only cells a kid stands in are left: they stay water (a puddle under the floor, which is above the water).
+			if (later.length && !go.length && later.length === e.water!.length) {
+				o.log({ k: 'water-left', t: clock(), el: e.id, cells: later.length, why: 'a kid in it' });
+				e.water = [];
+				save();
+				return 'done';
+			}
+			await sleep(PLACE_BATCH_MS);
+		}
+		return 'done';
+	}
+
 	/**
 	 * The fast pass (placeMany): the element's placements from `e.next` in batches of up to PLACE_BATCH, each one edit.
 	 * Every cell is judged first as a single place would be (checkPlace: kid cells and their buffer, kid bodies, the
@@ -633,19 +720,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 				} catch (err) {
 					o.log({ k: 'edit-error', t: clock(), err: err instanceof Error ? err.message : String(err) });
 				}
-				const now = clock();
-				lastEditT = now;
-				trip.recordBatch(placed, now);
-				const byId = new Map<number, Vec3[]>();
-				for (const q of placed) {
-					const id = blockId(q.name)!;
-					file.owned[`${q.x},${q.y},${q.z}`] = id;
-					own.ownWrite(q.x, q.y, q.z, id);
-					byId.set(id, [...(byId.get(id) ?? []), { x: q.x, y: q.y, z: q.z }]);
-				}
-				for (const [id, list] of byId) o.shared?.appendMany(list, id);
-				stats.placed += placed.length;
-				e.placed += placed.length;
+				const now = recordPlaced(placed, e);
 				skipped += go.length - placed.length;
 				o.log({ k: 'place-batch', t: now, el: e.id, from: e.next, planned: go.length, placed: placed.length, deferred: defer.length });
 			}
@@ -694,6 +769,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 				}
 			}
 			e.ops = opsFor(t, e);
+			if (e.kind === 'building' && lotLimits.shallowWater && o.placeMany) e.water = waterFillOps(o.world, e.building!, styleOf(t).foundation);
 			if (blasting) {
 				// Every clear goes in the flattening blasts first; then the placements, block by block.
 				e.blast = e.ops.filter((op) => op.b === null);
@@ -703,6 +779,17 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			e.status = 'building';
 			e.t = clock();
 			save();
+		}
+		if (e.water?.length) {
+			const r = await fillWater(t, e, cityR);
+			if (r !== 'done') {
+				if (r === 'pause') {
+					save();
+					stats.current = `waiting to fill the water in ${e.label}'s lot (a kid in it, a stop signal or --no-edits)`;
+					await sleep(5000);
+				}
+				return;
+			}
 		}
 		if (e.blast?.length) {
 			const r = await blastAway(t, e, cityR);

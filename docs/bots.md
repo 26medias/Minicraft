@@ -70,6 +70,15 @@ All read-only exports of game code, plus four client methods. None changes the g
   allowed files.
 - Pickaxes: `PICKAXES`, `miningDuration`, `isMultiBlock`, `areaCells`, `AREA_FLOOR_ARMED/HELD`.
 
+### Wrap worlds
+
+Worlds with gen ≥ 3 wrap east–west (`docs/planet.md`). The SDK handles it: `world.wraps`; `place`/`break` accept
+any x and write the canonical cell; `walkTo`/`flyTo` go the short way; poses and `findNearest` return canonical x;
+`wrapX`/`wrapDeltaX` are exported for distances along x. brain2 follow and perception (kid velocity, distances,
+target choice) measure the short way; `generatedLookup` wraps x. **Known limit:** explore, the landscaper, the town
+bot's site search and brain2 gestures still use plain distances, so near the seam a bot may take the long way
+round (the seam is open sea in gen-4 worlds; gen-3 worlds may have land there).
+
 ### brain2
 
 `runBrain2` (`brain2/brain.ts`) wires everything into one 100 ms beat:
@@ -250,6 +259,10 @@ systemd-run --user --unit=mcbot-<slug> --working-directory=<worktree> \
 **Restarts and the start limit.** A unit may start at most 5 times an hour. Repeated manual restarts hit that limit;
 the transient unit then fails and disappears. Run `systemctl --user reset-failed mcbot-<slug>` before a restart, or
 stop it and start it again from the panel (the panel resets it first). Transient units do not survive a reboot.
+
+### Planet rollout
+
+**Planet rollout.** Merging planet into `bot-brain` is a live bot deploy: follow `server/README.md`, *Planet worlds rollout*, step 2 (Stop in the panel → merge → `npm run bots:install` → `npm run bots:test` → Start in the panel), and only after the server step.
 
 ### The control panel
 

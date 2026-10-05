@@ -76,6 +76,24 @@ that session, because the snapshot never grows back until reload. It is not
 data loss: on the next launch every surviving chunk loads and is marked
 modified again, and saves go back to normal.
 
+### Generator 4 and the save guards (planet worlds)
+
+Generator 4 worlds use the v3 storage namespace and format unchanged (`genVersion: 4`, `height: 256`); the API
+stores and returns them like any v3 world and refuses a PUT that changes an existing record's `genVersion` or
+`height`.
+
+- **Unknown generators fail closed, before anything is written.** `DualAdapter.loadWorld` checks both copies'
+  `genVersion` (`unknownGen` in `src/persistence/gen-guard.ts`) before arbitration, adoption, forking or stamping,
+  zero-chunk worlds included; the menu shows `NEWER_GAME_MESSAGE` and nothing is written. Multiplayer refuses an
+  unknown `welcome.world.gen` in `MpClient` (fatal 4005).
+- **Saves refuse non-canonical chunks.** `checkSnapshot` (`src/persistence/save-guard.ts`) runs before any key is
+  touched in `saveWorld`, `saveLocalSync` and `forkLocalCopy`: a chunk with `cx`/`cz` outside 0…31 or the wrong
+  length refuses the whole snapshot (status `error`, the previous copy intact, logged). One such chunk would
+  otherwise make the world unopenable (`applySave` throws `SaveCorrupt`). On a wrap world the player's x is wrapped
+  to canonical on save rather than refused.
+- An old (pre-planet) bundle meeting a gen-4 world never changes or deletes that world's chunks; it may fork a
+  "copy from this device" when the copies diverge (checked by `scripts/planet-gen-guard.ts`).
+
 ### Legacy adoption
 
 A v1 world is adopted under a fresh uuid the first time it is played, recorded in

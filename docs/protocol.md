@@ -117,6 +117,8 @@ An **op** (in `edit`/`edit-out`, and each row of the snapshot) is `[x, y, z, id,
   512` (`WorldSize`), `0 ≤ y < height`, `0 ≤ id ≤ catalogMax`, `0 ≤ fluid ≤ 0xFF`, and `color` is
   `0` or in `[0x1000000, 0x1FFFFFF]`. **Any invalid op rejects the whole batch** with 4003: the
   author's screen is already wrong, so a silent drop would leave a divergence nobody sees.
+  Coordinates are canonical: on a wrap world (gen ≥ 3) the client wraps x into `0 … 511` before
+  sending; the server never wraps and refuses anything else with 4003.
 - **Names** (`NameKey`): 1–16 characters of `\p{L}` or `\p{N}` or spaces, after trimming. The
   server's key is the NFC-normalised, lowercased form (normalising before the rule check means a
   decomposed "Noé" gets the same key as the precomposed one). A name that fails the rule is
@@ -141,7 +143,7 @@ An **op** (in `edit`/`edit-out`, and each row of the snapshot) is `[x, y, z, id,
 | 4002 | `slow` | the server's send queue for this client passed 1 MiB | reconnect |
 | 4003 | `resync` | the server rejected a batch (an invalid op) | reconnect; after 2 in a row, the client treats it as a synthetic 4004 |
 | 4004 | `proto` | either `hello.proto` is out of `[MinProto, MaxProto]`, **or** the client build is below `MC_MIN_CLIENT` (§6) | `proto` out of range, or two 4003s in a row: full-screen "Noah's Worlds was updated" with a reload button. The **outdated-build** case (`error.message === "outdated"`, `error.min` set) instead gets one **automatic** reload after a 2 s "Updating Noah's Worlds…" screen, guarded by a 5-minute `sessionStorage` marker so it can never loop |
-| 4005 | `genUnsupported` | `hello.gen` isn't a generator version this server hosts (`supportedGen`) | same full screen as the non-outdated 4004 |
+| 4005 | `genUnsupported` | `hello.gen` is older than the world's generator, or the world's gen is not one this server hosts (`supportedGen`). Checked in `Registry.Join`, before any takeover. A newer `hello.gen` is never refused. The client also treats a `welcome` whose `world.gen` it doesn't know as 4005 | same full screen as the non-outdated 4004 |
 | 4006 | `unknownWorld` | the world doesn't exist (also used to kick a bot when its world is deleted, §8) | back to the world list |
 | 4007 | `badToken` | wrong token | back to the world list |
 | 4008 | `badName` | the name failed the name rule | back to the name screen |
@@ -162,11 +164,13 @@ world.
   independent of `proto`. The server admits any `ver ≥ MinClient` (`MC_MIN_CLIENT` env or
   `-min-client` flag; the flag wins only when explicitly passed; default `0` admits everything). A
   client below the minimum gets the "outdated" `error` (with `min`) then a 4004 close — see the
-  runbook in `server/README.md` for forcing an update.
+  runbook in `server/README.md` for forcing an update. `CLIENT_VERSION` 2 (planet worlds): see
+  `server/README.md`, *Planet worlds rollout*.
 - **All wire changes are additive**: a new field is optional (or has a safe default when omitted,
   like `ver: 0`) so that `proto` never has to bump for it. `ver`, `bot` and `min` were all added
   this way.
-- **`gen`**: the world generator version (`supportedGen`, currently `{3}`; `genHeight[3] = 256`).
+- **`gen`**: the world generator version (`supportedGen`, currently `{3, 4}`; `genHeight[3] = genHeight[4] = 256`). Worlds with
+  gen ≥ 3 wrap east–west (`docs/planet.md`).
   It is not a protocol version — it selects which terrain algorithm the client must run to agree
   with everyone else in the world. See
   [`docs/worldgen-from-seed.md`](worldgen-from-seed.md) (the generator's rebuild reference) for what `gen` actually determines.
@@ -180,7 +184,7 @@ These apply to `pos`, `tick`, `welcome.spawn`, `welcome.players`, and to the bot
 - `yaw` is in radians. Forward is `(−sin yaw, 0, −cos yaw)`, so facing a target takes
   `yaw = atan2(−dx, −dz)`.
 - `pitch` is in radians, positive looks up, clamped to `±π/2`.
-- Coordinates are world blocks: `0 ≤ x, z < 512` (`WorldSize`), `0 ≤ y < height` (256 for `gen: 3`).
+- Coordinates are world blocks: `0 ≤ x, z < 512` (`WorldSize`), `0 ≤ y < height` (256 for `gen: 3` and `4`); on a wrap world x = 511 is next to x = 0 (positions in `pos` are canonical too).
 - `world` (in `hello`, and in `connect` for the bot SDK) is the world's **uuid**, from
   `GET /worlds`, never its display name.
 
@@ -194,7 +198,7 @@ compare. CORS follows the same allowed-origins list as the WebSocket (§1).
 | `GET /health` | `ok`, no token |
 | `GET /ws?token=…` | the WebSocket, one per player |
 | `GET /worlds` | `[{uuid, name, mustMine, createdAt, online[{name, skin}]}]`, busiest first, then newest. **Bots are excluded from `online`** — a companion bot never shows in the "who's playing" list |
-| `POST /worlds {name, seed, mustMine, gen}` | the new world, in the same shape as one row of `GET /worlds` (this request body is not in `fields.json`: it's plain HTTP, checked by hand against `server/internal/net/http.go`'s `createReq`). `name` is trimmed and must be 1–40 characters; `gen` must be one `supportedGen` |
+| `POST /worlds {name, seed, mustMine, gen}` | the new world, in the same shape as one row of `GET /worlds` (this request body is not in `fields.json`: it's plain HTTP, checked by hand against `server/internal/net/http.go`'s `createReq`). `name` is trimmed and must be 1–40 characters; `gen` must be one `supportedGen` (the game sends `NEWEST_GEN_VERSION`, 4) |
 | `DELETE /worlds/{uuid}` | 204, or 409 while a **human** is online in it; offered only from Parents |
 | — | a world with only bots online is not refused: its bots are kicked first with 4006 `unknownWorld`, then the world is stopped. The kick is submitted to the same per-world command inbox as the stop, and that inbox is FIFO, so the kick has already run — the bot/human counts already updated — by the time the stop runs |
 

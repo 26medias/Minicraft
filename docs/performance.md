@@ -260,6 +260,25 @@ multiplayer join, at 10 Hz, well inside a frame. Walking into new chunks peaks a
 dev box. Without ANGLE, xvfb renders in software, so use its frame times for comparison only. The
 minimap timing is script-side and not affected. The dev box is faster than Noah's laptop.
 
+## Planet worlds
+
+- **Bend**: one global vertex patch with two uniforms (0 = identity, and an exact `modelViewMatrix` path when both
+  are 0, so flat worlds render pixel-identical). No per-vertex cost on the CPU.
+- **Far land**: a two-level clipmap of map tiles, the cells under meshed chunks removed from its index buffer.
+  Measured on seed 3 with the 13 × 13 mesh ring excluded: 74.7 k triangles at y 140, 48.0 k at y 256, 15.6 k at
+  y 600 (today's chunk ring is ~0.9 M). It is hidden whenever the fog ends inside the mesh frontier, so walking at
+  ground level pays nothing. Its shaders are precompiled with the chunk materials (no first-climb hitch).
+- **World map**: the whole-world estimate is built in a worker from the column function (236 ms on a fast desktop;
+  expect 3–5× on Noah's laptop), then patched with real top blocks for loaded and saved chunks.
+- **Streaming at altitude**: above eye y ≈ 450, new chunk enqueues pause while he is not descending — the far land
+  covers what the chunk ring would show, and fast flight at the ceiling would otherwise keep the mesher saturated.
+  As soon as he dives, streaming resumes; after a long flight in orbit the ring is refilled during the dive
+  (`refillSeconds` in the `dive` bench phase; record the measured value here). Collision is always real
+  (`getBlock` generates), so at worst holes show at the edge of view for a moment.
+- Bench phases (`scripts/perf-bench.ts`): ground walking on a v3 world (within 5 % of the pre-planet build), the
+  climb from the ground to 600 at tier 2, 10 s of horizontal flight at the ceiling at tier 5, and a dive from the
+  ceiling to the ground at tier 5 after that flight.
+
 ## Out of scope
 
 Greedy meshing, lighting in the worker, vertical chunk sections, resolution changes (measured

@@ -105,6 +105,22 @@ Defaults in `src/data/keybindings.data.ts`:
 
 There is **no** `flyUp` / `flyDown` action — removed when cursor-directed motion replaced Space/Shift vertical control. Saved options from before that change are filtered at load time: unknown actions are silently dropped so stale mappings can't shadow current actions (e.g., a stale `flyUp: 'Space'` can't shadow `jump: 'Space'`).
 
+## Planet worlds: the seam and the sky
+
+On a wrap world (gen ≥ 3, `docs/planet.md`) walking, swimming or flying east past x = 511 continues at x = 0;
+`Player.update` wraps x (canonical) and still clamps z to the walls at 0.5 and 511.5. Collision sees the blocks
+across the seam, so the crossing is seamless.
+
+The ceiling is y 600 on a wrap world with "See far away when flying high (slower)" on, otherwise `height + 56`
+(312). Turning the switch off while above 312 brings the player down to 312 on the next update; a save made high
+up loads at or below the current ceiling.
+
+Vertical fly speed gets an altitude boost: ×1 up to y 150, then +1 per 40 blocks, at most ×8 (`verticalBoost` in
+`src/engine/world/planet-view.ts`). It is scaled by how steeply you fly — `1 + (verticalBoost(y) − 1) · iy⁴`, where
+`iy` is the vertical part of the look direction — so straight up or down climbs from y 140 to 600 in about 12 s at
+the default tier (2), while a shallow glide keeps its heading and lands where you aim. Horizontal speed is never
+boosted.
+
 ## Code map
 
 - `src/game/player.ts` — `Player` class, `update()` with the walk/fly/swim branches, state detection (`swimming`, `feetInLiquid`).

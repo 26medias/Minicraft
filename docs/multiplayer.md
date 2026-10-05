@@ -101,6 +101,15 @@ against `src/net/protocol.ts` and `server/internal/proto/proto.go` by
 - **With the inventory open, the simulation keeps running** in multiplayer (unless the timer has
   frozen the game or the connection is lost), so remote edits and liquids never stall.
 
+### Planet worlds
+
+Worlds with gen ≥ 3 wrap east–west (`docs/planet.md`). Every coordinate on the wire is canonical (x in 0…511):
+the client wraps before sending, the server never wraps and refuses anything else (4003). A friend crossing the
+seam glides: `PoseBuffer({ wraps })` interpolates the short way and avatars are drawn at their nearest image. Old
+and new clients must never share a wrap world — the liquid rule at the seam differs and they would fight over the
+water — so the rollout raises `MC_MIN_CLIENT` to 2 together with the site (`server/README.md`, *Planet worlds
+rollout*).
+
 ## Connection, spawn and leaving
 
 - **Liveness:** each side treats 6 s of silence as a dead connection. Idle clients send `ping`

@@ -124,6 +124,119 @@ On the VM path (below, not in use), `vm-setup.sh` writes `/etc/mcserver.env` wit
 and `MC_GCS_BUCKET`: **`MC_MIN_CLIENT` has to be added to that file by hand** if the VM setup is
 ever brought back into use. This has no effect on the live Beast unit above.
 
+### Planet worlds rollout (gen 4, client 2)
+
+Planet worlds (`docs/planet.md`) add generator 4 and make every world with gen ≥ 3 wrap east–west. Old and new
+clients must **never share a wrap world**: an old client treats the seam as a wall and drains the water a new
+client spreads across it, about twice a second, and the server stores every round (planet gate 1, measured). Do
+the three steps in order, in one sitting. Everything below is run by Julien by hand.
+
+**Which commit.** Build everything from the exact planet merge commit, never from whatever the shared checkout
+`~/Projects/Minicraft` happens to have checked out (other sessions switch its branch). Note the commit first:
+
+```bash
+git -C ~/Projects/Minicraft rev-parse <planet-merge-ref>      # the commit you are shipping, e.g. staging after the merge
+git -C ~/Projects/Minicraft worktree add /tmp/mc-ship <that-commit>
+```
+
+The planet branch sits on staging c4ed8d3, so it **includes** the 2026-09-30 "no delete anywhere" change: the
+server has no `DELETE /worlds/{uuid}` route. `TestG13Worlds` asserts that (`DELETE` → 405, world still listed); it
+runs as part of `go test` below, so a build that brought deletion back fails before it is installed.
+
+1. **Server first.**
+
+   ```bash
+   cp ~/minicraft-mp/mcserver ~/minicraft-mp/mcserver.bak-preplanet   # FIRST: the live binary, for the rollback
+   cd /tmp/mc-ship/server
+   ~/.local/go/bin/go test -race ./...
+   ~/.local/go/bin/go build -o ~/minicraft-mp/mcserver.new ./cmd/mcserver
+   mv -f ~/minicraft-mp/mcserver.new ~/minicraft-mp/mcserver   # rename into place: cp onto a running binary fails ("Text file busy")
+   systemctl --user restart minicraft-server
+   journalctl --user -u minicraft-server -n 20
+   ```
+
+   The backup line comes first on purpose: taken after the build, `.bak-preplanet` would hold the planet binary and
+   a rollback would restore the same bug. It now hosts gen {3, 4}, refuses only a client older than the world
+   (4005, checked before any takeover), and never refuses a newer client. Old clients keep playing gen-3 worlds;
+   nothing else changes yet.
+
+2. **Bots second** — only after step 1 is running. The live `mcbot-*` units are transient units started by the bot
+   panel (`systemd-run`, `Restart=on-failure`, `RestartSec=60`, at most 5 starts an hour); they run `npm --prefix
+   bots run bot` from the `bot-brain` worktree's source, so **merging into `bot-brain` is a live deploy** at the
+   next restart, and a restart between the merge and the rebuild crash-loops on the new SDK imports.
+   1. In the panel (http://127.0.0.1:7777) press **Stop** on each running bot. Note which ones ran. (The panel
+      stops each unit by its exact name and clears its failed state. Never use a `minicraft-*` or `mcbot-*` glob
+      by hand: `minicraft-*` matches the live server and tunnel.)
+   2. In the `bot-brain` worktree, note `git rev-parse HEAD` (the rollback resets to it), then merge the planet
+      branch. Expect conflicts in `docs/bots.md` and
+      `bots/src/brain2/runner.ts`: `bot-brain` has 15 town-bot commits that are not on `main`. Keep both sides.
+   3. `npm run bots:install` (rebuilds the SDK into `packages/minicraft-bot/dist` and installs `bots/`).
+   4. `npm run bots:test` — must pass before anything starts.
+   5. In the panel press **Start** on the bots you noted. (A stopped transient unit is unloaded, so
+      `systemctl --user start mcbot-<name>` cannot bring it back; the panel's Start recreates it with the same
+      arguments.)
+
+   New-SDK bots send `hello.gen 4` and `ver 2`; the step-1 server admits them everywhere. Old-bundle kids and
+   new bots can share a world: the SDK runs no liquid simulation, so there is no ping-pong.
+
+3. **Site and `MC_MIN_CLIENT=2` together.** Build the site in `/tmp/mc-ship`. A fresh worktree has no
+   `node_modules` and no `.env.local`, and the cloud-save address lives only in the main checkout's `.env.local` —
+   built without it the site would ship **local-only** (no cloud saves, cloud-only worlds missing on other devices,
+   no play log). Pass it on the command line with the multiplayer variables; **never copy `.env.local` into a
+   worktree** (that points its dev server at the production save API):
+
+   ```bash
+   cd /tmp/mc-ship
+   npm ci
+   API_URL=$(grep '^VITE_MINICRAFT_API_URL=' ~/Projects/Minicraft/.env.local | cut -d= -f2-)
+   test -n "$API_URL" || { echo "no VITE_MINICRAFT_API_URL in ~/Projects/Minicraft/.env.local"; exit 1; }
+   VITE_MINICRAFT_API_URL=$API_URL \
+   VITE_MINICRAFT_MP_URL=https://minicraft-server.leap-forward.ca \
+   VITE_MINICRAFT_MP_TOKEN=$(cat ~/minicraft-mp/token) npm run build
+   grep -l minicraft-server.leap-forward.ca dist/assets/index-*.js                      # must print the bundle
+   grep -l "$(echo "$API_URL" | sed -E 's#^https?://([^/]+).*#\1#')" dist/assets/index-*.js   # must print the bundle too
+   ```
+
+   Then upload as in "Building and deploying the site for it" (assets first, `index.html` last), check that the
+   bare `/minicraft/` URL serves the new bundle hash ("Forcing a client update", step 3; purge `/minicraft/` in
+   Cloudflare if not), then add `MC_MIN_CLIENT=2` to `~/minicraft-mp/env` and
+   `systemctl --user restart minicraft-server`. Open tabs on the old bundle get 4004 and reload once into the new
+   one. From here on, new worlds are gen 4, and every gen-3 and gen-4 world wraps.
+
+Then `git -C ~/Projects/Minicraft worktree remove /tmp/mc-ship`.
+
+**Rollback — site and server together, and `MC_MIN_CLIENT` with them.** An old server admits an old client into a
+gen-4 world (which then crashes on its generator), and a new site on an old server is refused on every world. So:
+
+1. In the panel, **Stop** every bot by its exact unit (new-SDK bots would be refused 4005 by the old server on every
+   world, hit the 5-starts-an-hour limit and stay failed).
+2. Remove the `MC_MIN_CLIENT=2` line from `~/minicraft-mp/env` (or set `MC_MIN_CLIENT=1`). The old binary honours
+   it too: left at 2, every old-bundle tab is refused 4004, reloads into the same old bundle and lands on the
+   click-to-reload screen — multiplayer would be dead for the kids.
+3. Restore the old binary by renaming a copy into place (a plain `cp` onto the running binary fails with "Text file
+   busy", and with `&&` the restart would then be skipped, leaving the planet server running):
+
+   ```bash
+   cp ~/minicraft-mp/mcserver.bak-preplanet ~/minicraft-mp/mcserver.new \
+     && mv -f ~/minicraft-mp/mcserver.new ~/minicraft-mp/mcserver \
+     && systemctl --user restart minicraft-server
+   journalctl --user -u minicraft-server -n 20
+   ```
+4. Redeploy the previous site bundle (its `index.html`, assets first, as for any release).
+5. Undo the planet merge in `bot-brain`, `npm run bots:install`, `npm run bots:test`, then **Start** the bots in the
+   panel. `bot-brain` is local-only (never pushed), so prefer `git reset --hard <the commit before the merge>` (note
+   it before merging). If you use `git revert -m 1 <merge>` instead, remember that re-merging planet later brings
+   **nothing** back until that revert is itself reverted.
+
+What the rolled-back stack does with gen-4 worlds (they are **not damaged**: planet test 9 shows the old bundle
+writes nothing to them; re-deploying planet opens them again):
+- multiplayer: the old server admits an old client into a gen-4 world, and the client then crashes on its generator
+  ("Unknown generator version 4") — tell the kids not to open gen-4 multiplayer worlds until planet is back;
+- solo: the old bundle shows "Couldn't open <world> (RangeError). Nothing was changed.", and a gen-4 world with no
+  saved chunks opens to a blank screen (nothing written). Rolling back the site alone (server untouched) is safe for solo
+saves, but in multiplayer the old bundle meets `MC_MIN_CLIENT=2` and is refused 4004 — so for multiplayer always do
+steps 2–4 together.
+
 ### Backups at home
 
 The server writes `~/minicraft-mp/backup.sqlite` (a consistent `VACUUM INTO` copy) every hour

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SUN_DIR_RAW } from '../world/shadows';
+import { PLANET_UNIFORMS } from './planet-bend';
 
 const hex = (h: number) => `vec3(${((h >> 16) & 255) / 255}, ${((h >> 8) & 255) / 255}, ${(h & 255) / 255})`;
 const sun = new THREE.Vector3(...SUN_DIR_RAW).normalize();
@@ -11,6 +12,10 @@ export const SKY_HORIZON = 0xa6cdee;
 /** Pale gold for the horizon haze (a darker orange mixed into the blue reads as grey); deeper gold for the glow. */
 export const SKY_SUN_HAZE = 0xfff0d2;
 export const SKY_SUN_GLOW = 0xffc47a;
+/** Space (planet worlds, spec §C3): deep purple overhead, lighter at the horizon, and a pale blue atmosphere at the planet's rim. */
+export const SPACE_ZENITH = 0x0e0b2e;
+export const SPACE_HORIZON = 0x2c2468;
+export const SPACE_ATMOSPHERE = 0x8fc4ff;
 
 /**
  * `skyColor(dir)`: the sky's colour looking along the world-space unit vector `dir`, in output (sRGB)
@@ -18,6 +23,8 @@ export const SKY_SUN_GLOW = 0xffc47a;
  * melts into the sky behind it instead of into a flat colour: warm and hazy toward the sun, blue away.
  */
 export const SKY_GLSL = /* glsl */ `
+uniform float uSpace;
+uniform float uLimb;
 vec3 skyColor( vec3 dir ) {
 	const vec3 SKY_SUN = vec3( ${sun.x}, ${sun.y}, ${sun.z} );
 	const vec2 SKY_SUN_FLAT = vec2( ${sunFlat.x}, ${sunFlat.y} );
@@ -26,6 +33,15 @@ vec3 skyColor( vec3 dir ) {
 	// Warm haze low in the sky on the sun's side of the horizon.
 	float side = max( dot( normalize( dir.xz + vec2( 1e-5 ) ), SKY_SUN_FLAT ), 0.0 );
 	col = mix( col, ${hex(SKY_SUN_HAZE)}, 0.5 * pow( side, 3.0 ) * pow( 1.0 - up, 2.5 ) );
+	// Space (planet worlds): purple above, a pale atmosphere band hugging the planet's rim (uLimb from straight down).
+	// 0 for every material not wired to the planet uniforms, and on every non-wrap world: today's sky.
+	if ( uSpace > 0.0 ) {
+		float fromDown = acos( clamp( -dir.y, -1.0, 1.0 ) );
+		vec3 space = mix( ${hex(SPACE_HORIZON)}, ${hex(SPACE_ZENITH)}, pow( up, 0.5 ) );
+		// 1 at the rim, 0 from 0.22 rad above it (smoothstep's edges must rise: reversed edges are undefined in GLSL).
+		space = mix( space, ${hex(SPACE_ATMOSPHERE)}, 1.0 - smoothstep( uLimb, uLimb + 0.22, fromDown ) );
+		col = mix( col, space, uSpace );
+	}
 	// Broad glow around the sun itself (the Sun quad draws the disc).
 	float toSun = max( dot( dir, SKY_SUN ), 0.0 );
 	col += ${hex(SKY_SUN_GLOW)} * ( 0.35 * pow( toSun, 12.0 ) );
@@ -59,6 +75,7 @@ export class SkyDome {
 
 	constructor(scene: THREE.Scene) {
 		const material = new THREE.ShaderMaterial({
+			uniforms: { uSpace: PLANET_UNIFORMS.uSpace, uLimb: PLANET_UNIFORMS.uLimb },
 			vertexShader: /* glsl */ `
 				varying vec3 vDir;
 				void main() {

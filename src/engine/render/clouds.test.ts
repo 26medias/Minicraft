@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
-	CLOUD_CELL, CLOUD_THICK, CLOUD_THIN, CLOUD_UNIFORMS, Clouds, DRIFT_SPEED, PATTERN_N,
+	CLOUD_CELL, CLOUD_SHADOW_GLSL, CLOUD_THICK, CLOUD_THIN, CLOUD_UNIFORMS, Clouds, DRIFT_SPEED, PATTERN_N,
 	applyChunkShading, buildCloudGeometry, cloudAltitude, cloudPattern, driftAt,
 } from './clouds';
+import { PLANET_UNIFORMS } from './planet-bend';
 
 describe('cloud pattern', () => {
 	const p = cloudPattern();
@@ -125,5 +126,25 @@ describe('chunk shading patch', () => {
 		expect(fs).toMatch(/diffuseColor\.rgb \*= min\( vColor - vec3\([^)]*\) \* \( vShade\.x \* cloudShadow\( vCloudPos \) \), vec3\( 1\.0 \) \) \* vShade\.y;/);
 		expect(fs.indexOf('mix( vec3( l ), c, 1.18 )')).toBeLessThan(fs.indexOf('#include <fog_fragment>'));
 		expect(shader.uniforms.cloudMap).toBe(CLOUD_UNIFORMS.cloudMap); // shared: one update moves every material
+	});
+});
+
+describe('clouds on a planet', () => {
+	it('bend and squash like terrain, and fade to the space sky', () => {
+		const c = new Clouds(new THREE.Scene());
+		const m = c.mesh.material as THREE.ShaderMaterial;
+		expect(m.vertexShader).toContain('planetBend(');
+		// The bent position is the one drawn; vWorld stays unbent, so the fade still measures true distance.
+		expect(m.vertexShader).toContain('gl_Position = projectionMatrix * viewMatrix * vec4( planetBend( w.xyz ), 1.0 );');
+		expect(m.vertexShader).toContain('vWorld = w.xyz;');
+		// Shared objects: one write per frame moves the clouds with the terrain (a copy would stay flat).
+		expect(m.uniforms.uCurve).toBe(PLANET_UNIFORMS.uCurve);
+		expect(m.uniforms.uSquash).toBe(PLANET_UNIFORMS.uSquash);
+		expect(m.uniforms.uSpace).toBe(PLANET_UNIFORMS.uSpace);
+		expect(m.uniforms.uLimb).toBe(PLANET_UNIFORMS.uLimb);
+		// Each uniform declared once per stage (a second declaration does not compile).
+		expect(m.vertexShader.match(/uniform float uCurve;/g)).toHaveLength(1);
+		expect(m.fragmentShader.match(/uniform float uSpace;/g)).toHaveLength(1);
+		expect(CLOUD_SHADOW_GLSL).toContain('float cloudShadow( vec3 p )');
 	});
 });

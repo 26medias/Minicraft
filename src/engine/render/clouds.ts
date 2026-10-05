@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SUN_DIR_RAW } from '../world/shadows';
 import { SUN_COLOR } from '../world/mesher';
 import { SKY_GLSL, gradeFragment } from './sky';
+import { PLANET_BEND_GLSL, PLANET_UNIFORMS } from './planet-bend';
 
 /** Blocks per cloud cell (Minecraft's clouds are 12-block cells too). */
 export const CLOUD_CELL = 12;
@@ -124,7 +125,7 @@ const f = (x: number) => x.toFixed(6);
  * `cloudShadow(p)`: 0..SHADOW_STRENGTH, how much of the sun a cloud takes from world point p. It
  * follows the sun ray from p up to the middle of the cloud layer and reads the pattern cell there.
  */
-const CLOUD_SHADOW_GLSL = /* glsl */ `
+export const CLOUD_SHADOW_GLSL = /* glsl */ `
 uniform sampler2D cloudMap;
 uniform vec2 cloudOffset;
 uniform float cloudY;
@@ -219,16 +220,25 @@ export class Clouds {
 
 	constructor(scene: THREE.Scene) {
 		this.material = new THREE.ShaderMaterial({
-			uniforms: { cloudFadeEnd: { value: VIEW_CELLS * CLOUD_CELL } },
+			uniforms: {
+				cloudFadeEnd: { value: VIEW_CELLS * CLOUD_CELL },
+				// The planet's shared uniforms (planet-bend.ts): the clouds bend and squash with the terrain by hand.
+				uCurve: PLANET_UNIFORMS.uCurve,
+				uSquash: PLANET_UNIFORMS.uSquash,
+				uSpace: PLANET_UNIFORMS.uSpace,
+				uLimb: PLANET_UNIFORMS.uLimb,
+			},
 			vertexShader: /* glsl */ `
 				attribute vec3 tint;
 				varying vec3 vTint;
 				varying vec3 vWorld;
+				${PLANET_BEND_GLSL}
 				void main() {
 					vTint = tint;
 					vec4 w = modelMatrix * vec4( position, 1.0 );
+					// Unbent, so the fade below still measures the true distance.
 					vWorld = w.xyz;
-					gl_Position = projectionMatrix * viewMatrix * w;
+					gl_Position = projectionMatrix * viewMatrix * vec4( planetBend( w.xyz ), 1.0 );
 				}`,
 			fragmentShader: /* glsl */ `
 				uniform float cloudFadeEnd;

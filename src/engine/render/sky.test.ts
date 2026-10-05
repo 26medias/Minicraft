@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { installRadialFog } from './radial-fog';
-import { SkyDome, applyGrade, installSkyFog } from './sky';
+import { SKY_GLSL, SkyDome, applyGrade, installSkyFog } from './sky';
+import { PLANET_UNIFORMS } from './planet-bend';
 
 describe('sky fog', () => {
 	it('fog fades to the sky colour along the view ray, not to the flat fog colour', () => {
@@ -41,5 +42,34 @@ describe('sky fog', () => {
 		const src = shader.fragmentShader;
 		expect(src.indexOf('mix( vec3( l ), c, 1.18 )')).toBeGreaterThan(-1);
 		expect(src.indexOf('mix( vec3( l ), c, 1.18 )')).toBeLessThan(src.indexOf('#include <fog_fragment>'));
+	});
+});
+
+describe('space (planet worlds)', () => {
+	it('skyColor fades to space with uSpace and keeps today’s sky at 0', () => {
+		expect(SKY_GLSL).toContain('uniform float uSpace;');
+		expect(SKY_GLSL).toContain('uniform float uLimb;');
+		expect(SKY_GLSL).toMatch(/if \( uSpace > 0\.0 \)/);
+		// The space mix comes after the sky and haze, and before the sun's glow (which still shows in space).
+		const at = (t: string) => SKY_GLSL.indexOf(t);
+		expect(at('if ( uSpace > 0.0 )')).toBeGreaterThan(at('SKY_SUN_FLAT ), 0.0 )'));
+		expect(at('if ( uSpace > 0.0 )')).toBeLessThan(at('float toSun'));
+		expect(SKY_GLSL).toContain('col = mix( col, space, uSpace );');
+	});
+
+	it('the dome shares the planet uniforms', () => {
+		const dome = new SkyDome(new THREE.Scene());
+		const m = dome.mesh.material as THREE.ShaderMaterial;
+		// The same objects, so PlanetFrame's one write per frame reaches the dome (a copy would stay 0).
+		expect(m.uniforms.uSpace).toBe(PLANET_UNIFORMS.uSpace);
+		expect(m.uniforms.uLimb).toBe(PLANET_UNIFORMS.uLimb);
+		// Declared once in the dome's shader (a second declaration does not compile).
+		expect(m.fragmentShader.match(/uniform float uSpace;/g)).toHaveLength(1);
+	});
+
+	it('every fogged material declares the space uniforms once, through the fog chunk', () => {
+		installSkyFog();
+		expect(THREE.ShaderChunk.fog_pars_fragment.match(/uniform float uSpace;/g)).toHaveLength(1);
+		expect(THREE.ShaderChunk.fog_pars_fragment.match(/uniform float uLimb;/g)).toHaveLength(1);
 	});
 });

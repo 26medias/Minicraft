@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findKidBuilds, KID_BUILD_MIN, LenientOwnership } from '../../src/town/kid-builds.js';
+import { findKidBuilds, KID_BUILD_MIN, LenientOwnership } from '../../src/build/engine/kid-builds.js';
 import { FakeWorld } from '../fake-port.js';
 
 const X = 200, Z = 200;

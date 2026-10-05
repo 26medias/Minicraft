@@ -145,3 +145,8 @@ export function cityStyleBlocks(s: CityStyle): string[] {
 
 /** Style sets by family: a building's `family` names the set its generator draws from (registry.ts). */
 export const STYLE_FAMILIES: Readonly<Record<string, readonly TownStyle[]>> = { village: STYLES, city: CITY_STYLES };
+
+/** Every block a style uses (city styles have more slots). */
+export function styleBlocksOf(s: TownStyle): string[] {
+	return 'glass' in s ? cityStyleBlocks(s as CityStyle) : styleBlocks(s);
+}

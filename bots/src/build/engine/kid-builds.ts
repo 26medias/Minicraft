@@ -9,9 +9,9 @@
  * protected build, so every rule written against `classify` (judgeSafety's kid-cell buffer, the planners' natural
  * checks, the KidMap) sees only the protected builds.
  */
-import { Ownership } from '../brain2/ownership.js';
-import type { WorldView } from '../port.js';
-import type { Box, Col } from './plan.js';
+import { Ownership } from '../../brain2/ownership.js';
+import type { WorldView } from '../../port.js';
+import type { Box, Col } from './geometry.js';
 
 export const KID_BUILD_MIN = 25;
 /** Cells this close (in every axis) belong to the same build. */

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { anyBlueprint, CITY_KINDS } from '../../src/town/city-blueprints.js';
-import type { Blueprint } from '../../src/town/blueprints.js';
-import { CITY_STYLES } from '../../src/town/styles.data.js';
+import { blueprintOf as anyBlueprint, LIBRARY } from '../../src/build/library/registry.js';
+const CITY_KINDS = LIBRARY.filter((d) => d.family === 'city').map((d) => d.kind);
+import type { Blueprint } from '../../src/build/library/draft.js';
+import { CITY_STYLES } from '../../src/build/library/styles.data.js';
 
 /** Where a player can stand in a blueprint, walking from its door: steps up 1, drops any height, 2 high. */
 export function reachable(bp: Blueprint): Set<string> {

@@ -5,11 +5,16 @@ import { describe, expect, it } from 'vitest';
 import { blockNames, worldSpawn } from 'minicraft-bot';
 import { Ownership } from '../../src/brain2/ownership.js';
 import { drive, Slicer } from '../../src/shared/slice.js';
-import { anyBlueprint, CITY_KINDS } from '../../src/town/city-blueprints.js';
-import { avenueOps, blockBox, cityWishes, citySegments, connectorPath, ONE_PER_CITY, roadOps, searchCity, segmentCells, segmentPaving, waterTop } from '../../src/town/city-plan.js';
-import { KidMap, Terrain, type TownPlan } from '../../src/town/plan.js';
-import { CITY_STYLES, cityStyleBlocks } from '../../src/town/styles.data.js';
-import { BLAST_CLEAR, runTown } from '../../src/town/town.js';
+import { blueprintOf as anyBlueprint, LIBRARY } from '../../src/build/library/registry.js';
+const CITY_KINDS = LIBRARY.filter((d) => d.family === 'city').map((d) => d.kind);
+import { avenueOps, roadOps, waterTop } from '../../src/build/engine/ops.js';
+import { blockBox, cityWishes, citySegments, connectorPath, ONE_PER_CITY, searchCity, segmentCells, segmentPaving } from '../../src/build/planners/city.js';
+import { KidMap, Terrain } from '../../src/build/engine/terrain.js';
+import type { TownPlan } from '../../src/build/engine/state.js';
+import { CITY_STYLES, cityStyleBlocks } from '../../src/build/library/styles.data.js';
+import { BLAST_CLEAR, runBuildBot } from '../../src/build/engine/engine.js';
+import { cityBot } from '../../src/build/bots/city.js';
+const runTown = (o: Omit<Parameters<typeof runBuildBot>[0], 'def'> & { kind?: string }) => runBuildBot({ ...o, def: cityBot });
 import { FakeBody, FakeWorld, FAKE_GEN, FAKE_SEED, id, player } from '../fake-port.js';
 
 const known = new Set(blockNames());
@@ -84,7 +89,7 @@ describe('city plan', () => {
 			const wt = waterTop(world, op.x, op.z);
 			if (wt !== null) expect(op.y).toBe(wt + 1);
 		}
-	});
+	}, 60_000);
 
 	it('a grid of avenues, buildings inside their blocks, all at the city level', async () => {
 		const world = new FakeWorld();

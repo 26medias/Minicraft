@@ -1,153 +1,60 @@
 /**
- * The town bot: builds real Minecraft-style villages from patterns, with no model at all. It plans one town near the
- * nearest kid (town/plan.ts: a plaza with a well, streets following the ground, a church, a blacksmith, houses, a
- * library, farms and stalls facing the streets, lamps), then builds it piece by piece: the plaza and the well, the
- * streets and their lamps, then each building with its foundation and door path. Unlimited blocks, never mines into
- * an inventory: it clears natural cells in a building's way (instant breaks) and places only into air.
- *
- * Every edit is judged first (checkPlace / judgeSafety: kid cells and their buffer, kid bodies, the stop signal,
- * --no-edits, liquids) and counted by a Tripwire; only natural cells are ever cleared. The plan and the progress
- * persist, so a restart resumes where it stopped.
+ * The build engine: runs any build bot (bots/<id>.ts) from plan to finished district. It asks the bot's planner where
+ * and what (planners/), then puts every element up edit by edit: flies within reach, judges each edit (judgeSafety /
+ * checkPlace, the kid rules, the stop signal, never water), flattens with blasts when the bot may, counts every edit
+ * in a Tripwire, and saves its progress so a restart resumes. Planners never edit; selectors never move; nothing here
+ * knows which bot it runs.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { blockId } from 'minicraft-bot';
-import { inBodyBox } from '../body/guard.js';
-import { StopSignal } from '../body/stop-signal.js';
-import type { Body, WorldView } from '../port.js';
-import type { Vec3 } from '../types.js';
-import type { Action } from '../brain2/types.js';
-import { Ownership } from '../brain2/ownership.js';
-import { judgeSafety, Tripwire, type KidPos, type Verdict } from '../brain2/safety.js';
-import { LIMITS } from '../brain2/data/limits.data.js';
-import { routeTop } from '../brain2/behaviours/site-search.js';
-import { checkPlace, eyeDist, PLACE_MAX } from '../builder/builder.js';
-import { readBuilderRecords } from '../decorator/decor.js';
-import { planAvoidBoxes } from '../foreman/plan-file.js';
-import { ascend, bodyFits, flyLeg, landingFor, navigate, nearestOpenSky, openSky, StuckWatchdog } from '../nav/navigate.js';
-import { pickWanderSpot, wanderer } from '../nav/wander.js';
-import type { SharedCells } from '../shared/bot-cells.js';
-import { drive, LagMonitor, Slicer } from '../shared/slice.js';
-import { idlePaused, PresenceGate, type WhenMode } from '../shared/when.js';
-import { BUILDING_NAMES } from './blueprints.js';
-import { anyBlueprint } from './city-blueprints.js';
-import { avenueOps, BLAST_LIMITS, CITY_LIMITS, connectorPath, linkPath, roadOps, searchCity, segmentPaving } from './city-plan.js';
+import { inBodyBox } from '../../body/guard.js';
+import { StopSignal } from '../../body/stop-signal.js';
+import type { Body, WorldView } from '../../port.js';
+import type { Vec3 } from '../../types.js';
+import type { Action } from '../../brain2/types.js';
+import { Ownership } from '../../brain2/ownership.js';
+import { judgeSafety, Tripwire, type KidPos, type Verdict } from '../../brain2/safety.js';
+import { LIMITS } from '../../brain2/data/limits.data.js';
+import { routeTop } from '../../brain2/behaviours/site-search.js';
+import { checkPlace, eyeDist, PLACE_MAX } from '../../builder/builder.js';
+import { readBuilderRecords } from '../../decorator/decor.js';
+import { planAvoidBoxes } from '../../foreman/plan-file.js';
+import { ascend, bodyFits, flyLeg, landingFor, navigate, nearestOpenSky, openSky, StuckWatchdog } from '../../nav/navigate.js';
+import { pickWanderSpot, wanderer } from '../../nav/wander.js';
+import type { SharedCells } from '../../shared/bot-cells.js';
+import { drive, LagMonitor, Slicer } from '../../shared/slice.js';
+import { idlePaused, PresenceGate, type WhenMode } from '../../shared/when.js';
+import { blueprintOf } from '../library/registry.js';
+import { STYLE_FAMILIES, styleBlocksOf, type TownStyle } from '../library/styles.data.js';
+import type { BotDef } from '../bots/bot.js';
+import type { SearchCtx } from '../planners/planner.js';
+import { rulesSelector, type Selector } from '../selectors/selector.js';
+import { streetCols, type Box, type Col } from './geometry.js';
 import { KID_BUILD_GAP, LenientOwnership, nearBuild, type KidBuild } from './kid-builds.js';
-import {
-	buildingOps, KidMap, lampOps, landCounts, lotProblem, pavingOps, plazaCols, searchTown, segmentCols, Terrain, wellPlacement,
-	type Box, type Col, type Op, type PlacedBuilding, type Segment, type TownPlan,
-} from './plan.js';
-import { CITY_STYLES, cityStyleBlocks, STYLES, styleBlocks, styleForLand, type CityStyle, type TownStyle } from './styles.data.js';
+import { buildingOps, lampOps, type Op } from './ops.js';
+import { loadTownFile, nearKidOf, saveTownFile, type Town, type TownElement, type TownFile } from './state.js';
+import { KidMap, lotProblem, Terrain } from './terrain.js';
 
-export type ElementKind = 'plaza' | 'well' | 'street' | 'lamps' | 'building' | 'link' | 'road';
-export interface TownElement {
-	id: string; kind: ElementKind; label: string;
-	building?: PlacedBuilding; segment?: Segment; cols?: Col[];
-	status: 'todo' | 'building' | 'done' | 'abandoned'; why?: string;
-	/** Computed when the element starts, from the world as it is then; `next` is the first op not yet done. */
-	ops?: Op[]; next: number; placed: number; cleared: number; skipped: number; t?: number;
-	/** Ops put off while a kid stood in the way: tried again after the rest. */
-	deferred?: number[];
-	/** Clears still to blast away in batches (cities with flattening blasts), before `ops`. */
-	blast?: Op[];
-}
-export interface Town {
-	id: string; style: string; plan: TownPlan; elements: TownElement[]; status: 'building' | 'done'; t: number; doneAt?: number;
-	/** The kid builds (by key, and by box) a path was planned to, or found unreachable. */
-	linked?: string[];
-	linkedBoxes?: Box[];
-}
-export interface TownFile { v: 1; town: Town | null; past: Box[]; owned: Record<string, number> }
+/** How far beyond a city's box its kid builds are looked for (and get a path: planners/city.ts LINK_RANGE). */
+const LINK_RANGE = 40;
 
-/** A new town may start this long after the last one finished. */
-export const TOWN_COOLDOWN_MS = 15 * 60_000;
 /** Reach used to decide whether to move: a little under PLACE_MAX. */
 const REACH = 4.4;
+
 const WAIT_LIMIT = 40;
+
 /** How often a city looks again for Noah's builds, and how far from its box one gets a path. */
 export const REFRESH_MS = 60_000;
-export const LINK_RANGE = 40;
+
 /** At most this many cells per flattening blast, its fuse, and how far every player must be from it. */
 export const BLAST_BATCH = 400;
+
 export const BLAST_FUSE_MS = 1500;
+
 export const BLAST_CLEAR = 16;
+
 const UNREACHABLE_LIMIT = 12;
-
-export function townStatePath(stateRoot: string, target: string, world: string, name: string, dir: 'town' | 'city' = 'town'): string {
-	return join(stateRoot, dir, target, world, `${name}.json`);
-}
-export function loadTownFile(path: string): TownFile {
-	try {
-		const f = JSON.parse(readFileSync(path, 'utf8')) as TownFile;
-		if (f && f.v === 1 && f.owned && 'town' in f) return { ...f, past: f.past ?? [] };
-	} catch {
-		// missing or unreadable: a fresh file
-	}
-	return { v: 1, town: null, past: [], owned: {} };
-}
-export function saveTownFile(path: string, f: TownFile): void {
-	mkdirSync(dirname(path), { recursive: true });
-	const tmp = `${path}.tmp-${process.pid}`;
-	writeFileSync(tmp, JSON.stringify(f));
-	renameSync(tmp, path);
-}
-
-/**
- * The elements of a plan, in build order: the plaza, the well and the plaza's lamps; then street by street (the one
- * with the most important building first), the street and the buildings along it; the street lamps last.
- */
-export function townElements(plan: TownPlan, seed: number): TownElement[] {
-	const el = (id: string, kind: ElementKind, label: string, extra: Partial<TownElement>): TownElement => ({ id, kind, label, status: 'todo', next: 0, placed: 0, cleared: 0, skipped: 0, ...extra });
-	const out: TownElement[] = [
-		// The well's square is left for the well (its water replaces the ground, not the paving).
-		el('plaza', 'plaza', 'the plaza', { cols: plazaCols(plan.centre).filter((c) => Math.abs(c.x - plan.centre.x) > 2 || Math.abs(c.z - plan.centre.z) > 2) }),
-		el('well', 'well', BUILDING_NAMES.well, { building: wellPlacement(plan.centre, plan.plazaY, seed) }),
-		el('plaza-lamps', 'lamps', 'the plaza lamps', { cols: plan.lamps.slice(0, 4) }),
-	];
-	const firstWish = (s: Segment) => {
-		const i = plan.buildings.findIndex((b) => b.street === s.id);
-		return i < 0 ? Infinity : i;
-	};
-	const streets = [...plan.segments].sort((a, b) => firstWish(a) - firstWish(b));
-	for (const s of streets) {
-		out.push(el(`street-${s.id}`, 'street', `the ${s.id.endsWith('side') ? 'side street' : 'main street'}`, { segment: s }));
-		plan.buildings.forEach((b, i) => {
-			if (b.street === s.id) out.push(el(`b${i}-${b.kind}`, 'building', BUILDING_NAMES[b.kind], { building: b }));
-		});
-	}
-	plan.buildings.forEach((b, i) => {
-		if (!b.street || !plan.segments.some((s) => s.id === b.street)) out.push(el(`b${i}-${b.kind}`, 'building', BUILDING_NAMES[b.kind], { building: b }));
-	});
-	if (plan.lamps.length > 4) out.push(el('street-lamps', 'lamps', 'the street lamps', { cols: plan.lamps.slice(4) }));
-	return out;
-}
-
-/**
- * A city's elements, in build order: building by building from the middle out (the skyscraper first), each after the
- * avenue pieces around its block; then the other avenues, then the lamps.
- */
-export function cityElements(plan: TownPlan): TownElement[] {
-	const el = (id: string, kind: ElementKind, label: string, extra: Partial<TownElement>): TownElement => ({ id, kind, label, status: 'todo', next: 0, placed: 0, cleared: 0, skipped: 0, ...extra });
-	const out: TownElement[] = [];
-	const done = new Set<string>();
-	const street = (s: Segment) => {
-		if (done.has(s.id)) return;
-		done.add(s.id);
-		out.push(el(`street-${s.id}`, 'street', 'an avenue', { segment: s }));
-	};
-	const c = plan.centre;
-	const order = plan.buildings.map((b, i) => ({ b, i })).sort((p, q) => Math.hypot((p.b.box.x0 + p.b.box.x1) / 2 - c.x, (p.b.box.z0 + p.b.box.z1) / 2 - c.z) - Math.hypot((q.b.box.x0 + q.b.box.x1) / 2 - c.x, (q.b.box.z0 + q.b.box.z1) / 2 - c.z));
-	for (const { b, i } of order) {
-		for (const id of b.streets ?? []) {
-			const s = plan.segments.find((x) => x.id === id);
-			if (s) street(s);
-		}
-		out.push(el(`b${i}-${b.kind}`, 'building', BUILDING_NAMES[b.kind], { building: b }));
-	}
-	for (const s of plan.segments) street(s);
-	if (plan.lamps.length) out.push(el('street-lamps', 'lamps', 'the street lights', { cols: plan.lamps }));
-	return out;
-}
 
 export interface TownOpts {
 	when?: WhenMode;
@@ -160,8 +67,10 @@ export interface TownOpts {
 	log: (o: Record<string, unknown>) => void; status?: (line: string) => void;
 	rng: () => number; clock?: () => number; paceMs?: number; statusEveryMs?: number;
 	known: ReadonlySet<string>;
-	/** 'village' (default) or 'city': avenues around blocks of skyscrapers, offices, apartments, mansions and parks. */
-	kind?: 'village' | 'city';
+	/** Which bot this is: its planner, kid rules, style family, anchor, state dir (bots/<id>.ts). */
+	def: BotDef;
+	/** How the bot makes its choices (rules, or Jev with a rules fallback). Default: rules. */
+	selector?: Selector;
 	shared?: SharedCells | null;
 	/** The plaza search's radii around the anchor (defaults 20..90). */
 	minRadius?: number; maxRadius?: number;
@@ -170,13 +79,17 @@ export interface TownOpts {
 	 * flattening blasts instead of block by block, and may cut far deeper hills.
 	 */
 	breakMany?: (cells: ReadonlyArray<{ x: number; y: number; z: number; expect?: number }>) => Promise<Array<{ x: number; y: number; z: number }>>;
-	/** A style by name instead of the land's (tests). */
+	/** A style by name instead of the drawn one (tests). */
 	style?: string;
 }
+
 export interface TownStats { placed: number; cleared: number; refused: number; failed: number; built: number; abandoned: number; current: string }
+
 export interface TownHandle { stop(): Promise<void>; stats: TownStats; file: TownFile; done: Promise<void> }
 
-export function runTown(o: TownOpts): TownHandle {
+export function runBuildBot(o: TownOpts): TownHandle {
+	const planner = o.def.planner();
+	const selector = o.selector ?? rulesSelector;
 	const clock = o.clock ?? (() => Date.now());
 	const wd = StuckWatchdog.for(o.body, o.world);
 	wd.log = (e) => o.log({ ...e, t: clock() });
@@ -186,10 +99,10 @@ export function runTown(o: TownOpts): TownHandle {
 	const pace = o.paceMs ?? 650;
 	const file = loadTownFile(o.statePath);
 	// A city lets a kid help (kid-builds.ts): only his real builds are kid cells; it never pauses when he breaks a block.
-	const lenient = o.kind === 'city' ? new LenientOwnership(o.world, () => file.owned, o.shared ? () => o.shared!.cells() : undefined) : null;
+	const lenient = planner.kidRules === 'lenient' ? new LenientOwnership(o.world, () => file.owned, o.shared ? () => o.shared!.cells() : undefined) : null;
 	const own: Ownership = lenient ?? new Ownership(o.world, () => file.owned, o.shared ? () => o.shared!.cells() : undefined);
 	const kidDist = lenient ? KID_BUILD_GAP : LIMITS.SITE_KID_DIST;
-	const what = o.kind === 'city' ? 'city' : 'village';
+	const what = o.def.what;
 	let kidBuilds: KidBuild[] = [];
 	let builtAt = -Infinity;
 	/** Finds Noah's builds again (at most every REFRESH_MS unless forced), around `centre`. */
@@ -201,13 +114,11 @@ export function runTown(o: TownOpts): TownHandle {
 	const stop = new StopSignal(LIMITS.STOP_SIGNAL_MS);
 	const trip = new Tripwire();
 	const stats: TownStats = { placed: 0, cleared: 0, refused: 0, failed: 0, built: 0, abandoned: 0, current: 'starting' };
-	const city = o.kind === 'city';
-	const blasting = city && !!o.breakMany;
-	const lotLimits = blasting ? BLAST_LIMITS : CITY_LIMITS;
-	const styles: TownStyle[] = city
-		? CITY_STYLES.filter((s) => cityStyleBlocks(s).every((b) => o.known.has(b)))
-		: STYLES.filter((s) => styleBlocks(s).every((b) => o.known.has(b)));
-	if (styles.length === 0) throw new Error('no town style has only known blocks');
+	const blasting = o.def.blasting && !!o.breakMany;
+	const lotLimits = planner.lotLimits(blasting);
+	const family = STYLE_FAMILIES[o.def.family] ?? [];
+	const styles: TownStyle[] = family.filter((s) => styleBlocksOf(s).every((b) => o.known.has(b)));
+	if (styles.length === 0) throw new Error(`no ${o.def.family} style has only known blocks`);
 	let stopped = false;
 	let lastEditT: number | null = null;
 	const wakers = new Set<() => void>();
@@ -239,8 +150,18 @@ export function runTown(o: TownOpts): TownHandle {
 		}),
 		o.body.onReconnect(() => own.reset()),
 	];
+	const nearestKid = (): Col | null => {
+		const p = o.body.pose();
+		const k = kidsNow().sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+		return k ? { x: Math.round(k.x), z: Math.round(k.z) } : null;
+	};
 	const kidsNow = (): KidPos[] => o.body.players().filter((p) => !p.bot && p.hasPos).map((p) => ({ name: p.name, x: p.x, y: p.y, z: p.z }));
-	const styleOf = (t: Town): TownStyle => styles.find((s) => s.name === t.style) ?? styles[0];
+	/** A saved plan's style: from the family (known blocks first); an unknown name is an error, never a silent swap. */
+	const styleOf = (t: Town): TownStyle => {
+		const s = styles.find((x) => x.name === t.style) ?? family.find((x) => x.name === t.style);
+		if (!s) throw new Error(`unknown style "${t.style}" in the saved plan`);
+		return s;
+	};
 
 	function avoidBoxes(): Array<{ min: Vec3; max: Vec3 }> {
 		const box = (b: Box, m: number) => ({ min: { x: b.x0 - m, y: 0, z: b.z0 - m }, max: { x: b.x1 + m, y: 255, z: b.z1 + m } });
@@ -275,7 +196,7 @@ export function runTown(o: TownOpts): TownHandle {
 		const p = o.body.pose();
 		const kid = kids.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
 		// A city grows district by district: the next one next to the last (joined to it by a road).
-		const olderCities = city ? [...file.past, ...otherTowns()] : [];
+		const olderCities = o.def.anchor === 'last-district' ? [...file.past, ...otherTowns()] : [];
 		const last = olderCities.length ? (file.past.at(-1) ?? olderCities[0]) : null;
 		const anchor = last
 			? { x: Math.round((last.x0 + last.x1) / 2), z: Math.round((last.z0 + last.z1) / 2) }
@@ -283,39 +204,35 @@ export function runTown(o: TownOpts): TownHandle {
 		const maxR = o.maxRadius ?? 90;
 		let lastTer: Terrain | null = null;
 		stats.current = `looking for a place for a ${what}`;
-		const pickStyle = (c: Col): TownStyle => (o.style ? styles.find((s) => s.name === o.style) : null) ?? styleForLand(landCounts(o.world, c));
+		const styleOverride = o.style ? (styles.find((s) => s.name === o.style) ?? null) : null;
 		// Near the kid first; when other towns and the land leave no room, farther out (as brain2's LEASH_STEPS).
-		let r: Awaited<ReturnType<typeof drive<{ plan: TownPlan | null; counts: Record<string, number>; tried: number }>>> = null;
+		let found: { candidate: unknown; ctx: SearchCtx } | null = null;
 		let minR = last ? Math.round(Math.hypot(last.x1 - last.x0, last.z1 - last.z0) / 2) + 20 : o.minRadius ?? 20;
 		for (const R of [maxR, Math.round(maxR * 1.7), Math.round(maxR * 2.5)]) {
 			refreshBuilds(anchor, R + 60, true);
 			const kidMap = new KidMap(o.world, own, anchor, R + 60);
 			const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: kidMap, avoid: avoidBoxes(), kidDist });
 			lastTer = ter;
-			const cityStyle = (styles.find((s) => s.name === o.style) ?? styles[Math.floor(o.rng() * styles.length) % styles.length]) as CityStyle;
-			const search = city
-				? searchCity(ter, { anchor, minR, maxR: R, step: 10, style: cityStyle, rng: o.rng, blasting })
-				: searchTown(ter, { anchor, minR, maxR: R, step: 6, style: pickStyle, rng: o.rng });
-			r = await drive(search, new Slicer(), () => !stopped);
+			// The style drawn for this attempt (every bot draws, as before the refactor: the rng stream depends on it).
+			const style = styleOverride ?? styles[Math.floor(o.rng() * styles.length) % styles.length];
+			const ctx: SearchCtx = { world: o.world, own, spawn: o.spawn, anchor, minR, maxR: R, terrain: ter, style, styleOverride, styles, rng: o.rng, blasting };
+			const r = await drive(planner.search(ctx), new Slicer(), () => !stopped);
 			if (!r) return null;
-			if (r.plan) break;
+			if (!('counts' in r)) {
+				found = { candidate: r.candidate, ctx };
+				break;
+			}
 			o.log({ k: 'search-failed', t: clock(), anchor, radius: R, tried: r.tried, rejections: r.counts });
 			minR = R;
 		}
-		if (!r?.plan) return null;
+		if (!found || !lastTer) return null;
 		const id = clock().toString(36);
-		const town: Town = { id, style: r.plan.style, plan: r.plan, elements: city ? cityElements(r.plan) : townElements(r.plan, Math.floor(o.rng() * 2 ** 31)), status: 'building', t: clock() };
-		if (city && olderCities.length && lastTer) {
-			// The road to the nearest older district, built right after the first building.
-			const c = r.plan.centre;
-			const old = [...olderCities].sort((a, b) => Math.hypot((a.x0 + a.x1) / 2 - c.x, (a.z0 + a.z1) / 2 - c.z) - Math.hypot((b.x0 + b.x1) / 2 - c.x, (b.z0 + b.z1) / 2 - c.z))[0];
-			const road = connectorPath(r.plan, old, lastTer, styles.find((s) => s.name === r!.plan!.style) as CityStyle);
-			o.log({ k: 'connector', t: clock(), to: old, cells: road?.length ?? null });
-			if (road) {
-				const at = town.elements.findIndex((e) => e.kind === 'building') + 1;
-				town.elements.splice(at, 0, { id: 'road-to-old', kind: 'road', label: 'a road to the next district', cols: road, status: 'todo', next: 0, placed: 0, cleared: 0, skipped: 0 });
-			}
-		}
+		const decided = await planner.decide(found.candidate, {
+			...found.ctx, olderBoxes: olderCities, selector, log: o.log, clock, stopped: () => stopped, pastKinds: file.pastKinds ?? [],
+		});
+		if (stopped) return null;
+		const r = { plan: decided.plan };
+		const town: Town = { id, style: decided.plan.style, plan: decided.plan, elements: decided.elements, status: 'building', t: clock() };
 		file.town = town;
 		save();
 		o.log({
@@ -325,17 +242,17 @@ export function runTown(o: TownOpts): TownHandle {
 		return town;
 	}
 
-	/** Ops for an element, from the world as it is now. */
+	/** Ops for an element, from the world as it is now: the engine draws buildings and lamps, the planner the rest. */
 	function opsFor(t: Town, e: TownElement): Op[] {
 		const s = styleOf(t);
-		if (e.kind === 'plaza') return pavingOps(o.world, own, e.cols!, s.plaza);
-		if (e.kind === 'street' && t.plan.grid) return avenueOps(o.world, own, segmentPaving(e.segment!, t.plan.grid, s as CityStyle), t.plan.plazaY, s.foundation);
-		if (e.kind === 'street') return pavingOps(o.world, own, segmentCols(e.segment!), s.road);
 		if (e.kind === 'lamps') return e.cols!.flatMap((c) => lampOps(o.world, c, s.post, s.light));
-		if (e.kind === 'road') return roadOps(o.world, own, e.cols!, s.road);
-		if (e.kind === 'link') return [...pavingOps(o.world, own, e.cols!, (s as CityStyle).sidewalk ?? s.road, { trees: true }), ...lampOps(o.world, e.cols![0], s.post, s.light)];
-		const b = e.building!;
-		return buildingOps(o.world, own, anyBlueprint(b.kind, s, b.seed), b, s.foundation, t.plan.grid ? CITY_LIMITS.maxFill : undefined);
+		if (e.kind === 'building') {
+			const b = e.building!;
+			return buildingOps(o.world, own, blueprintOf(b.kind, s, b.seed), b, s.foundation, lotLimits.maxFill);
+		}
+		const ops = planner.ops?.(e, t, s, { world: o.world, own, blasting });
+		if (!ops) throw new Error(`no planner draws element kind "${e.kind}"`);
+		return ops;
 	}
 
 	/** A cell in the body's own columns above its feet: placing it would put a lid over the bot. */
@@ -441,7 +358,7 @@ export function runTown(o: TownOpts): TownHandle {
 				}))
 			: checkPlace(cell, op.b, { world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose() });
 		// A city keeps KID_BUILD_GAP from Noah's builds while it builds, not only when it plans.
-		if (lenient && e.kind !== 'link' && nearBuild(kidBuilds, op.x, op.y, op.z)) return 'skip';
+		if (lenient && nearKidOf(e) !== 'allow' && nearBuild(kidBuilds, op.x, op.y, op.z)) return 'skip';
 		if (op.b === null) {
 			if (cur === 0) return 'done';
 			if (o.world.isLiquid(cur)) return 'skip'; // never water or lava
@@ -511,7 +428,7 @@ export function runTown(o: TownOpts): TownHandle {
 
 	function elementCols(e: TownElement): Col[] {
 		if (e.cols) return e.cols;
-		if (e.segment) return segmentCols(e.segment);
+		if (e.segment) return streetCols(e.segment);
 		const b = e.building?.box;
 		if (!b) return [];
 		const out: Col[] = [];
@@ -591,32 +508,6 @@ export function runTown(o: TownOpts): TownHandle {
 		return 'done';
 	}
 
-	/**
-	 * Noah's builds near the city that have no path yet: a path from the nearest avenue to each, built next (inserted
-	 * at `at` in the element list). Builds with no route are remembered too, so they are not routed again.
-	 */
-	function linkBuilds(t: Town, at: number): void {
-		const b = t.plan.box;
-		const r = Math.max(b.x1 - b.x0, b.z1 - b.z0) / 2 + LINK_RANGE + 20;
-		refreshBuilds(t.plan.centre, r);
-		t.linked ??= [];
-		const near = (k: KidBuild) => k.box.x1 >= b.x0 - LINK_RANGE && k.box.x0 <= b.x1 + LINK_RANGE && k.box.z1 >= b.z0 - LINK_RANGE && k.box.z0 <= b.z1 + LINK_RANGE;
-		const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: new KidMap(o.world, own, t.plan.centre, r), avoid: [], kidDist });
-		t.linkedBoxes ??= [];
-		const overlaps = (a: Box, b: Box) => a.x0 <= b.x1 + 2 && a.x1 >= b.x0 - 2 && a.z0 <= b.z1 + 2 && a.z1 >= b.z0 - 2;
-		for (const k of kidBuilds) {
-			// One path per build, even as he makes it bigger (its box grows, its key moves).
-			if (t.linked.includes(k.key) || t.linkedBoxes.some((b) => overlaps(b, k.box)) || !near(k)) continue;
-			t.linked.push(k.key);
-			t.linkedBoxes.push({ x0: k.box.x0, x1: k.box.x1, z0: k.box.z0, z1: k.box.z1 });
-			const path = linkPath(t.plan, k, kidBuilds.filter((x) => x !== k), ter);
-			o.log({ k: 'kid-build', t: clock(), key: k.key, cells: k.cells, box: k.box, path: path?.length ?? null });
-			if (!path) continue;
-			t.elements.splice(at, 0, { id: `link-${k.key}`, kind: 'link', label: "a path to Noah's build", cols: path, status: 'todo', next: 0, placed: 0, cleared: 0, skipped: 0 });
-		}
-		save();
-	}
-
 	/** Runs an element's remaining ops; returns when it is finished or interrupted (stopped, paused, halted). */
 	async function buildElement(t: Town, e: TownElement): Promise<void> {
 		const cityR = Math.max(t.plan.box.x1 - t.plan.box.x0, t.plan.box.z1 - t.plan.box.z0) / 2 + LINK_RANGE + 20;
@@ -627,8 +518,9 @@ export function runTown(o: TownOpts): TownHandle {
 			if (cols.length) {
 				const kids = new KidMap(o.world, own, cols[0], 80);
 				const near = (c: Col) => kids.near(c.x, c.z, kidDist);
-				if (e.kind === 'lamps') e.cols = e.cols!.filter((c) => !near(c));
-				else if (e.kind !== 'link' && cols.some(near)) {
+				const rule = nearKidOf(e);
+				if (rule === 'trim') e.cols = e.cols!.filter((c) => !near(c));
+				else if (rule === 'abandon' && cols.some(near)) {
 					e.status = 'abandoned';
 					e.why = 'kid cells near it';
 					stats.abandoned++;
@@ -640,7 +532,7 @@ export function runTown(o: TownOpts): TownHandle {
 			if (e.kind === 'building') {
 				const b = e.building!;
 				const ter = new Terrain({ world: o.world, own, spawn: o.spawn, kids: new KidMap(o.world, own, { x: b.box.x0, z: b.box.z0 }, 40), avoid: avoidBoxes(), kidDist });
-				const why = lotProblem(ter, anyBlueprint(b.kind, styleOf(t), b.seed), b, new Set(), t.plan.grid ? lotLimits : undefined);
+				const why = lotProblem(ter, blueprintOf(b.kind, styleOf(t), b.seed), b, new Set(), lotLimits);
 				if (why) {
 					e.status = 'abandoned';
 					e.why = why;
@@ -651,7 +543,7 @@ export function runTown(o: TownOpts): TownHandle {
 				}
 			}
 			e.ops = opsFor(t, e);
-			if (blasting && t.plan.grid) {
+			if (blasting) {
 				// Every clear goes in the flattening blasts first; then the placements, block by block.
 				e.blast = e.ops.filter((op) => op.b === null);
 				e.ops = e.ops.filter((op) => op.b !== null);
@@ -810,8 +702,10 @@ export function runTown(o: TownOpts): TownHandle {
 
 	async function once(): Promise<void> {
 		const prev = file.town;
-		if (prev?.status === 'done' && prev.doneAt !== undefined && clock() - prev.doneAt >= TOWN_COOLDOWN_MS) {
+		if (prev?.status === 'done' && prev.doneAt !== undefined && clock() - prev.doneAt >= o.def.cooldownMs) {
 			file.past.push(prev.plan.box);
+			// Kinds built so far, for a planner's 'once' buildings across districts.
+			file.pastKinds = [...(file.pastKinds ?? []), ...prev.plan.buildings.map((b) => b.kind)];
 			file.town = null;
 			save();
 		}
@@ -825,7 +719,15 @@ export function runTown(o: TownOpts): TownHandle {
 			if (!alive()) return;
 			if (t.elements[i].status === 'done' || t.elements[i].status === 'abandoned') continue;
 			// A path to a new build of Noah's goes in here, before this element.
-			if (lenient && t.elements[i].status === 'todo') linkBuilds(t, i);
+			if (planner.extras && t.elements[i].status === 'todo') {
+				planner.extras(t, i, {
+					world: o.world, own, spawn: o.spawn, kidDist, kidBuilds: () => kidBuilds, refreshBuilds: (c, r) => refreshBuilds(c, r),
+					log: o.log, clock, save,
+				});
+			}
+			if (planner.order && t.elements[i].status === 'todo' && t.elements[i].kind === 'building') {
+				await planner.order(t, i, { selector, log: o.log, kid: nearestKid(), save });
+			}
 			const e = t.elements[i];
 			await buildElement(t, e);
 			if (e.status === 'building') return;
@@ -838,8 +740,8 @@ export function runTown(o: TownOpts): TownHandle {
 			o.log({ k: 'village-end', t: clock(), id: t.id, elements: t.elements.map((e) => `${e.id} ${e.status}`) });
 			o.body.fx({ kind: 'firework', x: t.plan.centre.x, y: t.plan.plazaY + 14, z: t.plan.centre.z });
 		}
-		const nextMin = Math.max(0, Math.ceil((TOWN_COOLDOWN_MS - (clock() - (t.doneAt ?? clock()))) / 60_000));
-		stats.current = `the ${t.style} ${what} is finished; resting${lenient ? '' : ' in the plaza'} (next ${what} in ${nextMin} min)`;
+		const nextMin = Math.max(0, Math.ceil((o.def.cooldownMs - (clock() - (t.doneAt ?? clock()))) / 60_000));
+		stats.current = `the ${t.style} ${what} is finished; resting${o.def.restWhere} (next ${what} in ${nextMin} min)`;
 		await restNear(t.plan.centre, t.plan.plazaY, 60_000);
 	}
 

@@ -1,0 +1,8 @@
+/** Every build bot. The CLI's commands, the panel test and the bot contract tests all iterate this list. */
+import type { BotDef } from './bot.js';
+import { cityBot } from './city.js';
+import { townBot } from './town.js';
+
+export type { BotDef } from './bot.js';
+export const BOT_DEFS: readonly BotDef[] = [townBot, cityBot];
+export const botDef = (id: string): BotDef | undefined => BOT_DEFS.find((d) => d.id === id);

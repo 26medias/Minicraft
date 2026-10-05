@@ -7,7 +7,9 @@ import { blockNames } from 'minicraft-bot';
 import { blueprintOf } from '../../src/build/library/registry.js';
 import { CITY_STYLES, STYLES } from '../../src/build/library/styles.data.js';
 import { seededRng } from '../../src/bots/companion.js';
-import { runTown } from '../../src/town/town.js';
+import { runBuildBot } from '../../src/build/engine/engine.js';
+import { cityBot } from '../../src/build/bots/city.js';
+import { townBot } from '../../src/build/bots/town.js';
 import { FakeBody, FakeWorld, player } from '../fake-port.js';
 import { captureBlueprints, capturePlan, CITY_ANCHOR, VILLAGE_ANCHOR, type Runner } from './fixtures/serialize.js';
 
@@ -34,9 +36,10 @@ describe('golden: the bots build exactly what they built before the refactor', (
 			body.list = [player({ id: 1, name: 'Noah', x: a.x + 0.5, y: world.surfaceY(a.x, a.z) + 1, z: a.z + 0.5 })];
 			let t = 1_000_000;
 			const breakMany = async (cells: ReadonlyArray<{ x: number; y: number; z: number }>) => cells.map((c) => ({ x: c.x, y: c.y, z: c.z }));
-			return runTown({
+			return runBuildBot({
+				def: kind === 'city' ? cityBot : townBot,
 				name: 'Bot', body, world, spawn: { x: 256, y: 0, z: 256 }, noEdits: true, statePath, log: () => undefined, rng: seededRng(seed),
-				clock: () => (t += 700), paceMs: 0, known, kind: kind === 'city' ? 'city' : 'village', maxRadius: maxRadius ?? (kind === 'city' ? 150 : undefined),
+				clock: () => (t += 700), paceMs: 0, known, maxRadius: maxRadius ?? (kind === 'city' ? 150 : undefined),
 				breakMany: kind === 'city' ? breakMany : undefined,
 			});
 		};

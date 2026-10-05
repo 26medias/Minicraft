@@ -6,11 +6,12 @@ import sharp from 'sharp';
 import { worldSpawn } from '../packages/minicraft-bot/src/index.js';
 import { Ownership } from '../bots/src/brain2/ownership.js';
 import { drive, Slicer } from '../bots/src/shared/slice.js';
-import { anyBlueprint } from '../bots/src/town/city-blueprints.js';
-import { avenueOps, BLAST_LIMITS, searchCity, segmentPaving } from '../bots/src/town/city-plan.js';
-import { buildingOps, KidMap, lampOps, landCounts, pavingOps, searchTown, segmentCols, Terrain, type Op } from '../bots/src/town/plan.js';
-import { CITY_STYLES, STYLES, styleForLand, type CityStyle } from '../bots/src/town/styles.data.js';
-import { cityElements, townElements } from '../bots/src/town/town.js';
+import { blueprintOf as anyBlueprint } from '../bots/src/build/library/registry.js';
+import { BLAST_LIMITS, cityElements, searchCity, segmentPaving } from '../bots/src/build/planners/city.js';
+import { searchTown, segmentCols, townElements } from '../bots/src/build/planners/village.js';
+import { avenueOps, buildingOps, lampOps, pavingOps, type Op } from '../bots/src/build/engine/ops.js';
+import { KidMap, landCounts, Terrain } from '../bots/src/build/engine/terrain.js';
+import { CITY_STYLES, STYLES, styleForLand, type CityStyle } from '../bots/src/build/library/styles.data.js';
 import { FakeWorld, FAKE_GEN, FAKE_SEED, id } from '../bots/test/fake-port.js';
 
 const out = process.argv[2] ?? 'town.png';

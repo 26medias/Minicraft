@@ -5,12 +5,17 @@ import { describe, expect, it } from 'vitest';
 import { blockNames, worldSpawn } from 'minicraft-bot';
 import { Ownership } from '../../src/brain2/ownership.js';
 import { drive, Slicer } from '../../src/shared/slice.js';
-import { blueprint, type BuildingKind } from '../../src/town/blueprints.js';
-import {
-	buildingOps, KidMap, lotProblem, pavingOps, plazaCols, searchTown, segmentCols, Terrain, toWorld, type TownPlan,
-} from '../../src/town/plan.js';
-import { STYLES, styleBlocks, styleForLand } from '../../src/town/styles.data.js';
-import { runTown } from '../../src/town/town.js';
+import { blueprintOf as blueprint } from '../../src/build/library/registry.js';
+type BuildingKind = string;
+import { buildingOps, pavingOps } from '../../src/build/engine/ops.js';
+import { KidMap, lotProblem, Terrain } from '../../src/build/engine/terrain.js';
+import { toWorld } from '../../src/build/engine/geometry.js';
+import type { TownPlan } from '../../src/build/engine/state.js';
+import { plazaCols, searchTown, segmentCols } from '../../src/build/planners/village.js';
+import { STYLES, styleBlocks, styleForLand } from '../../src/build/library/styles.data.js';
+import { runBuildBot } from '../../src/build/engine/engine.js';
+import { townBot } from '../../src/build/bots/town.js';
+const runTown = (o: Omit<Parameters<typeof runBuildBot>[0], 'def'>) => runBuildBot({ ...o, def: townBot });
 import { FakeBody, FakeWorld, FAKE_GEN, FAKE_SEED, player } from '../fake-port.js';
 
 const known = new Set(blockNames());

@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BotClient } from 'minicraft-bot';
 import { main as cliMain } from '../src/cli.js';
-import type { TownHandle } from '../src/town/town.js';
+import type { TownHandle } from '../src/build/engine/engine.js';
 import type { Vec3 } from '../src/types.js';
 import { Kid } from './kid-client.js';
 import { removeBuild, scratchRoot, startServer, TOKEN } from './mcserver.js';

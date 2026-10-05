@@ -337,3 +337,25 @@ These settle points the spec left open; the plan implements them.
 - **Ids.** The first id on an empty database is 10,001.
 - **Scenario number.** The e2e scenario is E17; its "player" is an SDK client with the bot flag stripped, and the
   restart is a SIGTERM (it tests the shutdown flush, not a crash).
+
+### Gate 2 rulings (2026-10-05)
+
+- **`data` stays on visible tags for everyone** (Julien: the site will use visible tags' data on the map eventually).
+  The join cost is controlled by encoding each tag once and caching the bytes, not by stripping the wire.
+- **The map code ships in this release** even though the first producers write invisible tags only.
+- **`data` must be valid UTF-8**, or `bad-data`. (An invalid byte relayed in a text frame makes browsers close the
+  socket, which would drop every site client that joins that world.)
+- **Malformed boxes are always `bad-box`**, and `tag-set` / `tag-rm` use one decoder pair (`DecodeTagSet`,
+  `DecodeTagRm`). The ack echoes `rid` when it is a positive integer, otherwise `0`. A `tag-rm` without a positive
+  `id` is `bad-msg`.
+- **`denied` goes only to an opted-in client that is not a bot.** A client that did not send `hello.tags: true` gets
+  no ack and no tag message.
+- **SDK:** `removeTag` resolves when the server answers `no-such-tag` (the tag is already gone); `timeout` and
+  `closed` are not sticky for the producer (the next reconcile redoes the work), while `unsupported`, `full`,
+  `denied` and `not-yours` are.
+- **Producer:** a sweep never deletes the tags of a district its state does not know (it logs `geotag-orphan` and
+  keeps them); it only removes tags of the current district whose element is gone. Closing an older district's end
+  is idempotent (an end already closed is never replaced by the next-nearest one). The `road-end` `approach.y` is the
+  standing cell (`plazaY + 1`), the same convention as `door`.
+- **Each task creates its own scratch directory** for mutation sweeps; nobody lists or touches `minicraft-*` systemd
+  units.

@@ -65,7 +65,7 @@ describe('applyRemoteOp', () => {
 });
 
 describe('applyRemoteOps', () => {
-	it('updates the overlay for every op, loaded chunk or not — even out of bounds', () => {
+	it('updates the overlay for every op, loaded chunk or not — but never out of bounds', () => {
 		const w = World.create(SEED);
 		w.ensureChunk(2, 2);
 		const overlay = new ChunkOverlay();
@@ -75,7 +75,7 @@ describe('applyRemoteOps', () => {
 			[16 * 2 + 1, 40, 16 * 2 + 1, STONE, 0, 0], // loaded chunk
 		];
 		applyRemoteOps(w, overlay, ops);
-		expect(overlay.get(-1, 40, 0)).toEqual([STONE, 0, 0]);
+		expect(overlay.get(-1, 40, 0)).toBeUndefined(); // out of the world: never stored (planet §A2)
 		expect(overlay.get(16 * 7 + 1, 40, 16 * 7 + 1)).toEqual([STONE, 0, 5]);
 		expect(overlay.get(16 * 2 + 1, 40, 16 * 2 + 1)).toEqual([STONE, 0, 0]);
 		expect(w.getChunk(7, 7)).toBeUndefined();

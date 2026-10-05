@@ -1,6 +1,7 @@
 import type { World } from '../engine/world/world';
 import { AIR, BLOCKS, BLOCK_BY_NAME, isSolid, type BlockId } from '../data/blocks.data';
 import type { DetonationResult, TunnelDir } from './tnt';
+import { wrapDeltaX, nearImageX } from '../engine/world/coords';
 
 /**
  * Toys spec §4: pure blast shapes and the dispatch that applies the shared rules (§2). Nothing here mutates the world:
@@ -96,10 +97,12 @@ export function domeCells(world: World, ox: number, oy: number, oz: number, radi
 			for (let dx = -r; dx <= r; dx++) {
 				const d2 = dx * dx + dy * dy + dz * dz;
 				if (d2 <= lo || d2 > hi) continue;
-				const x = ox + dx, y = oy + dy, z = oz + dz;
-				if (!world.inBounds(x, y, z) || world.getBlock(x, y, z) !== AIR) continue;
-				if (player && cellInBox(x, y, z, player)) continue;
-				out.push({ x, y, z });
+				const rx = ox + dx, y = oy + dy, z = oz + dz;
+				const r = world.resolve(rx, y, z);
+				if (!r || world.getBlock(r.x, y, z) !== AIR) continue;
+				// Planet spec §A2: compare with the player box in the player's frame (nearest image).
+				if (player && cellInBox(nearImageX(r.x, (player.min[0] + player.max[0]) / 2, world.wraps), y, z, player)) continue;
+				out.push({ x: r.x, y, z });
 			}
 		}
 	}
@@ -116,12 +119,14 @@ export function domeCells(world: World, ox: number, oy: number, oz: number, radi
  * Returned in `destroyed` order.
  */
 export function lakeWater(world: World, ox: number, oy: number, oz: number, destroyed: readonly Cell[]): Cell[] {
+	// Planet spec §A2: x distances the short way round on a wrap world.
+	const dxw = (a: number, b: number) => (world.wraps ? wrapDeltaX(a - b) : a - b);
 	let rimTop = Infinity;
 	for (let dz = -LAKE_RING; dz <= LAKE_RING; dz++) {
 		for (let dx = -LAKE_RING; dx <= LAKE_RING; dx++) {
 			if (Math.round(Math.hypot(dx, dz)) !== LAKE_RING) continue;
 			for (let y = oy; y >= oy - LAKE_SCAN; y--) {
-				if (!world.inBounds(ox + dx, y, oz + dz)) break;
+				if (!world.resolve(ox + dx, y, oz + dz)) break;
 				if (isSolid(world.getBlock(ox + dx, y, oz + dz))) {
 					rimTop = Math.min(rimTop, y);
 					break;
@@ -131,7 +136,8 @@ export function lakeWater(world: World, ox: number, oy: number, oz: number, dest
 	}
 	if (rimTop === Infinity) return [];
 	const rimY = rimTop - 1;
-	const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
+	// Canonical keys: `destroyed` is canonical (detonate), and the erosion's neighbours may step across the seam.
+	const key = (x: number, y: number, z: number) => `${world.canonX(x)},${y},${z}`;
 	const gone = new Set(destroyed.map((c) => key(c.x, c.y, c.z)));
 	const cand = new Map<string, Cell>();
 	for (const c of destroyed) if (c.y <= rimY && c.y > rimY - LAKE_MAX_LAYERS) cand.set(key(c.x, c.y, c.z), c);
@@ -141,17 +147,17 @@ export function lakeWater(world: World, ox: number, oy: number, oz: number, dest
 	// reaches the whole lake.
 	for (let dx = -LAKE_TNT_SCAN; dx <= LAKE_TNT_SCAN; dx++) for (let dy = -LAKE_TNT_SCAN; dy <= LAKE_TNT_SCAN; dy++) for (let dz = -LAKE_TNT_SCAN; dz <= LAKE_TNT_SCAN; dz++) {
 		const x = ox + dx, y = oy + dy, z = oz + dz;
-		if ((dx === 0 && dy === 0 && dz === 0) || !world.inBounds(x, y, z)) continue;
+		if ((dx === 0 && dy === 0 && dz === 0) || !world.resolve(x, y, z)) continue;
 		const spec = BLOCKS[world.getBlock(x, y, z)]?.tnt;
 		if (!spec) continue;
 		if (spec.shape === 'tunnel' || spec.shape === 'flatten') return [];
 		const reach = (spec.shape === 'dome' || spec.shape === 'firework' ? 0 : spec.radius) + 1;
-		for (const c of cand.values()) if (Math.hypot(c.x - x, c.y - y, c.z - z) <= reach) return [];
+		for (const c of cand.values()) if (Math.hypot(dxw(c.x, x), c.y - y, c.z - z) <= reach) return [];
 	}
 	const holds = (x: number, y: number, z: number): boolean => {
 		const k = key(x, y, z);
 		if (cand.has(k)) return true;
-		return world.inBounds(x, y, z) && !gone.has(k) && isSolid(world.getBlock(x, y, z));
+		return world.resolve(x, y, z) !== null && !gone.has(k) && isSolid(world.getBlock(x, y, z));
 	};
 	for (let changed = true; changed;) {
 		changed = false;
@@ -205,15 +211,18 @@ export function detonate(
 	const cells = shape === 'tunnel' ? tunnelCells(ox, oy, oz, opts.dir ?? 'px')
 		: shape === 'flatten' ? flattenCells(ox, oy, oz, radius)
 		: sphereCells(ox, oy, oz, radius);
-	for (const { x, y, z } of cells) {
-		if (x === ox && y === oy && z === oz) continue;
-		if (!world.inBounds(x, y, z)) continue;
+	for (const { x: rx, y, z } of cells) {
+		if (rx === ox && y === oy && z === oz) continue;
+		// Planet spec §A2: a raw cell across the seam resolves to its canonical cell; every result cell is canonical.
+		const r = world.resolve(rx, y, z);
+		if (!r) continue;
+		const x = r.x;
 		const id = world.getBlock(x, y, z);
 		const spec = BLOCKS[id]?.tnt;
 		if (spec) {
 			if (alreadyPrimed(x, y, z)) continue;
 			const p: BlastResult['primed'][number] = { x, y, z, radius: spec.radius, blockId: id };
-			if (spec.shape === 'tunnel') p.dir = chainDir(x - ox, z - oz);
+			if (spec.shape === 'tunnel') p.dir = chainDir(rx - ox, z - oz); // raw delta: direction, not position
 			primed.push(p);
 		} else if (isSolid(id) && (BLOCKS[id]?.hardness ?? 0) > 0) {
 			destroyed.push({ x, y, z });

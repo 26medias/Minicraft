@@ -54,6 +54,7 @@ export class MpSync {
 	 * chunk evicted before the flush. The lamp colour is read at flush only (spec §7.1).
 	 */
 	record = (x: number, y: number, z: number): void => {
+		x = this.world.canonX(x); // World already passes canonical x; a stray caller must never reach the server (4003)
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
 		const c = this.world.getChunk(cx, cz);
 		const snap: [number, number] = c ? [c.get(lx, y, lz), c.fluidMeta.get(indexOf(lx, y, lz)) ?? 0] : [0, 0];

@@ -18,7 +18,8 @@ export class ChunkOverlay {
 	/** Idempotent: the latest write for a cell wins. */
 	set(x: number, y: number, z: number, id: BlockId, fluid: number, color: number): void {
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
-		const ci = chunkIndex(cx, cz);
+		const ci = chunkIndexOrNeg(cx, cz);
+		if (ci < 0) return; // planet spec §A2: never alias an out-of-world cell onto a real chunk
 		let cells = this.chunks.get(ci);
 		if (!cells) {
 			cells = new Map();
@@ -31,7 +32,8 @@ export class ChunkOverlay {
 
 	get(x: number, y: number, z: number): OverlayCell | undefined {
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
-		return this.chunks.get(chunkIndex(cx, cz))?.get(indexOf(lx, y, lz));
+		const ci = chunkIndexOrNeg(cx, cz);
+		return ci < 0 ? undefined : this.chunks.get(ci)?.get(indexOf(lx, y, lz));
 	}
 
 	/** Every overlay cell of chunk (cx, cz), in world coordinates (read-only; the bot SDK's `editedCellsInChunk`). */
@@ -79,7 +81,9 @@ export class ChunkOverlay {
 	/** Coloured cells of chunk (cx, cz) in world coordinates (the loop restores lamp colours from these). */
 	colorsIn(cx: number, cz: number): Array<{ x: number; y: number; z: number; color: number }> {
 		const out: Array<{ x: number; y: number; z: number; color: number }> = [];
-		const cells = this.chunks.get(chunkIndex(cx, cz));
+		const ci = chunkIndexOrNeg(cx, cz);
+		if (ci < 0) return out;
+		const cells = this.chunks.get(ci);
 		if (!cells) return out;
 		const layer = CHUNK_SIZE_X * CHUNK_SIZE_Z;
 		for (const [i, [, , color]] of cells) {

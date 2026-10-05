@@ -3,6 +3,7 @@ import type { VoxelHit } from '../engine/input/raycast';
 import type { BlockId } from '../data/blocks.data';
 import { AIR, BLOCKS, isSolid } from '../data/blocks.data';
 import { tntKey, tntSpec, type TunnelDir } from './tnt';
+import { nearImageX } from '../engine/world/coords';
 
 const FACE_NORMAL: Record<string, [number, number, number]> = {
 	px: [1, 0, 0],
@@ -32,9 +33,10 @@ export function placeBlock(
 	const tz = hit.z + nz;
 
 	if (isSolid(world.getBlock(tx, ty, tz))) return false;
-	if (intersectsAabb(tx, ty, tz, playerAabb)) return false;
+	// Planet spec §A2: the player box is in the player's frame; test the target's nearest image to it.
+	if (intersectsAabb(nearImageX(tx, playerAabb.position[0], world.wraps), ty, tz, playerAabb)) return false;
 
-	world.setBlock(tx, ty, tz, block);
+	world.setBlock(tx, ty, tz, block); // World canonicalises tx
 	return true;
 }
 

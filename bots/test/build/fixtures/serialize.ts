@@ -1,20 +1,29 @@
 // Shared by the capture script (today's code) and the golden test (the refactored code): one serializer, so a
 // difference in the fixtures is a difference in behaviour, not in formatting.
 import { createHash } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 export const VILLAGE_ANCHOR = { x: 296, z: 260 };
 export const CITY_ANCHOR = { x: 120, z: 300 };
-export const SEEDS = [1, 2, 3];
 export const VILLAGE_KINDS = ['house', 'house_big', 'blacksmith', 'library', 'church', 'farm', 'stall', 'well'];
 export const CITY_KINDS = ['skyscraper', 'office', 'apartment', 'mansion', 'park', 'supertall', 'round_tower', 'hotel', 'hospital', 'fire_station', 'school', 'city_hall', 'mall', 'stadium'];
 
-export function lcg(seed: number): () => number {
-	let s = seed;
-	return () => (s = (s * 16807) % 2147483647) / 2147483647;
-}
 
 interface Handle { stop(): Promise<void>; file: { town: unknown } }
-export type Runner = (kind: 'village' | 'city', seed: number) => Handle;
+/** Starts a bot of `kind` with rng seed `seed` on its own fake world, its state at `statePath`. */
+export type Runner = (kind: 'village' | 'city', seed: number, statePath: string, maxRadius?: number) => Handle;
+
+/** The plan cases (gate 2): fresh, a second district (a past box and a sibling bot's town), a forced wider search. */
+export interface PlanCase { id: string; kind: 'village' | 'city'; seed: number; past?: boolean; maxRadius?: number }
+export const PLAN_CASES: readonly PlanCase[] = [
+	...(['village', 'city'] as const).flatMap((kind) => [11, 2024, 777777].map((seed) => ({ id: `${kind}-fresh-${seed}`, kind, seed }))),
+	{ id: 'village-second-11', kind: 'village', seed: 11, past: true },
+	{ id: 'city-second-11', kind: 'city', seed: 11, past: true },
+	{ id: 'village-widen-2024', kind: 'village', seed: 2024, maxRadius: 25 },
+	{ id: 'city-widen-2024', kind: 'city', seed: 2024, maxRadius: 40 },
+];
 
 interface PlanLike {
 	centre: unknown; plazaY: number; style: string; box: unknown; grid?: unknown;
@@ -37,16 +46,29 @@ export function serializeTown(t: TownLike | null): unknown {
 	};
 }
 
+/**
+ * Runs every case until its plan is saved. A second-district case first writes the state a finished district leaves
+ * (its fresh plan's box in `past`) and a sibling bot's state file beside it.
+ */
 export async function capturePlan(run: Runner): Promise<Record<string, unknown>> {
 	const out: Record<string, unknown> = {};
-	for (const kind of ['village', 'city'] as const) {
-		for (const seed of SEEDS) {
-			const h = run(kind, seed);
-			const end = Date.now() + 120_000;
-			while (Date.now() < end && !h.file.town) await new Promise((r) => setTimeout(r, 50));
-			await h.stop();
-			out[`${kind}-${seed}`] = serializeTown(h.file.town as TownLike | null);
+	const boxes: Record<string, unknown> = {};
+	for (const c of PLAN_CASES) {
+		const dir = mkdtempSync(join(tmpdir(), 'golden-'));
+		const statePath = join(dir, 'Bot.json');
+		if (c.past) {
+			const first = boxes[`${c.kind}-fresh-${c.seed}`] as { x0: number; x1: number; z0: number; z1: number };
+			writeFileSync(statePath, JSON.stringify({ v: 1, town: null, past: [first], owned: {} }));
+			const w = first.x1 - first.x0;
+			writeFileSync(join(dir, 'Other.json'), JSON.stringify({ v: 1, town: null, past: [{ x0: first.x0, x1: first.x1, z0: first.z1 + 20, z1: first.z1 + 20 + w }], owned: {} }));
 		}
+		const h = run(c.kind, c.seed, statePath, c.maxRadius);
+		const end = Date.now() + 180_000;
+		while (Date.now() < end && !h.file.town) await new Promise((r) => setTimeout(r, 50));
+		await h.stop();
+		const t = h.file.town as TownLike | null;
+		if (t) boxes[c.id] = t.plan.box;
+		out[c.id] = serializeTown(t);
 	}
 	return out;
 }

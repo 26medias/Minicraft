@@ -10,6 +10,16 @@ export const SEA_LEVEL = SEA_LEVEL_V1;
 
 export const NEWEST_GEN_VERSION = 3;
 
+/** Planet worlds (spec §A1): worlds from generator 3 on wrap east–west; v1/v2 worlds keep their edge walls. Derived, never stored. */
+export function worldWraps(genVersion: number): boolean {
+	return genVersion >= 3;
+}
+
+/** The generators this build can run. A world with any other `genVersion` is refused before anything is written (planet spec §A6). */
+export function isKnownGen(g: unknown): g is 1 | 2 | 3 {
+	return g === 1 || g === 2 || g === 3;
+}
+
 /** Consulted ONLY at world creation. A stored record's own `height` is authoritative afterwards. */
 export function worldProfile(genVersion: number): { height: WorldHeight } {
 	if (genVersion === 1) return { height: 64 };

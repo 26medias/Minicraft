@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Chunk } from './chunk';
-import { generateChunk, worldProfile, NEWEST_GEN_VERSION } from './generation';
+import { generateChunk, worldProfile, NEWEST_GEN_VERSION, worldWraps, isKnownGen } from './generation';
 import { BLOCK_BY_NAME } from '../../data/blocks.data';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z } from './coords';
 
@@ -196,6 +196,13 @@ describe('world profile', () => {
 		expect(() => generateChunk(new Chunk(0, 0, 256), 1, 1)).toThrow();
 		expect(() => generateChunk(new Chunk(0, 0, 64), 1, 2)).toThrow();
 		expect(() => generateChunk(new Chunk(0, 0, 64), 1, 3)).toThrow();
+	});
+	it('wraps v3 worlds and newer only', () => {
+		expect([1, 2, 3].map(worldWraps)).toEqual([false, false, true]);
+	});
+	it('knows exactly generators 1–3', () => {
+		for (const g of [1, 2, 3]) expect(isKnownGen(g)).toBe(true);
+		for (const g of [0, 4, 99, -1, 2.5, '3', undefined, null, NaN]) expect(isKnownGen(g)).toBe(false);
 	});
 });
 

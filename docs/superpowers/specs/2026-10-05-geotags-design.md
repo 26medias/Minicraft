@@ -1,7 +1,7 @@
 # Geotags — design
 
-Status: revised after gate 1 · Branch `geotags` (worktree `.claude/worktrees/geotags`, on `staging` 8815540, which
-includes `planet`) · 2026-10-05
+Status: revised after gate 1 · Branch `geotags` (worktree `.claude/worktrees/geotags`, on `staging` 1d4f37b, which
+includes `planet`, `CLIENT_VERSION = 2`) · 2026-10-05
 
 ## 1. What and why
 
@@ -264,8 +264,12 @@ bundle guard stay green):
 - On start (and on reconnect, after `world.geotags.ready`) it reconciles: re-asserts the tags of every `done`
   element and **sweeps** its own tags (by `tagger`) whose town or element no longer exists in its state.
 - When the city bot's own connector joins a district to the last, it sets that end's `open: false` (§3.7).
-- **Best-effort, never fatal:** any `tag` rejection (`unsupported`, `full`, `denied`, a timeout) is logged once
-  and tagging is switched off for the session; it never throws into the build loop. A test makes the fake port
+- **Best-effort, never fatal:** a `tag` rejection that retrying cannot cure (`unsupported`, `full`, `denied`,
+  `not-yours`, any other code, or a join that never completes) is logged once and tagging is switched off for the
+  session. `timeout` and `closed` (SDK-only: no ack in time, a reconnect rejecting what was in flight) say nothing
+  about the server, so they are **not** sticky: the producer logs `geotags-retry`, leaves tagging on, abandons the rest
+  of that job, and the next sync or reconcile redoes the missing work (tags are keyed, so redoing is safe). Nothing
+  here ever throws into the build loop. A test makes the fake port
   reject every tag call and shows the build still finishes. (This matters in rollout: merging the bots before the
   server, or rolling the server back, must not crash a live city bot.)
 

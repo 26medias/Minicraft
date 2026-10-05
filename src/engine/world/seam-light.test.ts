@@ -4,7 +4,7 @@ import { World } from './world';
 import { Chunk } from './chunk';
 import { indexOf } from './coords';
 import { BLOCK_BY_NAME, AIR } from '../../data/blocks.data';
-import { fillChunkLights, updateLightsForBlockChange } from './lighting';
+import { fillChunkLights, updateLightsForBlockChange, chunkAtWorld } from './lighting';
 import { computeChunkShadows } from './shadows';
 import { meshChunk } from './mesher';
 import { snapshotFor } from './chunk-jobs';
@@ -160,5 +160,23 @@ describe('sun shadows and meshing across the seam (spec §A2, §7 test 4)', () =
 		const closed = meshChunk(c0, w.neighbors(c0), uvFor).opaque!.indices.length;
 		expect(closed).toBeLessThan(open);
 		expect(open - closed).toBe(16 * 10 * 6); // 160 west faces × 2 triangles × 3 indices
+	});
+});
+
+describe('chunkAtWorld fails safe on a raw x (review: a wrapping chunkInWorld made x = -1 resolve to chunk 31 with lx = -497)', () => {
+	// Red before the guard: on a wrap world chunkAtWorld(-1) returned chunk 31, so a caller that forgot canonX would
+	// write light into the wrong cell instead of skipping.
+	it('returns undefined outside [0, 512) and the chunk inside it, on wrap and non-wrap worlds', () => {
+		const w = wrapWorld();
+		w.ensureChunk(31, CZ); w.ensureChunk(0, CZ);
+		const z = CZ * 16 + 3;
+		expect(chunkAtWorld(w, -1, z)).toBeUndefined();
+		expect(chunkAtWorld(w, 512, z)).toBeUndefined();
+		expect(chunkAtWorld(w, 511, z)?.cx).toBe(31);
+		expect(chunkAtWorld(w, 0, z)?.cx).toBe(0);
+		const v2 = new World(1, { height: 64, genVersion: 1, saveVersion: 2 });
+		v2.ensureChunk(0, CZ);
+		expect(chunkAtWorld(v2, -1, z)).toBeUndefined();
+		expect(chunkAtWorld(v2, 0, z)?.cx).toBe(0);
 	});
 });

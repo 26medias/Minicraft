@@ -1,7 +1,7 @@
 import type { World } from './world';
 import type { Chunk } from './chunk';
 import { BLOCKS } from '../../data/blocks.data';
-import { CHUNK_SIZE_X, CHUNK_SIZE_Z, indexOf } from './coords';
+import { CHUNK_SIZE_X, CHUNK_SIZE_Z, WORLD_SIZE_X, indexOf } from './coords';
 
 type Coord = { x: number; y: number; z: number };
 
@@ -117,7 +117,10 @@ function propagateSkylight(world: World, queue: Coord[], touched: Set<Chunk>): v
 	}
 }
 
-function chunkAtWorld(world: World, x: number, z: number): Chunk | undefined {
+/** The chunk holding world column (x, z). `x` must already be canonical (callers canonX the neighbour first); a raw x
+ *  outside [0, 512) is "no chunk" rather than the wrapped chunk, because `x - chunk.cx * 16` would then be wrong. */
+export function chunkAtWorld(world: World, x: number, z: number): Chunk | undefined {
+	if (x < 0 || x >= WORLD_SIZE_X) return undefined;
 	const cx = Math.floor(x / CHUNK_SIZE_X);
 	const cz = Math.floor(z / CHUNK_SIZE_Z);
 	if (!world.chunkInWorld(cx, cz)) return undefined;

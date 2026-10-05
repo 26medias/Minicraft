@@ -13,6 +13,8 @@ const PATTERNS: RegExp[] = [
 	/- chunk\.cx\b/, // chunk-local offset from a world x
 	/\bcx \* 16\b/, // chunk origin
 	/`\$\{x\},/, // "x,y,z" keys
+	/\$\{[^}]*\},\$\{/, // any `${a},${b}` key: nx/ny/nz, w.x, cand.x, op[0] …
+	/\bchunkAtWorld\(/, // lighting's raw-x chunk lookup: callers must pass canonical x
 	/[xX]\)? \/ (16|CHUNK_SIZE_X)\b/, // world x → chunk x
 	/% 512\b/, // hand-rolled wrap
 	/Math\.abs\([^)]*cx/, // unwrapped chunk distance
@@ -87,6 +89,43 @@ const ALLOWED: Array<{ file: string; line: string; count: number; why: string }>
 	{"file": "src/net/mp-sync.ts", "line": "this.touched.set(`${x},${y},${z}`, snap);", "count": 1, "why": "A4: record canonX-es first"},
 	{"file": "src/ui/minimap-model.ts", "line": "const pcx = px / CHUNK_SIZE_X - 0.5;", "count": 1, "why": "window origin / lookup; getChunk wraps (A1), lx from a positive modulo"},
 	{"file": "src/ui/minimap-model.ts", "line": "const cx = Math.floor(wx / CHUNK_SIZE_X);", "count": 1, "why": "window origin / lookup; getChunk wraps (A1), lx from a positive modulo"},
+	{"file": "src/audio/game-audio.ts", "line": "const key = `${mi.x},${mi.y},${mi.z},${mi.durationMs}`;", "count": 1, "why": "mining key from loop.miningInfo(): a raycast hit, which A1 returns canonical"},
+	{"file": "src/engine/render/face-highlight.ts", "line": "for (let i = 0; i < n; i++) key += `${RENDER_SPACE.renderX(cells[i].x)},${cells[i].y},${cells[i].z};`;", "count": 1, "why": "render-space cache key (renderX of a canonical cell): display only"},
+	{"file": "src/engine/render/far-land.ts", "line": "const key = `${land ? 1 : 0},${iceOn ? 1 : 0},${Math.floor(cam.x / 4)},${Math.floor(cam.z / 4)},${Math.floor(cam.y / 8)},${mountedVersion},${this.mapVersion}`;", "count": 1, "why": "render cache / tile identity key over render-space tile indices: display only"},
+	{"file": "src/engine/render/far-land.ts", "line": "const rk = `${Math.floor(p.ox / (16 * REGION))},${Math.floor(p.tz / REGION)}`;", "count": 1, "why": "render cache / tile identity key over render-space tile indices: display only"},
+	{"file": "src/engine/render/far-land.ts", "line": "const sig = list.map((p) => `${p.tx},${p.tz},${p.ox},${p.step},${this.revOf(p)}`).join('|');", "count": 1, "why": "render cache / tile identity key over render-space tile indices: display only"},
+	{"file": "src/engine/render/far-land.ts", "line": "const k = `${p.tx},${p.tz},${p.step},${this.revOf(p)}`;", "count": 1, "why": "render cache / tile identity key over render-space tile indices: display only"},
+	{"file": "src/engine/render/renderer.ts", "line": "const k = `${chunk.cx},${chunk.cz}`;", "count": 1, "why": "mesh map key: chunk.cx / cz are canonical chunk indices, one mesh per chunk"},
+	{"file": "src/engine/render/renderer.ts", "line": "const k = `${cx},${cz}`;", "count": 1, "why": "mesh map key: chunk.cx / cz are canonical chunk indices, one mesh per chunk"},
+	{"file": "src/engine/world/lighting.ts", "line": "const chunk = chunkAtWorld(world, x, z);", "count": 4, "why": "A2: callers canonX the neighbour first and chunkAtWorld returns undefined for a raw x outside [0, 512)"},
+	{"file": "src/engine/world/lighting.ts", "line": "const nchunk = chunkAtWorld(world, nx, nz);", "count": 4, "why": "A2: callers canonX the neighbour first and chunkAtWorld returns undefined for a raw x outside [0, 512)"},
+	{"file": "src/engine/world/lighting.ts", "line": "export function chunkAtWorld(world: World, x: number, z: number): Chunk | undefined {", "count": 1, "why": "A2: callers canonX the neighbour first and chunkAtWorld returns undefined for a raw x outside [0, 512)"},
+	{"file": "src/engine/world/lighting.ts", "line": "const chunk = chunkAtWorld(world, wx, wz);", "count": 1, "why": "A2: callers canonX the neighbour first and chunkAtWorld returns undefined for a raw x outside [0, 512)"},
+	{"file": "src/engine/world/world.ts", "line": "throw new RangeError(`ensureChunk(${cx},${cz}) is outside the world`);", "count": 1, "why": "error text only, no key or lookup"},
+	{"file": "src/game/apply-save.ts", "line": "throw new SaveCorrupt(`chunk ${String(rc.cx)},${String(rc.cz)} is outside the world`);", "count": 1, "why": "error text only, no key or lookup"},
+	{"file": "src/game/apply-save.ts", "line": "if (rc.blocks.length !== len) throw new SaveCorrupt(`chunk ${rc.cx},${rc.cz} has ${rc.blocks.length} blocks, world height ${world.height} needs ${len}`);", "count": 1, "why": "error text only, no key or lookup"},
+	{"file": "src/game/blast-shapes.ts", "line": "const key = (x: number, y: number, z: number) => `${world.canonX(x)},${y},${z}`;", "count": 1, "why": "A4: the key canonX-es x itself"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "const seen = new Set<string>([`${sx},${sy},${sz}`]);", "count": 1, "why": "A3: every neighbour x is canonX-ed at creation, so keys are canonical"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "const k = `${nx},${ny},${nz}`;", "count": 3, "why": "A3: every neighbour x is canonX-ed at creation, so keys are canonical"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "if (drainedThisTick.has(`${nx},${y},${nz}`)) continue;  // don't refill what we just drained", "count": 1, "why": "A3: every neighbour x is canonX-ed at creation, so keys are canonical"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "reachable.add(`${s.x},${s.y},${s.z}`);", "count": 1, "why": "A3: every neighbour x is canonX-ed at creation, so keys are canonical"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "const rootK = `${cand.x},${cand.y},${cand.z}`;", "count": 1, "why": "A3: every neighbour x is canonX-ed at creation, so keys are canonical"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "const kfc = `${fc.x},${fc.y},${fc.z}`;", "count": 1, "why": "A3: every neighbour x is canonX-ed at creation, so keys are canonical"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "const k = `${cand.x},${cand.y},${cand.z}`;", "count": 1, "why": "A3: every neighbour x is canonX-ed at creation, so keys are canonical"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "for (const [, arr] of orphansByType) for (const o of arr) this.orphansThisTick.add(`${o.x},${o.y},${o.z}`);", "count": 1, "why": "A3: every neighbour x is canonX-ed at creation, so keys are canonical"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "drainedThisTick.add(`${o.x},${o.y},${o.z}`);", "count": 1, "why": "A3: every neighbour x is canonX-ed at creation, so keys are canonical"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "const k = `${w.x},${w.y},${w.z}`;", "count": 1, "why": "A3: every neighbour x is canonX-ed at creation, so keys are canonical"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "touched.add(`${cx},${cz}`);", "count": 1, "why": "A3: touched-chunk key; cx is canonical (ex() wraps cx on a wrap world)"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "if (lx === 0) touched.add(`${ex(cx - 1)},${cz}`);", "count": 1, "why": "A3: touched-chunk key; cx is canonical (ex() wraps cx on a wrap world)"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "else if (lx === CHUNK_SIZE_X - 1) touched.add(`${ex(cx + 1)},${cz}`);", "count": 1, "why": "A3: touched-chunk key; cx is canonical (ex() wraps cx on a wrap world)"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "if (lz === 0) touched.add(`${cx},${cz - 1}`);", "count": 1, "why": "A3: touched-chunk key; cx is canonical (ex() wraps cx on a wrap world)"},
+	{"file": "src/game/liquid-scheduler.ts", "line": "else if (lz === CHUNK_SIZE_Z - 1) touched.add(`${cx},${cz + 1}`);", "count": 1, "why": "A3: touched-chunk key; cx is canonical (ex() wraps cx on a wrap world)"},
+	{"file": "src/main.ts", "line": "const key = mi ? `${mi.x},${mi.y},${mi.z},${multi ? mi.face : ''}` : null;", "count": 1, "why": "mining key from loop.miningInfo(): a raycast hit, which A1 returns canonical"},
+	{"file": "src/main.ts", "line": "const key = `${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)},${cam.yaw.toFixed(3)},${cam.pitch.toFixed(3)}`;", "count": 1, "why": "camera pose change key: display/cache only, no game coordinate leaves it"},
+	{"file": "src/net/mp-sync.ts", "line": "? msg.ops.filter((op) => shouldApplyEcho(this.pending, `${op[0]},${op[1]},${op[2]}`, msg.cid!))", "count": 1, "why": "echo key of a server op: ops are canonical (ValidateOps 0 <= x < 512)"},
+	{"file": "src/persistence/dual.ts", "line": "const key = (c: EncodedChunk) => `${c.cx},${c.cz}`;", "count": 1, "why": "chunk-identity key of a saved chunk: cx is canonical (save-guard refuses any other)"},
+	{"file": "src/persistence/save-guard.ts", "line": "return `chunk ${String(c.cx)},${String(c.cz)} is outside the world`;", "count": 1, "why": "error text only, no key or lookup"},
+	{"file": "src/persistence/save-guard.ts", "line": "if (c.blocks.length !== len) return `chunk ${c.cx},${c.cz} has length ${c.blocks.length}, needs ${len}`;", "count": 1, "why": "error text only, no key or lookup"},
 ];
 
 function sources(dir: string, out: string[] = []): string[] {

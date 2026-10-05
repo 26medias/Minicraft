@@ -58,6 +58,11 @@ export const BLAST_FUSE_MS = 1500;
 
 export const BLAST_CLEAR = 16;
 
+/** The gap a district keeps from every other district (a packed bot's: PACKED_GAP). */
+export const DISTRICT_GAP = 8;
+
+export const PACKED_GAP = 3;
+
 /**
  * With placeMany (a bot whose def has fastBuild): at most this many placements per batch, and the pause after each.
  * A batch is one edit for the Tripwire's rate, so batches are paced like single edits (EDIT_GAP_MIN_MS): faster trips it.
@@ -183,12 +188,13 @@ export function runBuildBot(o: TownOpts): TownHandle {
 
 	function avoidBoxes(): Array<{ min: Vec3; max: Vec3 }> {
 		const box = (b: Box, m: number) => ({ min: { x: b.x0 - m, y: 0, z: b.z0 - m }, max: { x: b.x1 + m, y: 255, z: b.z1 + m } });
+		const gap = o.def.packed ? PACKED_GAP : DISTRICT_GAP;
 		return [
 			...(o.builderDir ? readBuilderRecords(o.builderDir).builds.map(({ build: b }) => ({ min: b.origin, max: { x: b.origin.x + b.w - 1, y: b.origin.y + b.h - 1, z: b.origin.z + b.d - 1 } })) : []),
 			...planAvoidBoxes(o.planPath),
-			...file.past.map((b) => box(b, 8)),
-			...otherTowns().map((b) => box(b, 8)),
-			...siblingBots().map((b) => box(b, 8)),
+			...file.past.map((b) => box(b, gap)),
+			...otherTowns().map((b) => box(b, gap)),
+			...siblingBots().map((b) => box(b, gap)),
 		];
 	}
 
@@ -254,7 +260,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		const styleOverride = o.style ? (styles.find((s) => s.name === o.style) ?? null) : null;
 		// Near the kid first; when other towns and the land leave no room, farther out (as brain2's LEASH_STEPS).
 		let found: { candidate: unknown; ctx: SearchCtx } | null = null;
-		let minR = last ? Math.round(Math.hypot(last.x1 - last.x0, last.z1 - last.z0) / 2) + 20 : o.minRadius ?? 20;
+		let minR = last && !o.def.packed ? Math.round(Math.hypot(last.x1 - last.x0, last.z1 - last.z0) / 2) + 20 : o.minRadius ?? 20;
 		for (const R of [maxR, Math.round(maxR * 1.7), Math.round(maxR * 2.5)]) {
 			refreshBuilds(anchor, R + 60, true);
 			const kidMap = new KidMap(o.world, own, anchor, R + 60);
@@ -269,7 +275,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 				found = { candidate: r.candidate, ctx };
 				break;
 			}
-			o.log({ k: 'search-failed', t: clock(), anchor, radius: R, tried: r.tried, rejections: r.counts });
+			o.log({ k: 'search-failed', t: clock(), anchor, minR, radius: R, tried: r.tried, rejections: r.counts });
 			minR = R;
 		}
 		if (!found || !lastTer) return null;

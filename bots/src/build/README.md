@@ -237,7 +237,7 @@ one with choices.
 
 | Step | How |
 |---|---|
-| A `BotDef` in `bots/<id>.ts`: `id` (lower-case letters only), `title`, `stateDir` (= id), `family`, `planner`, `selector`, `blasting`, `fastBuild` (optional), `anchor`, `cooldownMs`, `what`, `restWhere` | by hand |
+| A `BotDef` in `bots/<id>.ts`: `id` (lower-case letters only), `title`, `stateDir` (= id), `family`, `planner`, `selector`, `blasting`, optional `fastBuild` (batches), `packed` (next district right beside the others, gap 3) and `searchRadius` (first ring, default 90), `anchor`, `cooldownMs`, `what`, `restWhere` | by hand |
 | Add it to `BOT_DEFS` in `bots/index.ts` | by hand |
 | CLI command, `parseCommand`, dispatch, `--brain` for a `jev` selector, state path, log, crash guards, signals | **automatic** from `BOT_DEFS` (`cli.ts` `buildBotCommand`) |
 | Panel row in `bots/panel/lib.ts` `BOT_TYPES` (`family: 'foreman'`, `brain: true` for Jev) | by hand; `test/build/bots.test.ts` fails without it |

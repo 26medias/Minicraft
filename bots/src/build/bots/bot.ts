@@ -22,6 +22,11 @@ export interface BotDef {
 	fastBuild?: boolean;
 	/** Where its next search starts: the nearest kid (else spawn), or the middle of its last district. */
 	anchor: 'kid' | 'last-district';
+	/**
+	 * Plans its next district right beside the others: the search starts at the anchor (no minimum radius, which is
+	 * otherwise half the last district's diagonal + 20), and districts keep a gap of 3 (else 8) from every other one.
+	 */
+	packed?: boolean;
 	/** The first search radius around the anchor (default 90); the engine widens it 1.7× and 2.5× when nothing fits. */
 	searchRadius?: number;
 	/** Rest between two finished districts. */

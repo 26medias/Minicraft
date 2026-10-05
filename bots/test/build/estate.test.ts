@@ -1,5 +1,5 @@
 // The estate planner (Mansion and Roman bots): lot geometry, the layouts' rules, and a planned district.
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -67,7 +67,7 @@ describe('layouts', () => {
 	});
 });
 
-async function plan(def: BotDef): Promise<Town> {
+async function plan(def: BotDef, pre?: object): Promise<Town> {
 	const world = new FakeWorld();
 	const body = new FakeBody();
 	body.world = world;
@@ -75,8 +75,10 @@ async function plan(def: BotDef): Promise<Town> {
 	body.current = { x: a.x + 0.5, y: world.surfaceY(a.x, a.z) + 1, z: a.z + 0.5, yaw: 0, pitch: 0 };
 	body.list = [player({ id: 1, name: 'Noah', x: a.x + 0.5, y: world.surfaceY(a.x, a.z) + 1, z: a.z + 0.5 })];
 	let t = 1_000_000;
+	const statePath = join(mkdtempSync(join(tmpdir(), 'estate-')), 'Bot.json');
+	if (pre) writeFileSync(statePath, JSON.stringify(pre));
 	const h = runBuildBot({
-		def, name: 'Bot', body, world, spawn: { x: 256, y: 0, z: 256 }, noEdits: true, statePath: join(mkdtempSync(join(tmpdir(), 'estate-')), 'Bot.json'),
+		def, name: 'Bot', body, world, spawn: { x: 256, y: 0, z: 256 }, noEdits: true, statePath,
 		log: () => undefined, rng: seededRng(11), clock: () => (t += 700), paceMs: 0, known, maxRadius: 150,
 		breakMany: async (cells) => cells.map((c) => ({ x: c.x, y: c.y, z: c.z })),
 	});
@@ -115,4 +117,37 @@ describe('a planned district', () => {
 			expect(t.elements.at(-1)!.kind === 'lamps' || t.plan.lamps.length === 0).toBe(true);
 		}, 300_000);
 	}
+
+	it('packed: the next search starts at the last district (no minimum radius), and other districts keep a gap of 3, not 8', async () => {
+		const past: Box = { x0: 100, x1: 199, z0: 300, z1: 359 };
+		const probe = (def: BotDef) => new Promise<{ minR: number; at5: boolean; at10: boolean }>((resolve) => {
+			const world = new FakeWorld();
+			const body = new FakeBody();
+			body.world = world;
+			body.current = { x: 150.5, y: world.surfaceY(150, 330) + 1, z: 330.5, yaw: 0, pitch: 0 };
+			body.list = [player({ id: 1, name: 'Noah', x: 150.5, y: world.surfaceY(150, 330) + 1, z: 330.5 })];
+			const statePath = join(mkdtempSync(join(tmpdir(), 'packed-')), 'Bot.json');
+			writeFileSync(statePath, JSON.stringify({ v: 1, town: null, past: [past], owned: {}, pastKinds: [] }));
+			let t = 1_000_000;
+			const h = runBuildBot({
+				def: { ...def, planner: () => ({
+					...def.planner(),
+					*search(ctx) {
+						resolve({ minR: ctx.minR, at5: ctx.terrain.avoided(past.x1 + 5, 330), at10: ctx.terrain.avoided(past.x1 + 10, 330) });
+						void h.stop();
+						return { candidate: null, counts: {}, tried: 0 };
+					},
+				}) },
+				name: 'Bot', body, world, spawn: { x: 256, y: 0, z: 256 }, noEdits: true, statePath, log: () => undefined,
+				rng: seededRng(11), clock: () => (t += 700), paceMs: 0, known, maxRadius: 150,
+			});
+		});
+		const packed = await probe(mansionBot);
+		const loose = await probe({ ...mansionBot, packed: false });
+		expect(packed.minR).toBe(20);
+		expect(loose.minR).toBe(Math.round(Math.hypot(99, 59) / 2) + 20);
+		expect(packed.at5, '5 from the last district: free for a packed bot').toBe(false);
+		expect(loose.at5, '5 from it: inside the gap of 8').toBe(true);
+		expect(packed.at10 || loose.at10).toBe(false);
+	}, 120_000);
 });

@@ -108,7 +108,8 @@ v4 runs the v3 pipeline with seam-band changes, every one a function of **dSeam 
 column centres — gate 1 measured that column-centre distances leak into columns 493–495 through lattice
 interpolation):
 
-1. **Ocean strait.** Terrain is pushed below sea level near the seam, and the seabed is blended to one fixed
+1. **Ocean strait.** Terrain is pushed below sea level near the seam (the outer end of the push wanders along z
+   between 6 and 12 columns, so the banks are not a straight dug canal), and the seabed is blended to one fixed
    depth at the seam, so the surface is open water on both sides with no step in the floor. The push must not
    leak outside the band through `ampCell`, the 3×3 `wn`/`caveCeil` minimum or the S lattice; the plan picks the
    inner widths so that the equality invariant below holds.
@@ -130,7 +131,7 @@ ice), the seabed is level across the seam, and no cell is carved (`Capture.kind 
 ### A6. Unknown generators fail closed — before anything is written
 
 The new bundle refuses any world whose `genVersion` it does not know with one short message a child can hand
-to a parent ("This world needs a newer version of the game."). The check runs:
+to a parent ("This world needs a newer game. Ask a grown-up to reload."). The check runs:
 
 - in `DualAdapter.loadWorld` on **both** copies, **before** arbitration, adoption, forking or stamping (gate 1
   saw the current bundle fork a gen-4 world and stamp its meta before failing);
@@ -232,11 +233,13 @@ Chunks are meshed only ~96 blocks out. A **far-land** mesh is drawn around the c
   ≤ the mesh frontier, so walking at ground level pays nothing. Far land also receives cloud shadows.
 - **World map:** one texel per column, 512 × 512, top colour and surface height. Built off the main thread from
   the v3/v4 column function for unloaded areas (measured ~270 ms on a fast machine), and from the real top block
-  for loaded chunks. It updates live when an edit changes a column's top block, so **Noah's builds show on the
-  globe in their real colours** ("that's my house"). Pops when a chunk loads and replaces the estimate are
+  for loaded chunks and for every saved/edited chunk at load (and chunks arriving in a multiplayer snapshot). It
+  updates live when an edit changes a column's top block, so **Noah's builds — including old ones far away —
+  show on the globe in their real colours** ("that's my house"). Pops when a chunk loads and replaces the estimate are
   accepted.
 - **The z walls are visible ice:** outside the world in z (z < 0, z > 511) the map draws a polar ice shelf a few
-  blocks above sea, starting right at the wall, not ocean. Walking at z = 2 he sees an ice edge, and from orbit
+  blocks above sea, starting right at the wall, not ocean. These ice tiles are drawn at every height (unlike the
+  in-world far land, hidden at ground level). Walking at z = 2 he sees an ice edge, and from orbit
   the poles read as "the end". Still picture-only: the wall itself is unchanged.
 - **Fog** follows a pinned curve: today's 40/88 at walking height near sea level, growing with h to cover the far
   land and then the whole globe; `setSubmerged` restores the altitude value, not the constants. The far plane
@@ -249,9 +252,11 @@ Chunks are meshed only ~96 blocks out. A **far-land** mesh is drawn around the c
 ### C4. Going up
 
 On wrap worlds with the far-land switch on, the ceiling rises from `height + 56` (312) to **600**. Vertical fly
-speed gets an altitude boost; horizontal speed is unchanged. Target: from typical ground height (y ≈ 140) to
+speed gets an altitude boost, scaled by how steeply he flies (`1 + (boost − 1)·iy⁴`, so a diagonal glide still
+lands where he aims); horizontal speed is unchanged. Target: from typical ground height (y ≈ 140) to
 the ceiling in ≈ 12 s at the default tier (2), and correspondingly faster at higher tiers. The plan picks the
-curve; the boost may start below the world top because it only affects vertical motion.
+curve; the boost may start below the world top because it only affects vertical motion. New chunk enqueues pause
+above an eye height of about 450, where the far land covers the ground; streaming resumes on the way down.
 
 ## 6. What existing v3 worlds will see
 
@@ -288,7 +293,7 @@ names the breakage for each.
 8. **Multiplayer:** local `mcserver` on a temp DB: a client crossing the seam is rendered by the other with no
    per-frame x jump above a few blocks; old-gen hello on a v4 world → 4005; a stale old-gen hello with the same
    id as a live session → 4005 and the live session untouched (Go test); a v3 world still joins.
-9. **Old bundle safety:** the `main` bundle opening gen-4 solo fixtures (local-only, cloud-only, both equal,
+9. **Old bundle safety:** the live bundle (staging c4ed8d3) opening gen-4 solo fixtures (local-only, cloud-only, both equal,
    local newer, diverging with no stamp, zero chunks local, zero chunks cloud) in headless Playwright with all
    non-localhost requests blocked: no chunk key of that world changes or disappears and nothing is PUT to that
    world's id (forks and stamps are allowed). Red: a mutated `main` that autosaves on load.

@@ -135,7 +135,9 @@ npm --prefix bots run bot -- companion --target local|live --world <uuid|name> \
 ```
 
 - **`--target`** picks a server from `bots.config.ts`'s `targets` (`local`: the 18090 server
-  above; `live`: the kids' real server). Required.
+  above; `live`: the kids' real server). Required. When 18090 is taken (another session's server), run yours on a
+  free port and set `MC_LOCAL_URL=http://127.0.0.1:<port>` for the bot: it moves the `local` target only (localhost
+  only, never 8080).
 - **`--world`** is a uuid or an exact name (case-insensitive) from `listWorlds()`. Leave it out and
   the bot prints the target's worlds and exits cleanly — no connection is made. A name that
   matches nothing, or matches more than one world, errors out instead (naming the candidates for

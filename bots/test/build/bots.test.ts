@@ -63,4 +63,21 @@ describe('build bots: every BOT_DEFS entry is wired', () => {
 			}
 		}, 300_000);
 	}
+
+	// Live, Caesar's district got a path to one of Noah's builds (inserted by linkBuilds, not in the plan) and the estate
+	// planner could not draw it: 'no planner draws element kind "link"', every 5 s. The plan-only check above missed it.
+	for (const def of BOT_DEFS) {
+		it(`${def.id}: draws every element its extras may insert (paths to Noah's builds)`, () => {
+			const planner = def.planner();
+			if (!planner.extras) return;
+			const world = new FakeWorld();
+			const style = STYLE_FAMILIES[def.family][0];
+			const cols = [{ x: 200, z: 200 }, { x: 201, z: 200 }, { x: 202, z: 200 }];
+			const link = { id: 'link-x', kind: 'link', label: "a path to Noah's build", status: 'todo' as const, next: 0, placed: 0, cleared: 0, skipped: 0, cols };
+			const town = { id: 't', style: style.name, status: 'building' as const, t: 0, plan: { centre: { x: 200, z: 200 }, plazaY: 70, style: style.name, segments: [], buildings: [], lamps: [], box: { x0: 190, x1: 210, z0: 190, z1: 210 } }, elements: [link] };
+			const ops = planner.ops?.(link, town, style, { world, own: { classify: () => 'natural' } as never, blasting: def.blasting });
+			expect(ops, `${def.id} draws 'link'`).not.toBeNull();
+			expect(ops!.length).toBeGreaterThan(0);
+		});
+	}
 });

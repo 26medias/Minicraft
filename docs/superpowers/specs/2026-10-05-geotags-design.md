@@ -304,3 +304,36 @@ rollback never restores the pre-planet binary. Order: server, then bots and site
 mixed pair was checked (old server: tags ignored, SDK says `unsupported`, the producer carries on; old site and
 old bots are never sent a tag message). Rollback is harmless: the extra table is ignored by an old server and its
 rows return on the next upgrade, which is intended.
+
+## 8. Planning amendments (2026-10-05, from drafting and testing the plan)
+
+These settle points the spec left open; the plan implements them.
+
+- **`denied` vs silence.** A client that did not opt in (`hello.tags`) gets **no** ack and no tag message at all.
+  An opted-in client that is not a bot gets `denied`.
+- **Flush and the unique index.** A flush that moves or swaps a `key` between two of one tagger's tags would trip
+  the `(wid, tagger, key)` unique index and roll back the cells in the same transaction, so the store clears every
+  key in the batch before upserting.
+- **Silent cases.** Replacing by `id` with a `key` another tag of the sender holds is `bad-key`; `expectRev` on a
+  create is `stale`; `tag-rm` of an id already gone is `no-such-tag` (a retrying SDK treats that as done); a
+  missing or non-positive `rid`, or `tag-rm` without a positive `id`, is a `bad-msg` ack with `rid: 0`; an explicit
+  `data: null` is `bad-data`; validation order is type, key, box, label, data, with `bad-data` before `too-big`;
+  a wrong JSON type on `type`, `visible`, `label` or `id` is `bad-msg`; any malformed box is `bad-box`.
+- **Frame order.** The server queues the broadcast (`tag` or `tag-gone`) before the requester's ack.
+- **SDK semantics.** `query.within` is overlap, not containment; `ready` resolves immediately with
+  `supported: false` on a server without tags and is re-armed on every reconnect; a reconnect to a server without
+  tags empties the store (firing `remove` for each tag); `updateTag` merges top-level fields and replaces `data`;
+  extra SDK-only error codes `timeout` and `closed` exist; `BotClient.nameKey` lets a bot find its own tags.
+- **Box centre** is measured in block-edge units (a seam box 505..6 is centred on 0).
+- **Producer.** "The city bots" means City and Smart City only (Village, Mansion, Roman are untagged). The sweep is
+  by the producer's own districts: the bot's state gains an optional `pastTowns` list so finished districts are
+  not swept; with no town in state at all it sweeps nothing. "That end" in §3.7 is a heuristic: the connector lands
+  on a rim avenue, so it closes the new district's nearest end and the older district's nearest open end within 12
+  blocks. The door tag's `building` is the element id.
+- **Measured sizes** (4×4 grid, the biggest the bots build): 101 tags per district (40 roads, 25 intersections, 20
+  road ends, up to 16 doors), 6,312 bytes of `data` in total; so the 2,000-tag per-tagger cap is about 19 full
+  districts and the world's 4,000 about 39. A bot that fills its cap sees `full` and tagging stays off for the
+  session.
+- **Ids.** The first id on an empty database is 10,001.
+- **Scenario number.** The e2e scenario is E17; its "player" is an SDK client with the bot flag stripped, and the
+  restart is a SIGTERM (it tests the shutdown flush, not a crash).

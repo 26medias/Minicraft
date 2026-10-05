@@ -1981,6 +1981,13 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 					check(JSON.stringify(pat.tags.query().map((t: any) => t.id)) === JSON.stringify([hall.id]), `the player's tags: ${JSON.stringify(pat.tags.query().map((t: any) => t.key))}, expected only e17/hall`);
 					check(pat.tags.get(end.id) === null, 'the player has no entry for the invisible tag');
 					check(await refusal(pat.c.tag({ type: 'building', box: [1, 70, 1, 2, 70, 2] })) === 'denied', 'the player is refused a write: denied');
+					// Live broadcast path: a tag created after the player joined. The visible marker is the barrier (frames are FIFO on the player's socket).
+					const live = await surveyor.c.tag({ type: 'road-end', key: 'e17/live', box: [52, 70, 40, 52, 70, 40], data: {} });
+					const marker = await surveyor.c.tag({ type: 'building', key: 'e17/marker', box: [54, 70, 40, 54, 70, 40], visible: true });
+					check(await settle(() => pat.tags.get(marker.id) !== null), 'the player sees a visible tag created live');
+					check(pat.tags.get(live.id) === null, 'the player never receives an invisible tag created live');
+					await surveyor.c.removeTag(live.id);
+					await surveyor.c.removeTag(marker.id);
 
 					// Another bot sees both and may not touch the first bot's.
 					const intruder = await join('Intruder');
@@ -2030,10 +2037,21 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 					const hall2 = again.tags.get(hall.id), end2 = again.tags.get(end.id);
 					check(hall2?.rev === 2 && hall2.label === 'Town Hall II' && hall2.visible === true, `the visible tag kept its id, rev and label (${JSON.stringify(hall2 && [hall2.id, hall2.rev, hall2.label])})`);
 					check(end2?.visible === false && end2.data.open === true && end2.rev === 1, 'the invisible tag kept its id, flag and data');
+					// Repeat update, SIGTERM, restart, verify: one lucky 1 s flush tick must not mask a missing shutdown flush.
+					let cyc = again;
+					for (let i = 3; i <= 7; i++) {
+						await cyc.c.updateTag(hall.id, { label: `Town Hall ${i}` });
+						for (const c of clients.splice(0)) c.close();
+						await killMc('TERM');
+						await startMc();
+						cyc = await join('Surveyor');
+						const h = cyc.tags.get(hall.id);
+						check(h?.rev === i && h.label === `Town Hall ${i}`, `cycle ${i}: the update made just before SIGTERM survived (rev ${h?.rev}, ${JSON.stringify(h?.label)})`);
+					}
 					// The same key after a restart replaces, never duplicates; a new key gets an id above every old one.
-					const same = await again.c.tag({ type: 'building', key: 'e17/hall', box: [40, 70, 40, 44, 72, 44], visible: true, label: 'Town Hall II', data: { kind: 'hall' } });
-					check(same.id === hall.id && same.rev === 2, `the same key after the restart is the same tag (id ${same.id}, rev ${same.rev})`);
-					const fresh = await again.c.tag({ type: 'building', key: 'e17/new', box: [60, 70, 40, 62, 72, 42] });
+					const same = await cyc.c.tag({ type: 'building', key: 'e17/hall', box: [40, 70, 40, 44, 72, 44], visible: true, label: 'Town Hall 7', data: { kind: 'hall' } });
+					check(same.id === hall.id && same.rev === 7, `the same key after the restart is the same tag (id ${same.id}, rev ${same.rev})`);
+					const fresh = await cyc.c.tag({ type: 'building', key: 'e17/new', box: [60, 70, 40, 62, 72, 42] });
 					// The counter is reseeded at max(id) + 10,000 (the margin covers an id handed out and never flushed before a crash).
 					check(fresh.id >= Math.max(hall.id, end.id) + 10_000, `a new tag's id (${fresh.id}) is at least 10,000 above the old ones (${hall.id}, ${end.id})`);
 					const pat2 = await join('Pat', true);

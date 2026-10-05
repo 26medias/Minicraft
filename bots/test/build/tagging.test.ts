@@ -319,6 +319,7 @@ describe('best effort: a refusal never reaches the build', () => {
 		const closing = rig(district(2));
 		closing.server.holdReady();
 		closing.tagger.reconcile();
+		await new Promise((r) => setTimeout(r, 20)); // let the job reach its wait before closing
 		closing.tagger.close();
 		await closing.tagger.idle();
 		expect(closing.tagger.off).toBe(false);

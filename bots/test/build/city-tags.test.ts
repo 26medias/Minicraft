@@ -64,6 +64,8 @@ describe('city tags: what a finished district has', () => {
 		expect(at('tn1/street-h0-0/x0').data.segments).toEqual(['h0-0', 'v0-0']); // the north-west corner
 		expect(at('tn1/street-h1-1/x1').data.segments).toEqual(['h1-0', 'h1-1', 'v1-0', 'v1-1']); // the middle
 		expect(at('tn1/street-h2-1/x2').data.segments).toEqual(['h2-1', 'v2-1']); // the south-east corner
+		expect(at('tn1/street-h0-1/x2').data.segments).toEqual(['h0-1', 'v2-0']); // off the diagonal
+		expect(at('tn1/street-h2-0/x0').data.segments).toEqual(['h2-0', 'v0-1']);
 		// Red on: segments built from the wrong row or column.
 	});
 

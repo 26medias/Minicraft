@@ -77,6 +77,9 @@ describe('verifyRoute', () => {
 		const wet = paved(flat, 1);
 		wet.set(103, 64, 100, 'water');
 		expect(why(verifyRoute(wet, flat, 1))).toMatch(/^liquid underfoot/);
+		const side = paved(flat, 1);
+		side.set(103, 64, 101, 'water');
+		expect(why(verifyRoute(side, flat, 1))).toMatch(/^liquid underfoot at the edge/);
 		const hole = paved(flat, 1);
 		hole.set(103, 64, 100, 0);
 		expect(why(verifyRoute(hole, flat, 1))).toMatch(/^gap: no floor/);

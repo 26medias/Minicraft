@@ -118,9 +118,10 @@ describe('routeRoad: tunnels, bridges, limits', () => {
 		for (let y = 60; y <= 90; y++) cells.set(`125,${y},202`, 'liquid');
 		const facts = fnFacts({ ground: ridge, cells });
 		const r = routeRoad(facts, S, e, 1);
+		expect(isRoute(r)).toBe(true); // a detour exists inside the margin (z 197 clears the lake column)
 		if (isRoute(r)) {
 			for (const u of r.runs.filter((q) => q.kind === 'tunnel')) expect(tunnelFlaws(facts, u.cols, u.y, 1)).toBeNull();
-		} else expect(r).toEqual({ err: 'unroutable' });
+		}
 		// And the straight one is exactly what the rule refuses:
 		const straight = Array.from({ length: 21 }, (_, i) => ({ x: 115 + i, z: 200 }));
 		expect(String(tunnelFlaws(facts, straight, straight.map(() => 66), 1))).toMatch(/^liquid/);

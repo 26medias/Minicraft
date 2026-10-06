@@ -14,7 +14,9 @@ the wire and update all three together; the test tells you which one you forgot.
 
 For the higher-level design (architecture, the consistency model, connection/spawn/leaving UX,
 skins, the minimap, server internals, the running setup) see
-[`docs/multiplayer.md`](multiplayer.md).
+[`docs/multiplayer.md`](multiplayer.md). The geotag messages (`tag-set`, `tag-rm`, `tag-ack`, `tags`, `tag`,
+`tag-gone`) are specified in §3 below; their meaning, limits and the standard types are in
+[`docs/geotags.md`](geotags.md).
 
 ## 1. Transport
 

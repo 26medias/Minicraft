@@ -291,6 +291,10 @@ fills a 4 × 4 grid (then 3 × 3, 2 × 2): the tallest in the middle, civic and 
 outside, each landmark once per city. A city's next district is planned next to its last one and joined to the nearest
 older district by a 3-wide road (`connectorPath`, bridges over water: `roadOps`).
 Preview: `CITY=1 npx tsx scripts/town-render.ts out.png [x z] [style]`.
+Geotags: each finished avenue piece, crossing, road end and building door is tagged as an invisible geotag
+(`docs/geotags.md`; 37 / 65 / 101 tags for a 2 × 2 / 3 × 3 / 4 × 4 district), so another bot can see where the roads
+end. It is best-effort: a server that has no tags, or refuses one for good, is logged once (`geotags-off`) and the city
+carries on; a dropped connection or a late ack (`geotags-retry`) is redone at the next reconcile.
 
 ```bash
 npm --prefix bots run bot -- city --target local|live --world <uuid|name> --name <n> [--skin <s>] \

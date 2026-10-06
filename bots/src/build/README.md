@@ -68,9 +68,33 @@ bot of very large buildings is a layout and a `BotDef`: copy `bots/roman.ts`.
      never water, only natural cells cleared, only air filled, and the Tripwire.
 3. **Persistence:** everything is saved in `bots/.state/<stateDir>/<target>/<world>/<name>.json`
    (`engine/state.ts`), so a restart resumes the element in progress at its next edit.
+4. **Geotags** (`engine/tagging.ts`, only for a planner with `tags`): the tags of every finished element, made in its
+   completion step on a queue the loop never awaits; see [Geotags](#geotags).
 
 **A planner never edits and never moves. A selector only picks among the options it is given. Nothing outside
 `engine/` knows how to put a block down.**
+
+## Geotags
+
+A planner may describe the district's geotags (`Planner.tags`, `PlannerTags` in `planners/planner.ts`); the engine
+(`engine/tagging.ts`) makes them. Today the City and Smart City bots do (`withCityTags` in `planners/city-tags.ts`,
+applied in `bots/city.ts` and `bots/smartcity.ts`); the others leave their districts untagged. The contract and the
+standard types are in [`docs/geotags.md`](../../../docs/geotags.md).
+
+- **`wanted(town, doorX)`** is pure: the tags of every element that is `done` with nothing skipped, all of them, every
+  time. Keys are `<town-id>/<element-id>/<role>`; every tag is invisible.
+- **When:** the engine calls `tagger.sync()` in an element's completion step, and `tagger.reconcile()` at start and
+  after every reconnect (after `world.geotags.ready`): it reads its own tags, sends only what is missing or different
+  (a restart makes zero creates), sweeps the current district's tags whose element its state no longer has (it never
+  sweeps a whole district: finished ones are kept via `TownFile.pastTowns`, and one its state does not know, such as
+  after a lost state file, is kept with a `geotag-orphan` log line), and closes the older district's road end that a new
+  district's connector road joined (idempotently).
+- **Never in the way:** the work runs on a queue the loop does not await, and the first refusal is logged once as
+  `geotags-off` and switches tagging off for the session, when retrying cannot cure it (`unsupported`, `full`, `denied`,
+  `not-yours`, a join that never completes). The SDK's `closed` and `timeout` are logged as `geotags-retry` instead:
+  tagging stays on and the next sync or reconcile redoes the work. A world view with no `geotags` (an old SDK) skips
+  tagging silently.
+- **Log lines:** `geotags-off {what, err}`, `geotags-retry {what, err}`, `geotag-swept {key}`, `geotag-orphan {key}`.
 
 ## Fast building
 
@@ -295,6 +319,7 @@ A planner asks through `ctx.selector.choose(what, state, question, options, fall
 | `test/build/walk.test.ts` | Every floor of every multi-storey building is reachable from its door |
 | `test/build/{town,city,kid-builds,smartcity}.test.ts` | The planners' and the kid-help rules, Jev questions, fallbacks, `once`, build order |
 | `test/e2e-{town,smartcity}.ts` | A real local mcserver: the bot plans, blasts, builds, never halts, and the kid sees it all |
+| `test/build/{city-tags,tagging,engine-tags}.test.ts`, `test/fake-tags.test.ts` | The city's geotags: what each element owns (37 / 65 / 101 tags for 2 / 3 / 4 blocks a side), done-only, restart makes zero creates, the sweep, the closed end, a refusal never stops a build; the fake tag server's own rules |
 
 - **What `bots.test.ts` does not catch:** it proves a plan exists and every element is drawable and grounded. It
   won't catch a pier on dry land, a building facing away from its road or a wrong choice. Your planner test checks

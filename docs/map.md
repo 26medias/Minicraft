@@ -22,6 +22,9 @@ the mouse back.
 - **You:** a white arrow pointing where you look, with a soft pulse.
 - **Friends** (multiplayer): their character's face in a square of their colour, with their name
   under it (🤖 for a bot).
+- **Geotags** (multiplayer): the visible tags bots have set, as rectangles of the box's footprint in a colour per
+  type, labelled once you zoom in; a box across the east–west seam is drawn as two rectangles. See
+  [`geotags.md`](geotags.md). The site draws them only if the server sent `welcome.tags` and `mc.hideGeotags` is not `1`.
 - **Top left:** the world's name, and the coordinates under the mouse (`X 123 · Z 456`).
 - **Top right:** a compass. **Right side:** zoom in, zoom out, ◎ back to me, ✕ close.
 - **Bottom:** "Drag to move · Scroll to zoom · M to close".
@@ -89,4 +92,4 @@ counts as owning the screen, so freeing the mouse for the map never opens the ga
 
 ## Not done
 
-- No markers or waypoints you can place, no legend of blocks.
+- No markers or waypoints you can place (bots can set geotags, [`geotags.md`](geotags.md); a player cannot), no legend of blocks.

@@ -176,6 +176,17 @@ rebuilding at most 4 chunks per redraw, and it redraws at 10 Hz. Other players a
 character's colour with a white outline, a ▲/▼ when more than 8 blocks above or below, clamped to
 the rim beyond the radius. Its cost is in `docs/performance.md`.
 
+### Geotags
+
+Bots can drop persistent, shared 3D-box annotations in a world: roads, road ends, doors, buildings. A tag lives in the
+server's SQLite (the `geotags` table), travels over additive wire messages (`tag-set` / `tag-rm` up; `tag-ack`,
+`tags`, `tag`, `tag-gone` down) and is filtered per client: a bot that opted in (`hello.tags`) gets every tag, a
+player gets only the visible ones, a client that did not opt in gets none. The join sends every page inside the join
+step (forced frames, exempt from the send queue, as the snapshot is), so joining a full world works. Only the tagger
+edits or removes a tag. The minimap and the M map draw the visible ones as rectangles (no labels on the minimap), a
+seam box correctly across the east–west seam. Single-player has none. The contract, limits, rollback and the standard
+types are in [`geotags.md`](geotags.md); the messages are in [`protocol.md`](protocol.md).
+
 ## Server internals, in one paragraph each
 
 - **Concurrency:** one goroutine per loaded world owns its cells, players and `seq`. Joins,
@@ -232,6 +243,6 @@ production build, never written to `.env.local`.
   fixtures), the echo rule, MpSync and MpClient, remote batches and liquid convergence, spawn,
   the leaving countdown, the reconnect schedule and boot.
 - `npm run e2e:mp`: two headless browsers against a local `mcserver`. It blocks every
-  non-local host.
+  non-local host. Its scenario E17 is geotags end to end (bots and a player-flagged client, no browser).
 - `src/net/protocol-docs.test.ts`: `docs/protocol.md`'s tables against the code (see
   [Protocol](#protocol) above).

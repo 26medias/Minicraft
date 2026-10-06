@@ -8,15 +8,22 @@ import {
 	colorToInt,
 	intToColor,
 	welcomePose,
+	TAG_ERR_CODES,
 	type EditOut,
+	type GeoTag,
 	type Hello,
 	type Op,
 	type PlayerInfo,
+	type TagAckMsg,
+	type TagMsg,
+	type TagSetMsg,
+	type TagsMsg,
 	type Tick,
 	type Welcome,
 	type WorldListing,
 } from './protocol';
 import { WIRE_FIELDS } from './wire-fields';
+import { boxError } from './geotag-box';
 
 const GO_TESTDATA = 'server/internal/proto/testdata';
 
@@ -52,6 +59,12 @@ describe('T1: Go golden messages parse with the TS types, field for field', () =
 		'msg-left.json',
 		'msg-error.json',
 		'msg-worlds-row.json',
+		'msg-tag-set.json',
+		'msg-tag-rm.json',
+		'msg-tag-ack.json',
+		'msg-tags.json',
+		'msg-tag.json',
+		'msg-tag-gone.json',
 	];
 	const cases: Record<string, readonly string[]> = {};
 	for (const file of files) cases[file] = WIRE_FIELDS[goldenKeyFromFile(file)];
@@ -76,6 +89,10 @@ describe('T1: Go golden messages parse with the TS types, field for field', () =
 		expect(keysOf(w.players[0])).toEqual([...WIRE_FIELDS['welcome.players']].sort());
 		const row = golden<WorldListing>('msg-worlds-row.json');
 		expect(keysOf(row.online[0])).toEqual([...WIRE_FIELDS['worlds-row.online']].sort());
+		expect(keysOf(w.tags)).toEqual([...WIRE_FIELDS['welcome.tags']].sort());
+		expect(keysOf(golden<TagAckMsg>('msg-tag-ack.json').tag)).toEqual([...WIRE_FIELDS['tag-ack.tag']].sort());
+		expect(keysOf(golden<TagsMsg>('msg-tags.json').tags[0])).toEqual([...WIRE_FIELDS['tags.tags']].sort());
+		expect(keysOf(golden<TagMsg>('msg-tag.json').tag)).toEqual([...WIRE_FIELDS['tag.tag']].sort());
 	});
 
 	it('values carry the types the TS side expects', () => {
@@ -95,6 +112,43 @@ describe('T1: Go golden messages parse with the TS types, field for field', () =
 		expect(typeof hello.resume).toBe('boolean');
 		expect(typeof hello.ver).toBe('number');
 		expect(typeof hello.bot).toBe('boolean');
+	});
+});
+
+describe('geotag wire (geotags spec §3.1, §3.5)', () => {
+	it('the golden tag has the shape of GeoTag, a seam box that boxError accepts, and an object for data', () => {
+		const tag = golden<TagMsg>('msg-tag.json').tag as GeoTag;
+		expect(boxError(tag.box, 256)).toBeNull();
+		expect(tag.box[0]).toBeGreaterThan(tag.box[3]);
+		expect(typeof tag.id).toBe('number');
+		expect(typeof tag.visible).toBe('boolean');
+		expect(tag.data !== null && typeof tag.data === 'object' && !Array.isArray(tag.data)).toBe(true);
+		expect(golden<TagsMsg>('msg-tags.json').last).toBe(true);
+		expect(golden<TagAckMsg>('msg-tag-ack.json').err).toBe('stale');
+	});
+
+	it('the golden tag-set sets every optional field and a box that boxError accepts', () => {
+		const m = golden<TagSetMsg>('msg-tag-set.json');
+		expect(Object.keys(m).sort()).toEqual(['box', 'data', 'expectRev', 'id', 'key', 'label', 'rid', 't', 'type', 'visible']);
+		expect(boxError(m.box, 256)).toBeNull();
+	});
+
+	it('hello.tags and welcome.tags are on the wire', () => {
+		expect(golden<Hello>('msg-hello.json').tags).toBe(true);
+		expect(golden<Welcome>('msg-welcome.json').tags).toEqual({
+			maxPerWorld: 4000,
+			maxPerTagger: 2000,
+			maxData: 4096,
+			maxBytesWorld: 2097152,
+			maxBytesTagger: 1048576,
+		});
+	});
+
+	it('TAG_ERR_CODES are exactly the TagErr... constants of server/internal/proto/tags.go', () => {
+		const go = readFileSync('server/internal/proto/tags.go', 'utf8');
+		const codes = [...go.matchAll(/\bTagErr\w+\s*=\s*"([a-z-]+)"/g)].map((m) => m[1]);
+		expect(codes.length).toBe(12);
+		expect([...TAG_ERR_CODES].sort()).toEqual(codes.sort());
 	});
 });
 

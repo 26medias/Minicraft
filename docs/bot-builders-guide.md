@@ -31,6 +31,12 @@ this guide disagree, the code wins: fix the guide in the same commit.
    pools): only into air, always last, and only where the water is walled in on its four sides and below (blocks, or
    the rest of the same pool; `contained`), so it never spreads. Never lava. Each cell goes through `checkPlace` like
    any block.
+   **Fourth (Julien, 2026-10-05, his bridge request): the `roads` bot's bridge piers may stand in water.** Only ops a bridge
+   generator marks `over: 'water'`, never lava, only inside the link's own columns, and each placement still goes through
+   `judgeSafety` and the Tripwire; nothing ever breaks water, and no other bot builds into it.
+   **The `roads` bot has the strict kid rule and no fast building.** Julien granted it neither the lenient rule nor
+   `fastBuild`: any kid edit is a kid cell, plans keep 12 blocks away, the stop signal applies (it never enters Noah's
+   towns), and big bridges are slow. One line each (`kidRules` in `planners/roads.ts`, `fastBuild` in its `BotDef`) switches them, with his say-so.
 2. **Never touch the live server from tests or agents.** Never `minicraft-server.leap-forward.ca`, never port 8080
    (`loadConfig` refuses it), never `~/minicraft-mp/` (the live database and `~/minicraft-mp/token`), never the live
    token (`MC_LIVE_TOKEN`, `bots/.env.live`). Tests start their own `mcserver` on a free port. Never SIGKILL the
@@ -44,7 +50,12 @@ this guide disagree, the code wins: fix the guide in the same commit.
 5. **No change to game or server behaviour.** A bot needs something from the game? Add a read-only, additive export
    to the SDK (`packages/minicraft-bot/src/index.ts`). It must pass the SDK bundle guard
    (`packages/minicraft-bot/src/guard-plugin.ts`, `ALLOWED_DIRS`/`ALLOWED_FILES`) and `npm run test:bot`. Never
-   change `src/` game logic or `server/` for a bot.
+   change `src/` game logic or `server/` for a bot. **One recorded exception:** geotags (`docs/geotags.md`). Julien
+   explicitly approved a protocol and server change on 2026-10-05 (server-native tags in `mcserver`, additive wire
+   messages, `proto` unchanged, no `MC_MIN_CLIENT` bump; decision list in
+   `docs/superpowers/specs/2026-10-05-geotags-design.md` §1) so that bots can annotate the world. It is not a
+   precedent: any other bot that needs a server or game change still needs Julien's explicit say-so first. Removing a
+   tag deletes bot annotation data only (tagger-only, bot-only); it is not a world or kid-content delete.
 6. **Movement is code.** Models answer only small multiple-choice questions. Where to go, what is safe and when to
    stop are code, with a code fallback for every model question.
 7. **Style and git.** Indent with tabs (width 4). Stage explicit paths (`git add bots/src/x.ts docs/…`), never
@@ -651,6 +662,29 @@ a new bot to claim with `claimNext(board, 'kid-marker', name, now, (p) => p.mark
 
 To join this flow with a new bot, claim a post type nobody takes yet (`build-request`, `decorate`, blue or green
 markers). Post answers keyed with `key` so a restart does not post twice.
+
+### Geotags: telling other bots and the maps what you made
+
+Read [`docs/geotags.md`](geotags.md) (the contract, the standard types, the open/closed convention). In short:
+
+- **Write** with `body.tag(input)` (the port's `Body`, mirroring `BotClient.tag`). Give every tag a `key` that names
+  it for good (`<town-id>/<element-id>/<role>`), so a restart replaces it instead of duplicating. Use a standard type
+  from §3.8 and the SDK's builders; leave `visible` off unless Noah should see it on his map.
+- **Read** with `world.geotags` (`query`, `nearest`, `referencing`); wait for `ready` first. Treat a tag as a claim:
+  check the blocks before acting on it.
+- **Only the tagger edits or removes a tag.** To say "I connected your road end", add a `link` tag that references it.
+- **Be best-effort.** A tag call can be refused (`unsupported` on an old server, `full`, `denied`, `not-yours`). Never
+  let that reach your build loop: queue the work off the loop, log the first refusal that retrying cannot cure once,
+  and stop tagging for the session (`engine/tagging.ts` is the model). `closed` and `timeout` (a reconnect, a late ack)
+  are different: log them, keep tagging, and let the next reconcile redo the work. A bot must keep working against a
+  server that has no tags.
+- **A bot that links what others built** (finds open road ends, writes `link` tags) follows the recipe in
+  `docs/geotags.md` ("A linker, step by step"); the `roads` bot (`bots/src/build/bots/roads.ts`) is the shipped example.
+- **Test** against `FakeTagServer` (`bots/test/fake-port.ts`: `attachTags(body, world, name)`); `rejectAll` and
+  `supported = false` simulate a refusing and an old server. Its parity with the real server is the e2e leg
+  `geotags` (`BOTS_E2E_SCRATCH=<scratch> npm --prefix bots run e2e -- --only geotags`).
+- **A new planner that wants tags** sets `Planner.tags` (`planners/planner.ts`, `PlannerTags`): a pure `wanted(town,
+  doorX)` that lists the tags of every finished element, and `joinedAt`. See `planners/city-tags.ts` (a grid) or `planners/estate-tags.ts` (a boulevard).
 
 ## How do I find a site or reshape terrain?
 

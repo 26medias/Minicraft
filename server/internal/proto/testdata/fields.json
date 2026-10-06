@@ -42,6 +42,7 @@
 		"resume",
 		"skin",
 		"t",
+		"tags?",
 		"ver",
 		"world"
 	],
@@ -72,6 +73,85 @@
 		"yaw",
 		"z"
 	],
+	"tag": [
+		"t",
+		"tag"
+	],
+	"tag-ack": [
+		"err?",
+		"ok",
+		"rid",
+		"t",
+		"tag?"
+	],
+	"tag-ack.tag": [
+		"box",
+		"by",
+		"created",
+		"data",
+		"id",
+		"key",
+		"label",
+		"rev",
+		"tagger",
+		"type",
+		"updated",
+		"visible"
+	],
+	"tag-gone": [
+		"id",
+		"t"
+	],
+	"tag-rm": [
+		"id",
+		"rid",
+		"t"
+	],
+	"tag-set": [
+		"box",
+		"data?",
+		"expectRev?",
+		"id?",
+		"key?",
+		"label?",
+		"rid",
+		"t",
+		"type",
+		"visible?"
+	],
+	"tag.tag": [
+		"box",
+		"by",
+		"created",
+		"data",
+		"id",
+		"key",
+		"label",
+		"rev",
+		"tagger",
+		"type",
+		"updated",
+		"visible"
+	],
+	"tags": [
+		"last",
+		"t",
+		"tags"
+	],
+	"tags.tags": [
+		"box",
+		"by",
+		"created",
+		"data",
+		"id",
+		"key",
+		"label",
+		"rev",
+		"tagger",
+		"type",
+		"updated",
+		"visible"
+	],
 	"tick": [
 		"poses",
 		"t"
@@ -96,6 +176,7 @@
 		"seq",
 		"spawn",
 		"t",
+		"tags?",
 		"world",
 		"you"
 	],
@@ -121,6 +202,13 @@
 		"y",
 		"yaw",
 		"z"
+	],
+	"welcome.tags": [
+		"maxBytesTagger",
+		"maxBytesWorld",
+		"maxData",
+		"maxPerTagger",
+		"maxPerWorld"
 	],
 	"welcome.world": [
 		"gen",

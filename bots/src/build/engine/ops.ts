@@ -3,14 +3,18 @@ import type { Ownership } from '../../brain2/ownership.js';
 import { groundTop } from '../../brain2/behaviours/site-search.js';
 import type { WorldView } from '../../port.js';
 import type { Blueprint } from '../library/draft.js';
+import type { TownStyle } from '../library/styles.data.js';
 import { ck, toWorld, type Col } from './geometry.js';
 import type { PlacedBuilding } from './state.js';
 import { isTree, MAX_FILL, waterTop } from './terrain.js';
 
 export { waterTop };
 
-/** One edit: place `b`, or clear the cell when `b` is null. */
-export interface Op { x: number; y: number; z: number; b: string | null }
+/**
+ * One edit: place `b`, or clear the cell when `b` is null. `over: 'water'` (a bridge generator's, for a pier) lets the
+ * place go into a water cell; the engine accepts it only inside the element's own columns, never into lava.
+ */
+export interface Op { x: number; y: number; z: number; b: string | null; over?: 'water' }
 
 /** The liquids a blueprint may hold: water only (never lava), placed last and only where walled in. */
 export const LIQUID_NAMES: ReadonlySet<string> = new Set(['water']);
@@ -256,4 +260,39 @@ export function roadOps(world: WorldView, own: Ownership, cols: ReadonlyArray<Co
 		if (world.getBlock(c.x, wt + 1, c.z) === 0) out.push({ x: c.x, y: wt + 1, z: c.z, b: c.b ?? block });
 	}
 	return out;
+}
+
+/** What `gradedOps` reads of a style: the surface, the foundation, and (a 5-wide road) the sidewalk on its outer lane. */
+export type GradedStyle = Pick<TownStyle, 'road' | 'foundation'> & { sidewalk?: string };
+
+/** One column of a graded road: its ground height `g`, its surface height `y`, and whether it is an outer lane. */
+export interface GradedCol { x: number; z: number; g: number; y: number; edge?: boolean }
+
+/** How far above the road a tree is cleared with `opts.trees` (a trunk and its crown). */
+const TREE_CLEAR = 10;
+
+/**
+ * A graded road's edits, per column of `cols` (every column of the road's width, each with its own ground `g` and
+ * surface `y`): everything between the lower of the two and `max(g, y) + 4` cleared top down (the 4th cell is the
+ * jump's headroom at a step; `opts.trees` clears up to `TREE_CLEAR`, a whole tree), then bottom up the foundation under
+ * the surface where `y > g` (it is also each step's riser: every column is solid down to the ground) and the surface at
+ * `y`. The ground cell at `y` is cleared first, so a paved cut never holds the old block. `half` 2 or more paves the
+ * `edge` columns with the sidewalk. Pure: the engine skips a clear of air and refuses anything not natural.
+ */
+export function gradedOps(cols: ReadonlyArray<GradedCol>, half: number, style: GradedStyle, opts: { trees?: boolean } = {}): Op[] {
+	const clears: Op[] = [];
+	const places: Op[] = [];
+	const seen = new Set<string>();
+	for (const c of cols) {
+		const k = ck(c.x, c.z);
+		if (seen.has(k) || c.g < 1) continue;
+		seen.add(k);
+		const top = Math.max(c.g, c.y) + (opts.trees ? TREE_CLEAR : 4);
+		for (let y = top; y >= Math.min(c.g + 1, c.y); y--) clears.push({ x: c.x, y, z: c.z, b: null });
+		for (let y = c.g + 1; y < c.y; y++) places.push({ x: c.x, y, z: c.z, b: style.foundation });
+		places.push({ x: c.x, y: c.y, z: c.z, b: c.edge && half >= 2 && style.sidewalk ? style.sidewalk : style.road });
+	}
+	clears.sort((a, b) => b.y - a.y || a.x - b.x || a.z - b.z);
+	places.sort(snake);
+	return [...clears, ...places];
 }

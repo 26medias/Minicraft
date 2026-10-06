@@ -35,6 +35,12 @@ func wireRoots() map[string]any {
 		"left":       Left{},
 		"error":      ErrorMsg{},
 		"worlds-row": WorldListing{},
+		"tag-set":    TagSet{},
+		"tag-rm":     TagRm{},
+		"tag-ack":    TagAck{},
+		"tags":       Tags{},
+		"tag":        TagMsg{},
+		"tag-gone":   TagGone{},
 	}
 }
 

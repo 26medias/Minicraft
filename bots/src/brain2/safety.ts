@@ -31,7 +31,10 @@ export function judgeSafety(a: Action, c: SafetyCtx): Verdict {
 	}
 	const cls = c.own.classify(x, y, z);
 	if (a.kind === 'place') {
-		if (c.world.getBlock(x, y, z) !== 0) return no('cell not air');
+		const cur = c.world.getBlock(x, y, z);
+		// A bridge's pier goes into water, never lava, and only where its generator said so (`over: 'water'`).
+		const water = (a as { over?: string }).over === 'water' && c.world.isLiquid(cur) && c.world.blockName(cur) === 'water';
+		if (cur !== 0 && !water) return no('cell not air');
 		if (!c.helpBuild && (cls === 'kid' || c.own.kidNeighbour(x, y, z, 1))) return no('kid cell buffer');
 		if (!(a as { free?: boolean }).free && (c.inventory[(a as { block: string }).block] ?? 0) <= 0) return no('nothing to place');
 		if ((a as { free?: boolean }).free && !c.helpBuild && !c.allowFree) return no('free blocks are Help-build only');

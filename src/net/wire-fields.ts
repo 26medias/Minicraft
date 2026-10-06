@@ -17,6 +17,7 @@ import type {
 	ErrorMsg,
 	ExtrasMsg,
 	FxMsg,
+	GeoTag,
 	Hello,
 	Join,
 	Left,
@@ -26,6 +27,13 @@ import type {
 	PlayerInfo,
 	Pos,
 	Spawn,
+	TagAckMsg,
+	TagGoneMsg,
+	TagLimits,
+	TagMsg,
+	TagRmMsg,
+	TagSetMsg,
+	TagsMsg,
 	Tick,
 	VoiceMsg,
 	VstateMsg,
@@ -40,8 +48,11 @@ function fields<T>() {
 	): readonly string[] => keys;
 }
 
+/** The fields of a tag, shared by the three messages that nest one. */
+const GEO_TAG = fields<GeoTag>()('id', 'type', 'key', 'box', 'visible', 'label', 'tagger', 'by', 'rev', 'created', 'updated', 'data');
+
 export const WIRE_FIELDS: Record<string, readonly string[]> = {
-	hello: fields<Hello>()('t', 'world', 'name', 'skin', 'bid', 'proto', 'gen', 'resume', 'ver', 'bot'),
+	hello: fields<Hello>()('t', 'world', 'name', 'skin', 'bid', 'proto', 'gen', 'resume', 'ver', 'bot', 'tags'),
 	pos: fields<Pos>()('t', 'x', 'y', 'z', 'yaw', 'pitch'),
 	ping: fields<Ping>()('t'),
 	edit: fields<EditMsg>()('t', 'cid', 'ops'),
@@ -50,15 +61,25 @@ export const WIRE_FIELDS: Record<string, readonly string[]> = {
 	leaving: fields<LeavingMsg>()('t', 'secondsLeft', 'by'),
 	voice: fields<VoiceMsg>()('t', 'to', 'by', 'kind', 'data'),
 	vstate: fields<VstateMsg>()('t', 'on', 'ready', 'by'),
-	welcome: fields<Welcome>()('t', 'you', 'world', 'spawn', 'extras', 'players', 'seq', 'catalogMax'),
+	welcome: fields<Welcome>()('t', 'you', 'world', 'spawn', 'extras', 'players', 'seq', 'catalogMax', 'tags'),
 	'edit-out': fields<EditOut>()('t', 'seq', 'by', 'cid', 'ops'),
 	tick: fields<Tick>()('t', 'poses'),
 	join: fields<Join>()('t', 'id', 'name', 'skin', 'bot'),
 	left: fields<Left>()('t', 'id'),
 	error: fields<ErrorMsg>()('t', 'code', 'message', 'min'),
+	'tag-set': fields<TagSetMsg>()('t', 'rid', 'id', 'type', 'key', 'box', 'visible', 'label', 'data', 'expectRev'),
+	'tag-rm': fields<TagRmMsg>()('t', 'rid', 'id'),
+	'tag-ack': fields<TagAckMsg>()('t', 'rid', 'ok', 'tag', 'err'),
+	tags: fields<TagsMsg>()('t', 'tags', 'last'),
+	tag: fields<TagMsg>()('t', 'tag'),
+	'tag-gone': fields<TagGoneMsg>()('t', 'id'),
 	'worlds-row': fields<WorldListing>()('uuid', 'name', 'mustMine', 'createdAt', 'online'),
 	'welcome.world': fields<WorldInfo>()('uuid', 'name', 'seed', 'gen', 'height', 'mustMine'),
 	'welcome.spawn': fields<Spawn>()('mode', 'x', 'y', 'z', 'yaw', 'pitch', 'target'),
 	'welcome.players': fields<PlayerInfo>()('id', 'name', 'skin', 'x', 'y', 'z', 'yaw', 'pitch', 'hasPos', 'bot', 'voice', 'voiceReady'),
 	'worlds-row.online': fields<OnlinePlayer>()('name', 'skin'),
+	'welcome.tags': fields<TagLimits>()('maxPerWorld', 'maxPerTagger', 'maxData', 'maxBytesWorld', 'maxBytesTagger'),
+	'tag-ack.tag': GEO_TAG,
+	'tags.tags': GEO_TAG,
+	'tag.tag': GEO_TAG,
 };

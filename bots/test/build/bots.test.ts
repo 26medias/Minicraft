@@ -12,7 +12,8 @@ import { STYLE_FAMILIES } from '../../src/build/library/styles.data.js';
 import { parseCommand } from '../../src/cli.js';
 import { seededRng } from '../../src/bots/companion.js';
 import { BOT_TYPES, parseAvailableCommands } from '../../panel/lib.js';
-import { FakeBody, FakeWorld, player } from '../fake-port.js';
+import { attachTags, FakeBody, FakeWorld, player } from '../fake-port.js';
+import { roadWorld } from './road-fixture.js';
 
 const known = new Set(blockNames());
 const errorText = (() => {
@@ -35,11 +36,14 @@ describe('build bots: every BOT_DEFS entry is wired', () => {
 		});
 
 		it(`${def.id}: its planner's plan uses library buildings, and every element is drawable and has its ground`, async () => {
-			const world = new FakeWorld();
+			// The roads bot reads geotags: two districts' tags on a stage, with the kid at the first one's rim.
+			const road = def.id === 'roads' ? roadWorld() : null;
+			const world = road?.world ?? new FakeWorld();
 			const body = new FakeBody();
 			body.world = world;
+			if (road) attachTags(body, world, 'Roads', road.server);
 			const cityLike = def.family !== 'village';
-			const a = cityLike ? { x: 120, z: 300 } : { x: 296, z: 260 };
+			const a = road ? road.at : cityLike ? { x: 120, z: 300 } : { x: 296, z: 260 };
 			body.current = { x: a.x + 0.5, y: world.surfaceY(a.x, a.z) + 1, z: a.z + 0.5, yaw: 0, pitch: 0 };
 			body.list = [player({ id: 1, name: 'Noah', x: a.x + 0.5, y: world.surfaceY(a.x, a.z) + 1, z: a.z + 0.5 })];
 			let t = 1_000_000;

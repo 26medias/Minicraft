@@ -63,8 +63,10 @@ export function saveBuilderFile(path: string, f: BuilderFile): void {
 /** The safety verdict for one free placement (brain2's judgeSafety with allowFree), plus the bot's own body. */
 export function checkPlace(cell: Vec3, block: string, c: {
 	world: WorldView; own: Ownership; kids: KidPos[]; stop: StopSignal; now: number; lastEditT: number | null; noEdits: boolean; halted: string | null; self?: Vec3;
+	/** A pier cell in water (a bridge generator's op): see judgeSafety. */
+	over?: 'water';
 }): Verdict {
-	const v = judgeSafety({ kind: 'place', cell, block, free: true }, {
+	const v = judgeSafety({ kind: 'place', cell, block, free: true, over: c.over }, {
 		world: c.world, own: c.own, kids: c.kids, stop: c.stop, now: c.now, lastEditT: c.lastEditT, noEdits: c.noEdits,
 		inventory: {}, halted: c.halted, helpBuild: false, planOwns: () => true, allowFree: true,
 	});

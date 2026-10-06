@@ -40,6 +40,11 @@ type Registry struct {
 	loaded map[string]*entry
 	closed bool
 
+	// tagIDs is the one counter every world takes geotag ids from (so an id is unique across the
+	// server); seeded from the store on the first load (geotags spec §3.6).
+	tagIDs    atomic.Int64
+	idsSeeded bool
+
 	// Test hooks and counters.
 	afterGetBeforeJoin func()
 	onTryUnload        func()
@@ -128,8 +133,22 @@ func (r *Registry) getLocked(uuid string) (*entry, error) {
 		return nil, err
 	}
 	row.LastSeq = lastSeq
+	tags, err := r.st.LoadTags(row.WID)
+	if err != nil {
+		return nil, err
+	}
+	if !r.idsSeeded {
+		seed, err := r.st.TagIDSeed()
+		if err != nil {
+			return nil, err
+		}
+		r.tagIDs.Store(seed)
+		r.idsSeeded = true
+	}
 	e := &entry{}
-	e.w = hub.NewWorld(row, cells, r.st, r.flushCh, hub.WithOnIdle(unloadDelay, func() { r.tryUnload(uuid, e) }))
+	e.w = hub.NewWorld(row, cells, r.st, r.flushCh,
+		hub.WithTags(tags, &r.tagIDs),
+		hub.WithOnIdle(unloadDelay, func() { r.tryUnload(uuid, e) }))
 	r.loaded[uuid] = e
 	r.loads.Add(1)
 	r.used.Store(true)

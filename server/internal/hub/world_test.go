@@ -61,6 +61,14 @@ func (f *fakeSender) SendSnapshot(b []byte) {
 	f.msgs = append(f.msgs, sent{bin: true, data: append([]byte(nil), b...)})
 }
 
+// SendForced records a text frame without counting it toward capBytes, like the connection's forced
+// queue: the geotag pages of a join.
+func (f *fakeSender) SendForced(b []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.msgs = append(f.msgs, sent{data: append([]byte(nil), b...)})
+}
+
 func (f *fakeSender) Kick(code int, reason string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -9,7 +9,8 @@
 // fake microphone; V streams, the player list shows 🔊/🔈/🔇, audio bytes and energy arrive). E15 (the M
 // map: full screen, explored world, friends' markers, zoom, drag, Esc). E16 (planet worlds: a friend crossing
 // the east–west seam glides on the other screen, and a block placed and mined across the seam is canonical and
-// accepted, with no resync).
+// accepted, with no resync). E17 (geotags: a bot sets a visible and an invisible tag; a player sees only the visible one; only
+// the tagger updates it; a SIGTERM restart keeps both).
 //
 //   MP_E2E_SCRATCH=<your scratch dir> npx tsx scripts/mp-e2e.ts [--only E2,E6]
 //
@@ -558,7 +559,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 		if (await portBusy(p)) throw new Error(`port ${p} is busy: stop that server yourself; this script never reuses or stops a server it did not start`);
 	}
 	serverBin = buildServer();
-	if (want('E11') || want('E12')) {
+	if (want('E11') || want('E12') || want('E17')) {
 		// The SDK bundle E11 and E12 load (spec §9 row 7: setup runs build:bot).
 		const r = spawnSync('npm', ['run', 'build:bot'], { cwd: ROOT, stdio: 'inherit' });
 		if (r.status !== 0) throw new Error('npm run build:bot failed');
@@ -1925,6 +1926,140 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				const all = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].every((n) => seen.includes(n));
 				check(all, `A showed the big 10…1 (${JSON.stringify(seen)})`);
 				check(await a.evaluate(() => sessionStorage.getItem('mp:autojoin')) === null, 'A cleared its autojoin flag at 0');
+			});
+		}
+
+		// ------------------------------------------------------------------ E17 (geotags)
+		// After E5 (A has gone home) and before E12 (which restarts the server with a minimum above this build). Bots only:
+		// the "player" is an SDK client whose hello has no `bot` flag, which is exactly what the server sees from a browser.
+		// The restart is a SIGTERM: the graceful shutdown path, with its final flush (a SIGKILL may lose the last second
+		// of tags, as it does blocks: spec §3.6, so it is not asserted here).
+		if (want('E17')) {
+			await scenario('E17', 'geotags: a bot sets a visible and an invisible tag; a player sees only the visible one; only the tagger updates it; a SIGTERM restart keeps both', async () => {
+				const sdk = await loadSdk();
+				// A WebSocket that strips `bot` from the hello: a plain player (the SDK still sends tags: true).
+				const PlayerWS = class extends (globalThis.WebSocket as any) {
+					send(data: unknown): void {
+						if (typeof data === 'string') {
+							try {
+								const msg = JSON.parse(data) as Record<string, unknown>;
+								if (msg.t === 'hello') {
+									delete msg.bot;
+									return super.send(JSON.stringify(msg));
+								}
+							} catch {
+								// not JSON: pass through
+							}
+						}
+						super.send(data);
+					}
+				} as unknown as typeof WebSocket;
+				const clients: Array<{ close(): void }> = [];
+				const join = async (name: string, player = false) => {
+					const c = new sdk.BotClient({ url: MP_URL, token: TOKEN, ...(player ? { WebSocket: PlayerWS as any, bid: `e17-${name.toLowerCase()}` } : {}) });
+					clients.push(c);
+					const { world } = await c.connect({ world: WORLD, name, skin: 'enderman' });
+					await world.geotags.ready;
+					return { c, tags: world.geotags };
+				};
+				const settle = async (ok: () => boolean, ms = 4_000) => {
+					const end = Date.now() + ms;
+					while (Date.now() < end && !ok()) await sleep(50);
+					return ok();
+				};
+				const refusal = (p: Promise<unknown>) => p.then(() => 'accepted', (e: any) => String(e?.code ?? e?.err ?? e?.message ?? e));
+				try {
+					const surveyor = await join('Surveyor');
+					const hall = await surveyor.c.tag({ type: 'building', key: 'e17/hall', box: [40, 70, 40, 44, 72, 44], visible: true, label: 'Town Hall', data: { kind: 'hall' } });
+					const end = await surveyor.c.tag({ type: 'road-end', key: 'e17/end', box: [50, 70, 40, 50, 70, 40], data: { segment: 'h0-0', dir: 'e', approach: [51, 71, 40], open: true } });
+					check(hall.visible === true && end.visible === false && hall.rev === 1 && end.rev === 1, `the bot set one visible and one invisible tag (ids ${hall.id}, ${end.id})`);
+					// Spec §8: the first id on an empty database is 10,001 (the counter is seeded at 10,000).
+					check(Math.min(hall.id, end.id) >= 10_001, `the first ids on an empty database are at least 10,001 (got ${hall.id}, ${end.id})`);
+
+					// A player sees the visible tag only, and may not write.
+					const pat = await join('Pat', true);
+					check(JSON.stringify(pat.tags.query().map((t: any) => t.id)) === JSON.stringify([hall.id]), `the player's tags: ${JSON.stringify(pat.tags.query().map((t: any) => t.key))}, expected only e17/hall`);
+					check(pat.tags.get(end.id) === null, 'the player has no entry for the invisible tag');
+					check(await refusal(pat.c.tag({ type: 'building', box: [1, 70, 1, 2, 70, 2] })) === 'denied', 'the player is refused a write: denied');
+					// Live broadcast path: a tag created after the player joined. The visible marker is the barrier (frames are FIFO on the player's socket).
+					const live = await surveyor.c.tag({ type: 'road-end', key: 'e17/live', box: [52, 70, 40, 52, 70, 40], data: {} });
+					const marker = await surveyor.c.tag({ type: 'building', key: 'e17/marker', box: [54, 70, 40, 54, 70, 40], visible: true });
+					check(await settle(() => pat.tags.get(marker.id) !== null), 'the player sees a visible tag created live');
+					check(pat.tags.get(live.id) === null, 'the player never receives an invisible tag created live');
+					await surveyor.c.removeTag(live.id);
+					await surveyor.c.removeTag(marker.id);
+
+					// Another bot sees both and may not touch the first bot's.
+					const intruder = await join('Intruder');
+					check(intruder.tags.query({ keyPrefix: 'e17/' }).length === 2, 'another bot sees both tags');
+					check(await refusal(intruder.c.removeTag(hall.id)) === 'not-yours', 'another bot is refused removeTag: not-yours');
+					check(await refusal(intruder.c.updateTag(hall.id, { label: 'Mine' })) === 'not-yours', 'another bot is refused updateTag: not-yours');
+
+					// The real site (DEV oracle `__mc.mp.tags`, the site lane's GeotagStore): a player's page that joins now holds the
+					// visible tag only; and `localStorage mc.hideGeotags = '1'`, set before the page loads, leaves it with no store.
+					const pageCtx = await browser.newContext({ viewport: { width: 960, height: 600 } });
+					try {
+						const page = await newPage(pageCtx, { name: 'Tia', skin: 'mikey' }, 'E17');
+						await joinWorld(page, BASE, WORLD, null);
+						await page.waitForFunction(() => ((window as any).__mc.mp.tags?.all().length ?? 0) > 0, null, { timeout: 15_000 });
+						const seen = await page.evaluate(() => (window as any).__mc.mp.tags.all().map((t: any) => [t.key, t.label]) as string[][]);
+						check(JSON.stringify(seen) === JSON.stringify([['e17/hall', 'Town Hall']]), `a real player's page holds only the visible tag: ${JSON.stringify(seen)}`);
+					} finally {
+						await pageCtx.close();
+					}
+					const offCtx = await browser.newContext({ viewport: { width: 960, height: 600 } });
+					try {
+						const off = await newPage(offCtx, { name: 'Kit', skin: 'mikey' }, 'E17-off');
+						await off.addInitScript(() => localStorage.setItem('mc.hideGeotags', '1'));
+						await joinWorld(off, BASE, WORLD, null);
+						await sleep(1_000);
+						check(await off.evaluate(() => (window as any).__mc.mp.tags === null), 'with mc.hideGeotags = 1 the page builds no tag store');
+					} finally {
+						await offCtx.close();
+					}
+
+					// The tagger updates it (last, so that the SIGTERM below follows it by well under the 1 s flush tick, and only the shutdown flush can carry it); the player and the other bot see the change.
+					const upd = await surveyor.c.updateTag(hall.id, { label: 'Town Hall II' });
+					check(upd.rev === 2 && upd.label === 'Town Hall II' && upd.key === 'e17/hall' && upd.visible === true, `the tagger's update: rev ${upd.rev}, label ${JSON.stringify(upd.label)}`);
+					check(await settle(() => pat.tags.get(hall.id)?.label === 'Town Hall II'), 'the player sees the new label');
+					check(await settle(() => intruder.tags.get(hall.id)?.rev === 2), 'the other bot sees rev 2');
+					check(intruder.tags.get(hall.id)?.label === 'Town Hall II', 'and the first bot\'s tag was not changed by the refused calls');
+
+					// Restart now, with the update only milliseconds old: the shutdown flush has to carry it.
+					for (const c of clients.splice(0)) c.close();
+					const ms = await killMc('TERM');
+					console.log(`   -- server stopped with SIGTERM in ${ms} ms (a graceful restart, not a crash)`);
+					await startMc();
+
+					const again = await join('Surveyor');
+					const mine = again.tags.query({ tagger: 'surveyor' });
+					check(mine.length === 2, `after the restart the bot has ${mine.length} tags, expected 2`);
+					const hall2 = again.tags.get(hall.id), end2 = again.tags.get(end.id);
+					check(hall2?.rev === 2 && hall2.label === 'Town Hall II' && hall2.visible === true, `the visible tag kept its id, rev and label (${JSON.stringify(hall2 && [hall2.id, hall2.rev, hall2.label])})`);
+					check(end2?.visible === false && end2.data.open === true && end2.rev === 1, 'the invisible tag kept its id, flag and data');
+					// Repeat update, SIGTERM, restart, verify: one lucky 1 s flush tick must not mask a missing shutdown flush.
+					let cyc = again;
+					for (let i = 3; i <= 7; i++) {
+						await cyc.c.updateTag(hall.id, { label: `Town Hall ${i}` });
+						for (const c of clients.splice(0)) c.close();
+						await killMc('TERM');
+						await startMc();
+						cyc = await join('Surveyor');
+						const h = cyc.tags.get(hall.id);
+						check(h?.rev === i && h.label === `Town Hall ${i}`, `cycle ${i}: the update made just before SIGTERM survived (rev ${h?.rev}, ${JSON.stringify(h?.label)})`);
+					}
+					// The same key after a restart replaces, never duplicates; a new key gets an id above every old one.
+					const same = await cyc.c.tag({ type: 'building', key: 'e17/hall', box: [40, 70, 40, 44, 72, 44], visible: true, label: 'Town Hall 7', data: { kind: 'hall' } });
+					check(same.id === hall.id && same.rev === 7, `the same key after the restart is the same tag (id ${same.id}, rev ${same.rev})`);
+					const fresh = await cyc.c.tag({ type: 'building', key: 'e17/new', box: [60, 70, 40, 62, 72, 42] });
+					// The counter is reseeded at max(id) + 10,000 (the margin covers an id handed out and never flushed before a crash).
+					check(fresh.id >= Math.max(hall.id, end.id) + 10_000, `a new tag's id (${fresh.id}) is at least 10,000 above the old ones (${hall.id}, ${end.id})`);
+					const pat2 = await join('Pat', true);
+					check(JSON.stringify(pat2.tags.query().map((t: any) => t.key)) === JSON.stringify(['e17/hall']), `after the restart the player still sees only the visible tag (${JSON.stringify(pat2.tags.query().map((t: any) => t.key))})`);
+				} finally {
+					for (const c of clients) c.close();
+					if (!mc) await startMc();
+				}
 			});
 		}
 

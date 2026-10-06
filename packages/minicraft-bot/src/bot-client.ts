@@ -27,17 +27,22 @@ import {
 	type EditOut,
 	type ErrorMsg,
 	type FxMsg,
+	type GeoTag,
 	type Hello,
 	type LeavingMsg,
 	type PlayerInfo,
 	type ServerMsg,
 	type Spawn,
+	type TagAckMsg,
+	type TagLimits,
 	type Welcome,
 	type WorldListing,
 } from '../../../src/net/protocol';
 import type { StorageLike } from '../../../src/net/mp-sync';
 import { createWorld, blockId, type BotWorld, type Pose, type WorldCore } from './bot-world';
-import { BlockedError, NotConnectedError, OutdatedClientError, ReplacedError, ServerRefusedError } from './errors';
+import { BlockedError, NotConnectedError, OutdatedClientError, ReplacedError, ServerRefusedError, TagError, type TagFailCode } from './errors';
+import { tagSetBody, type TagInput, type TagResult } from './geotag-wire';
+import type { TagPatch } from './geotags';
 
 /** A WebSocket constructor with the standard API (Node ≥ 22's global `WebSocket`, the default). */
 export type WebSocketCtor = new (url: string) => unknown;
@@ -60,6 +65,11 @@ export type BotClientOptions = {
 	 * the floor rather than turning the gap off.
 	 */
 	editGapMs?: number;
+	/**
+	 * How long a geotag request waits for its `tag-ack`, in ms (default 10,000). On expiry the call rejects
+	 * `TagError{timeout}`; the tag may still exist (retry with the same `key` is safe).
+	 */
+	tagTimeoutMs?: number;
 	/** Tests only: a WebSocket constructor (default: `globalThis.WebSocket`). */
 	WebSocket?: WebSocketCtor;
 };
@@ -88,7 +98,14 @@ export type BotPlayer = {
 };
 
 /** `spawn`: the server's spawn mode, with x … pitch where the bot was actually placed (its first pose). */
-export type ConnectResult = { you: number; spawn: Spawn; players: BotPlayer[]; world: BotWorld };
+export type ConnectResult = {
+	you: number;
+	spawn: Spawn;
+	players: BotPlayer[];
+	world: BotWorld;
+	/** The server's geotag limits (`welcome.tags`), or null when the server does not support geotags (tag writes reject `unsupported`). */
+	tags: TagLimits | null;
+};
 
 /** How a `walkTo` or `flyTo` ended without being blocked. */
 export type WalkResult = 'arrived' | 'cancelled';
@@ -153,6 +170,9 @@ const BODY_HALF = 0.3;
 const BODY_HEIGHT = 1.8;
 /** The oldest journal entries are dropped beyond this. */
 const JOURNAL_MAX = 10_000;
+/** Geotag requests sent and not yet acked, per client (spec §3.3: the server has no rate limit, the SDK is the limit). */
+const MAX_TAGS_IN_FLIGHT = 4;
+const DEFAULT_TAG_TIMEOUT_MS = 10_000;
 const BEDROCK_ID = BLOCK_BY_NAME['bedrock'].id;
 const LAMP_ID = BLOCK_BY_NAME['lamp'].id;
 
@@ -226,6 +246,10 @@ function readState(path: string): SavedState {
 	};
 }
 
+/** A geotag request waiting its turn, or sent and waiting for its ack. */
+type TagWait = { body: Record<string, unknown>; resolve: (t: GeoTag | undefined) => void; reject: (e: TagError) => void };
+type TagFlight = TagWait & { timer: ReturnType<typeof setTimeout> };
+
 export class BotClient {
 	private readonly api: MpApi;
 	/** One per client, shared by every MpClient it opens (the two-4003 counter survives a reconnect). */
@@ -242,6 +266,13 @@ export class BotClient {
 	private bidValue: string | null;
 	private me = 0;
 	private catalogMax = 0;
+	/** `welcome.tags` of the current connection; null: the server has no geotags (writes reject `unsupported`). */
+	private tagLimits: TagLimits | null = null;
+	private readonly tagTimeout: number;
+	/** Request ids; a reconnect keeps counting (they are never restarted). */
+	private tagRid = 0;
+	private tagQueue: TagWait[] = [];
+	private tagInFlight = new Map<number, TagFlight>();
 	private cur: Pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
 	private others = new Map<number, BotPlayer>();
 	private lastKey = '';
@@ -267,6 +298,7 @@ export class BotClient {
 	constructor(private readonly opts: BotClientOptions) {
 		this.api = new MpApi(opts.url, opts.token);
 		this.gap = Math.max(MIN_EDIT_GAP_MS, opts.editGapMs ?? DEFAULT_EDIT_GAP_MS);
+		this.tagTimeout = opts.tagTimeoutMs ?? DEFAULT_TAG_TIMEOUT_MS;
 		const saved = opts.statePath ? readState(opts.statePath) : {};
 		this.bidValue = opts.bid ?? saved.bid ?? null;
 		this.entries = saved.journal ?? [];
@@ -640,6 +672,84 @@ export class BotClient {
 		this.finish(1000);
 	}
 
+	// ── geotags ──
+
+	/**
+	 * Creates a tag (or, when `key` is one the bot already used in this world, replaces that tag). Resolves with
+	 * the stored tag from the server's ack. Rejects `TagError` (`err` is the server's code, or `unsupported`,
+	 * `timeout`, `closed`); never retried by the SDK. At most 4 geotag requests are in flight per client.
+	 */
+	tag(input: TagInput): Promise<GeoTag> {
+		this.assertConnected('tag');
+		return this.tagRequest(tagSetBody(input)).then((t) => {
+			if (!t) throw new TagError('bad-msg');
+			return t;
+		});
+	}
+
+	/**
+	 * `tag` for a list: pipelined (at most 4 in flight), sent in list order. Never rejects: `results[i]` is the
+	 * outcome of `list[i]`, `{ ok: true, tag }` or `{ ok: false, err }`.
+	 */
+	tagMany(list: TagInput[]): Promise<TagResult[]> {
+		this.assertConnected('tagMany');
+		return Promise.all(
+			list.map((input) =>
+				this.tagRequest(tagSetBody(input)).then(
+					(t): TagResult => (t ? { ok: true, tag: t } : { ok: false, err: new TagError('bad-msg') }),
+					(err: TagError): TagResult => ({ ok: false, err }),
+				),
+			),
+		);
+	}
+
+	/**
+	 * Removes one of this bot's tags. Resolves when the tag is gone, which includes the server answering
+	 * `no-such-tag` (already removed: a retry after a lost ack is safe, and so is a removal that raced with another).
+	 * Rejects `TagError` for any other refusal (`not-yours`, `denied`, `unsupported`, `timeout`, `closed`).
+	 */
+	removeTag(id: number): Promise<void> {
+		this.assertConnected('removeTag');
+		finite('removeTag', id);
+		return this.tagRequest({ t: 'tag-rm', id }).then(
+			() => undefined,
+			(err: unknown) => {
+				if (err instanceof TagError && err.err === 'no-such-tag') return undefined;
+				throw err;
+			},
+		);
+	}
+
+	/**
+	 * Replaces one of this bot's tags with the stored tag merged with `patch`, sending `expectRev` (a concurrent
+	 * change rejects `stale`; never retried). `patch.data` replaces the data (pass `{ ...tag.data, open: false }`).
+	 * Rejects `no-such-tag` (nothing sent) when the id is not in `world.geotags`, so `await world.geotags.ready` first.
+	 */
+	updateTag(id: number, patch: TagPatch): Promise<GeoTag> {
+		this.assertConnected('updateTag');
+		finite('updateTag', id);
+		const cur = this.core!.geotags.view.get(id);
+		if (!cur) return Promise.reject(new TagError('no-such-tag'));
+		const merged: TagInput = {
+			type: patch.type ?? cur.type,
+			key: patch.key ?? cur.key,
+			box: patch.box ?? cur.box,
+			visible: patch.visible ?? cur.visible,
+			label: patch.label ?? cur.label,
+			data: patch.data ?? cur.data,
+		};
+		return this.tagRequest(tagSetBody(merged, { id, expectRev: cur.rev })).then((t) => {
+			if (!t) throw new TagError('bad-msg');
+			return t;
+		});
+	}
+
+	/** The name key the server files this bot's tags under (`tag.tagger`): trimmed, NFC, lower-case, as the server's `NameKey`. Use it for `query({ tagger })`. */
+	get nameKey(): string {
+		const name = this.join?.name ?? '';
+		return name.trim().normalize('NFC').toLowerCase().normalize('NFC');
+	}
+
 	// ── connection ──
 
 	private open(resume: boolean): void {
@@ -655,6 +765,7 @@ export class BotClient {
 			resume,
 			ver: CLIENT_VERSION,
 			bot: true,
+			tags: true,
 		};
 		let welcome: Welcome | null = null;
 		// The handlers ignore a replaced client (its constructor reports 'connecting' before it is assigned).
@@ -726,6 +837,7 @@ export class BotClient {
 		}
 		this.me = welcome.you;
 		this.catalogMax = welcome.catalogMax;
+		this.tagLimits = welcome.tags ?? null;
 		this.others = new Map(welcome.players.filter((p) => p.id !== welcome.you).map((p) => [p.id, toPlayer(p)]));
 		this.lostSince = null;
 		if (first) this.cur = this.core!.spawnPose(welcome.spawn);
@@ -735,7 +847,7 @@ export class BotClient {
 		if (this.pending) {
 			const p = this.pending;
 			this.pending = null;
-			p.resolve({ you: welcome.you, spawn: { ...welcome.spawn, ...this.cur }, players: this.players(), world: this.botWorld! });
+			p.resolve({ you: welcome.you, spawn: { ...welcome.spawn, ...this.cur }, players: this.players(), world: this.botWorld!, tags: welcome.tags ?? null });
 		} else {
 			this.emit('reconnect');
 		}
@@ -770,6 +882,18 @@ export class BotClient {
 			case 'leaving':
 				this.emit('leaving', m);
 				break;
+			case 'tag-ack':
+				this.onTagAck(m);
+				break;
+			case 'tags':
+				this.core?.geotags.page(m.tags, m.last);
+				break;
+			case 'tag':
+				this.core?.geotags.upsert(m.tag);
+				break;
+			case 'tag-gone':
+				this.core?.geotags.gone(m.id);
+				break;
 		}
 	}
 
@@ -799,6 +923,8 @@ export class BotClient {
 		}
 		this.state = 'reconnecting';
 		this.mp = null;
+		this.failTags('closed');
+		this.core?.geotags.abortSync();
 		this.stopPosTimer();
 		this.cancelMotion();
 		this.cancelMine();
@@ -830,6 +956,8 @@ export class BotClient {
 	}
 
 	private teardown(stopMine: boolean): void {
+		this.failTags('closed');
+		this.core?.geotags.abortSync();
 		this.stopPosTimer();
 		this.reconnector?.stop();
 		this.reconnector = null;
@@ -846,6 +974,70 @@ export class BotClient {
 	/** Sends one message; dropped when the socket isn't open. */
 	private send(msg: object): boolean {
 		return this.mp?.send(msg) ?? false;
+	}
+
+	/** Queues one geotag request; it is sent when fewer than MAX_TAGS_IN_FLIGHT are waiting for an ack. */
+	private tagRequest(body: Record<string, unknown>): Promise<GeoTag | undefined> {
+		if (!this.tagLimits) return Promise.reject(new TagError('unsupported'));
+		return new Promise((resolve, reject) => {
+			this.tagQueue.push({ body, resolve, reject });
+			this.pumpTags();
+		});
+	}
+
+	private pumpTags(): void {
+		while (this.tagQueue.length > 0 && this.tagInFlight.size < MAX_TAGS_IN_FLIGHT) {
+			const w = this.tagQueue.shift()!;
+			const rid = ++this.tagRid;
+			if (!this.send({ ...w.body, rid })) {
+				w.reject(new TagError('closed', rid));
+				continue;
+			}
+			const timer = setTimeout(() => {
+				const f = this.takeTag(rid);
+				if (!f) return;
+				f.reject(new TagError('timeout', rid));
+				this.pumpTags();
+			}, this.tagTimeout);
+			this.tagInFlight.set(rid, { ...w, timer });
+		}
+	}
+
+	/** Removes an in-flight request (and its timer); undefined for an unknown or already settled rid. */
+	private takeTag(rid: number): TagFlight | undefined {
+		const f = this.tagInFlight.get(rid);
+		if (!f) return undefined;
+		clearTimeout(f.timer);
+		this.tagInFlight.delete(rid);
+		return f;
+	}
+
+	private onTagAck(m: TagAckMsg): void {
+		const f = this.takeTag(m.rid);
+		if (!f) return;
+		if (m.ok) {
+			// An ok ack is authoritative: apply it too (idempotent), so the store is right when the promise resolves
+			// whichever order the server sent the broadcast and the ack.
+			if (m.tag) this.core?.geotags.upsert(m.tag);
+			else if (f.body.t === 'tag-rm') this.core?.geotags.gone(f.body.id as number);
+			f.resolve(m.tag);
+		} else {
+			// `no-such-tag` for a removal: the server does not have it, so neither should the store (removeTag resolves).
+			if (m.err === 'no-such-tag' && f.body.t === 'tag-rm') this.core?.geotags.gone(f.body.id as number);
+			f.reject(new TagError(m.err ?? 'bad-msg', m.rid));
+		}
+		this.pumpTags();
+	}
+
+	/** Rejects every queued and in-flight geotag request (the socket is gone: no ack can come on a new one). */
+	private failTags(err: TagFailCode): void {
+		for (const [rid, f] of this.tagInFlight) {
+			clearTimeout(f.timer);
+			f.reject(new TagError(err, rid));
+		}
+		this.tagInFlight.clear();
+		for (const w of this.tagQueue) w.reject(new TagError(err));
+		this.tagQueue = [];
 	}
 
 	// ── pose and walking ──

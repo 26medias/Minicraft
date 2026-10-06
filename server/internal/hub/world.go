@@ -51,6 +51,10 @@ type Sender interface {
 	// from the 1 MiB queue cap and not counted toward it (gate-2 S3, re-gate S3/S4), so a world
 	// whose snapshot is over 1 MiB stays joinable.
 	SendSnapshot(frame []byte)
+	// SendForced queues a JSON text frame exempt from the 1 MiB queue cap and not counted toward it,
+	// like SendSnapshot: the geotag pages of a join (gate 1: a full world needs about 2.5 MB of them,
+	// which no capped Send could queue). Only the join step uses it.
+	SendForced(frame []byte)
 	// Kick only signals: it sets the close code and cancels the connection's context. The
 	// connection's own writer goroutine performs the close (spec §3.1).
 	Kick(code int, reason string)
@@ -75,6 +79,9 @@ type Player struct {
 	// other player except: it is excluded from /worlds online, from ChooseSpawn's near targets,
 	// and from the delete-occupied check (it is kicked with 4006 instead).
 	Bot bool
+	// Tags: the client opted in to geotags (hello.tags), set from the hello at join and on takeover.
+	// Without it no tag frame of any kind is sent to the player.
+	Tags bool
 	// VoiceOn: the player streams their microphone; VoiceReady: voice is on in their menu (the last
 	// Vstate they sent; On implies Ready). Both reset by a takeover.
 	VoiceOn, VoiceReady bool
@@ -230,6 +237,17 @@ type World struct {
 	rnd        *rand.Rand
 	idleTimer  *time.Timer
 
+	// geotags (tags.go): the world's tags by id and their encoded JSON, the (tagger, key) index, per-tagger
+	// counts, the compacted data bytes of the world, the id counter and the caps.
+	tags      map[int64]proto.Tag
+	tagEnc    map[int64][]byte // each tag's encoded JSON, kept by indexTag/unindexTag
+	tagByKey  map[tagKey]int64
+	tagUsage  map[string]tagUse
+	tagBytes  int
+	tagDirty  map[int64]bool // ids to write at the next flush; true: not in the database yet
+	tagIDs    *atomic.Int64
+	tagLimits proto.TagLimits
+
 	// options
 	onIdle    func()
 	idleDelay time.Duration
@@ -279,6 +297,13 @@ func NewWorld(row store.WorldRow, cells map[store.CellKey]proto.Cell, st PlayerL
 		leftDirty:  map[string]struct{}{},
 		seq:        row.LastSeq,
 		flushedSeq: row.LastSeq,
+		tags:       map[int64]proto.Tag{},
+		tagEnc:     map[int64][]byte{},
+		tagByKey:   map[tagKey]int64{},
+		tagUsage:   map[string]tagUse{},
+		tagDirty:   map[int64]bool{},
+		tagIDs:     new(atomic.Int64),
+		tagLimits:  DefaultTagLimits,
 		nextID:     proto.FirstPlayerID,
 		rnd:        rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), uint64(row.WID))),
 		idleDelay:  UnloadDelay,
@@ -485,6 +510,12 @@ func (w *World) handle(cmd any) {
 		w.flush()
 	case CmdKickBots:
 		w.kickBots(c.Code, c.Reason)
+	case CmdTagSet:
+		w.tagSet(c)
+	case CmdTagRm:
+		w.tagRm(c)
+	case cmdTagList:
+		c.reply <- w.sortedTags()
 	case cmdOnline:
 		c.reply <- w.humanInfos()
 	case cmdLastPos:
@@ -515,7 +546,9 @@ func (w *World) join(c cmdJoin) {
 		p.sender.Kick(proto.CloseReplaced, "replaced")
 		row := w.rowOf(p)
 		spawn := ChooseSpawn(&row, c.hello.Resume, w.others(p.ID), w.rnd)
-		if !w.welcome(p, c.s, spawn, c.pre) {
+		// The pages and the welcome's limits follow the NEW hello's flags, not the replaced connection's.
+		view := tagView{bot: c.hello.Bot, tags: c.hello.Tags}
+		if !w.welcome(p, c.s, spawn, c.pre, view) {
 			// The new connection could not take the welcome: drop the player entirely.
 			p.sender = c.s
 			w.drop(p, proto.CloseSlow, "slow")
@@ -537,6 +570,7 @@ func (w *World) join(c cmdJoin) {
 			}
 			p.Bot = c.hello.Bot
 		}
+		p.Tags = c.hello.Tags
 		c.reply <- joinReply{res: JoinResult{ID: p.ID, Takeover: true}}
 		return
 	}
@@ -562,6 +596,7 @@ func (w *World) join(c cmdJoin) {
 		Skin:    proto.SkinOf(c.hello.Skin),
 		Bid:     c.hello.Bid,
 		Bot:     c.hello.Bot,
+		Tags:    c.hello.Tags,
 		sender:  c.s,
 	}
 	w.nextID++
@@ -579,7 +614,7 @@ func (w *World) join(c cmdJoin) {
 	delete(w.known, c.key)
 
 	w.broadcast(enc(proto.Join{T: proto.TJoin, ID: p.ID, Name: p.Name, Skin: p.Skin, Bot: p.Bot}), 0)
-	if !w.welcome(p, c.s, spawn, c.pre) {
+	if !w.welcome(p, c.s, spawn, c.pre, tagView{bot: p.Bot, tags: p.Tags}) {
 		c.s.Kick(proto.CloseSlow, "slow")
 		w.known[c.key] = w.rowOf(p)
 		w.leftDirty[c.key] = struct{}{}
@@ -598,9 +633,10 @@ func (w *World) join(c cmdJoin) {
 	c.reply <- joinReply{res: JoinResult{ID: p.ID}}
 }
 
-// welcome queues the welcome and the snapshot on s, both built here in run(), then calls the
-// beforeSubscribe hook. The caller subscribes right after, in the same step.
-func (w *World) welcome(p *Player, s Sender, spawn proto.Spawn, pre *preSnapshot) bool {
+// welcome queues the welcome, the snapshot and (for an opted-in view) every geotag page on s, all
+// built here in run(), then calls the beforeSubscribe hook. The caller subscribes right after, in the
+// same step, so no tag or tag-gone can land between the pages and the subscribe.
+func (w *World) welcome(p *Player, s Sender, spawn proto.Spawn, pre *preSnapshot, view tagView) bool {
 	seq := w.seq
 	var frame []byte
 	if pre != nil {
@@ -611,6 +647,11 @@ func (w *World) welcome(p *Player, s Sender, spawn proto.Spawn, pre *preSnapshot
 	extras := json.RawMessage(p.Extras)
 	if len(extras) == 0 || !json.Valid(extras) {
 		extras = json.RawMessage(`{}`)
+	}
+	var limits *proto.TagLimits
+	if view.tags {
+		l := w.tagLimits
+		limits = &l
 	}
 	msg := enc(proto.Welcome{
 		T:   proto.TWelcome,
@@ -624,11 +665,15 @@ func (w *World) welcome(p *Player, s Sender, spawn proto.Spawn, pre *preSnapshot
 		Players:    w.infos(p.ID),
 		Seq:        seq,
 		CatalogMax: proto.CatalogMax,
+		Tags:       limits,
 	})
 	if !s.Send(msg) {
 		return false
 	}
 	s.SendSnapshot(frame)
+	for _, pg := range w.tagPages(view) {
+		s.SendForced(pg)
+	}
 	if pre == nil && w.beforeSubscribe != nil {
 		w.beforeSubscribe()
 	}
@@ -801,19 +846,29 @@ func (w *World) batch() (store.FlushBatch, bool) {
 	for k := range w.leftDirty {
 		players = append(players, w.known[k])
 	}
-	if len(w.dirty) == 0 && len(players) == 0 && w.seq == w.flushedSeq {
+	if len(w.dirty) == 0 && len(players) == 0 && len(w.tagDirty) == 0 && w.seq == w.flushedSeq {
 		return store.FlushBatch{}, false
 	}
 	cells := make([]proto.Cell, 0, len(w.dirty))
 	for k := range w.dirty {
 		cells = append(cells, w.cells[k])
 	}
-	return store.FlushBatch{WID: w.row.WID, LastSeq: w.seq, Cells: cells, Players: players}, true
+	var tags []store.TagRow
+	var tagDel []int64
+	for id := range w.tagDirty {
+		if t, ok := w.tags[id]; ok {
+			tags = append(tags, rowOfTag(t))
+		} else {
+			tagDel = append(tagDel, id)
+		}
+	}
+	return store.FlushBatch{WID: w.row.WID, LastSeq: w.seq, Cells: cells, Players: players, Tags: tags, TagDel: tagDel}, true
 }
 
 func (w *World) flushed(b store.FlushBatch) {
 	w.dirty = map[store.CellKey]struct{}{}
 	w.leftDirty = map[string]struct{}{}
+	w.tagDirty = map[int64]bool{}
 	for _, p := range w.players {
 		p.dirty = false
 	}
@@ -899,10 +954,10 @@ func (w *World) cellSlice() []proto.Cell {
 	return out
 }
 
-// enc marshals a server message. Every type is fixed and every RawMessage is validated before it
-// gets here, so an error is a programming error.
+// enc marshals a server message, with HTML escaping off (proto.Marshal). Every type is fixed and
+// every RawMessage is validated before it gets here, so an error is a programming error.
 func enc(v any) []byte {
-	b, err := json.Marshal(v)
+	b, err := proto.Marshal(v)
 	if err != nil {
 		panic(fmt.Sprintf("hub: marshal %T: %v", v, err))
 	}

@@ -34,7 +34,20 @@ export interface TownStyle {
 	water: string;
 	/** Market stall awnings. */
 	awnings: readonly string[];
+	/** Bridges (library/bridges.ts), full blocks only: the deck, the railing along its edges, the pier legs, the arches, the cables and hangers, the suspension towers. */
+	deck: string;
+	rail: string;
+	pier: string;
+	arch: string;
+	cable: string;
+	tower: string;
 }
+
+/** What the road builder needs of a style: the road surface, a foundation, the lamp (a post and a light) and the bridge slots. Every TownStyle satisfies it. */
+export type RoadStyle = Pick<TownStyle, 'name' | 'foundation' | 'road' | 'post' | 'light' | 'deck' | 'rail' | 'pier' | 'arch' | 'cable' | 'tower'>;
+
+/** The six bridge slots of a style, in one list (the style tests walk it). */
+export const BRIDGE_SLOTS = ['deck', 'rail', 'pier', 'arch', 'cable', 'tower'] as const;
 
 export const STYLES: readonly TownStyle[] = [
 	{
@@ -42,30 +55,35 @@ export const STYLES: readonly TownStyle[] = [
 		roofs: ['spruce_planks', 'dark_oak_planks', 'bricks'], roofKind: 'gable', window: 'glass', stone: 'stone_bricks',
 		road: 'gravel', plaza: 'cobblestone', post: 'oak_log', light: 'lamp', soil: 'coarse_dirt',
 		crops: ['hay_block', 'pumpkin', 'melon', 'oak_leaves'], water: 'water', awnings: ['red_wool', 'white_wool', 'yellow_wool'],
+		deck: 'oak_planks', rail: 'spruce_planks', pier: 'oak_log', arch: 'stone_bricks', cable: 'iron_bars', tower: 'stone_bricks',
 	},
 	{
 		name: 'taiga', foundation: 'mossy_cobblestone', frame: 'spruce_log', wall: 'spruce_planks', floor: 'oak_planks',
 		roofs: ['dark_oak_planks', 'spruce_planks', 'cobblestone'], roofKind: 'gable', window: 'glass', stone: 'mossy_stone_bricks',
 		road: 'gravel', plaza: 'mossy_cobblestone', post: 'spruce_log', light: 'lamp', soil: 'podzol',
 		crops: ['pumpkin', 'hay_block', 'spruce_leaves'], water: 'water', awnings: ['green_wool', 'brown_wool', 'white_wool'],
+		deck: 'spruce_planks', rail: 'dark_oak_planks', pier: 'spruce_log', arch: 'mossy_stone_bricks', cable: 'iron_bars', tower: 'mossy_stone_bricks',
 	},
 	{
 		name: 'snowy', foundation: 'cobblestone', frame: 'spruce_log', wall: 'spruce_planks', floor: 'spruce_planks',
 		roofs: ['snow_block', 'snow_block', 'dark_oak_planks'], roofKind: 'gable', window: 'light_blue_stained_glass', stone: 'stone_bricks',
 		road: 'gravel', plaza: 'packed_ice', post: 'spruce_log', light: 'pearlescent_froglight', soil: 'coarse_dirt',
 		crops: ['pumpkin', 'hay_block'], water: 'water', awnings: ['light_blue_wool', 'white_wool', 'blue_wool'],
+		deck: 'spruce_planks', rail: 'iron_bars', pier: 'spruce_log', arch: 'stone_bricks', cable: 'iron_bars', tower: 'stone_bricks',
 	},
 	{
 		name: 'desert', foundation: 'sandstone', frame: 'cut_sandstone', wall: 'smooth_sandstone', floor: 'cut_sandstone',
 		roofs: ['cut_sandstone', 'smooth_sandstone'], roofKind: 'flat', window: 'orange_stained_glass', stone: 'cut_sandstone',
 		road: 'smooth_sandstone', plaza: 'chiseled_sandstone', post: 'stripped_acacia_log', light: 'ochre_froglight', soil: 'coarse_dirt',
 		crops: ['melon', 'hay_block', 'pumpkin'], water: 'water', awnings: ['orange_wool', 'yellow_wool', 'red_wool'],
+		deck: 'cut_sandstone', rail: 'smooth_sandstone', pier: 'sandstone', arch: 'cut_sandstone', cable: 'iron_bars', tower: 'cut_sandstone',
 	},
 	{
 		name: 'savanna', foundation: 'cobblestone', frame: 'acacia_log', wall: 'acacia_planks', floor: 'oak_planks',
 		roofs: ['orange_terracotta', 'terracotta', 'acacia_planks'], roofKind: 'gable', window: 'glass', stone: 'stone_bricks',
 		road: 'gravel', plaza: 'cobblestone', post: 'acacia_log', light: 'lamp', soil: 'coarse_dirt',
 		crops: ['hay_block', 'melon', 'acacia_leaves'], water: 'water', awnings: ['orange_wool', 'yellow_wool', 'lime_wool'],
+		deck: 'acacia_planks', rail: 'dark_oak_planks', pier: 'acacia_log', arch: 'stone_bricks', cable: 'iron_bars', tower: 'stone_bricks',
 	},
 ];
 
@@ -79,7 +97,7 @@ export const FURNITURE = {
 
 /** Every block name a style (and the shared furniture) uses. */
 export function styleBlocks(s: TownStyle): string[] {
-	return [s.foundation, s.frame, s.wall, s.floor, ...s.roofs, s.window, s.stone, s.road, s.plaza, s.post, s.light, s.soil, ...s.crops, s.water, ...s.awnings, ...Object.values(FURNITURE)];
+	return [s.foundation, s.frame, s.wall, s.floor, ...s.roofs, s.window, s.stone, s.road, s.plaza, s.post, s.light, s.soil, ...s.crops, s.water, ...s.awnings, ...BRIDGE_SLOTS.map((k) => s[k]), ...Object.values(FURNITURE)];
 }
 
 /**
@@ -120,6 +138,7 @@ const cityBase = {
 	roofKind: 'gable' as const, window: 'glass', stone: 'stone_bricks', road: 'gray_concrete', plaza: 'smooth_stone', post: 'iron_block',
 	light: 'sea_lantern', soil: 'coarse_dirt', crops: ['oak_leaves'], water: 'water', awnings: ['red_wool', 'white_wool'],
 	asphalt: 'gray_concrete', stripe: 'yellow_concrete', sidewalk: 'smooth_stone', beacon: 'redstone_lamp', leaves: 'oak_leaves',
+	deck: 'gray_concrete', rail: 'iron_bars', pier: 'stone_bricks', arch: 'stone_bricks', cable: 'iron_bars', tower: 'stone_bricks',
 };
 
 export const CITY_STYLES: readonly CityStyle[] = [
@@ -130,12 +149,12 @@ export const CITY_STYLES: readonly CityStyle[] = [
 	{
 		...cityBase, name: 'downtown', glass: ['light_blue_stained_glass', 'gray_stained_glass', 'blue_stained_glass'],
 		concrete: ['stone_bricks', 'polished_andesite', 'smooth_stone'], trim: 'polished_blackstone', brick: ['bricks', 'red_terracotta'],
-		stripe: 'white_concrete', asphalt: 'black_concrete',
+		stripe: 'white_concrete', asphalt: 'black_concrete', deck: 'black_concrete', pier: 'polished_andesite', tower: 'polished_andesite',
 	},
 	{
 		...cityBase, name: 'sunny city', glass: ['yellow_stained_glass', 'orange_stained_glass', 'light_blue_stained_glass'],
 		concrete: ['smooth_sandstone', 'white_terracotta', 'cut_sandstone'], trim: 'chiseled_quartz_block', brick: ['orange_terracotta', 'bricks'],
-		sidewalk: 'cut_sandstone',
+		sidewalk: 'cut_sandstone', deck: 'smooth_sandstone', pier: 'cut_sandstone', arch: 'cut_sandstone', tower: 'cut_sandstone',
 	},
 ];
 
@@ -155,10 +174,12 @@ export const MANSION_STYLES: readonly CityStyle[] = [
 export const ROMAN_STYLES: readonly CityStyle[] = [
 	{ ...CITY_STYLES[0], name: 'roman marble', wall: 'smooth_quartz', concrete: ['quartz_block', 'smooth_quartz'],
 		trim: 'chiseled_quartz_block', floor: 'polished_diorite', frame: 'dark_oak_planks',
-		roofs: ['bricks', 'red_terracotta'], awnings: ['red_wool', 'white_wool'] },
+		roofs: ['bricks', 'red_terracotta'], awnings: ['red_wool', 'white_wool'],
+		deck: 'polished_diorite', rail: 'quartz_bricks', pier: 'quartz_block', arch: 'quartz_bricks', tower: 'quartz_block' },
 	{ ...CITY_STYLES[2], name: 'roman travertine', wall: 'smooth_sandstone', concrete: ['sandstone', 'cut_sandstone'],
 		trim: 'chiseled_sandstone', floor: 'polished_andesite', roofs: ['terracotta', 'bricks'],
-		awnings: ['red_wool', 'yellow_wool'] },
+		awnings: ['red_wool', 'yellow_wool'],
+		deck: 'cut_sandstone', rail: 'smooth_sandstone', pier: 'sandstone', arch: 'cut_sandstone', tower: 'cut_sandstone' },
 ];
 
 /** Style sets by family: a building's `family` names the set its generator draws from (registry.ts). */

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"minicraft/server/internal/store"
 )
 
 func openDB(t *testing.T, path string) *sql.DB {
@@ -58,6 +60,41 @@ func TestSnapshot(t *testing.T) {
 	}
 	if _, err := os.Stat(out + ".tmp"); !os.IsNotExist(err) {
 		t.Fatalf("temp file left behind: %v", err)
+	}
+}
+
+// The VACUUM INTO copy carries the geotags table with its rows (geotags spec §3.6).
+// Red on: a schema without the geotags table (the backup has no table to count).
+func TestSnapshotCarriesGeotags(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "mc.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w, err := st.CreateWorld("Home", 1, 3, 256, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []store.TagRow{
+		{ID: 10001, Tagger: "robo", By: "Robo", Type: "road", Key: "a", Box: [6]int32{1, 2, 3, 4, 5, 6}, Visible: true, Rev: 1, Created: 1, Updated: 1, Data: []byte(`{"n":1}`)},
+		{ID: 10002, Tagger: "robo", By: "Robo", Type: "door", Rev: 1, Created: 1, Updated: 1},
+	}
+	if _, err := st.Flush(store.FlushBatch{WID: w.WID, Tags: rows}); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, FileName)
+	if err := Snapshot(st.DB(), out); err != nil {
+		t.Fatal(err)
+	}
+	db := openDB(t, out)
+	var n int
+	var data string
+	if err := db.QueryRow(`SELECT count(*), (SELECT data FROM geotags WHERE id = 10001) FROM geotags WHERE wid = ?`, w.WID).Scan(&n, &data); err != nil {
+		t.Fatalf("the backup has no geotags table: %v", err)
+	}
+	if n != 2 || data != `{"n":1}` {
+		t.Fatalf("backup holds %d geotags rows (row 10001 data %q), want 2 rows and data {n:1}", n, data)
 	}
 }
 

@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { Chunk } from '../engine/world/chunk';
 import { BLOCK_BY_NAME, WATER } from '../data/blocks.data';
 import {
+	LARGE_TAG_PX,
 	MAP_H,
 	MAP_W,
 	MAX_SCALE,
+	MIN_TAG_PX_MAP,
+	TAG_LABEL_SCALE,
 	UNEXPLORED,
 	unexploredAt,
 	WorldMapImage,
@@ -15,10 +18,14 @@ import {
 	panBy,
 	screenToWorld,
 	shade,
+	showTagLabel,
+	tagFootprints,
+	tagOnScreen,
 	worldToScreen,
 	zoomAt,
 } from './world-map-model';
 import { ColumnCache, type MapWorld } from './minimap-model';
+import type { GeoBox } from '../net/geotag-box';
 
 const STONE = BLOCK_BY_NAME['stone'].id;
 const GRASS = BLOCK_BY_NAME['grass_block'].id;
@@ -170,5 +177,80 @@ describe('the generated whole-world layer', () => {
 		img.paintGenerated(0, 0, cols(GRASS, 10)); // now its NW neighbours are 10 lower: lit
 		expect(px(img, 16, 5)[0]).toBeGreaterThan(100);
 		expect(px(img, 17, 5)).toEqual([100, 100, 100]); // inside the flat chunk: unchanged
+	});
+});
+
+describe('tag footprints on the M map (geotags)', () => {
+	const SEAM: GeoBox = [505, 5, 250, 6, 5, 260];
+
+	// Red on: drawing a seam box once (a single rect with a negative width, or only its east half).
+	it('a seam box is two rectangles, [x0, 512) and [0, x1 + 1)', () => {
+		const rects = tagFootprints(SEAM);
+		expect(rects).toHaveLength(2);
+		const sorted = [...rects].sort((a, b) => a.x0 - b.x0);
+		expect(sorted[0]).toEqual({ x0: 0, x1: 7, z0: 250, z1: 261 });
+		expect(sorted[1]).toEqual({ x0: 505, x1: 512, z0: 250, z1: 261 });
+	});
+
+	// Red on: footprints for a plain box that add 512 or split it.
+	it('a plain box is one rectangle with an exclusive end', () => {
+		expect(tagFootprints([100, 5, 250, 119, 5, 259])).toEqual([{ x0: 100, x1: 120, z0: 250, z1: 260 }]);
+	});
+
+	// Red on: placing the west half at x + 512 (it would land in the dark margin, off the image: screen x 1112+).
+	it('both halves of a seam box land inside the world image on screen', () => {
+		const view = { cx: 256, cz: 256, scale: 2 };
+		const t = tagOnScreen(view, 1200, 600, SEAM);
+		expect(t).not.toBeNull();
+		expect(t!.rects).toHaveLength(2);
+		const origin = worldToScreen(view, 1200, 600, 0, 0);
+		const end = worldToScreen(view, 1200, 600, MAP_W, 0);
+		const xs = t!.rects.map((r) => r.x).sort((a, b) => a - b);
+		expect(xs[0]).toBeCloseTo(88, 6); // x = 0 .. 7 at scale 2, centre 256 at screen 600
+		expect(xs[1]).toBeCloseTo(1098, 6); // x = 505 .. 512
+		for (const r of t!.rects) {
+			expect(r.x).toBeGreaterThanOrEqual(origin.x);
+			expect(r.x + r.w).toBeLessThanOrEqual(end.x + 1e-6);
+			expect(r.w).toBeCloseTo(14, 6);
+		}
+	});
+
+	// Red on: culling the whole box when one half is off screen (or not culling a half that is).
+	it('culls each half on its own', () => {
+		const t = tagOnScreen({ cx: 500, cz: 256, scale: 2 }, 200, 600, SEAM);
+		expect(t).not.toBeNull();
+		expect(t!.rects).toHaveLength(1);
+		expect(t!.rects[0].x).toBeCloseTo(110, 6); // 100 + (505 - 500) * 2
+		expect(tagOnScreen({ cx: 100, cz: 256, scale: 2 }, 200, 600, [300, 5, 250, 310, 5, 260])).toBeNull();
+	});
+
+	// Red on: no minimum size (a door is 1 px at the opening zoom), or growing it off-centre.
+	it('a one-block tag grows to MIN_TAG_PX_MAP around its centre', () => {
+		const t = tagOnScreen({ cx: 50, cz: 50, scale: 1 }, 100, 100, [50, 5, 50, 50, 5, 50]);
+		expect(t!.rects[0].w).toBe(MIN_TAG_PX_MAP);
+		expect(t!.rects[0].x + t!.rects[0].w / 2).toBeCloseTo(50.5, 6);
+		expect(t!.rects[0].y + t!.rects[0].h / 2).toBeCloseTo(50.5, 6);
+	});
+
+	// Red on: `large` computed in blocks (the same box must be an outline when zoomed in and a chip when zoomed out).
+	it('large depends on the size on screen', () => {
+		const box: GeoBox = [100, 5, 250, 109, 5, 259]; // 10 x 10 blocks
+		expect(LARGE_TAG_PX).toBe(48);
+		expect(tagOnScreen({ cx: 105, cz: 255, scale: 2 }, 600, 600, box)!.large).toBe(false); // 20 px
+		expect(tagOnScreen({ cx: 105, cz: 255, scale: 6 }, 600, 600, box)!.large).toBe(true); // 60 px
+	});
+
+	it('the label anchor is the top centre of the widest rectangle', () => {
+		const t = tagOnScreen({ cx: 256, cz: 256, scale: 2 }, 1200, 600, [100, 5, 250, 119, 5, 259]);
+		expect(t!.anchor.x).toBeCloseTo(308, 6); // 600 + (100 - 256) * 2 + 40 / 2
+		expect(t!.anchor.y).toBeCloseTo(288, 6); // 300 + (250 - 256) * 2
+	});
+
+	// Red on: a label drawn at every zoom (the whole-world view would be a wall of text), or with an empty label.
+	it('shows a label only when zoomed in and the tag has one', () => {
+		expect(TAG_LABEL_SCALE).toBe(6);
+		expect(showTagLabel(5.9, 'Main St')).toBe(false);
+		expect(showTagLabel(6, 'Main St')).toBe(true);
+		expect(showTagLabel(16, '')).toBe(false);
 	});
 });

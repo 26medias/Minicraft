@@ -1,5 +1,6 @@
 /** The Roman bot: a Roman town on a boulevard (the Colosseum once, a temple, villas, a port), built fast (placeMany). */
 import { estatePlanner, type EstateLayout } from '../planners/estate.js';
+import { withEstateTags } from '../planners/estate-tags.js';
 import type { BotDef } from './bot.js';
 
 /**
@@ -23,6 +24,6 @@ export const ROMAN_LAYOUT: EstateLayout = {
 export const romanPlanner = estatePlanner(ROMAN_LAYOUT);
 
 export const romanBot: BotDef = {
-	id: 'roman', title: 'Roman bot', stateDir: 'roman', family: 'roman', planner: romanPlanner, selector: 'rules',
+	id: 'roman', title: 'Roman bot', stateDir: 'roman', family: 'roman', planner: () => withEstateTags(romanPlanner()), selector: 'rules',
 	blasting: true, fastBuild: true, packed: true, searchRadius: 150, anchor: 'last-district', cooldownMs: 15 * 60_000, what: 'Roman town', restWhere: '',
 };

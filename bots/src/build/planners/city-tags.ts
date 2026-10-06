@@ -30,7 +30,7 @@ const WORLD = 512;
 const TOP = 255;
 
 /** The tight box of cells (canonical x, so one across the seam is a seam box), or null when it would be no valid box. */
-function boxFor(cells: ReadonlyArray<readonly [number, number, number]>): GeoBox | null {
+export function boxFor(cells: ReadonlyArray<readonly [number, number, number]>): GeoBox | null {
 	if (cells.some(([, y, z]) => y < 0 || y > TOP || z < 0 || z >= WORLD)) return null;
 	try {
 		return boxOf(cells.map(([x, y, z]) => [wrapX(x), y, z]));
@@ -39,7 +39,7 @@ function boxFor(cells: ReadonlyArray<readonly [number, number, number]>): GeoBox
 	}
 }
 
-const point = (x: number, y: number, z: number): [number, number, number] => [wrapX(x), y, z];
+export const point = (x: number, y: number, z: number): [number, number, number] => [wrapX(x), y, z];
 
 /** The road end a grid has at its rim. `owner` is the element whose cells reach it; `cell` is the road's last cell. */
 interface RimEnd { owner: string; role: string; cell: Col; approach: Col; dir: Compass; segment: string }
@@ -62,7 +62,7 @@ export function rimEnds(g: CityGrid): RimEnd[] {
 	return out;
 }
 
-const finished = (e: TownElement) => e.status === 'done' && e.skipped === 0;
+export const finished = (e: TownElement) => e.status === 'done' && e.skipped === 0;
 
 const SEGMENT = /^street-([hv])(\d+)-(\d+)$/;
 
@@ -82,7 +82,7 @@ function closedEnd(t: Town, g: CityGrid): string | null {
 	return best ? tagKey(t.id, best.owner, best.role) : null;
 }
 
-function roadTag(t: Town, e: TownElement, s: Segment): WantedTag | null {
+export function roadTag(t: Town, e: TownElement, s: Segment): WantedTag | null {
 	const h = s.half ?? CITY_ROAD_HALF;
 	const p = { x: -s.dir.z, z: s.dir.x };
 	const y = t.plan.plazaY;
@@ -111,7 +111,7 @@ function endTag(t: Town, e: TownElement, end: RimEnd, closed: string | null): Wa
 	return box ? { type: 'road-end', key, box, data: { segment: end.segment, dir: end.dir, approach: [wrapX(end.approach.x), y + 1, end.approach.z], open: key !== closed, town: t.id } } : null;
 }
 
-function doorTag(t: Town, e: TownElement, b: PlacedBuilding, doorX: number): WantedTag | null {
+export function doorTag(t: Town, e: TownElement, b: PlacedBuilding, doorX: number): WantedTag | null {
 	const w = toWorld(b, doorX, 0), a = toWorld(b, doorX, -1), y = b.floorY + 1;
 	const box = boxFor([point(w.x, y, w.z), point(w.x, y + 1, w.z)]);
 	return box ? { type: 'door', key: tagKey(t.id, e.id, 'door'), box, data: { facing: compass(b.front), approach: [wrapX(a.x), y, a.z], building: e.id, kind: b.kind, town: t.id } } : null;

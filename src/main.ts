@@ -568,7 +568,7 @@ async function main() {
 				if ('done' in ev.data) w.terminate();
 				else mapImage.paintGenerated(ev.data.cx, ev.data.cz, ev.data);
 			};
-			w.postMessage({ seed: world.seed, genVersion: world.genVersion, height: world.height, order: drawOrder(player.position[0], player.position[2]) });
+			w.postMessage({ seed: world.seed, genVersion: world.genVersion, height: world.height, order: drawOrder(player.position[0], player.position[2]), edits: world.overlay?.flatCells() });
 		};
 		setTimeout(startMapGen, 10_000);
 		const openMap = () => {

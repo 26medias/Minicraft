@@ -705,6 +705,16 @@ localhost only, and it rejects foreign `Host` headers and non-JSON POSTs.
 - Clicking an instance shows its status, journal tail, and a summary of its newest log under
   `.state/logs/<target>/<world>/` (the last 2 MB): brain2 behaviour, emotions, relations, inventory,
   selections and events; or builder-family project, placed count, cap, decisions and movement trouble.
+- The page is a fleet of cards (state, Live/Local badge, world name, uptime, restarts) with a detail pane
+  (Overview, Activity, Journal). **New bot** opens a dialog: types grouped as Place builders (City, Smart City,
+  Roman, Mansion, Road Builder, Village, Foreman, Landscaper), Small builders and Companions, a live command
+  preview (`POST /api/preview`, the same validation as Start) and a warning banner for the Live target.
+  Stop asks twice (click again within 4 s).
+- Place builders (`townState` types in `lib.ts`) are read from their saved state,
+  `.state/<type>/<target>/<world>/<name>.json`: current district, elements by status with per-element progress,
+  finished districts, a road builder's link and walk check, and the ends it gave up on (retry in 1–16 min).
+  The activity tab adds road plans, walk checks, blasts and the smart planner's choice from the log tail.
+  Starting a second road builder in a world is refused (409).
 - `-- --dry-run` makes Start/Stop print the argv instead of running it (use this for development).
 - It offers the common flags only; `--pickaxe`, `--grant-ores`, `--max-blasts`, `--llm-params` and
   `--rest-sec` need the CLI. Running it as the `botpanel` user unit: `docs/bots.md`.

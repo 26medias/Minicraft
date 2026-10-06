@@ -57,6 +57,7 @@ export function unitFor(name: string): string {
 }
 
 export type Family = 'companion' | 'builder' | 'foreman';
+export type Group = 'companions' | 'builders' | 'places';
 export interface BotType {
 	id: string;
 	family: Family;
@@ -65,24 +66,38 @@ export interface BotType {
 	/** The cap flag, if the type has one. */
 	maxFlag?: '--max-builds' | '--max-decorations';
 	joinPlan: boolean;
+	/** What the start picker shows. */
+	title: string;
+	blurb: string;
+	group: Group;
+	/** A build bot saves a `TownFile` in `.state/<id>/…`: the panel reads its progress from there. */
+	townState?: boolean;
+	/** A rule the start form must say out loud. */
+	note?: string;
 }
+
+export const GROUPS: ReadonlyArray<{ id: Group; title: string; hint: string }> = [
+	{ id: 'places', title: 'Place builders', hint: 'Plan and build whole districts' },
+	{ id: 'builders', title: 'Small builders', hint: 'One structure at a time' },
+	{ id: 'companions', title: 'Companions', hint: 'Play alongside a kid' },
+];
 
 /** Every type the panel knows; server.ts hides the ones the CLI does not offer. */
 export const BOT_TYPES: readonly BotType[] = [
-	{ id: 'companion', family: 'companion', brain: false, joinPlan: false },
-	{ id: 'builder', family: 'builder', brain: true, maxFlag: '--max-builds', joinPlan: true },
-	{ id: 'decorator', family: 'builder', brain: true, maxFlag: '--max-decorations', joinPlan: false },
-	{ id: 'village', family: 'builder', brain: true, joinPlan: false },
-	{ id: 'helper', family: 'builder', brain: true, maxFlag: '--max-builds', joinPlan: false },
-	{ id: 'architect', family: 'builder', brain: true, maxFlag: '--max-builds', joinPlan: true },
-	{ id: 'foreman', family: 'foreman', brain: false, joinPlan: false },
-	{ id: 'landscaper', family: 'builder', brain: true, joinPlan: false },
-	{ id: 'town', family: 'foreman', brain: false, joinPlan: false },
-	{ id: 'city', family: 'foreman', brain: false, joinPlan: false },
-	{ id: 'smartcity', family: 'foreman', brain: true, joinPlan: false },
-	{ id: 'mansion', family: 'foreman', brain: false, joinPlan: false },
-	{ id: 'roman', family: 'foreman', brain: false, joinPlan: false },
-	{ id: 'roads', family: 'foreman', brain: false, joinPlan: false },
+	{ id: 'city', title: 'City', blurb: 'Avenues, skyscrapers, offices and parks, district by district.', group: 'places', family: 'foreman', brain: false, joinPlan: false, townState: true },
+	{ id: 'smartcity', title: 'Smart City', blurb: 'The City bot with Jev choosing the site, look and building per block.', group: 'places', family: 'foreman', brain: true, joinPlan: false, townState: true },
+	{ id: 'roman', title: 'Roman', blurb: 'A boulevard with the Colosseum, a temple, villas and a port.', group: 'places', family: 'foreman', brain: false, joinPlan: false, townState: true },
+	{ id: 'mansion', title: 'Mansion', blurb: 'A boulevard of grand estates and palatial mansions.', group: 'places', family: 'foreman', brain: false, joinPlan: false, townState: true },
+	{ id: 'roads', title: 'Road Builder', blurb: 'Links the open road ends of other districts: slopes, tunnels, bridges.', group: 'places', family: 'foreman', brain: false, joinPlan: false, townState: true, note: 'One road builder per world. It never enters Noah\u2019s towns, and only has work once districts exist.' },
+	{ id: 'town', title: 'Village', blurb: 'Minecraft-style villages: plaza, well, streets, church, farms.', group: 'places', family: 'foreman', brain: false, joinPlan: false, townState: true },
+	{ id: 'foreman', title: 'Foreman', blurb: 'Lays out a neighbourhood plan for the builders to claim lots from.', group: 'places', family: 'foreman', brain: false, joinPlan: false },
+	{ id: 'landscaper', title: 'Landscaper', blurb: 'Flattens building ground with Flattening TNT.', group: 'places', family: 'builder', brain: true, joinPlan: false },
+	{ id: 'builder', title: 'Builder', blurb: 'Builds templates: houses, towers, walls, statues.', group: 'builders', family: 'builder', brain: true, maxFlag: '--max-builds', joinPlan: true },
+	{ id: 'architect', title: 'Architect', blurb: 'Designs its own structures: castle gates, lighthouses, rockets.', group: 'builders', family: 'builder', brain: true, maxFlag: '--max-builds', joinPlan: true },
+	{ id: 'decorator', title: 'Decorator', blurb: 'Adds lights, flowers, bushes and paths around builds.', group: 'builders', family: 'builder', brain: true, maxFlag: '--max-decorations', joinPlan: false },
+	{ id: 'village', title: 'Mayor', blurb: 'Plans one small themed village per hour and builds it.', group: 'builders', family: 'builder', brain: true, joinPlan: false },
+	{ id: 'helper', title: 'Helper', blurb: 'Builds a small matching structure beside a kid who is building.', group: 'builders', family: 'builder', brain: true, maxFlag: '--max-builds', joinPlan: false },
+	{ id: 'companion', title: 'Companion', blurb: 'The emotional Enderman: follows, mines, builds, explores.', group: 'companions', family: 'companion', brain: false, joinPlan: false },
 ];
 
 // ---- personality cards ---------------------------------------------------------------------------
@@ -394,6 +409,12 @@ export interface BuilderSummary {
 	stop: Line | null;
 	decisions: Array<{ t: unknown; what: unknown; question: string; choice: unknown; option: string; engine: unknown; ms: unknown; fallback: unknown; agree: unknown; other: unknown }>;
 	movement: Array<{ t: unknown; k: unknown; detail: string }>;
+	/** Place-builder extras from the log tail (road plans, the walk check, blasts, the smart planner's choice). */
+	roadPlans: Array<{ t: unknown; kind: unknown; length: unknown; runs: string }>;
+	roadChecks: Array<{ t: unknown; ok: unknown; why: unknown }>;
+	smartPlan: { t: unknown; style: unknown; n: unknown; buildings: string[] } | null;
+	blasts: number;
+	refused: number;
 }
 
 export type LogSummary = Brain2Summary | BuilderSummary;
@@ -446,6 +467,11 @@ function summarizeBuilder(lines: Line[], start: Line | null): BuilderSummary {
 	const decisions: BuilderSummary['decisions'] = [];
 	const movement: BuilderSummary['movement'] = [];
 	const placedBy = new Map<string, number>();
+	const roadPlans: BuilderSummary['roadPlans'] = [];
+	const roadChecks: BuilderSummary['roadChecks'] = [];
+	let smartPlan: BuilderSummary['smartPlan'] = null;
+	let blasts = 0;
+	let refused = 0;
 	for (const l of lines) {
 		const k = l.k;
 		if (k === 'start') start = l;
@@ -470,7 +496,14 @@ function summarizeBuilder(lines: Line[], start: Line | null): BuilderSummary {
 				engine: p.engine ?? null, ms: p.ms ?? null, fallback: l.fallback ?? null, agree: l.agree ?? null,
 				other: s ? `${String(s.engine)}: ${String(s.choice)}` : null,
 			});
-		} else if (typeof k === 'string' && MOVEMENT_RE.test(k)) {
+		} else if (k === 'road-plan') {
+			const runs = Array.isArray(l.runs) ? (l.runs as unknown[]).map((r) => (Array.isArray(r) ? `${String(r[0])} ${String(r[1])}` : '')).filter(Boolean).join(' · ') : '';
+			roadPlans.push({ t: l.t, kind: l.kind, length: l.length, runs });
+		} else if (k === 'road-verified') roadChecks.push({ t: l.t, ok: l.ok, why: l.why ?? null });
+		else if (k === 'smart-plan') smartPlan = { t: l.t, style: l.style, n: l.n, buildings: Array.isArray(l.buildings) ? (l.buildings as unknown[]).map(String) : [] };
+		else if (k === 'blast') blasts++;
+		else if (k === 'refused') refused++;
+		else if (typeof k === 'string' && MOVEMENT_RE.test(k)) {
 			const rest: Record<string, unknown> = { ...l };
 			delete rest.k;
 			delete rest.t;
@@ -482,5 +515,79 @@ function summarizeBuilder(lines: Line[], start: Line | null): BuilderSummary {
 		kind: 'builder', start, project, placed: pid ? placedBy.get(pid) ?? 0 : [...placedBy.values()].reduce((a, b) => a + b, 0),
 		buildEnds: { done, abandoned, last: lastEnd }, cap, stop,
 		decisions: decisions.slice(-10).reverse(), movement: movement.slice(-10).reverse(),
+		roadPlans: roadPlans.slice(-5).reverse(), roadChecks: roadChecks.slice(-5).reverse(), smartPlan, blasts, refused,
+	};
+}
+
+// ---- place-builder state (the TownFile a build bot saves) ------------------------------------------
+
+export type ElementStatus = 'todo' | 'building' | 'done' | 'abandoned';
+
+export interface BuildSummary {
+	district: null | {
+		id: string; style: string; status: string; since: number | null; doneAt: number | null;
+		buildings: number; grid: number | null;
+		counts: Record<ElementStatus, number>; total: number;
+		elements: Array<{ id: string; kind: string; label: string; status: ElementStatus; why: string | null; progress: number | null }>;
+		/** A road bot's plan: the two districts it joins and whether the built road passed its walk check. */
+		link: { districts: string[] | null; verified: boolean | null; why: string | null } | null;
+	};
+	pastDistricts: number;
+	kinds: Record<string, number>;
+	ownedCells: number;
+	/** Road ends (or other targets) given up on: attempts so far and when they are tried again (null: for good). */
+	backoff: Array<{ ref: string; n: number; until: number | null }>;
+}
+
+const STATUSES: readonly ElementStatus[] = ['todo', 'building', 'done', 'abandoned'];
+
+/** Folds a build bot's saved state into what the panel shows. Never returns the ops (they are huge). */
+export function summarizeBuildState(raw: unknown, now: number): BuildSummary | null {
+	if (!raw || typeof raw !== 'object') return null;
+	const f = raw as Record<string, unknown>;
+	if (f.v !== 1) return null;
+	const town = f.town as Record<string, unknown> | null | undefined;
+	const past = Array.isArray(f.past) ? f.past.length : 0;
+	const pastTowns = Array.isArray(f.pastTowns) ? f.pastTowns.length : 0;
+	const kinds: Record<string, number> = {};
+	let district: BuildSummary['district'] = null;
+	if (town && typeof town === 'object') {
+		const els = Array.isArray(town.elements) ? (town.elements as Array<Record<string, unknown>>) : [];
+		const counts: Record<ElementStatus, number> = { todo: 0, building: 0, done: 0, abandoned: 0 };
+		const elements: NonNullable<BuildSummary['district']>['elements'] = els.map((e) => {
+			const status = STATUSES.includes(e.status as ElementStatus) ? (e.status as ElementStatus) : 'todo';
+			counts[status]++;
+			const ops = Array.isArray(e.ops) ? e.ops.length : 0;
+			const next = typeof e.next === 'number' ? e.next : 0;
+			const kind = typeof e.kind === 'string' ? e.kind : '?';
+			const b = e.building as { kind?: unknown } | undefined;
+			const label = typeof e.label === 'string' ? e.label : typeof b?.kind === 'string' ? b.kind : kind;
+			return { id: String(e.id ?? ''), kind, label, status, why: typeof e.why === 'string' ? e.why : null, progress: status === 'done' ? 1 : status === 'building' && ops > 0 ? Math.min(1, next / ops) : status === 'todo' ? 0 : null };
+		});
+		const plan = (town.plan ?? {}) as Record<string, unknown>;
+		const linkRaw = plan.link as Record<string, unknown> | undefined;
+		district = {
+			id: String(town.id ?? ''), style: String(town.style ?? plan.style ?? ''), status: String(town.status ?? ''),
+			since: typeof town.t === 'number' ? town.t : null, doneAt: typeof town.doneAt === 'number' ? town.doneAt : null,
+			buildings: Array.isArray(plan.buildings) ? plan.buildings.length : 0,
+			grid: plan.grid && typeof (plan.grid as { n?: unknown }).n === 'number' ? (plan.grid as { n: number }).n : null,
+			counts, total: els.length, elements,
+			link: linkRaw ? {
+				districts: Array.isArray(linkRaw.districts) ? (linkRaw.districts as unknown[]).map(String) : null,
+				verified: typeof linkRaw.verified === 'boolean' ? linkRaw.verified : null,
+				why: typeof linkRaw.why === 'string' ? linkRaw.why : null,
+			} : null,
+		};
+	}
+	for (const k of Array.isArray(f.pastKinds) ? (f.pastKinds as unknown[]) : []) kinds[String(k)] = (kinds[String(k)] ?? 0) + 1;
+	const backoff: BuildSummary['backoff'] = [];
+	for (const [ref, v] of Object.entries((f.endBackoff ?? {}) as Record<string, { n?: unknown; until?: unknown }>)) {
+		const until = typeof v?.until === 'number' ? v.until : 0;
+		if (until <= now) continue;
+		backoff.push({ ref, n: typeof v.n === 'number' ? v.n : 1, until: until >= Number.MAX_SAFE_INTEGER ? null : until });
+	}
+	return {
+		district, pastDistricts: Math.max(past, pastTowns), kinds,
+		ownedCells: f.owned && typeof f.owned === 'object' ? Object.keys(f.owned).length : 0, backoff,
 	};
 }

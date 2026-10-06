@@ -12,7 +12,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
 	BOT_TYPES, SKIN_IDS, isLegacyUnit, isLogOf, isPanelUnit, isProtectedUnit, isStoppableUnit, isValidName, isValidWorld,
-	parseAvailableCommands, parseShow, parseUnitCommand, parseWorlds, personalityCards, summarizeLog, systemdRunArgv, unitFor, validateStart,
+	parseAvailableCommands, parseShow, parseUnitCommand, parseWorlds, personalityCards, summarizeBuildState, summarizeLog,
+	botArgs, GROUPS, BOT_TYPES as ALL_TYPES, systemdRunArgv, unitFor, validateStart,
 	type RunEnv,
 } from './lib.js';
 
@@ -94,6 +95,24 @@ async function layaUp(): Promise<boolean> {
 
 // ---- units -------------------------------------------------------------------------------------
 
+/** A place-builder's saved state, read at most once per change of the file (they can be megabytes). */
+const buildCache = new Map<string, { mtime: number; size: number; value: ReturnType<typeof summarizeBuildState> }>();
+function readBuildState(cmd: { type: string | null; name: string | null; target: string; world: string | null }): ReturnType<typeof summarizeBuildState> {
+	const t = ALL_TYPES.find((x) => x.id === cmd.type);
+	if (!t?.townState || !cmd.name || !cmd.world || !/^(live|local)$/.test(cmd.target) || !isValidWorld(cmd.world) || !isValidName(cmd.name)) return null;
+	const path = join(STATE_ROOT, t.id, cmd.target, cmd.world, `${cmd.name}.json`);
+	try {
+		const st = statSync(path);
+		const hit = buildCache.get(path);
+		if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit.value;
+		const value = summarizeBuildState(JSON.parse(readFileSync(path, 'utf8')), Date.now());
+		buildCache.set(path, { mtime: st.mtimeMs, size: st.size, value });
+		return value;
+	} catch {
+		return null;
+	}
+}
+
 const SHOW_PROPS = 'Id,Description,ActiveState,SubState,Result,NRestarts,ExecMainStartTimestamp';
 
 async function listInstances(): Promise<unknown[]> {
@@ -161,11 +180,13 @@ async function instanceDetail(unit: string): Promise<unknown> {
 	}
 	return {
 		unit, active: p.ActiveState, sub: p.SubState, result: p.Result, restarts: Number(p.NRestarts ?? 0), since: p.ExecMainStartTimestamp,
-		description: p.Description, cmd, journal: journal.stdout.trim().split('\n').slice(-8), logPath, summary,
+		description: p.Description, cmd, build: readBuildState(cmd), journal: journal.stdout.trim().split('\n').slice(-8), logPath, summary,
 	};
 }
 
 // ---- HTTP --------------------------------------------------------------------------------------
+
+const commandLine = (args: string[]): string => ['npm', '--prefix', 'bots', 'run', 'bot', '--', ...args].map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(' ');
 
 function send(res: ServerResponse, code: number, body: unknown, type = 'application/json'): void {
 	const data = type === 'application/json' ? JSON.stringify(body) : String(body);
@@ -203,7 +224,7 @@ export function startServer(opts: { host: string; port: number; dryRun: boolean 
 			if (req.method === 'GET' && url.pathname === '/api/meta') {
 				const [types, laya] = await Promise.all([availableTypes(), layaUp()]);
 				return send(res, 200, {
-					types: BOT_TYPES.filter((t) => types.includes(t.id)), skins: SKIN_IDS, personalities: personalityCards(), whenSupported: whenSupported(), laya, dryRun: opts.dryRun,
+					types: BOT_TYPES.filter((t) => types.includes(t.id)), groups: GROUPS, skins: SKIN_IDS, personalities: personalityCards(), whenSupported: whenSupported(), laya, dryRun: opts.dryRun,
 				});
 			}
 			if (req.method === 'GET' && url.pathname === '/api/worlds') {
@@ -227,13 +248,13 @@ export function startServer(opts: { host: string; port: number; dryRun: boolean 
 					const argv = systemdRunArgv(spec, RUN_ENV);
 					if (opts.dryRun) {
 						console.log('[dry-run] start', JSON.stringify(argv));
-						return send(res, 200, { dryRun: true, argv });
+						return send(res, 200, { dryRun: true, argv, command: commandLine(botArgs(spec)) });
 					}
 					const st = await run(['systemctl', '--user', 'show', '-p', 'ActiveState', `${unit}.service`]);
 					if (/ActiveState=(active|activating|reloading|deactivating)/.test(st.stdout)) return send(res, 409, { error: `${unit} is already running` });
 					await run(['systemctl', '--user', 'reset-failed', `${unit}.service`]);
 					const r = await run(argv);
-					return send(res, r.code === 0 ? 200 : 500, { argv, code: r.code, out: (r.stdout + r.stderr).trim() });
+					return send(res, r.code === 0 ? 200 : 500, { argv, command: commandLine(botArgs(spec)), code: r.code, out: (r.stdout + r.stderr).trim() });
 				}
 				if (url.pathname === '/api/stop') {
 					const unit = (body as { unit?: unknown }).unit;

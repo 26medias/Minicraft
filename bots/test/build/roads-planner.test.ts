@@ -7,6 +7,7 @@ import { Ownership } from '../../src/brain2/ownership.js';
 import { drive, Slicer } from '../../src/shared/slice.js';
 import { backoffBook, type Town, type TownFile } from '../../src/build/engine/state.js';
 import { KidMap, Terrain } from '../../src/build/engine/terrain.js';
+import { BRIDGE_SPANS } from '../../src/build/library/bridges.js';
 import { CITY_STYLES } from '../../src/build/library/styles.data.js';
 import { rulesSelector } from '../../src/build/selectors/selector.js';
 import type { DecideCtx, SearchCtx } from '../../src/build/planners/planner.js';
@@ -413,8 +414,8 @@ describe('fitBridge', () => {
 	});
 
 	it('a span no bridge is built for gives null', () => {
-		expect(fitBridge(bridgeRun(true, 30), { top: () => 40, waterTop: () => null }, 2)).toBeNull();
-		// Red on: a fit that gives a run a kind chooseBridge rejects.
+		expect(fitBridge(bridgeRun(true, BRIDGE_SPANS.suspension[1] + 1), { top: () => 40, waterTop: () => null }, 2)).toBeNull();
+		// Red on: a fit that gives a run a kind chooseBridge rejects (one column past the longest built span).
 	});
 });
 

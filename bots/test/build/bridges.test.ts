@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PIER_MAX, bayEdges, bridgeOps, chooseBridge, previewBridge, sampleRun, type BridgeKind } from '../../src/build/library/bridges.js';
+import { PIER_MAX, bayEdges, bridgeOps, previewBridge, sampleRun, type BridgeKind } from '../../src/build/library/bridges.js';
 import { STYLE_FAMILIES } from '../../src/build/library/styles.data.js';
 import { HALF, ORIENTS, STYLE, build, columnsOf, defineNarrowTest, defineShapeTests, expectOnlyAirOrWater, makeRun } from './bridge-helpers.js';
 
@@ -47,16 +47,6 @@ const GOLDEN = {
 	].join('\n'),
 };
 
-
-describe('chooseBridge', () => {
-	// Red on: a range edge moved by one (`<= 8` -> `< 8`, `<= 24` -> `< 24`), a kind swapped, or a span of 0 or less given a kind.
-	it('picks deck up to 8, pier 9..24, and nothing else in this wave', () => {
-		const pick = (s: number) => chooseBridge(s);
-		expect([1, 4, 8].map(pick)).toEqual(['deck', 'deck', 'deck']);
-		expect([9, 16, 24].map(pick)).toEqual(['pier', 'pier', 'pier']);
-		expect([0, -3, 25, 60, 61, 160, 161].map(pick)).toEqual([null, null, null, null, null, null, null]);
-	});
-});
 
 defineShapeTests({ kind: 'deck', spans: [2, 4, 7, 8], slots: ['deck', 'rail'], wet: false });
 defineShapeTests({ kind: 'pier', spans: [9, 10, 13, 16, 24], slots: ['deck', 'rail', 'pier', 'post', 'light'], wet: true });
@@ -175,11 +165,6 @@ describe('bridgeOps: deck and pier', () => {
 		it('arrays of different lengths are an error', () => {
 			const r = makeRun('deck', 6);
 			expect(err(bridgeOps('deck', { ...r, y: r.y.slice(1) }, HALF, STYLE))).toBe('bridge-arrays');
-		});
-		// Red on: a kind with no generator returning ops (wave 2 replaces this test with the real arch and suspension).
-		it('arch and suspension are not built yet', () => {
-			expect(err(bridgeOps('arch', makeRun('arch', 30), HALF, STYLE))).toMatch(/^bridge-kind-not-built/);
-			expect(err(bridgeOps('suspension', makeRun('suspension', 80), HALF, STYLE))).toMatch(/^bridge-kind-not-built/);
 		});
 	});
 

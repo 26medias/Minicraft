@@ -5,7 +5,7 @@
  */
 import { estateMansion, palaceMansion, romanVilla, romanTemple, romanPort, romanColosseum } from './large.js';
 import type { Blueprint } from './draft.js';
-import type { CityStyle, TownStyle } from './styles.data.js';
+import { STYLE_FAMILIES, type CityStyle, type RoadStyle, type TownStyle } from './styles.data.js';
 import { blacksmith, church, farm, house, houseBig, library, stall, well } from './village.js';
 import { apartment, mansion, office, park, skyscraper } from './city.js';
 import { cityHall, fireStation, hospital, hotel, mall, roundTower, school, stadium, supertall } from './landmarks.js';
@@ -88,4 +88,11 @@ export function byTags(family: string, all: readonly string[], none: readonly st
 
 export function blueprintOf(kind: string, style: TownStyle, seed: number): Blueprint {
 	return def(kind).generate(style, seed);
+}
+
+/** The style of `family` (village, city, mansion, roman) for the road builder: `index` wraps round the family's styles. Throws for an unknown family. */
+export function roadStyleOf(family: string, index = 0): RoadStyle {
+	const set = STYLE_FAMILIES[family];
+	if (!set) throw new Error(`unknown style family "${family}"`);
+	return set[((index % set.length) + set.length) % set.length];
 }

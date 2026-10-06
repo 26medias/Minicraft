@@ -78,6 +78,20 @@ export class ChunkOverlay {
 		}
 	}
 
+	/** Every cell, flat: [chunkIndex, cell index in the chunk, block id, …]. The map worker applies it to the chunks it generates. */
+	flatCells(): Int32Array {
+		const out = new Int32Array(this.count * 3);
+		let k = 0;
+		for (const [ci, cells] of this.chunks) {
+			for (const [i, [id]] of cells) {
+				out[k++] = ci;
+				out[k++] = i;
+				out[k++] = id;
+			}
+		}
+		return out;
+	}
+
 	/** Coloured cells of chunk (cx, cz) in world coordinates (the loop restores lamp colours from these). */
 	colorsIn(cx: number, cz: number): Array<{ x: number; y: number; z: number; color: number }> {
 		const out: Array<{ x: number; y: number; z: number; color: number }> = [];

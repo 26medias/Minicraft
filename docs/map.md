@@ -54,8 +54,10 @@ before), it generates each chunk with `generateChunk` (`src/ui/world-map-gen.ts`
 generator and version as the world, so the picture matches), reduces it to its column summary and
 posts it; `WorldMapImage.paintGenerated` draws it unless a loaded chunk already has. Each column's
 unshaded colour is kept, so when a chunk arrives its east and south neighbours' edge columns are
-re-shaded (the chunks come in any order). In multiplayer, edits in chunks this session never loaded
-are not on the map (the generator draws the world as generated). Nothing is saved; a new session
+re-shaded (the chunks come in any order). In multiplayer the worker is also given the server overlay
+(`ChunkOverlay.flatCells`, read when it starts) and applies it to each chunk it generates, so what
+friends and bots built shows before this session flew over it; edits made after that start, in
+chunks never loaded, wait for the chunk to load. Nothing is saved; a new session
 draws it again.
 
 The screen is `src/ui/world-map.ts` (`WorldMap`); the pan/zoom maths is pure and unit tested in

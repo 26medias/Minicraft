@@ -16,7 +16,7 @@
 
 - Indentation: tabs (1 tab = 4 spaces); match surrounding code, comment density and idiom.
 - Bots import only `minicraft-bot`, `node:*` and other `bots/` files (guide Rule 4). No change to game or server behaviour (Rule 5): everything uses SDK exports.
-- Kid rules for `roads`: strict (any kid edit is a kid cell; plans keep 12 blocks away; the stop signal applies). `fastBuild: false`. No seam crossing in v1. At most one roads bot per world. Reach 160 blocks. Grade ≤ 1 block of rise per 3 columns; headroom rule of the spec §2.
+- Kid rules for `roads`: strict (any kid edit is a kid cell; plans keep 13 blocks from the road's footprint, so the engine's 12 from each element's columns, one wider than the road, never abandons a planned road; the stop signal applies). `fastBuild: false`. No seam crossing in v1. At most one roads bot per world. Reach 160 blocks. Grade ≤ 1 block of rise per 3 columns; headroom rule of the spec §2.
 - **Safety:** port 8080 and every systemd unit (`minicraft-*`, `mcbot-*`) are LIVE: never contact, list, stop or restart them; every server, vite or browser a task starts uses its own free port and temp database, headless only, stopped by port only (`fuser -k <port>/tcp`); never contact noah.leap-forward.ca or minicraft-server.leap-forward.ca; never create `.env.local`; scratch work in your own `mktemp -d` under /tmp, deleted when done.
 - **Git:** stage explicit paths only (never `git add -A` / `.`); never use bare `git stash`; never commit `.claude/agent-memory/` or probe files. In parallel phases implementers do **not** commit: the integrator commits per lane with `git add <paths>` then `git commit -m ... -- <paths>`. Trailers: `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` and `Claude-Session: https://claude.ai/code/session_01HgT4N3U3TuTpQrtTPUajZ9`.
 - **Instruments:** every test names the breakage that turns it red ("Red on: …") and the review step re-runs it on a scratch copy; a test with no named red is a plan failure.
@@ -25,10 +25,10 @@
 ## Names fixed across tasks (use exactly; the owner of a file defines the details)
 
 - `bots/src/build/library/road-profile.ts`: `gradeProfile(ground: number[], y0: number, y1: number, opts?: { floor?: number }): number[] | null` (null = too steep).
-- `bots/src/build/planners/road-router.ts`: `type Col = { x: number; z: number }`; `type RunKind = 'ground' | 'tunnel' | 'bridge'`; `type Run = { kind: RunKind; cols: Col[]; y: number[]; ground: number[]; bridge?: BridgeKind; floor?: number[] }`; `type Route = { runs: Run[]; length: number }`; `interface RoadFacts` (`top(x,z)`, `waterTop(x,z)`, `blocked(x,z)`, `solidNear(x,y,z)` etc., defined by P2); `routeRoad(facts, start: Col & { y: number }, goal: Col & { y: number }, half: number): Route | { err: 'unroutable' | 'too-steep' }`.
+- `bots/src/build/planners/road-router.ts`: `type Col = { x: number; z: number }`; `type RunKind = 'ground' | 'tunnel' | 'bridge'`; `type Run = { kind: RunKind; cols: Col[]; y: number[]; ground: number[]; bridge?: BridgeKind; floor?: number[] }`; `type Route = { runs: Run[]; length: number }`; `interface RoadFacts` (`top(x,z)`, `waterTop(x,z)`, `blocked(x,z)`, `cellAt(x,y,z): 'air' | 'solid' | 'liquid'` etc., defined by P2); `routeRoad(facts, start: Col & { y: number }, goal: Col & { y: number }, half: number): Route | { err: 'unroutable' | 'too-steep' }`.
 - `bots/src/build/planners/road-verify.ts`: `verifyRoute(world: ReadWorld, route: Route, half: number): { ok: true } | { ok: false; at: Col; why: string }`.
 - `bots/src/build/library/road-tunnel.ts`: `tunnelOps(run: Run, half: number, style: RoadStyle, world: ReadWorld): Op[] | { err: string }`.
-- `bots/src/build/library/bridges.ts`: `type BridgeKind = 'deck' | 'pier' | 'arch' | 'suspension'`; `chooseBridge(span: number): BridgeKind | null`; `bridgeOps(kind: BridgeKind, run: Run, half: number, style: RoadStyle): Op[]` (ops placing into water carry `over: 'water'`).
+- `bots/src/build/library/bridges.ts`: `type BridgeKind = 'deck' | 'pier' | 'arch' | 'suspension'`; `chooseBridge(span: number): BridgeKind | null`; `bridgeOps(kind: BridgeKind, run: Run, half: number, style: RoadStyle): BridgeOp[] | { err: string }` (`BridgeOp` is `Op` with `over?: 'water'`: ops placing into water carry it; `{ err }` is a refusal, as `tunnelOps`'s).
 - `bots/src/build/engine/ops.ts`: `gradedOps(cols: Array<{ x: number; z: number; g: number; y: number }>, half: number, style: RoadStyle, opts?: { trees?: boolean }): Op[]`; `Op` gains `over?: 'water'`.
 - Engine: `BotDef.anchor` accepts `'end'`; `BotDef.blastFx?: string`; `TownPlan.link?: { endId: number; endKey: string; targetId: number; targetKey: string }`.
 - Planner: `bots/src/build/planners/roads.ts` exports `roadPlanner()`; `bots/src/build/planners/road-tags.ts` exports `roadLinkTags`; bot: `bots/src/build/bots/roads.ts` exports `roadsBot`.
@@ -39,16 +39,16 @@
 |---|---|---|
 | 0 | install check | none |
 | 1 | P1 profile + gradedOps · P2 router · P3 verifyRoute + tunnel ops · P4 bridges deck + pier · R2 style slots + registry | P1: `library/road-profile.ts`, `engine/ops.ts` (gradedOps only); P2: `planners/road-router.ts`; P3: `planners/road-verify.ts`, `library/road-tunnel.ts`; P4: `library/bridges.ts`; R2: `library/styles.data.ts`, `library/registry.ts` |
-| 2 | R1 engine changes (serial, one owner) | `engine/engine.ts`, `engine/state.ts`, `planners/planner.ts`, `brain2/safety.ts`, `bots/bot.ts` |
-| 3 | R3 planner + BotDef + panel + link tags (serial) | `planners/roads.ts`, `planners/road-tags.ts`, `bots/roads.ts`, `bots/index.ts`, `bots/panel/lib.ts` |
-| 4 | R4 arch + suspension · R5 estate tags · R6 e2e + docs | R4: `library/bridges.ts`; R5: `planners/estate*.ts`, `bots/roman.ts`; R6: `bots/test/e2e-roads.ts`, `bots/test/e2e.ts`, docs |
+| 2 | R1 engine changes (serial, one owner) | `engine/engine.ts`, `engine/state.ts`, `planners/planner.ts`, `brain2/safety.ts`, `bots/bot.ts`; also `engine/ops.ts` (`Op.over`), `engine/tagging.ts` (the context and the watch), `bots/src/brain2/types.ts` (`over` on the `place` action), `bots/src/builder/builder.ts` (`checkPlace`); tests `test/build/road-fixture.ts`, `engine-road.test.ts` |
+| 3 | R3 planner + BotDef + panel + link tags (serial) | `planners/roads.ts`, `planners/road-tags.ts`, `bots/roads.ts`, `bots/index.ts`, `bots/panel/lib.ts`; tests `test/build/roads-*.test.ts`, `road-tags.test.ts`, `road-real.ts`, and the edits to `bots.test.ts` and `city-tags.test.ts` |
+| 4 | R4 arch + suspension · R5 estate tags · R6 e2e + docs | R4: `library/bridges.ts`; R5: `planners/estate*.ts`, `planners/city-tags.ts` (five exports), `bots/roman.ts`, `bots/mansion.ts` (the planner is shared by both), `test/build/city-tags.test.ts`; R6: `bots/test/e2e-roads.ts`, `bots/test/e2e.ts`, `bots/test/roads-scene.ts`, docs |
 
-`ops.ts` is owned by P1 in phase 1 (`gradedOps`), by R1 in phase 2 (`Op.over`): never in the same phase.
+`ops.ts` is owned by P1 in phase 1 (`gradedOps`), by R1 in phase 2 (`Op.over`): never in the same phase. Files are relative to `bots/src/build/` unless they start with `bots/` or `test/`.
 
 ---
 # Lane A: routing (P1 profile and graded ops, P2 router, P3 verifier and tunnel ops)
 
-> Part of the Road Builder plan. Read `00-header.md` and the spec first. Everything in this lane was **built and run on a scratch copy** (`git archive HEAD | tar -x`, then the code blocks below extracted and written verbatim): baseline `cd bots && npx vitest run test/build` was 20 files / 182 tests green; with this lane 26 files / 241 tests green (59 new), `npx tsc --noEmit` and `npx eslint src test` clean, `test/boundary.test.ts` green, and every mutant named below was run (green before, red after).
+> Part of the Road Builder plan. Read `00-header.md` and the spec first. Everything in this lane was **built and run on a scratch copy** (`git archive HEAD | tar -x`, then the code blocks below extracted and written verbatim): baseline `cd bots && npx vitest run test/build` was 20 files / 182 tests green; with this lane 26 files / 242 tests green (60 new), `npx tsc --noEmit` and `npx eslint src test` clean, `test/boundary.test.ts` green, and every mutant named below was run (green before, red after).
 
 ## Lane rules (read before any task)
 
@@ -71,7 +71,7 @@ export type Run = {
 	y: number[];                                       // road SURFACE BLOCK y per column (the cell the road is made of; feet stand at y + 1)
 	ground: number[];                                  // groundTop per column (the lake bed / gap bottom under a bridge)
 	bridge?: 'deck' | 'pier' | 'arch' | 'suspension';  // set by the planner from chooseBridge(span); the router never sets it
-	floor?: number[];                                  // bridge runs only: where the piers stand; always equal to `ground`
+	floor?: number[];                                  // bridge runs only: where the piers stand; the router sets a copy of `ground` (the bed), R3's `fitBridge` replaces it with the highest bed across the width
 };
 export type Route = { runs: Run[]; length: number };   // runs partition the path column by column; length = total columns
 export type RouteErr = { err: 'unroutable' | 'too-steep' };
@@ -80,7 +80,7 @@ export interface RoadFacts {
 	top(x: number, z: number): number;                 // groundTop, -1 where none
 	waterTop(x: number, z: number): number | null;     // y of the top water cell when the column's top is water
 	blocked(x: number, z: number): boolean;            // kid ring, other districts' builds, spawn: never route here
-	cellAt(x: number, y: number, z: number): CellKind; // replaces the header's `solidNear(x, y, z)`
+	cellAt(x: number, y: number, z: number): CellKind; // the header names it too (it first said `solidNear`)
 }
 export const ROAD_COST: {
 	NODE_CAP: 40000; MARGIN: 24; GROUND: 1; BRIDGE: 3; ROCK: 2; TURN: 3; TURN_WET: 12; SEAM: 24; MIN_RUN: 4;
@@ -748,7 +748,7 @@ describe('routeRoad: tunnels, bridges, limits', () => {
 		} else expect(r).toEqual({ err: 'unroutable' });
 		// And the straight one is exactly what the rule refuses:
 		const straight = Array.from({ length: 21 }, (_, i) => ({ x: 115 + i, z: 200 }));
-		expect(tunnelFlaws(facts, straight, straight.map(() => 66), 1)).toMatch(/^liquid/);
+		expect(String(tunnelFlaws(facts, straight, straight.map(() => 66), 1))).toMatch(/^liquid/);
 	});
 
 	// Red on: treating water as ground (no bridge run) or a deck not one above the water.
@@ -796,6 +796,20 @@ describe('routeRoad: tunnels, bridges, limits', () => {
 		const b = r.runs.find((u) => u.kind === 'bridge')!;
 		expect(b.cols.length).toBeGreaterThanOrEqual(4);
 		expect(b.cols.some((c) => c.x === 120)).toBe(true);
+	});
+
+	// Red on: a deck (padded or over water) fitted against its centre column only: a bank that rises under a side lane leaves it at or below the ground, and the bridge generator refuses it.
+	it('a stream one column wide between banks that rise to the side: the padded deck clears the highest ground across its width', () => {
+		const water = (x: number) => (x === 120 ? 63 : null);
+		const g = (x: number, z: number) => (x === 120 ? 58 : x >= 116 && x <= 124 && z !== 200 ? 66 : 64);
+		const r = check(routeRoad(fnFacts({ ground: g, water }), S, E, 1), S, E);
+		const b = r.runs.find((u) => u.kind === 'bridge')!;
+		expect(b.cols.length).toBeGreaterThanOrEqual(4);
+		b.cols.forEach((c, i) => {
+			let hi = -Infinity;
+			for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) hi = Math.max(hi, g(c.x + dx, c.z + dz));
+			expect(b.y[i], `column ${c.x},${c.z}`).toBeGreaterThan(hi);
+		});
 	});
 
 	// Red on: a mutant without the seam rule.
@@ -1290,14 +1304,19 @@ function shape(facts: RoadFacts, path: Col[], start: End, goal: End, half: numbe
 		for (let dx = -half; dx <= half; dx++) for (let dz = -half; dz <= half; dz++) m = Math.max(m, facts.waterTop(c.x + dx, c.z + dz) ?? -Infinity);
 		return m;
 	});
-	const centreWet = path.map((c) => facts.waterTop(c.x, c.z) !== null);
+	// The highest ground under each column's whole width: a deck must clear every bank cell its cross-section crosses (R3's `fitBridge` floors a bridge run the same way, so the two agree).
+	const hi = path.map((c) => {
+		let m = -Infinity;
+		for (let dx = -half; dx <= half; dx++) for (let dz = -half; dz <= half; dz++) m = Math.max(m, facts.top(c.x + dx, c.z + dz));
+		return m;
+	});
 	const dir = (i: number) => `${path[i + 1].x - path[i].x},${path[i + 1].z - path[i].z}`;
 	// Columns forced to be a bridge to make a short one 4 long.
 	const forced = new Set<number>();
 	for (let round = 0; round <= 8; round++) {
 		const deck = path.map((_, i) => wt[i] > -Infinity || forced.has(i));
-		// A deck is one above the water and one above a dry bank column it crosses (its cell is never the ground's).
-		const floor = path.map((_, i) => (wt[i] > -Infinity ? Math.max(wt[i] + 1, centreWet[i] ? 0 : real[i] + 1) : forced.has(i) ? real[i] + 1 : 0));
+		// A deck is one above the water and one above the highest ground under its width (its cell is never the ground's): a diagonal shore or a bank that rises under a side lane must not leave the deck at or below `ground`.
+		const floor = path.map((_, i) => (wt[i] > -Infinity ? Math.max(wt[i] + 1, hi[i] + 1) : forced.has(i) ? hi[i] + 1 : 0));
 		if (start.y < floor[0] || goal.y < floor[n - 1]) return { err: 'unroutable' };
 		const fit1 = path.map((_, i) => (deck[i] ? floor[i] : real[i]));
 		const y1 = gradeProfile(fit1, start.y, goal.y, { floor });
@@ -1392,7 +1411,7 @@ function shape(facts: RoadFacts, path: Col[], start: End, goal: End, half: numbe
 - [ ] **Step 4: Run green, typecheck, lint**
 
 Run: `cd bots && npx vitest run test/build/road-router.test.ts && npx tsc --noEmit && npx eslint src/build test/build`
-Expected: `Tests  21 passed (21)`, nothing from tsc and eslint.
+Expected: `Tests  20 passed (20)`, nothing from tsc and eslint.
 
 **Red on (per test):**
 - `flat land ...`: an A* that misses the goal or a profile that misses an end (checked by `check`: ends, adjacency, grade).
@@ -1406,6 +1425,7 @@ Expected: `Tests  21 passed (21)`, nothing from tsc and eslint.
 - `a dry ravine`: the 6-block fill rule removed.
 - `a ravine 30 deep`: the pier cap removed.
 - `a stream one column wide`: the padding of short bridges removed.
+- `a stream one column wide between banks that rise to the side`: the deck's floor taken from the centre column only (the `hi` square replaced by the centre cell), or the forced (padded) columns' floor taken from the centre ground.
 - `an end whose own columns are under the deck`: the end guard removed (the answer becomes `too-steep`).
 - `an end within 24 columns of the seam`: the seam rule removed.
 - `the node cap`: the cap check removed (the capped search finds the road).
@@ -1428,7 +1448,9 @@ $M $RT "if (after) forced.add(short.b + 1);
 			else if (before) forced.add(short.a - 1);
 			else return { err: 'unroutable' };" "return { err: 'unroutable' };" $T/road-router.test.ts
 $M $RT "y[i] - real[i] > C.FILL_MAX" "y[i] - real[i] > 99" $T/road-router.test.ts
-$M $RT "centreWet[i] ? 0 : real[i] + 1" "0" $T/road-router.test.ts
+$M $RT "Math.max(wt[i] + 1, hi[i] + 1)" "wt[i] + 1" $T/road-router.test.ts
+$M $RT ": forced.has(i) ? hi[i] + 1 : 0" ": forced.has(i) ? real[i] + 1 : 0" $T/road-router.test.ts
+$M $RT "m = Math.max(m, facts.top(c.x + dx, c.z + dz));" "m = Math.max(m, facts.top(c.x, c.z));" $T/road-router.test.ts
 $M $RT "if (start.y < floor[0] || goal.y < floor[n - 1]) return { err: 'unroutable' };" "" $T/road-router.test.ts
 $M $RT 'Math.max(1, Math.ceil(n / max))' 'Math.max(1, Math.floor(n / max))' $T/road-router.test.ts
 $M $RT 'if (half < 2) return false;' 'if (half < 1) return false;' $T/road-router.test.ts
@@ -1438,7 +1460,7 @@ $M $RT 'let v = this.tops.get(k);
 		if (v === undefined) this.tops.set(k, (v = groundTop' $T/road-router.test.ts
 $M $RT 'for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) {' 'for (let a = 0; a <= 0; a++) for (let b = 0; b <= 0; b++) for (let d = 0; d <= 0; d++) {' $T/road-router.test.ts
 ```
-Expected: 18 lines, all `RED (caught)`.
+Expected: 20 lines, all `RED (caught)`.
 
 ---
 
@@ -1468,6 +1490,9 @@ import { describe, expect, it } from 'vitest';
 import { footprint, type Route, type Run } from '../../src/build/planners/road-router.js';
 import { verifyRoute } from '../../src/build/planners/road-verify.js';
 import { HeightWorld } from './road-world.js';
+
+/** The reason a walk check gave, or a readable line when it passed (a mutant that lets a bad road through then fails on this, not on a TypeError). */
+const why = (v: unknown): string => (v as { why?: string }).why ?? `no reason given: ${JSON.stringify(v)}`;
 
 const run = (x0: number, n: number, y: number | number[], z = 100, kind: Run['kind'] = 'ground'): Run => {
 	const ys = Array.from({ length: n }, (_, i) => (typeof y === 'number' ? y : y[i]));
@@ -1499,7 +1524,7 @@ describe('verifyRoute', () => {
 		const r = route(run(100, 8, [64, 64, 64, 64, 66, 66, 66, 66]));
 		const v = verifyRoute(paved(r, 1), r, 1);
 		expect(v).toMatchObject({ ok: false, at: { x: 104, z: 100 } });
-		expect((v as { why: string }).why).toMatch(/^step of 2/);
+		expect(why(v)).toMatch(/^step of 2/);
 	});
 
 	// Red on: a mutant that checks the lower column only up to L+3, or not at all (the block is at L+4, y 68).
@@ -1508,7 +1533,7 @@ describe('verifyRoute', () => {
 		world.set(105, 68, 100, 'stone');
 		const v = verifyRoute(world, stepped, 1);
 		expect(v).toMatchObject({ ok: false });
-		expect((v as { why: string }).why).toMatch(/^headroom at a step/);
+		expect(why(v)).toMatch(/^headroom at a step/);
 	});
 
 	// Red on: a mutant that checks the upper column only to its own two cells (the block is at y 68, its third).
@@ -1517,39 +1542,39 @@ describe('verifyRoute', () => {
 		world.set(106, 68, 100, 'stone');
 		const v = verifyRoute(world, stepped, 1);
 		expect(v).toMatchObject({ ok: false, at: { x: 106 } });
-		expect((v as { why: string }).why).toMatch(/^headroom at a step/);
+		expect(why(v)).toMatch(/^headroom at a step/);
 	});
 
 	// Red on: a mutant that checks only the first cell above the floor.
 	it('refuses a block two above the floor on the flat', () => {
 		const world = paved(flat, 1);
 		world.set(103, 66, 100, 'stone');
-		expect((verifyRoute(world, flat, 1) as { why: string }).why).toMatch(/^headroom: solid at y 66/);
+		expect(why(verifyRoute(world, flat, 1))).toMatch(/^headroom: solid at y 66/);
 	});
 
 	// Red on: a mutant that ignores liquid in the headroom (a flooded cut).
 	it('refuses water in the headroom', () => {
 		const world = paved(flat, 1);
 		world.set(103, 65, 100, 'water');
-		expect((verifyRoute(world, flat, 1) as { why: string }).why).toMatch(/^liquid in the headroom/);
+		expect(why(verifyRoute(world, flat, 1))).toMatch(/^liquid in the headroom/);
 	});
 
 	// Red on: a mutant that treats a liquid floor as no floor (the reason would say gap) or as a floor.
 	it('refuses water underfoot and a missing floor, by name', () => {
 		const wet = paved(flat, 1);
 		wet.set(103, 64, 100, 'water');
-		expect((verifyRoute(wet, flat, 1) as { why: string }).why).toMatch(/^liquid underfoot/);
+		expect(why(verifyRoute(wet, flat, 1))).toMatch(/^liquid underfoot/);
 		const hole = paved(flat, 1);
 		hole.set(103, 64, 100, 0);
-		expect((verifyRoute(hole, flat, 1) as { why: string }).why).toMatch(/^gap: no floor/);
+		expect(why(verifyRoute(hole, flat, 1))).toMatch(/^gap: no floor/);
 	});
 
 	// Red on: a mutant that does not check that the columns touch (a route with a column missing).
 	it('refuses columns that are not next to each other, inside a run and between runs', () => {
 		const hole = route({ ...run(100, 6, 64), cols: [...run(100, 3, 64).cols, ...run(104, 3, 64).cols] });
-		expect((verifyRoute(paved(hole, 1), hole, 1) as { why: string }).why).toMatch(/^gap: the columns/);
+		expect(why(verifyRoute(paved(hole, 1), hole, 1))).toMatch(/^gap: the columns/);
 		const apart = route(run(100, 6, 64), run(107, 6, 64));
-		expect((verifyRoute(paved(apart, 1), apart, 1) as { why: string }).why).toMatch(/^gap: the columns/);
+		expect(why(verifyRoute(paved(apart, 1), apart, 1))).toMatch(/^gap: the columns/);
 	});
 
 	// Red on: a mutant that checks the centre line only (a road 5 wide with a missing edge block).
@@ -1559,7 +1584,7 @@ describe('verifyRoute', () => {
 		world.set(103, 64, 102, 0);
 		const v = verifyRoute(world, r, 2);
 		expect(v).toMatchObject({ ok: false, at: { x: 103, z: 102 } });
-		expect((v as { why: string }).why).toMatch(/edge/);
+		expect(why(v)).toMatch(/edge/);
 		expect(verifyRoute(world, r, 0)).toEqual({ ok: true });
 	});
 
@@ -1903,7 +1928,7 @@ export function tunnelOps(run: Run, half: number, style: TunnelStyle, world: Rea
 - [ ] **Step 7: Run green, typecheck, lint, the whole directory**
 
 Run: `cd bots && npx vitest run test/build/road-verify.test.ts test/build/road-tunnel.test.ts test/build/road-integration.test.ts && npx tsc --noEmit && npx eslint src test && npx vitest run test/build test/boundary.test.ts`
-Expected: first run `Test Files  3 passed (3)`, `Tests  23 passed (23)` (verify 10, tunnel 11, integration 2); tsc and eslint print nothing; the last run `Test Files  27 passed (27)`, `Tests  242 passed (242)` (test/build is 26 files / 241 tests, plus the boundary test).
+Expected: first run `Test Files  3 passed (3)`, `Tests  25 passed (25)` (verify 10, tunnel 13, integration 2); tsc and eslint print nothing; the last run `Test Files  27 passed (27)`, `Tests  243 passed (243)` (test/build is 26 files / 242 tests, plus the boundary test).
 
 **Red on (per test):**
 - verify `refuses a step of 2`: the step check removed (the reason becomes a headroom one: the assertion is on the `step of 2` text and column); `refuses a block in the jump above the lower side`: the lower range cut to `L+3`; `refuses a block above the upper side`: the upper range cut to `L+3`; `refuses a block two above the floor`: the stand check cut to one cell; `refuses water in the headroom` and `... underfoot`: liquid treated as free (the reasons become `gap`); `refuses columns not next to each other`: the adjacency check removed; `wants a floor under the whole width`: the footprint check removed.
@@ -1957,7 +1982,7 @@ git commit -m "feat(roads): road profile DP, graded ops, router, walk check, tun
 ## Notes for the integrator and later lanes (what the spec or header leave open)
 
 1. `RoadStyle` and `ReadWorld` are used by the header but defined nowhere. This lane uses structural types (`GradedStyle`, `TunnelStyle`, `ReadWorld` in `road-verify.ts`); any `CityStyle` satisfies them, so R2 may define `RoadStyle` as `CityStyle` (or a `Pick`) without touching this lane. P4's `bridgeOps` should take the same structural style or `RoadStyle`.
-2. The header's `RoadFacts.solidNear(x, y, z)` became `cellAt(x, y, z): 'air' | 'solid' | 'liquid'` (the tunnel rules need liquid and air as well as solid).
+2. `RoadFacts.cellAt(x, y, z): 'air' | 'solid' | 'liquid'` (the header's first draft said `solidNear`; the tunnel rules need liquid and air as well as solid), and the router's deck floor is one above the highest ground under the road's **whole width** (`hi`), which is what R3's `fitBridge` floors a bridge run at (a floor fitted against the centre column alone left the deck at or below `ground` on a diagonal shore: `bridge-below-ground`).
 3. Spec §3.5 puts the deck at `waterTop + 1`; this lane puts it one above any dry bank column the road's width touches water from (contract note 4), so it may be `waterTop + 2`.
 4. Spec §3.6 says clear from `max(g, y) + 3`; it is `+ 4` here (the step's jump cell), and the "riser" is the foundation column (contract note 2 and the P1 text).
 5. Spec §2's headroom sentence is ambiguous (see P3); the rule implemented is stated there and is what `verifyRoute`, `gradedOps` and `tunnelOps` agree on.
@@ -1972,7 +1997,7 @@ Work in `/home/julien/Projects/Minicraft/.claude/worktrees/roadbuilder`; every c
 ## Read first: conventions, and where this section departs from the header and the spec
 
 1. **Run frame (the contract with P2, the router).** `bridges.ts` takes a `BridgeRun = { cols: Col[]; y: number[]; ground: number[]; floor?: number[] }` (structural, so P4 does not import P2's file; a router `Run` is assignable). `cols` is a straight, unit-stepped list (all x or all z changing, either direction). `y[i]` is the deck block's height (a walker stands on `y[i] + 1`). `ground[i]` is the top of what a road would have stood on: **the water surface (`waterTop`) over water**, the terrain top over a dry gap. `floor[i]` is the top solid cell under the column (the bed; default `ground[i]`). Cells `floor[i]+1 .. ground[i]` are water, so an edit there is the only kind that carries `over: 'water'`. **P2 must therefore fill `floor` for every bridge column (the highest bed under the cross-section, so no leg starts inside terrain) and `ground = waterTop` for water columns.** `y[i] > ground[i]` is required.
-2. **`bridgeOps` returns `BridgeOp[] | { err: string }`**, not the header's `Op[]`: the pier-height cap and the shape checks need an error channel (same as `tunnelOps`). Error strings: `bridge-too-short`, `bridge-arrays`, `bridge-not-straight`, `bridge-span: ...`, `bridge-below-ground at column i`, `bridge-grade at column i`, `pier-too-tall at column i: n blocks (max m)`, `bridge-kind-not-built: kind` (wave 1 only). `BridgeOp extends Op { over?: 'water' }` is declared in `bridges.ts` so phase 1 compiles before R1 adds `Op.over`; it is harmless afterwards.
+2. **`bridgeOps` returns `BridgeOp[] | { err: string }`** (the header says so too; its first draft said `Op[]`): the pier-height cap and the shape checks need an error channel (same as `tunnelOps`). Error strings: `bridge-too-short`, `bridge-arrays`, `bridge-not-straight`, `bridge-span: ...`, `bridge-below-ground at column i`, `bridge-grade at column i`, `pier-too-tall at column i: n blocks (max m)`, `bridge-kind-not-built: kind` (wave 1 only). `BridgeOp extends Op { over?: 'water' }` is declared in `bridges.ts` so phase 1 compiles before R1 adds `Op.over`; it is harmless afterwards.
 3. **`RoadStyle` is used by the header's signatures but defined nowhere.** R2 defines it in `library/styles.data.ts` (`Pick<TownStyle, 'name' | 'foundation' | 'road' | 'post' | 'light' | 'deck' | 'rail' | 'pier' | 'arch' | 'cable' | 'tower'>`); P1 and P3 should import it from there. `bridges.ts` declares its own structural `BridgeStyle` (the eight blocks it draws with) so P4 does not depend on R2 to compile; a `RoadStyle` and every `TownStyle` satisfy it.
 4. **The catalog has no fence, wall, chain or lantern** (all dropped as "not a full cube"). `iron_bars` exists as a full see-through cube and is used for rails and cables. A railing is therefore a one-block-high curb that a player can jump over: it is a look, not a barrier. It also narrows the walkable deck by two (width 5 gives 3 lanes; width 3 gives 1).
 5. **"A lamp per pier" is two lamps per pier** (one on each rail) so the look is symmetric.
@@ -2935,7 +2960,7 @@ export function previewBridge(kind: BridgeKind, span: number, half = 2): string 
   `npx vitest run test/build/bridges.test.ts` expect `Tests  321 passed (321)` (this needs R2 merged: the last `describe` reads the style slots; before R2 it is the only failure and a type error);
   `npx tsc --noEmit` (clean); `npx eslint src/build/library/bridges.ts test/build/bridges.test.ts test/build/bridge-helpers.ts` (clean).
 
-- [ ] **Step 6: instrument check (mutants).** Each of these must print `RED` against `bridges.test.ts`; the named test is the first that dies. Two mutants are deliberately absent because they are equivalent in wave 1: duplicate cells (`Math.random()` in the cell key) and terrain cells not skipped; nothing in `deck` or `pier` ever writes the same cell twice or below the floor. They are killed in wave 2 (R4 steps), where towers overwrite the deck edge and arch rings meet the ground.
+- [ ] **Step 6: instrument check (mutants).** Each of these must print `RED` against `bridges.test.ts` (the command names `bridges-big.test.ts` as well: it does not exist until wave 2 and vitest ignores a filter that matches no file, so the same command works in both waves, and after R4 moved the `chooseBridge` edge test there, M20 is only RED when both files run); the named test is the first that dies. Two mutants are deliberately absent because they are equivalent in wave 1: duplicate cells (`Math.random()` in the cell key) and terrain cells not skipped; nothing in `deck` or `pier` ever writes the same cell twice or below the floor. They are killed in wave 2 (R4 steps), where towers overwrite the deck edge and arch rings meet the ground.
 
 <!-- file: $SCRATCH/p4muts.py -->
 ```python
@@ -2963,7 +2988,7 @@ M = [
  ('M20-choose-edge', "span <= BRIDGE_SPANS[k][1]", "span < BRIDGE_SPANS[k][1]"),
  ('M21-tall-unchecked', "const tall = tallLeg(f, piers);", "const tall = null as BridgeErr | null;"),
 ]
-run(M, 'src/build/library/bridges.ts', 'test/build/bridges.test.ts')
+run(M, 'src/build/library/bridges.ts', 'test/build/bridges.test.ts test/build/bridges-big.test.ts')
 ```
   Run from `bots/`: `cp src/build/library/bridges.ts $SCRATCH/bridges.ts.bak; SCRATCH=$SCRATCH python3 $SCRATCH/p4muts.py; diff $SCRATCH/bridges.ts.bak src/build/library/bridges.ts` (diff empty). Expected (20 lines, all `RED`):
 ```
@@ -3753,7 +3778,7 @@ interface TownPlan { /* existing */ link?: { endId: number; endKey: string; targ
 interface TownElement { /* existing */ detail?: Record<string, unknown> }
 interface TownFile { /* existing */ endBackoff?: Record<string, EndBackoff> }
 interface EndBackoff { n: number; until: number }
-interface Backoff { blocked(ref: string): boolean; fail(ref: string): void; clear(ref: string): void }
+interface Backoff { blocked(ref: string): boolean; fail(ref: string, forever?: boolean): void; clear(ref: string): void }   // forever: never tried again (a road left half-built)
 const BACKOFF_BASE_MS = 60_000, BACKOFF_MAX_DOUBLINGS = 4;       // waits 1, 2, 4, 8, 16, 16, … minutes
 function backoffBook(file: TownFile, clock: () => number): Backoff;
 // engine/ops.ts
@@ -3775,11 +3800,12 @@ export const ELEMENT_REACH = 24;
 What each change is, and the rule that keeps it small:
 
 1. **`anchor: 'end'`.** In `plan()` the engine computes `from` (nearest kid, else spawn) as before; for an `'end'` bot it awaits `planner.anchor({ world, from, spawn, backoff, clock })` and uses the point it returns (null: `from`). Every other bot behaves as before (its `anchor` is never asked). A road bot's plan box is one cell, so nothing else needs the box: protection and kid look-outs come from the element's own columns (change 2).
-2. **A look-out per element.** `refreshBuilds(t.plan.centre, cityR)` became `refreshAround(t, e, cityR)`: for an `'end'` bot the centre and radius are the bounding box of the element's columns plus `ELEMENT_REACH` (24), cached per element; for every other bot, exactly as before. (Today only lenient bots read it, so the City bot's behaviour is untouched; the test uses a lenient stub because a strict road bot has no builds to look for, and because the roads bot switches to `'lenient'` by one line.)
+2. **A look-out per element.** `refreshBuilds(t.plan.centre, cityR)` became `refreshAround(t, e, cityR)`: for an `'end'` bot the centre and radius are the bounding box of the element's columns plus `ELEMENT_REACH` (24), cached per element; for every other bot, exactly as before. (Today only lenient bots read it, so the City bot's behaviour is untouched; the test uses a lenient stub because a strict road bot has no builds to look for, and because the roads bot switches to `'lenient'` by one line.) The strict road bot's real look-out is the **kid check at an element's start** (`buildElement`): for an `'end'` bot its `KidMap` is the element's bounding box (centre, half the diagonal, plus the kid distance and one), not 80 blocks from the first column, because an arch or a suspension bridge is one element of up to 160 columns (the spec's "elements of at most 60" holds for ground, tunnels and piers).
 3. **`Op.over: 'water'`.** `judgeSafety` accepts a place into a cell that holds **water** (never lava) when the action says `over: 'water'`; `checkPlace` passes it; the engine's `overWater(op, cur, e)` allows it only when the cell holds water **and lies in the element's own columns**; `doOp` and `placeBatches` use it, and `placeBatches` sends the water's id as `expect` so the SDK's `placeMany` (which writes only where the cell still holds what it expects, default air) places it.
 4. **Hovering in the element's own columns** (departure 5): `hoverSpot`/`reach` take the element's column set; for an `'end'` bot only, a spot inside it may be in water or under a roof.
 5. **`blastFx`.** The prime and the boom of a blast use `o.def.blastFx ?? 'flatten_tnt'`.
-6. **`Planner.finish`** (called before the district is marked done; `tagger.sync()` after), **`tagger.sync()` at the start of each cycle**, **`PlannerTags.wanted(…, ctx)`** and **`watches`** (the tagger subscribes to the world's `set` events for those types and runs `wanted` again, one pending job at a time), **`TownFile.endBackoff`** (saved when a search gives up, even with no district).
+6. **Two blast rules** (every bot's blast, one road-only count). A player within 16 holds a blast only when it would really cut something: the check moved after the per-cell judging and reads the cells that passed (`ok`), not the whole batch (a road's headroom over open ground is mostly air, and a kid playing at the rim where a road starts used to hold every ground element, until the 30-minute give-up abandoned the road). And a road bot's cut that the judge drops for liquid beside it (nothing may flood) is counted in `e.skipped`, so the road is not `finished` and the walk check is not the only one to notice the pillar.
+7. **`Planner.finish`** (called before the district is marked done; `tagger.sync()` after), **`tagger.sync()` at the start of each cycle**, **`PlannerTags.wanted(…, ctx)`** and **`watches`** (the tagger subscribes to the world's `set` events for those types and runs `wanted` again, one pending job at a time), **`TownFile.endBackoff`** (saved when a search gives up, even with no district; `fail(ref, true)` gives an end up for good).
 
 - [ ] **Step 1: Write the fixture and the tests.**
 
@@ -3960,6 +3986,12 @@ function stubPlanner(o: Partial<Planner> = {}): Planner {
 
 const defOf = (p: Planner, over: Partial<BotDef> = {}): BotDef => ({ ...STUB, planner: () => p, ...over });
 const stateOf = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as TownFile;
+/** What a restart reads back of a state file. */
+const loadAfter = (f: TownFile): TownFile => {
+	const path = tempState('Roads');
+	saveTownFile(path, f);
+	return loadTownFile(path);
+};
 const doneOrAbandoned = (h: { file: TownFile }, i = 0) => ['done', 'abandoned'].includes(h.file.town?.elements[i]?.status ?? '');
 
 describe('placing into water (Op.over)', () => {
@@ -3982,6 +4014,21 @@ describe('placing into water (Op.over)', () => {
 		expect(place(154, 'water')).toEqual({ ok: true }); // air: as before
 		// Red on: judgeSafety that ignores `over` (the second expectation: the water cell is accepted without asking), or one that
 		// accepts any liquid (the third: lava), or that accepts only water (the first).
+	});
+
+	it('and into water the kid buffer still holds: beside a kid block, and on a water cell a kid placed', () => {
+		const world = new FakeWorld();
+		stage(world, { x0: 140, x1: 170, z0: 290, z1: 310 });
+		for (const x of [150, 151, 158]) world.setNatural(x, LEVEL + 1, 300, 'water');
+		world.set(152, LEVEL + 1, 300, 'stone'); // a kid's block beside the water at 151
+		world.set(161, LEVEL + 1, 300, 'water'); // water a kid placed
+		const place = (x: number) => judgeSafety({ kind: 'place', cell: { x, y: LEVEL + 1, z: 300 }, block: 'stone_bricks', free: true, over: 'water' }, safetyCtx(world));
+		const why = (x: number) => {
+			const v = place(x);
+			return v.ok ? 'ok' : v.reason;
+		};
+		expect([150, 151, 158, 161].map(why)).toEqual(['ok', 'kid cell buffer', 'ok', 'kid cell buffer']);
+		// Red on: a judge that lets a place `over` water skip the kid checks (a pier cell beside a kid's block, or over water he placed).
 	});
 
 	it('checkPlace passes `over` on to judgeSafety', () => {
@@ -4184,6 +4231,22 @@ describe('a kid look-out per element', () => {
 	}, 60_000);
 });
 
+describe('the kid check along a long element', () => {
+	it('sees a kid cell by the far half of an element of 150 columns (an arch or a suspension bridge is one element)', async () => {
+		const world = new FakeWorld();
+		stage(world, { x0: 110, x1: 280, z0: 290, z1: 320 });
+		world.set(260, LEVEL + 1, 308, 'stone'); // a kid's block, 8 from the road's column 140 of 150
+		const cols = Array.from({ length: 150 }, (_, i) => ({ x: 120 + i, z: 300 }));
+		const path = tempState('Roads', { town: townOf({ x: 100, z: 300 }, [piece('long', cols, [{ x: 120, y: LEVEL + 1, z: 300, b: 'gray_concrete' }])]) });
+		const { h, body } = start(defOf(stubPlanner()), world, path, { at: { x: 120, z: 300 } });
+		await wait(() => doneOrAbandoned(h), 30_000);
+		await h.stop();
+		expect(h.file.town!.elements[0]).toMatchObject({ status: 'abandoned', why: 'kid cells near it' });
+		expect(body.calls.filter((c) => c.fn === 'place')).toEqual([]);
+		// Red on: a kid map centred on the element's first column with a radius of 80 (or 40): the far half is never looked at and this element is built.
+	}, 60_000);
+});
+
 describe('the engine and a one-cell plan', () => {
 	it('builds elements 100 blocks from a plan whose box is one cell, and the box goes to `past` as it is', async () => {
 		const world = new FakeWorld();
@@ -4232,6 +4295,50 @@ describe('blasts show the bot\'s own effect', () => {
 		expect(fx.filter((f) => f.kind === 'prime').map((f) => f.tier)).toEqual([blockId('flatten_tnt')]);
 		// Red on: a default that changed.
 	}, 60_000);
+});
+
+describe('a blast and the world around it', () => {
+	/** A cut of five cells on the stage (`air`: five cells above the ground, which are already clear), a player 10 from it, a road bot. */
+	async function cut(o: { air: boolean; anchor?: BotDef['anchor']; water?: boolean; wait?: number; player?: boolean }) {
+		const world = new FakeWorld();
+		stage(world, { x0: 190, x1: 220, z0: 290, z1: 310 });
+		if (o.water) world.setNatural(202, LEVEL, 301, 'water'); // beside the middle cell
+		const cols = [200, 201, 202, 203, 204].map((x) => ({ x, z: 300 }));
+		const ops: Op[] = cols.map((c) => ({ x: c.x, y: o.air ? LEVEL + 3 : LEVEL, z: c.z, b: null }));
+		const path = tempState('Roads', { town: townOf({ x: 200, z: 300 }, [piece('cut', cols, ops)]) });
+		const noah = (b: { list: unknown[] }) => {
+			b.list = [player({ id: 1, name: 'Noah', x: 215.5, y: LEVEL + 1, z: 300.5 })];
+		};
+		const { h, log } = start(defOf(stubPlanner(), { blasting: true, anchor: o.anchor ?? 'end' }), world, path, { at: { x: 200, z: 300 }, breakMany: true, setup: o.player === false ? undefined : (noah as never) });
+		await wait(() => doneOrAbandoned(h), o.wait ?? 20_000);
+		await h.stop();
+		return { world, el: h.file.town!.elements[0], held: log.some((e) => e.k === 'blast-held') };
+	}
+
+	it('cells that are already air do not hold the road for a player nearby', async () => {
+		const r = await cut({ air: true });
+		expect(r).toMatchObject({ held: false, el: { status: 'done' } });
+		// Red on: a hold judged on the whole batch before the cells are judged (a kid playing at the rim where a road starts holds every ground element, and the 30-minute give-up abandons the road).
+	}, 60_000);
+
+	it('but a cut that would really remove natural ground still does', async () => {
+		const r = await cut({ air: false, wait: 3_000 });
+		expect(r.held).toBe(true);
+		expect(r.el.status).toBe('building');
+		expect(r.world.blockName(r.world.getBlock(202, LEVEL, 300))).toBe('grass_block');
+		// Red on: a hold that never happens (the blast goes off 10 blocks from a player).
+	}, 60_000);
+
+	it("a road bot counts the cuts the judge drops for liquid beside them; another bot's blast is unchanged", async () => {
+		for (const [anchor, skipped] of [['end', 1], ['kid', 0]] as const) {
+			const r = await cut({ air: false, anchor, water: true, player: false, wait: 30_000 });
+			expect(r.held, anchor).toBe(false);
+			expect(r.el, anchor).toMatchObject({ status: 'done', cleared: 4, skipped });
+			expect(r.world.blockName(r.world.getBlock(202, LEVEL, 300)), anchor).toBe('grass_block'); // the pillar: nothing floods
+			expect(r.world.blockName(r.world.getBlock(203, LEVEL, 300)), anchor).toBe('air');
+		}
+		// Red on: a drop that is not counted (the road is `finished` with a pillar in its bore, and only the walk check notices), or a count for every bot.
+	}, 90_000);
 });
 
 describe("the planner's finish step and watched tags", () => {
@@ -4343,6 +4450,21 @@ describe('the state file', () => {
 		expect(file.endBackoff).toEqual({});
 		// Red on: a schedule that does not double (or doubles without a cap), a `blocked` that stays true at `until`.
 	});
+
+	it('an end given up for good (`fail(ref, true)`) is never tried again, and a clear still forgets it', () => {
+		const file: TownFile = { v: 1, town: null, past: [], owned: {} };
+		let now = 1_000_000;
+		const book = backoffBook(file, () => now);
+		book.fail('half-built', true);
+		book.fail('late');
+		now += 365 * 24 * 3_600_000;
+		expect(book.blocked('half-built')).toBe(true);
+		expect(book.blocked('late')).toBe(false);
+		expect(loadAfter(file).endBackoff!['half-built'].until).toBe(Number.MAX_SAFE_INTEGER); // it survives the state file
+		book.clear('half-built');
+		expect(book.blocked('half-built')).toBe(false);
+		// Red on: a `forever` that is ignored (a road with debris is tried again after a minute: a second, mostly parallel road).
+	});
 });
 ```
 
@@ -4437,17 +4559,22 @@ export const BACKOFF_MAX_DOUBLINGS = 4;
 /** What a planner may ask about the ends it gave up on (kept in the state file, so a restart remembers). */
 export interface Backoff {
 	blocked(ref: string): boolean;
-	fail(ref: string): void;
+	/**
+	 * Gives the end up: for the next wait of 1, 2, 4, 8, 16 minutes, or (`forever`) for good. A road left half-built
+	 * (blocks placed) is never tried again: its debris is not natural, so a second route would detour round it and
+	 * build a mostly parallel road, again and again.
+	 */
+	fail(ref: string, forever?: boolean): void;
 	clear(ref: string): void;
 }
 
 export function backoffBook(file: TownFile, clock: () => number): Backoff {
 	return {
 		blocked: (ref) => (file.endBackoff?.[ref]?.until ?? 0) > clock(),
-		fail(ref) {
+		fail(ref, forever = false) {
 			const book = (file.endBackoff ??= {});
 			const n = (book[ref]?.n ?? 0) + 1;
-			book[ref] = { n, until: clock() + BACKOFF_BASE_MS * 2 ** Math.min(n - 1, BACKOFF_MAX_DOUBLINGS) };
+			book[ref] = { n, until: forever ? Number.MAX_SAFE_INTEGER : clock() + BACKOFF_BASE_MS * 2 ** Math.min(n - 1, BACKOFF_MAX_DOUBLINGS) };
 		},
 		clear(ref) {
 			if (file.endBackoff) delete file.endBackoff[ref];
@@ -4830,6 +4957,65 @@ refreshBuilds(t.plan.centre, cityR, true);
 refreshAround(t, e, cityR, true);
 ```
 
+The kid check at an element's start (its look-out is the element's whole length, not 80 blocks from its first column: an arch or a suspension bridge is one element of up to 160 columns), and the blast's two changes (a player holds a blast only when it would cut something; a cut beside liquid is counted):
+
+**Edit** `bots/src/build/engine/engine.ts`
+
+```ts old=bots/src/build/engine/engine.ts count=1
+				const kids = new KidMap(o.world, own, cols[0], 80);
+```
+
+```ts new
+				// A road bot's element may be long (an arch or a suspension bridge is one of up to 160 columns): look around the whole of it, as `refreshAround` does. Every other bot keeps its first column and 80.
+				let at: Col = cols[0], lookR = 80;
+				if (o.def.anchor === 'end') {
+					const x0 = Math.min(...cols.map((c) => c.x)), x1 = Math.max(...cols.map((c) => c.x));
+					const z0 = Math.min(...cols.map((c) => c.z)), z1 = Math.max(...cols.map((c) => c.z));
+					at = { x: (x0 + x1) >> 1, z: (z0 + z1) >> 1 };
+					lookR = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2) + kidDist + 1;
+				}
+				const kids = new KidMap(o.world, own, at, lookR);
+```
+
+**Edit** `bots/src/build/engine/engine.ts`
+
+```ts old=bots/src/build/engine/engine.ts count=1
+			if (playerNear(batch)) {
+				const p = nearestPlayer(batch);
+				o.log({ k: 'blast-held', t: clock(), el: e.id, player: p?.name, dist: p ? Math.round(p.d) : null });
+				return 'player';
+			}
+			const ok: Array<{ x: number; y: number; z: number; expect: number }> = [];
+```
+
+```ts new
+			const ok: Array<{ x: number; y: number; z: number; expect: number }> = [];
+			let beside = 0;
+```
+
+**Edit** `bots/src/build/engine/engine.ts`
+
+```ts old=bots/src/build/engine/engine.ts count=1
+				else if (verdict.reason === 'kid body buffer') later.push(q);
+			}
+			if (ok.length) {
+```
+
+```ts new
+				else if (verdict.reason === 'kid body buffer') later.push(q);
+				// A road bot's cut beside liquid is dropped (nothing may flood): a pillar in the bore. Counted, so the road is not `finished` whole.
+				else if (verdict.reason === 'touches liquid' && o.def.anchor === 'end') beside++;
+			}
+			// A player by the cells that would really be cut holds the blast; one by cells that are already air (a road's headroom over open ground) does not.
+			if (ok.length && playerNear(ok)) {
+				const p = nearestPlayer(ok);
+				o.log({ k: 'blast-held', t: clock(), el: e.id, player: p?.name, dist: p ? Math.round(p.d) : null });
+				return 'player';
+			}
+			e.skipped += beside;
+			if (ok.length) {
+```
+
 The hover and reach (departure 5), then the placement into water (`overWater`, `looseOf` and their column sets):
 
 **Edit** `bots/src/build/engine/engine.ts`
@@ -5063,11 +5249,11 @@ The cycle: a link's refs follow the ends it joins, and a planner may check its f
 cd bots && npx tsc --noEmit && ../node_modules/.bin/eslint src/build src/brain2 src/builder test/build
 npx vitest run test/build/engine-road.test.ts
 ```
-Expected: `TypeScript: No errors found`, eslint silent, `Tests  19 passed (19)` (about 15 s: the two "unreachable" tests wait for the engine's own give-up). Then the directory, which exercises every other bot through the changed engine (city, town, estate, water, hold, golden, engine-tags all unchanged):
+Expected: `TypeScript: No errors found`, eslint silent, `Tests  25 passed (25)` (about 25 s: the two "unreachable" tests wait for the engine's own give-up, and the held-blast test waits 3 s for a hold). Then the directory, which exercises every other bot through the changed engine (city, town, estate, water, hold, golden, engine-tags all unchanged):
 ```bash
 npx vitest run test/build
 ```
-Expected: 21 files, all green (181 existing + 19 new tests; about 2.5 minutes). `test/build/engine-tags.test.ts` is the one to watch: "a restart makes zero creates" must still pass with the new `tagger.sync()` at the start of each cycle.
+Expected: 21 files, all green (181 existing + 25 new tests; about 2.5 minutes). `test/build/engine-tags.test.ts` is the one to watch: "a restart makes zero creates" must still pass with the new `tagger.sync()` at the start of each cycle.
 
 - [ ] **Step 8: Instrument check.** The tests are only worth what they fail on. Save `mutate.mjs` and `mut-r1.mjs` (below) in your scratch directory (not in the repo), then from the scratch copy's root:
 
@@ -5085,13 +5271,18 @@ Each line must say `RED`. Every mutant of this table was run on the finished tre
 | M3b `overWater` ignores `op.over` | a plain place into water is allowed | the pier ; the placeMany |
 | M3c `overWater` drops the water-name check | lava is offered to the judge (a `refused` line) | the pier (judgeSafety is the second wall: lava never gets a block either way) |
 | M4 / M4b `placeBatches` without `expect` / without `wet` | the SDK's `placeMany` would write nothing; the cell is never sent | the placeMany |
-| M5 / M5b look-out ignores the element / radius short by 24 | a kid's build 100 blocks away is not found | the kid look-out |
+| M5 / M5b look-out ignores the element / radius short by 24 | a kid's build 100 blocks away is not found | the kid look-out (dormant for the strict roads bot: `refreshBuilds` returns early for it; the live look-out is M12) |
 | M6a / M6b `anchor` never asked / asked of every bot | the search starts at the kid / the City bot is asked | both anchor tests |
 | M7 `blastFx` ignored | the blast shows flatten TNT | blastFx |
 | M8a / M8c `finish` never called / called after the status flips | no tag / `finish done` | the finish test |
 | M9 no watch | the link keeps a dead id | the watched-tag test |
 | M10 / M10b backoff linear / uncapped | not 1, 2, 4, 8, 16, 16 | the state-file test |
 | M11 no save after a failed search | the ends given up on are lost on restart | the state-file test (it waits for the file **before** stopping the bot, because stopping saves too) |
+| M12 / M12b / M12c the element-start kid map's radius is a constant 40 / centred on the first column / for no bot | a kid cell by the far half of a 150-column element is not seen | the long-element test (the plan's earlier `80` to `40` mutant was GREEN: nothing pinned the radius) |
+| M13 `judgeSafety` skips the kid checks when `over` is water | a pier cell beside a kid's block, or over water he placed | the kid-buffer-over-water test |
+| M14 / M14b the hold judged on the whole batch / never | air cells hold the road for a player nearby / a real cut never does | the two blast-hold tests |
+| M15 / M15b a drop beside liquid is not counted / counted for every bot | the pillar goes unnoticed / another bot's skipped count changes | the blast-beside-liquid test |
+| M16 `fail(ref, true)` is not for good | a road with debris is tried again after a minute | the state-file `forever` test, and R3's "giving up" test |
 | H1–H4 hover never loose / always loose / `looseOf` null / sky check back | water and bore cells unreachable, or any roof allowed | the three hover tests |
 
 Two mutants are **equivalent** and are not claimed: removing the second `tagger?.sync()` (after `finish`) changes nothing visible, because the sync queued when the last element finished reads `wanted` a few microtask hops later, after `finish` has run; it stays as a guard against that hop count changing. (The per-cycle `tagger?.sync()` at the top of `once()` is likewise only observable a minute later; the watch test covers the same need.)
@@ -5150,6 +5341,15 @@ export default [
 	{ id: 'M10', file: 'bots/src/build/engine/state.ts', old: 'BACKOFF_BASE_MS * 2 ** Math.min(n - 1, BACKOFF_MAX_DOUBLINGS)', new: 'BACKOFF_BASE_MS * n' },
 	{ id: 'M10b', file: 'bots/src/build/engine/state.ts', old: 'Math.min(n - 1, BACKOFF_MAX_DOUBLINGS)', new: '(n - 1)' },
 	{ id: 'M11', file: E, old: "if (o.def.anchor === 'end') save();", new: '' },
+	{ id: 'M12', file: E, old: 'lookR = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2) + kidDist + 1;', new: 'lookR = 40;' },
+	{ id: 'M12b', file: E, old: 'at = { x: (x0 + x1) >> 1, z: (z0 + z1) >> 1 };', new: 'at = cols[0];' },
+	{ id: 'M12c', file: E, old: "if (o.def.anchor === 'end') {\n\t\t\t\t\tconst x0 = Math.min(...cols.map", new: "if (false as boolean) {\n\t\t\t\t\tconst x0 = Math.min(...cols.map" },
+	{ id: 'M13', file: 'bots/src/brain2/safety.ts', old: "if (!c.helpBuild && (cls === 'kid' || c.own.kidNeighbour(x, y, z, 1))) return no('kid cell buffer');", new: "if (!c.helpBuild && !water && (cls === 'kid' || c.own.kidNeighbour(x, y, z, 1))) return no('kid cell buffer');" },
+	{ id: 'M14', file: E, old: 'if (ok.length && playerNear(ok)) {', new: 'if (playerNear(batch)) {' },
+	{ id: 'M14b', file: E, old: 'if (ok.length && playerNear(ok)) {', new: 'if (false) {' },
+	{ id: 'M15', file: E, old: "else if (verdict.reason === 'touches liquid' && o.def.anchor === 'end') beside++;", new: '' },
+	{ id: 'M15b', file: E, old: "else if (verdict.reason === 'touches liquid' && o.def.anchor === 'end') beside++;", new: "else if (verdict.reason === 'touches liquid') beside++;" },
+	{ id: 'M16', file: 'bots/src/build/engine/state.ts', old: 'forever ? Number.MAX_SAFE_INTEGER : ', new: '' },
 	{ id: 'H1', file: E, old: 'const inside = loose?.has(ck(fx, fz)) ?? false;', new: 'const inside = false;' },
 	{ id: 'H2', file: E, old: 'const inside = loose?.has(ck(fx, fz)) ?? false;', new: 'const inside = true;' },
 	{ id: 'H3', file: E, old: "(o.def.anchor === 'end' ? colSetOf(e) : null)", new: 'null' },
@@ -5175,6 +5375,7 @@ git commit -m "feat(engine): anchor 'end', per-element look-outs, Op.over water,
 - Create: `bots/src/build/bots/roads.ts` (`roadsBot`)
 - Modify: `bots/src/build/bots/index.ts` (registration), `bots/panel/lib.ts` (`BOT_TYPES` row)
 - Create: `bots/test/build/roads-planner.test.ts`, `bots/test/build/road-tags.test.ts`, `bots/test/build/roads-engine.test.ts`, `bots/test/build/roads-plan-walk.test.ts`
+- Create: `bots/test/build/road-real.ts` (the planner's pipeline on any world, shared with R6's scene finder), `bots/test/build/roads-real-terrain.test.ts` (the composition on the real generated terrain)
 - Modify: `bots/test/build/bots.test.ts` (the generic wiring tests run the roads bot on the road fixture), `bots/test/build/city-tags.test.ts` (the list of tagging bots)
 
 **Interfaces (exact):**
@@ -5192,6 +5393,7 @@ export function warm(facts: WorldFacts, box: Box): Generator<void>;
 export function plannedWorld(world: WorldView, ops: readonly Op[]): WorldView;
 export function chunkRun(run: Run): Run[];  export function sectionCols(run: Run, half: number): Col[];
 export function fitBridge(run: Run, facts: Pick<WorldFacts, 'top' | 'waterTop'>, half: number): Run | null;
+export function bridgeRoom(run: Run, half: number): Op[];   // a bridge's deck cell and the 4 above it across the width, clears, top down
 export function roadElements(route: Route, half: number, landsOnDoor: boolean): TownElement[];
 export function roadOps(e: TownElement, t: Pick<Town, 'plan'>, style: RoadStyle, world: WorldView): Op[] | null;
 // planners/road-tags.ts
@@ -5208,7 +5410,7 @@ How it works (spec §3.1 to §3.3, §3.8, with the departures above):
 - **The cycle.** `anchor` (awaits `ready`, then the nearest open end to the kid or the spawn) → `search` (a sync generator): `sitesOf` lists the open ends (`isOpenRoadEnd`; a valid `approach`; not within 24 of the world's edge; not backed off; **its road block still there**: a tag is a claim) and the unlinked doors; `pairsOf` gives each end within the search radius its nearest **other district's open end within 160**, else the nearest unlinked door of another district, never a pair of districts that already has a link, cheapest first (`distance + 2·|Δy|`); at most 3 are routed per search, each failure is `backoff.fail(end.ref)` and counted by reason (`too-steep`, `unroutable`, `edge`, `bridge span`, `tunnel`, `bridge`, `plan: …`).
 - **Routing one pair** (`attempt`): the box of the two standing cells plus 24; a `Terrain` over its own `KidMap` (the engine's is centred on the anchor and the pair may lie 160 away); `WorldFacts(world, blockedBy(terrain))` cached per box across the engine's radius retries and dropped at the next cycle (`anchor` resets it); `warm` reads the columns in slices; `routeRoad`; each bridge run through `fitBridge`; elements; **the plan is walked**: every element's ops are made and applied to a `plannedWorld`, and `verifyRoute` must pass on it. Only then is it a candidate.
 - **Elements.** Each run is cut by `splitRun` into pieces of at most 60 columns (an arch or a suspension bridge stays whole), each an element of kind `road-ground | road-tunnel | road-bridge` with `cols` = the piece's centre line and a ring of `half + 1` (so the engine's kid check and its "over water only inside the element" rule see the whole cross-section), `nearKid: 'abandon'`, and `detail = { i0, i1, half, skipLast }`. The route itself is in `plan.link.route`; `roadOps` rebuilds an element's edits from it **when the element starts** (so from the world as it is then): ground via `gradedOps` over the whole path's `footprint`, tunnel via `tunnelOps`, bridge via `bridgeOps`. A generator that refuses (the world changed) gives no edits and the walk check after the build fails the road. When the road lands on a **door**, the last column (the door's own path block, already there) is left out.
-- **After the build** `finish` checks that every element is `done` with nothing skipped and runs `verifyRoute` on the real road; `link.verified` and `link.why` say what happened; a failure backs the end off (1, 2, 4, 8, 16 minutes); a success forgets it.
+- **After the build** `finish` checks that every element is `done` with nothing skipped and runs `verifyRoute` on the real road; `link.verified` and `link.why` say what happened; a failure backs the end off (1, 2, 4, 8, 16 minutes), **for good when the road left blocks behind** (any block placed or cleared: its debris is not natural, so a second route would detour round it and build a mostly parallel road, again and again; only deleting the end's entry from `endBackoff` in the state file frees it); a success forgets it. A tunnel or a bridge the generators refuse when its element starts (the world changed since the plan) abandons the elements after it.
 - **The tag** (`road-tags.ts`): one `link`, only when `verified`, keyed `<town>/<last element>/link`, box = the start's standing cell, refs = the **current** ids of the two tags found by key and tagger (so a re-created end is followed; the plan's ids stay when the tag is gone), data `{ ends, by, districts, state: 'done', town, runs, length }` re-sent in full on every change, never throws.
 
 - [ ] **Step 1: Write the tests.** Four files for the planner, its tag, the bot end to end and the plan's walk, and the two edits to existing tests.
@@ -5226,7 +5428,7 @@ import { KidMap, Terrain } from '../../src/build/engine/terrain.js';
 import { CITY_STYLES } from '../../src/build/library/styles.data.js';
 import { rulesSelector } from '../../src/build/selectors/selector.js';
 import type { DecideCtx, SearchCtx } from '../../src/build/planners/planner.js';
-import { blockedBy, chunkRun, pairsOf, plannedWorld, roadElements, roadOps, roadPlanner, sectionCols, sitesOf, warm, type RoadCandidate, type RoadDetail } from '../../src/build/planners/roads.js';
+import { blockedBy, bridgeRoom, chunkRun, pairsOf, plannedWorld, roadElements, roadOps, roadPlanner, sectionCols, sitesOf, warm, type RoadCandidate, type RoadDetail } from '../../src/build/planners/roads.js';
 import { WorldFacts, type Route, type Run } from '../../src/build/planners/road-router.js';
 import { verifyRoute } from '../../src/build/planners/road-verify.js';
 import { district } from './city-fixture.js';
@@ -5404,6 +5606,57 @@ describe('a plan: two districts, a lake and a hill between them', () => {
 		expect(reach(true)).toBeLessThan(69);
 		// Red on: a trim that is not applied to a door (the engine would refuse the path block as not natural: a skipped edit, an unverified road), or applied to an end.
 	});
+
+	it('a tunnel or a bridge the generators refuse when its element starts abandons the elements after it', async () => {
+		const { world, elements, c, planner, ctx, plan: p } = await plan();
+		const t = { id: 't', style: STYLE.name, plan: p, elements, status: 'building', t: 0 } as unknown as Town;
+		const i = elements.findIndex((e) => e.kind === 'road-tunnel');
+		const tunnel = c.route.runs.find((r) => r.kind === 'tunnel')!;
+		const mid = tunnel.cols[Math.floor(tunnel.cols.length / 2)];
+		world.setNatural(mid.x, tunnel.y[Math.floor(tunnel.y.length / 2)] + 2, mid.z, 'lava'); // lava in the bore: the generator refuses it now
+		expect(planner.ops!(elements[0], t, STYLE, { world, own: ctx.own, blasting: true })!.length).toBeGreaterThan(0); // the ground before it is drawn
+		for (const e of elements.slice(0, i)) e.status = 'done'; // built by now
+		const built = elements.slice(0, i).map((e) => e.status);
+		expect(planner.ops!(elements[i], t, STYLE, { world, own: ctx.own, blasting: true })).toEqual([]);
+		expect(elements.slice(0, i).map((e) => e.status)).toEqual(built); // what was built stays built
+		expect(elements[i].status).toBe('todo'); // the refused element itself finishes with nothing to do (the engine marks it)
+		expect(elements.slice(i + 1).map((e) => [e.status, e.why])).toEqual(elements.slice(i + 1).map(() => ['abandoned', 'the road cannot be finished']));
+		// Red on: a refusal that lets the road go on (the rest is built: a half road with debris), or one that also abandons what came before.
+	}, 120_000);
+});
+
+describe("a bridge's room", () => {
+	const mk = (alongX: boolean): Run => ({
+		kind: 'bridge', bridge: 'deck', y: [70, 70, 71, 71], ground: [60, 60, 60, 60], floor: [50, 50, 50, 50],
+		cols: Array.from({ length: 4 }, (_, i) => (alongX ? { x: 10 + i, z: 5 } : { x: 5, z: 10 + i })),
+	});
+
+	it('is the deck cell and the four above it across the width, cleared top down, along either axis', () => {
+		for (const alongX of [true, false]) {
+			const ops = bridgeRoom(mk(alongX), 1);
+			expect(ops, String(alongX)).toHaveLength(4 * 3 * 5);
+			expect(ops.every((o) => o.b === null)).toBe(true);
+			expect(ops.map((o) => o.y)).toEqual(ops.map((o) => o.y).sort((a, b) => b - a));
+			expect([Math.min(...ops.map((o) => o.y)), Math.max(...ops.map((o) => o.y))]).toEqual([70, 75]);
+			const third = ops.filter((o) => (alongX ? o.x === 12 : o.z === 12));
+			expect(new Set(third.map((o) => (alongX ? o.z : o.x)))).toEqual(new Set([4, 5, 6]));
+			expect(third.filter((o) => o.y === 75)).toHaveLength(3);
+		}
+		// Red on: a room that clears the centre line only, the deck's own cell only, or fewer than four above it (leaves over a bridge fail the plan walk's headroom).
+	});
+
+	it('is part of what a bridge element is asked to do, and the plan walk sees it: leaves over the lake do not refuse the pair', async () => {
+		const { world } = roadWorld();
+		for (let z = 278; z <= 366; z++) for (let y = LEVEL + 1; y <= LEVEL + 4; y++) world.setNatural(114, y, z, 'spruce_leaves');
+		const { r } = await search(roadPlanner(), ctxOf(world, fileOf(), () => 1_000_000));
+		const c = r.candidate as RoadCandidate | null;
+		expect(c, JSON.stringify('counts' in r ? r.counts : {})).toBeTruthy();
+		const el = c!.elements.find((e) => e.kind === 'road-bridge')!;
+		const ops = roadOps(el, { plan: { link: { route: c!.route } } } as unknown as Town, STYLE, world)!;
+		expect(ops.slice(0, 10).every((o) => o.b === null)).toBe(true); // the clears come first
+		expect(ops.some((o) => o.b === null && o.x === 114 && o.y === LEVEL + 3)).toBe(true);
+		// Red on: a bridge element that only places (the leaves stay over the deck: the plan walk's headroom refuses every pair, or the built road fails its walk).
+	}, 120_000);
 });
 
 describe('what the plan keeps clear of', () => {
@@ -5453,11 +5706,12 @@ describe('the columns the router reads', () => {
 		const blocked = blockedNow();
 		expect(blocked(112, 296)).toBe(true); // the same lake column, 7 from his block
 		expect(blocked(106, 300)).toBe(true); // on the bank, 12
-		expect(blocked(105, 300)).toBe(false); // 13
+		expect(blocked(105, 300)).toBe(true); // 13: the ring is one wider than the engine's 12 (an element's columns reach one past the road)
+		expect(blocked(104, 300)).toBe(false); // 14
 		expect(blocked(100, 300)).toBe(true); // built by a bot
 		expect(blocked(-1, 5)).toBe(true);
 		expect(blocked(512, 5)).toBe(true);
-		// Red on: a rule that leaves the kid's ring off over water (the second line), that blocks water or trees (a road may not cross a lake), or that forgets what the bots built.
+		// Red on: a rule that leaves the kid's ring off over water (the second line), that blocks water or trees (a road may not cross a lake), that forgets what the bots built, or a ring of 12 (the 13 and 14 lines: the engine would abandon a road planned at 12 from its start).
 	});
 
 	it('gives the clock back every 48 columns while it reads a box, and reads what the router asks', () => {
@@ -5547,7 +5801,7 @@ describe('giving up', () => {
 		// Red on: a search that does not record the failure (n stays 0), one that tries a blocked end, or a schedule that does not double.
 	}, 300_000);
 
-	it('an end that finally gets through is forgotten (`finish` clears it), and a failed walk check remembers it', () => {
+	it('an end that finally gets through is forgotten (`finish` clears it); a failed walk check remembers it, for good when blocks were left', () => {
 		const file = fileOf();
 		let now = 1_000_000;
 		const backoff = backoffBook(file, () => now);
@@ -5555,7 +5809,7 @@ describe('giving up', () => {
 		const world = roadWorld().world;
 		// A road of three columns on the stage's level ground: it walks.
 		const route: Route = { runs: [{ kind: 'ground', cols: [60, 61, 62].map((x) => ({ x, z: 290 })), y: [LEVEL, LEVEL, LEVEL], ground: [LEVEL, LEVEL, LEVEL] }], length: 3 };
-		const run = (e: Partial<{ status: 'done' | 'abandoned'; skipped: number }>) => {
+		const run = (e: Partial<{ status: 'done' | 'abandoned'; skipped: number; placed: number }>) => {
 			const t = {
 				id: 't', style: STYLE.name, status: 'building', t: 0,
 				plan: { centre: { x: 0, z: 0 }, plazaY: LEVEL, style: STYLE.name, segments: [], buildings: [], lamps: [], box: { x0: 0, x1: 1, z0: 0, z1: 1 }, link: { endId: 1, endKey: 'k', targetId: 2, targetKey: 'j', endRef: 'mayor/k', route, half: 1 } },
@@ -5567,6 +5821,14 @@ describe('giving up', () => {
 		const bad = run({ status: 'abandoned' });
 		expect(bad).toMatchObject({ verified: false });
 		expect(bad.why).toContain('r0-ground');
+		expect(backoff.blocked('mayor/k')).toBe(true);
+		// A road that left blocks behind (placed 1) is given up for good: a second route would detour round the first one's debris.
+		now += 24 * 3_600_000;
+		expect(backoff.blocked('mayor/k')).toBe(true);
+		// One that placed and cleared nothing is an ordinary failure: tried again after the minute.
+		backoff.clear('mayor/k');
+		const idle = run({ status: 'abandoned', placed: 0 });
+		expect(idle.verified).toBe(false);
 		expect(backoff.blocked('mayor/k')).toBe(true);
 		now += 61_000;
 		expect(backoff.blocked('mayor/k')).toBe(false);
@@ -5582,7 +5844,7 @@ describe('giving up', () => {
 		expect(holed.verified).toBe(false);
 		expect(holed.why).toContain('61,290');
 		expect(backoff.blocked('mayor/k')).toBe(true);
-		// Red on: a finish that trusts the engine's `done` (an abandoned or skipping element still verified), that skips the walk, or that does not record the failure.
+		// Red on: a finish that trusts the engine's `done` (an abandoned or skipping element still verified), that skips the walk, that does not record the failure, that retries a road with debris after a minute (the 24-hour line), or that gives up for good a road that built nothing (the 61-second line).
 	});
 });
 ```
@@ -5859,7 +6121,9 @@ describe('the Roads bot', () => {
 		expect(town.plan.link!.why).toContain(last.id);
 		expect([...server.tags.values()].filter((t) => t.type === 'link')).toEqual([]);
 		expect(Object.keys(stateOf(path).endBackoff ?? {})).toContain(town.plan.link!.endRef);
-		// Red on: a link for a road with an abandoned stretch, or no memory of the end (it would be tried again at once).
+		// The road left blocks behind (its first elements are built): the end is given up for good, not for a minute.
+		expect(stateOf(path).endBackoff![town.plan.link!.endRef!].until).toBe(Number.MAX_SAFE_INTEGER);
+		// Red on: a link for a road with an abandoned stretch, no memory of the end (it would be tried again at once), or a wait of a minute for a road with debris (a second, mostly parallel road).
 	}, 480_000);
 });
 ```
@@ -6168,9 +6432,12 @@ export function pairsOf(sites: { ends: Site[]; doors: Site[]; joined: Set<string
 }
 
 /**
- * The columns a road may not use, as the router's `isBlocked`: a kid's cell and the 12 blocks round it (over water too),
+ * The columns a road may not use, as the router's `isBlocked`: a kid's cell and the 13 blocks round it (over water too),
  * anything built (not natural ground: other districts' buildings, other bots' roads), the spawn, the world's edge.
  * Water and trees are for the road to cross or clear. Other districts are not 'avoided' by box: a road starts at their rim.
+ * The ring is 13, one more than the kid rule's 12: the router asks about the road's footprint (`half` from its centre
+ * line), but the engine checks each element's columns, which are the footprint and one more (`sectionCols`), at 12
+ * (inclusive). A* hugs the boundary, so a road planned at 12 would be one the engine abandons at its start.
  */
 export function blockedBy(terrain: Terrain): (x: number, z: number) => boolean {
 	const seen = new Map<string, boolean>();
@@ -6181,7 +6448,7 @@ export function blockedBy(terrain: Terrain): (x: number, z: number) => boolean {
 			if (x < 0 || x >= WORLD || z < 0 || z >= WORLD) v = true;
 			else {
 				const s = terrain.surface(x, z);
-				v = terrain.top(x, z) < 1 || terrain.c.kids.near(x, z, terrain.c.kidDist ?? LIMITS.SITE_KID_DIST) || (typeof s === 'string' && s !== 'liquid' && s !== 'tree');
+				v = terrain.top(x, z) < 1 || terrain.c.kids.near(x, z, (terrain.c.kidDist ?? LIMITS.SITE_KID_DIST) + 1) || (typeof s === 'string' && s !== 'liquid' && s !== 'tree');
 			}
 			seen.set(k, v);
 		}
@@ -6307,7 +6574,21 @@ export function roadOps(e: TownElement, t: Pick<Town, 'plan'>, style: RoadStyle,
 	const run = pieceOf(route, i0, i1);
 	if (!run) return null;
 	const ops = e.kind === 'road-tunnel' ? tunnelOps(run, half, style, world) : run.bridge ? bridgeOps(run.bridge, run, half, style) : [];
-	return Array.isArray(ops) ? ops : [];
+	return Array.isArray(ops) ? (run.kind === 'bridge' ? [...bridgeRoom(run, half), ...ops] : ops) : [];
+}
+
+/**
+ * A bridge's room: its deck cell and the four above it across its width, cleared top down before anything is placed (a
+ * tree's leaves over the water, a bank's lip). The generators only place; the engine skips a clear of air and judges the
+ * rest as any clear (natural cells only).
+ */
+export function bridgeRoom(run: Run, half: number): Op[] {
+	const out: Op[] = [];
+	const alongX = run.cols.length < 2 || run.cols[1].x !== run.cols[0].x;
+	run.cols.forEach((c, i) => {
+		for (let o = -half; o <= half; o++) for (let y = run.y[i]; y <= run.y[i] + 4; y++) out.push({ x: alongX ? c.x : c.x + o, y, z: alongX ? c.z + o : c.z, b: null });
+	});
+	return out.sort((a, b) => b.y - a.y || a.x - b.x || a.z - b.z);
 }
 
 export function roadPlanner(): Planner<RoadCandidate> {
@@ -6375,7 +6656,16 @@ export function roadPlanner(): Planner<RoadCandidate> {
 		},
 
 		ops(e, t, style, ctx) {
-			return roadOps(e, t, style as RoadStyle, ctx.world);
+			const made = roadOps(e, t, style as RoadStyle, ctx.world);
+			// A tunnel or a bridge the generators refuse now (the world changed since the plan) cannot be built, so the road cannot be finished: the elements after it are not started (they would only add debris that a later route must detour round).
+			if (made && !made.length && e.kind !== 'road-ground') {
+				for (const o of t.elements ?? []) {
+					if (o === e || o.status !== 'todo') continue;
+					o.status = 'abandoned';
+					o.why = 'the road cannot be finished';
+				}
+			}
+			return made;
 		},
 
 		finish(t, ctx) {
@@ -6390,7 +6680,8 @@ export function roadPlanner(): Planner<RoadCandidate> {
 			l.verified = why === null;
 			if (why) l.why = why;
 			if (l.endRef) {
-				if (why) ctx.backoff.fail(l.endRef);
+				// A road with a block placed or cleared is not tried again: its debris is not natural, so a second route detours round it and builds a mostly parallel road.
+				if (why) ctx.backoff.fail(l.endRef, t.elements.some((e) => e.placed + e.cleared > 0));
 				else ctx.backoff.clear(l.endRef);
 			}
 			ctx.log({ k: 'road-verified', t: ctx.clock(), ok: why === null, why });
@@ -6435,10 +6726,10 @@ function* attempt(ctx: SearchCtx, end: Site, target: Site, cache: Map<string, Wo
 	const t = { plan: { link: { route } } } as unknown as Town;
 	const ops: Op[] = [];
 	for (const e of elements) {
-		const d = e.detail as unknown as RoadDetail;
-		const run = pieceOf(route, d.i0, d.i1)!;
-		const made = run.kind === 'tunnel' ? tunnelOps(run, half, style, ctx.world) : run.kind === 'bridge' ? bridgeOps(run.bridge!, run, half, style) : roadOps(e, t, style, ctx.world);
-		if (!Array.isArray(made)) return run.kind;
+		// The same edits the engine will ask for (a bridge's room included), from the same function.
+		const made = roadOps(e, t, style, ctx.world);
+		// A tunnel or a bridge the generators refuse gives no edits (a built one always has some): the pair is not built.
+		if (!made || (!made.length && e.kind !== 'road-ground')) return e.kind.slice('road-'.length);
 		ops.push(...made);
 		yield;
 	}
@@ -6506,16 +6797,90 @@ export const BOT_DEFS: readonly BotDef[] = [townBot, cityBot, smartCityBot, mans
 cd bots && npx tsc --noEmit && ../node_modules/.bin/eslint src test panel
 npx vitest run test/build/roads-planner.test.ts test/build/road-tags.test.ts test/build/roads-engine.test.ts test/build/roads-plan-walk.test.ts test/build/bots.test.ts test/build/city-tags.test.ts
 ```
-Expected: no type errors, eslint silent; roads-planner 20 tests, road-tags 7, roads-engine 3 (about 14 s: the road is really built, tunnel blast included), roads-plan-walk 1, the wiring tests 18 (6 bots × 3; the roads bot's planning leg takes a few seconds), city-tags 20. Then everything: `cd bots && npx vitest run` — **92 files, 1025 tests, green**, about 130 s; and `npx vitest run test/boundary.test.ts` (the new files import only `minicraft-bot`, `node:*` and other `bots/` files).
+Expected: no type errors, eslint silent; roads-planner 23 tests, road-tags 7, roads-engine 3 (about 14 s: the road is really built, tunnel blast included), roads-plan-walk 1, roads-real-terrain 2, the wiring tests 18 (6 bots × 3; the roads bot's planning leg takes a few seconds), city-tags 20. Then everything: `cd bots && npx vitest run`. Measured on the tree with the plan applied in document order up to here (lanes A and B, R4, R1, R3; the base is 88 files / 973 tests): **103 files, 1924 tests, green**, about 130 s; and `npx vitest run test/boundary.test.ts` (the new files import only `minicraft-bot`, `node:*` and other `bots/` files).
 
 The integration test is the one to read: on a stage with two City districts' tags (written by two other bots), a 14-wide lake and a 24-wide, 12-high hill between them, the bot picks the pair, plans a road of five elements (ground, a bridge over the lake, ground, a tunnel through the hill, ground), builds it element by element (blasting the tunnel with Tunnel TNT effects, putting pier cells into the lake), the real road passes `verifyRoute`, **one** link is written naming the two ends, which then read closed; the target's producer re-creates its end under a new id and the link's refs follow while the bot runs; a restart makes no edit and no tag write; after the cooldown the bot finds the two districts joined and plans nothing.
+
+- [ ] **Step 6a: The router, `fitBridge`, the generators and the plan walk composed, on the real terrain.** Every other fixture has uniform, axis-aligned lakes and stages, and each lane was tested against stand-ins, so none could see two defects that the real generated world shows at once (found by running the composed plan on a real server: the first run of the e2e leg placed nothing in 31 minutes): the router fitted a deck against the **centre** column only while `fitBridge` floors it at the highest ground across the **width**, so on a diagonal shore or a bank that rises under a side lane the deck ended at or below `ground` and `bridgeOps` refused (`bridge-below-ground`; 5 of the 7 routable scenes on the whole map), and the bridge generators only place, so a tree over the water left leaves over the deck and the plan walk failed `headroom`. `FakeWorld` is the server's terrain (seed 12345, gen 3), so this runs without a server. The pipeline is one function (`planRealRoad`), also used by R6's scene finder:
+
+```ts file=bots/test/build/road-real.ts
+// The roads planner's own pipeline on any world, with nothing of an engine: the facts, the router, `fitBridge`, the
+// generators (a bridge's room included) and the plan's edits. Shared by roads-real-terrain.test.ts and R6's scene finder.
+import type { Op } from '../../src/build/engine/ops.js';
+import { bridgeOps } from '../../src/build/library/bridges.js';
+import { STYLE_FAMILIES, type RoadStyle } from '../../src/build/library/styles.data.js';
+import { routeRoad, WorldFacts, type Route, type Run } from '../../src/build/planners/road-router.js';
+import { fitBridge, roadElements, roadOps, warm } from '../../src/build/planners/roads.js';
+import type { WorldView } from '../../src/port.js';
+
+export interface RoadEnd { x: number; z: number; y: number }
+
+/** The road the planner would make between two standing columns (`y` is the road block), or why it makes none. */
+export function planRealRoad(world: WorldView, start: RoadEnd, goal: RoadEnd, half: number): { route: Route; ops: Op[] } | string {
+	const f = new WorldFacts(world, () => false);
+	const read = warm(f, { x0: Math.min(start.x, goal.x) - 25, x1: Math.max(start.x, goal.x) + 25, z0: Math.min(start.z, goal.z) - 24, z1: Math.max(start.z, goal.z) + 24 });
+	while (!read.next().done) { /* the columns, in slices */ }
+	const found = routeRoad(f, start, goal, half);
+	if ('err' in found) return found.err;
+	const runs: Run[] = [];
+	for (const run of found.runs) {
+		const r = run.kind === 'bridge' ? fitBridge(run, f, half) : run;
+		if (!r) return 'bridge span';
+		runs.push(r);
+	}
+	const route: Route = { runs, length: found.length };
+	const style = STYLE_FAMILIES.city[0] as RoadStyle;
+	// The generators' own reason, when one refuses (what the element's empty list would hide).
+	for (const run of runs) {
+		const b = run.kind === 'bridge' ? bridgeOps(run.bridge!, run, half, style) : [];
+		if (!Array.isArray(b)) return `bridge: ${JSON.stringify(b)}`;
+	}
+	const ops: Op[] = [];
+	for (const e of roadElements(route, half, false)) {
+		const made = roadOps(e, { plan: { link: { route } } } as never, style, world);
+		if (!made || (!made.length && e.kind !== 'road-ground')) return `${e.id} refused`;
+		ops.push(...made);
+	}
+	return { route, ops };
+}
+```
+
+```ts file=bots/test/build/roads-real-terrain.test.ts
+// The router, fitBridge, the generators and the plan walk composed, on the real generated terrain (FakeWorld is the
+// server's terrain: seed 12345, gen 3): irregular shores and trees over the water, which the hand-made stages never have.
+import { describe, expect, it } from 'vitest';
+import { verifyRoute } from '../../src/build/planners/road-verify.js';
+import { plannedWorld } from '../../src/build/planners/roads.js';
+import { FakeWorld } from '../fake-port.js';
+import { planRealRoad } from './road-real.js';
+
+/** Level road-end pairs with water between them (found by test/roads-scene.ts findScene on this terrain): x, z, y of the first, x and y of the second. */
+const PAIRS: Array<[number, number, number, number, number]> = [[83, 94, 132, 117, 131], [347, 268, 129, 409, 129]];
+
+describe('roads on the real terrain', () => {
+	const world = new FakeWorld();
+	for (const [ax, z, ay, bx, by] of PAIRS) {
+		// Red on: the router fitting a deck against the centre column only (a side column's bank is higher: bridge-below-ground), or a
+		// bridge that does not clear the leaves over its deck (the plan walk: headroom).
+		it(`${ax},${z} -> ${bx},${z}: every bridge run builds and the planned road walks`, () => {
+			const r = planRealRoad(world, { x: ax, z, y: ay }, { x: bx, z, y: by }, 2);
+			if (typeof r === 'string') throw new Error(r);
+			expect(r.route.runs.some((run) => run.kind === 'bridge')).toBe(true);
+			expect(verifyRoute(plannedWorld(world, r.ops), r.route, 2)).toEqual({ ok: true });
+		});
+	}
+});
+```
+
+Run: `cd bots && npx vitest run test/build/roads-real-terrain.test.ts`. Expected: `Tests  2 passed (2)`. It was **red on the original router** (2 of 2: `bridge: {"err":"bridge-below-ground at column 0"}`) and **red without `bridgeRoom`** (1 of 2: `plan walk: headroom: solid at y 137`, spruce leaves), checked by the two mutants `Z1` and `Z2` below.
 
 - [ ] **Step 7: Instrument check.** Same tool as R1 (above). Planner and tags (the file list is both unit files and the plan-walk test):
 ```bash
 node $SCRATCH/mutate.mjs "$S" "test/build/roads-planner.test.ts test/build/road-tags.test.ts test/build/roads-plan-walk.test.ts" $SCRATCH/mut-r3.mjs
 node $SCRATCH/mutate.mjs "$S" test/build/roads-engine.test.ts $SCRATCH/mut-r3e.mjs
+node $SCRATCH/mutate.mjs "$S" "test/build/roads-real-terrain.test.ts test/build/roads-planner.test.ts" $SCRATCH/mut-r3z.mjs
 ```
-All of `mut-r3.mjs` (35 mutants) and `mut-r3e.mjs` (10) were run on the finished tree and were red, except `E4` (equivalent: `linkTags` also refuses a road with an abandoned element, which the engine test's mutated road has; the unit mutant `T1` is the one that sees it). What they cover, by kind: the pair (`P1` no district rule, `P2` doors before ends, `P3` no reach, `P4` stale end, `P5` seam, `P6` joined pair, `P14` width, `P15` no cap of 3 tries, `P16` failure not recorded, `P20` anchor, `P23`); the facts (`P13` no kid ring over water, `P22`/`P22b` water or trees blocked, `P25` warm never yields); the plan (`P7`/`P7b` door trim, `P8` element size, `P9` arch kept whole, `P10` cross-section ring, `P11` planned world, `P12` plan not walked, `P24`/`P26` bridge fitting); `finish` (`P17` to `P19`); the tag (`T1` to `T7`: unverified or skipped road tagged, refs from the plan, the recipe's key, a throwing `wanted`, no tagger test, no watch); the bot end to end (`E1` verified always true, `E2` no loose hover, `E3` no watch, `E5` water offered to everyone, `E6` no `finish`, `E7` failure not recorded, `E8` failed end not recorded, `E9` ends not saved while running, `E10` end not blocked).
+All of `mut-r3.mjs` (39 mutants), `mut-r3e.mjs` (10) and `mut-r3z.mjs` (the composition: Z1 the router fitting a deck against the centre column only, Z2 no bridge room, Z3 a room one cell short, Z4 a room on the centre line only; the router's own two mutants, the padded deck and the width, are in P2's list) were run on the finished tree and were red, except `E4` (equivalent: `linkTags` also refuses a road with an abandoned element, which the engine test's mutated road has; the unit mutant `T1` is the one that sees it). What they cover, by kind: the pair (`P1` no district rule, `P2` doors before ends, `P3` no reach, `P4` stale end, `P5` seam, `P6` joined pair, `P14` width, `P15` no cap of 3 tries, `P16` failure not recorded, `P20` anchor, `P23`); the facts (`P13` no kid ring over water, `P22`/`P22b` water or trees blocked, `P25` warm never yields); the plan (`P7`/`P7b` door trim, `P8` element size, `P9` arch kept whole, `P10` cross-section ring, `P11` planned world, `P12` plan not walked, `P24`/`P26` bridge fitting); `finish` (`P17` to `P19`); the tag (`T1` to `T7`: unverified or skipped road tagged, refs from the plan, the recipe's key, a throwing `wanted`, no tagger test, no watch); the bot end to end (`E1` verified always true, `E2` no loose hover, `E3` no watch, `E5` water offered to everyone, `E6` no `finish`, `E7` failure not recorded, `E8` failed end not recorded, `E9` ends not saved while running, `E10` end not blocked).
 
 ```js
 const R = 'bots/src/build/planners/roads.ts';
@@ -6533,7 +6898,11 @@ export default [
 	{ id: 'P14', file: R, old: 'const half = Math.min(...hs, 2);', new: 'const half = Math.max(...hs, 1);' },
 	{ id: 'P15', file: R, old: 'for (const { end, target } of pairs.slice(0, TRIES)) {', new: 'for (const { end, target } of pairs) {' },
 	{ id: 'P16', file: R, old: '				ctx.backoff.fail(end.ref);\n', new: '' },
-	{ id: 'P17', file: R, old: "if (why) ctx.backoff.fail(l.endRef);", new: 'if (false as boolean) ctx.backoff.fail(l.endRef);' },
+	{ id: 'P17', file: R, old: 'if (why) ctx.backoff.fail(l.endRef, t.elements.some((e) => e.placed + e.cleared > 0));', new: 'if (false as boolean) ctx.backoff.fail(l.endRef);' },
+	{ id: 'P17b', file: R, old: 'ctx.backoff.fail(l.endRef, t.elements.some((e) => e.placed + e.cleared > 0));', new: 'ctx.backoff.fail(l.endRef);' },
+	{ id: 'P17c', file: R, old: 'ctx.backoff.fail(l.endRef, t.elements.some((e) => e.placed + e.cleared > 0));', new: 'ctx.backoff.fail(l.endRef, true);' },
+	{ id: 'P27', file: R, old: "if (made && !made.length && e.kind !== 'road-ground') {", new: 'if (false as boolean) {' },
+	{ id: 'P27b', file: R, old: "if (o === e || o.status !== 'todo') continue;", new: "if (o === e) continue;" },
 	{ id: 'P18', file: R, old: "const bad = t.elements.filter((e) => e.status !== 'done' || e.skipped > 0);", new: 'const bad: typeof t.elements = [];' },
 	{ id: 'P19', file: R, old: "const v = verifyRoute(ctx.world, l.route as Route, l.half ?? 1);", new: 'const v = { ok: true } as ReturnType<typeof verifyRoute>;' },
 	{ id: 'P20', file: R, old: 'near ? near.at : null', new: 'null' },
@@ -6549,7 +6918,8 @@ export default [
 	{ id: 'P7b', file: R, old: ' && !(skipLast && f.i === cols.length - 1)', new: '' },
 	{ id: 'P8', file: R, old: 'splitRun(run, ELEMENT_MAX)', new: 'splitRun(run, ELEMENT_MAX + 1)' },
 	{ id: 'P10', file: R, old: 'dx = -half - 1; dx <= half + 1', new: 'dx = 0; dx <= 0' },
-	{ id: 'P13', file: R, old: 'terrain.c.kids.near(x, z, terrain.c.kidDist ?? LIMITS.SITE_KID_DIST) || ', new: '' },
+	{ id: 'P13', file: R, old: 'terrain.c.kids.near(x, z, (terrain.c.kidDist ?? LIMITS.SITE_KID_DIST) + 1) || ', new: '' },
+	{ id: 'P13b', file: R, old: '(terrain.c.kidDist ?? LIMITS.SITE_KID_DIST) + 1)', new: '(terrain.c.kidDist ?? LIMITS.SITE_KID_DIST))' },
 	{ id: 'P22', file: R, old: "(typeof s === 'string' && s !== 'liquid' && s !== 'tree')", new: "(typeof s === 'string' && s !== 'tree')" },
 	{ id: 'P22b', file: R, old: "(typeof s === 'string' && s !== 'liquid' && s !== 'tree')", new: "(typeof s === 'string')" },
 	{ id: 'P24', file: R, old: "const r = run.kind === 'bridge' ? fitBridge(run, f, half) : run;", new: 'const r = run;' },
@@ -6567,10 +6937,21 @@ export default [
 	{ id: 'E4', file: 'bots/src/build/planners/road-tags.ts', old: 'l.verified !== true || ', new: '' },
 	{ id: 'E5', file: E, old: "if (op.over !== 'water' || op.b === null", new: "if (op.b === null || true" },
 	{ id: 'E6', file: E, old: 'planner.finish?.(t, { world: o.world, backoff, log: o.log, clock, save });', new: '' },
-	{ id: 'E7', file: 'bots/src/build/planners/roads.ts', old: 'if (why) ctx.backoff.fail(l.endRef);', new: 'if (false as boolean) ctx.backoff.fail(l.endRef);' },
+	{ id: 'E7', file: 'bots/src/build/planners/roads.ts', old: 'if (why) ctx.backoff.fail(l.endRef, t.elements.some((e) => e.placed + e.cleared > 0));', new: 'if (false as boolean) ctx.backoff.fail(l.endRef);' },
+	{ id: 'E11', file: 'bots/src/build/planners/roads.ts', old: 'ctx.backoff.fail(l.endRef, t.elements.some((e) => e.placed + e.cleared > 0));', new: 'ctx.backoff.fail(l.endRef);' },
 	{ id: 'E8', file: 'bots/src/build/planners/roads.ts', old: '			ctx.backoff.fail(end.ref);\n', new: '' },
 	{ id: 'E9', file: E, old: "if (o.def.anchor === 'end') save();", new: '' },
 	{ id: 'E10', file: 'bots/src/build/engine/state.ts', old: 'blocked: (ref) => (file.endBackoff?.[ref]?.until ?? 0) > clock(),', new: 'blocked: () => false,' },
+];
+```
+
+```js
+const R = 'bots/src/build/planners/roads.ts';
+export default [
+	{ id: 'Z1', file: 'bots/src/build/planners/road-router.ts', old: 'Math.max(wt[i] + 1, hi[i] + 1)', new: 'wt[i] + 1' },
+	{ id: 'Z2', file: R, old: '? [...bridgeRoom(run, half), ...ops] : ops)', new: '? ops : ops)' },
+	{ id: 'Z3', file: R, old: 'y <= run.y[i] + 4; y++) out.push', new: 'y <= run.y[i] + 3; y++) out.push' },
+	{ id: 'Z4', file: R, old: 'for (let o = -half; o <= half; o++) for (let y = run.y[i]; y <= run.y[i] + 4; y++) out.push', new: 'for (let o = 0; o <= 0; o++) for (let y = run.y[i]; y <= run.y[i] + 4; y++) out.push' },
 ];
 ```
 
@@ -6578,7 +6959,7 @@ export default [
 ```bash
 git add bots/src/build/planners/roads.ts bots/src/build/planners/road-tags.ts bots/src/build/bots/roads.ts bots/src/build/bots/index.ts bots/panel/lib.ts \
   bots/test/build/roads-planner.test.ts bots/test/build/road-tags.test.ts bots/test/build/roads-engine.test.ts bots/test/build/roads-plan-walk.test.ts \
-  bots/test/build/bots.test.ts bots/test/build/city-tags.test.ts
+  bots/test/build/road-real.ts bots/test/build/roads-real-terrain.test.ts bots/test/build/bots.test.ts bots/test/build/city-tags.test.ts
 git commit -m "feat(bots): the Roads bot (planner, link tag, BotDef, panel row)" -- <the same paths>
 ```
 
@@ -6590,7 +6971,7 @@ git commit -m "feat(bots): the Roads bot (planner, link tag, BotDef, panel row)"
 - **R6 (e2e, docs)** must check on a real server what the fake cannot: that a bot **can fly in water and through a freshly blasted bore** (departure 5; the fake's `flyTo` ignores terrain), that `placeMany` into water with `expect` really writes (the SDK says so; this is its first user), and that the tunnel blast with `tunnel_tnt` shows. The docs: `docs/geotags.md` (the linker recipe's key is now `<town>/<element>/link`; the one-link-per-district-pair rule), `docs/bots.md`, `bots/src/build/README.md` (the `anchor: 'end'`, `finish`, `watches` hooks, `Op.over`, the loose hover), the guide's Rule 1 lines.
 - **The kid look-out change is dormant today** (strict bot); it is the code a lenient roads bot would need (`kidRules: 'lenient'` is one line in `roadPlanner`), and `engine-road.test.ts` runs it with a lenient stub so it is not dead code.
 - **Estate tags (R5)** write `road-end` and `door` tags with `data.town`; `districtOf` falls back to the key's town part when `data.town` is missing, so a producer that omits it still gets a district.
-- **Known limits, on purpose:** `routeRoad` is not sliced (one synchronous call); the facts of a 160-block pair read about 40,000 columns (sliced); a road over 160 blocks, across the seam or ending within 24 blocks of the world's edge is never planned; the bot does not join a road mid-segment.
+- **Known limits, on purpose:** `routeRoad` is not sliced (one synchronous call); the facts of a 160-block pair read about 40,000 columns (sliced); a road over 160 blocks, across the seam or ending within 24 blocks of the world's edge is never planned; the bot does not join a road mid-segment; **other bots avoid a route only where it is built** (plus the one-cell box of its start): a district planned across the unbuilt part of a route makes that road skip cells and end unverified, which is benign (no link, nothing of anyone's overwritten, and the end is given up for good because blocks were placed). Making `siblingBots`/`otherTowns` also avoid the unbuilt columns of a non-done `anchor: 'end'` plan (with a gap of about 3) would close it; it changes every other bot's avoid list, so it is not done here (gate 2, N2).
 # Section D: Estate and Roman tags (R5), the roads e2e leg and docs (R6), the final verification (V1)
 
 Phase 4 tasks R5 and R6 are serial with each other and commit themselves (the integrator does not commit them). V1 runs
@@ -6642,8 +7023,8 @@ true and `joinedAt` is null.
 - Create `bots/src/build/planners/estate-tags.ts`
 - Create `bots/test/build/estate-fixture.ts`, `bots/test/build/estate-tags.test.ts`
 - Modify `bots/src/build/planners/city-tags.ts` (export five helpers: `boxFor`, `point`, `finished`, `roadTag`, `doorTag`; no behaviour change)
-- Modify `bots/src/build/bots/roman.ts`, `bots/src/build/bots/mansion.ts` (wire `withEstateTags`; the header's file table lists only `roman.ts`, but the planner is shared, so Mansion is wired too)
-- Modify `bots/test/build/city-tags.test.ts` (the test "which bots tag"). R3 (phase 3) may already have changed that line to add `'roads'`: if so, keep it and add `'mansion'` and `'roman'` in sorted order.
+- Modify `bots/src/build/bots/roman.ts`, `bots/src/build/bots/mansion.ts` (wire `withEstateTags`; the planner is shared by both, so both are wired; the header's file table lists both)
+- Modify `bots/test/build/city-tags.test.ts` (the test "which bots tag"). R3 (phase 3) has already changed that test to add `'roads'`: the edit below is written against R3's text.
 
 **Interfaces (exact):**
 
@@ -6927,21 +7308,20 @@ no-door test, the done-only test (`status without skipped`), the id test (`no ch
 (`raw x`, `approach at z = -1`), the which-bots test (`a BotDef that forgot withEstateTags`, `'intersection' listed`) and the
 engine test (`romanBot without withEstateTags`).
 
-Edit `bots/test/build/city-tags.test.ts`, the last `describe`:
+Edit `bots/test/build/city-tags.test.ts`, the last `describe` (R3's text of it, from its Step 1: the title and the list name the roads bot; this adds the two estate bots):
 
-```diff
-@@ -251,8 +251,8 @@ describe('city tags: the numbers the docs quote', () => {
- 
- describe('city tags: which bots tag', () => {
--	it('the City and Smart City bots tag their districts; the others (village, mansion, roman) do not', () => {
-+	it('the City, Smart City, Mansion and Roman bots tag their districts; the village does not', () => {
- 		const tagging = BOT_DEFS.filter((d) => d.planner().tags !== undefined).map((d) => d.id).sort();
--		expect(tagging).toEqual(['city', 'smartcity']);
--		// Red on: a bot whose BotDef forgot `withCityTags` (its roads would never be tagged), or a village that starts tagging unasked.
-+		expect(tagging).toEqual(['city', 'mansion', 'roman', 'smartcity']);
-+		// Red on: a bot whose BotDef forgot `withCityTags` (its roads would never be tagged), or a village that starts tagging unasked. (The estate bots' own mapping is test/build/estate-tags.test.ts.)
- 	});
- });
+```ts old=bots/test/build/city-tags.test.ts count=1
+	it('the City, Smart City and Roads bots tag; the others (village, mansion, roman) do not', () => {
+		const tagging = BOT_DEFS.filter((d) => d.planner().tags !== undefined).map((d) => d.id).sort();
+		expect(tagging).toEqual(['city', 'roads', 'smartcity']);
+		// Red on: a bot whose BotDef forgot `withCityTags` or `withRoadTags` (its roads or links would never be tagged), or a village that starts tagging unasked.
+```
+
+```ts new
+	it('the City, Smart City, Mansion, Roman and Roads bots tag; the village does not', () => {
+		const tagging = BOT_DEFS.filter((d) => d.planner().tags !== undefined).map((d) => d.id).sort();
+		expect(tagging).toEqual(['city', 'mansion', 'roads', 'roman', 'smartcity']);
+		// Red on: a bot whose BotDef forgot `withCityTags`, `withEstateTags` or `withRoadTags` (its roads or links would never be tagged), or a village that starts tagging unasked. (The estate bots' own mapping is test/build/estate-tags.test.ts.)
 ```
 
 
@@ -7150,8 +7530,8 @@ git commit -m "feat(geotags): the Mansion and Roman bots tag their boulevard, it
 
 ## Task R6: the roads e2e leg and the docs
 
-**Depends on:** R1 and R3 for the last two steps (the leg needs `roadsBot` in `BOT_DEFS`, so the CLI command `roads` exists and
-a `link` tag is written). Steps 1 to 5 need nothing from them and were built and run without the roads bot.
+**Depends on:** R3's files from step 1 (the scene finder's `buildable` runs the planner through `test/build/road-real.ts`), and R1 and R3 as registered for the last two steps (the leg needs `roadsBot` in `BOT_DEFS`, so the CLI command `roads` exists and
+a `link` tag is written).
 
 **What the leg assumes about the bot (R3's contract; if R3 differs, change the leg, not the bot, and tell the integrator):**
 
@@ -7159,7 +7539,7 @@ a `link` tag is written). Steps 1 to 5 need nothing from them and were built and
 |---|---|
 | the CLI command `roads` exists (`BOT_DEFS` entry, id `roads`), flags `--target local --world <uuid> --name Roady` | `run()` |
 | it reads `road-end` tags from any tagger and takes the nearest open end of **another** district. The leg gives the two ends different **taggers** (`DistrictA`, `DistrictB`) and different key **town ids** (`tnA/…`, `tnB/…`), so either rule for "another district" holds | scene setup |
-| it writes one `link` tag whose `data.refs` holds both end ids, key starting `link:` | link checks |
+| it writes one `link` tag whose `data.refs` holds both end ids, key `<town>/<last element>/link` (R3 departure 3), and that a **bot's** client sees (the server sends invisible tags to bots only: the kid never sees them) | link checks |
 | after the link is `done` the district's `town.status` is `'done'` within a minute, and its done elements carry `cols` or `segment` | walk-check footprint |
 | a restart with every end linked plans nothing and makes no edit | second run |
 | `h.stats` has `placed`, `cleared`, `refused`, `failed`, `current` (it is the build engine's `TownStats`) | progress, second run |
@@ -7173,8 +7553,15 @@ a `link` tag is written). Steps 1 to 5 need nothing from them and were built and
 natural rock; a kid's edit is a kid cell, a bot's block is not natural), so a hill and a lake made with edits would test
 nothing. `findScene` therefore scans the real generated terrain (the same on the real server and in `FakeWorld`: seed 12345,
 gen 3) for two level road ends 36 to 64 columns apart on one row with a natural hill of at least 6 above the ends and at least 5
-water columns between. On this world it picks ends at (300, 122, 360) and (348, 123, 360): hill 9 over 23 columns, lake 8
-columns (identical on the real server and the fake, measured). The two "districts" are one `road-end` tag each, written by two
+water columns between, **and only accepts a scene the roads planner really builds** (`accept`: `buildable` runs the router,
+`fitBridge`, the generators and the plan walk on the fake world, which is the server's terrain). The first pick on this world,
+ends (300, 122, 360) and (348, 123, 360), is a lake at the foot of a steep hill: the planner finds it `too-steep` (and before the
+router fix, `bridge-below-ground`), so the bot never plans and the leg only times out after 30 minutes. The leg searches the one
+area that holds a buildable scene, `{ x0: 310, x1: 348, z0: 264, z1: 268 }`: ends (346, 129, 268) and (410, 129, 268) (standing
+cells 347 and 409), a hill 7 high over 23 columns, a lake 5 columns wide on the straight line; the road is ground 57 columns, a
+pier bridge 10, ground 6 (identical on the real server and the fake, measured). No scene on this terrain makes the router bore:
+it goes round the hill (the "inside the hill" count in the walk line is the cut, not a tunnel), so the tunnel is tested by the
+fake-world integration (`roads-engine.test.ts`), not by this leg. The two "districts" are one `road-end` tag each, written by two
 bots: the leg does not build City districts (that takes 25 minutes each); what the roads bot reads of a City is exactly those tags.
 
 **Interfaces (exact):**
@@ -7186,7 +7573,8 @@ export interface Cell extends Col { y: number }
 export interface World { getBlock(x: number, y: number, z: number): number }
 export interface Scene { a: Cell; b: Cell; approachA: Cell; approachB: Cell; wet: number; hill: number; wetCols: Col[]; hillCols: Array<Col & { top: number }> }
 export function groundOf(w: World, x: number, z: number): { y: number; wet: boolean };
-export function findScene(w: World, o: { avoid: Col; avoidR?: number; area?: { x0: number; x1: number; z0: number; z1: number }; minHill?: number; minWet?: number }): Scene | null;
+export function findScene(w: World, o: { avoid: Col; avoidR?: number; area?: { x0: number; x1: number; z0: number; z1: number }; minHill?: number; minWet?: number; accept?: (s: Scene) => boolean }): Scene | null;
+export function buildable(world: WorldView, s: Scene, half?: number): boolean;     // the roads planner's router, fitBridge, generators and plan walk build a road between the scene's standing cells
 export function standable(w: World, x: number, y: number, z: number): boolean;
 export function walkCheck(w: World, footprint: ReadonlySet<string>, from: Cell, to: Cell): Cell[] | null;   // null: no way
 export function dilate(cols: Iterable<Col>, r: number): Set<string>;
@@ -7210,6 +7598,10 @@ Create `bots/test/roads-scene.ts`:
  *   sees it. It is independent of the bot's own `verifyRoute`, and confined to the link's footprint so it cannot go round.
  */
 import { blockName, isLiquidId, isSolidId } from 'minicraft-bot';
+import { verifyRoute } from '../src/build/planners/road-verify.js';
+import { plannedWorld } from '../src/build/planners/roads.js';
+import type { WorldView } from '../src/port.js';
+import { planRealRoad } from './build/road-real.js';
 
 export interface Col { x: number; z: number }
 export interface Cell extends Col { y: number }
@@ -7248,6 +7640,8 @@ export interface FindOpts {
 	/** The area searched (x0..x1, z0..z1); default 120..340, 150..360. */
 	area?: { x0: number; x1: number; z0: number; z1: number };
 	minHill?: number; minWet?: number;
+	/** Only a scene this accepts is returned (tried only for a scene that would be the best so far): `buildable`, so the leg's bot can plan it. */
+	accept?: (s: Scene) => boolean;
 }
 
 /** The shortest such scene (ties: the levellest ends, then the lowest z, x), or null. Deterministic for a given world. */
@@ -7282,15 +7676,20 @@ export function findScene(w: World, o: FindOpts): Scene | null {
 		if (hill < minHill || wetCols.length < minWet) continue;
 		const key = [d, Math.abs(a.y - b.y), z, x];
 		if (best && cmp(key, best.key) >= 0) continue;
-		best = {
-			key,
-			s: {
-				a: { x, y: a.y, z }, b: { x: x + d, y: b.y, z }, approachA: { x: x + 1, y: a.y + 1, z }, approachB: { x: x + d - 1, y: b.y + 1, z },
-				wet: wetCols.length, hill, wetCols, hillCols,
-			},
+		const s: Scene = {
+			a: { x, y: a.y, z }, b: { x: x + d, y: b.y, z }, approachA: { x: x + 1, y: a.y + 1, z }, approachB: { x: x + d - 1, y: b.y + 1, z },
+			wet: wetCols.length, hill, wetCols, hillCols,
 		};
+		if (o.accept && !o.accept(s)) continue;
+		best = { key, s };
 	}
 	return best?.s ?? null;
+}
+
+/** Whether the roads planner builds a road between the scene's two standing cells on `world` (the router, `fitBridge`, the generators and the plan walk): a scene it cannot build only makes the e2e leg wait out its budget. */
+export function buildable(world: WorldView, s: Scene, half = 2): boolean {
+	const r = planRealRoad(world, { x: s.approachA.x, z: s.approachA.z, y: s.a.y }, { x: s.approachB.x, z: s.approachB.z, y: s.b.y }, half);
+	return typeof r !== 'string' && verifyRoute(plannedWorld(world, r.ops), r.route, half).ok;
 }
 
 const cmp = (p: number[], q: number[]): number => {
@@ -7357,7 +7756,7 @@ Create `bots/test/build/roads-scene.test.ts`:
 // The roads e2e leg's helpers (test/roads-scene.ts) on the fake world: the scene it would pick, and the walk check that
 // decides whether a built link may be walked. The e2e leg can only run with a real server; these keep its instruments honest.
 import { describe, expect, it } from 'vitest';
-import { dilate, findScene, groundOf, standable, walkCheck, type Cell } from '../roads-scene.js';
+import { buildable, dilate, findScene, groundOf, standable, walkCheck, type Cell } from '../roads-scene.js';
 import { FakeWorld } from '../fake-port.js';
 
 const row = (x0: number, x1: number, z: number) => Array.from({ length: x1 - x0 + 1 }, (_, i) => ({ x: x0 + i, z }));
@@ -7397,6 +7796,22 @@ describe('findScene: a natural hill and a natural lake between two level ends', 
 	it('returns null when the terrain has no such place (demands no hill can meet)', () => {
 		expect(findScene(w, { avoid: { x: 256, z: 256 }, minHill: 200 })).toBeNull();
 	});
+});
+
+describe('findScene with `accept`: only a scene the roads planner builds', () => {
+	const w = new FakeWorld();
+	const avoid = { x: 256, z: 256 };
+	const area = { x0: 310, x1: 348, z0: 264, z1: 268 };
+
+	it("the first pick (a lake at the foot of a steep hill) cannot be built; the leg's scene can, and is what `accept` finds", () => {
+		expect(buildable(w, findScene(w, { avoid })!)).toBe(false);
+		const s = findScene(w, { avoid, area, accept: (c) => buildable(w, c) })!;
+		expect(s).not.toBeNull();
+		expect([s.a, s.b]).toEqual([{ x: 346, y: 129, z: 268 }, { x: 410, y: 129, z: 268 }]);
+		expect(buildable(w, s)).toBe(true);
+		expect(findScene(w, { avoid, area: { x0: 300, x1: 300, z0: 360, z1: 360 }, accept: (c) => buildable(w, c) })).toBeNull();
+		// Red on: a finder that ignores `accept` (the lake at the foot of the hill is picked again, and the leg times out after 30 minutes), or a `buildable` that does not run the planner's router, \`fitBridge\`, generators and plan walk (the first pick passes).
+	}, 120_000);
 });
 
 describe('walkCheck: the leg\'s walk, by the spec\'s rules, on a flat test world', () => {
@@ -7480,7 +7895,7 @@ describe('walkCheck: the leg\'s walk, by the spec\'s rules, on a flat test world
 ```bash
 cd $S/bots && npx vitest run test/build/roads-scene.test.ts
 ```
-Expected: `Tests  9 passed (9)` (1.5 s).
+Expected: `Tests  10 passed (10)` (about 10 s: the planner's router runs on each candidate scene).
 
 - [ ] **Step 3: Instrument check (mutants).** The walk check is the leg's verdict: if it cannot refuse a step of 2, a gap, a ceiling or a
 bypass, a passing leg proves nothing.
@@ -7496,6 +7911,8 @@ sed -i "s/return !isSolidId(id) \&\& !isLiquidId(id);/return !isSolidId(id);/" $
 sed -i "s/if (hill < minHill || wetCols.length < minWet) continue;/if (hill < 0) continue;/" $F; run "N5 no hill or lake demanded"; cp /tmp/rs.bak $F
 sed -i "s/if (a.wet || b.wet || Math.abs(a.y - b.y) > 1) continue;/if (a.wet || b.wet) continue;/" $F; run "N6 uneven ends"; cp /tmp/rs.bak $F
 sed -i "s/return out.reverse();/return out;/" $F; run "N7 path not reversed"; cp /tmp/rs.bak $F
+sed -i "s/if (o.accept \&\& !o.accept(s)) continue;//" $F; run "N10 accept ignored"; cp /tmp/rs.bak $F
+sed -i "s/return typeof r !== 'string' \&\& verifyRoute(plannedWorld(world, r.ops), r.route, half).ok;/return true;/" $F; run "N11 buildable always true"; cp /tmp/rs.bak $F
 sed -i "s/ < avoidR)) continue;/ < 0)) continue;/" $F; run "N8 no distance from the kid"; cp /tmp/rs.bak $F
 sed -i "s/if (prev.has(key(n)) || !standable(w, n.x, n.y, n.z)) continue;/if (prev.has(key(n))) continue;/" $F; run "N9 no floor test on a step"; cp /tmp/rs.bak $F
 run restored; diff /tmp/rs.bak $F && echo restored
@@ -7503,7 +7920,7 @@ run restored; diff /tmp/rs.bak $F && echo restored
 Expected (measured): N1 fails "refuses a step of 2"; N2 fails "refuses a step with no headroom"; N3 fails "stays on the link's
 footprint"; N4 fails "refuses a gap, and water underfoot"; N5 fails the two `findScene` tests that name the hill and the lake; N6
 fails the facts test; N7 fails the two path tests; N8 fails "is deterministic, and keeps 40 from the kid"; N9 fails five tests;
-restored `Tests  9 passed (9)`.
+N10 and N11 fail the `accept` test; restored `Tests  10 passed (10)`.
 
 - [ ] **Step 4: Write the e2e leg and register it.**
 
@@ -7539,7 +7956,8 @@ import type { Town } from '../src/build/engine/state.js';
 import type { Vec3 } from '../src/types.js';
 import { Kid } from './kid-client.js';
 import { removeBuild, scratchRoot, startServer, TOKEN } from './mcserver.js';
-import { dilate, findScene, groundOf, walkCheck, type Cell, type Col } from './roads-scene.js';
+import { FakeWorld } from './fake-port.js';
+import { buildable, dilate, findScene, groundOf, walkCheck, type Cell, type Col } from './roads-scene.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -7576,7 +7994,10 @@ export async function roadsLeg(c: RoadsLegCtx, budgetMs = 1_800_000): Promise<vo
 		for (const cell of pillar) c.check(await kid.place(cell, 'dirt'), `the kid placed his pillar cell ${cell.x},${cell.y},${cell.z}`);
 
 		// The scene: two level road ends with a natural hill and a natural lake between them, far from the kid.
-		const scene = findScene(kid.world, { avoid: { x: px, z: pz } });
+		// The area holds the one scene the planner builds on this terrain (the first pick, a lake at the foot of a steep hill, is too steep to route);
+		// `buildable` checks it on the fake world, which is the server's terrain (seed 12345, gen 3).
+		const fake = new FakeWorld();
+		const scene = findScene(kid.world, { avoid: { x: px, z: pz }, area: { x0: 310, x1: 348, z0: 264, z1: 268 }, accept: (s) => buildable(fake, s) });
 		if (!c.check(scene !== null, 'a site with a natural hill and lake between two level ends was found')) return;
 		const sc = scene!;
 		const hillTop = new Map(sc.hillCols.map((q) => [`${q.x},${q.z}`, q.top]));
@@ -7601,7 +8022,8 @@ export async function roadsLeg(c: RoadsLegCtx, budgetMs = 1_800_000): Promise<vo
 		});
 		const h = handle as TownHandle | null;
 		if (!c.check(h !== null, `the CLI started the roads bot: ${lines.join(' | ')}`) || !h) return;
-		const geo = kid.world.geotags;
+		// Through a bot's client: the server sends invisible tags (every road end and link is one) to bots only, never to the kid.
+		const geo = dA.world.geotags;
 		await geo.ready;
 		const links = () => geo.query({ type: 'link' });
 		const t0 = Date.now();
@@ -7624,7 +8046,7 @@ export async function roadsLeg(c: RoadsLegCtx, budgetMs = 1_800_000): Promise<vo
 		c.check(link.length === 1, `exactly one link tag was written, in ${secs} s (${link.length})`);
 		const lk: GeoTag | undefined = link[0];
 		c.check(!!lk && lk.data.refs instanceof Array && new Set(lk.data.refs as number[]).size === 2 && (lk.data.refs as number[]).includes(endA.id) && (lk.data.refs as number[]).includes(endB.id), `the link joins both ends (refs ${JSON.stringify(lk?.data.refs)})`);
-		c.check(!!lk && typeof lk.key === 'string' && lk.key.startsWith('link:'), `its key names the end it closes (${lk?.key})`);
+		c.check(!!lk && typeof lk.key === 'string' && lk.key.endsWith('/link'), `its key is <town>/<last element>/link (${lk?.key})`);
 		const view = { geotags: geo };
 		const fresh = (id: number) => geo.get(id)!;
 		c.check(!isOpenRoadEnd(view, fresh(endA.id)) && !isOpenRoadEnd(view, fresh(endB.id)), 'both ends read closed (a link references them)');
@@ -7760,10 +8182,10 @@ Edit `bots/test/e2e.ts` (header list, import, leg line; the leg runs in the defa
 ```bash
 cd $S/bots && npx tsc -p tsconfig.json --noEmit && npx eslint test
 ```
-Expected: no output errors. (This compiles with no roads bot at all: the leg names the command as a string and reads the plan only
-through the engine's `Town` types.)
+Expected: no output errors. (This compiles without the roads bot's registration: the leg names the command as a string and reads the plan only
+through the engine's `Town` types; the scene finder imports R3's planner files for `buildable`.)
 
-- [ ] **Step 5: Dry run without the roads bot (proves the scene, the server and the tags; run it before R3 lands, or skip).**
+- [ ] **Step 5: Dry run without the roads bot (proves the scene, the server and the tags; only on a tree where `roadsBot` is not registered yet, otherwise skip it: step 7 replaces it).**
 
 ```bash
 E=$(mktemp -d /tmp/plan-d-e2e.XXXXXX)
@@ -7771,12 +8193,12 @@ cd $S/bots && BOTS_E2E_SCRATCH=$E timeout 200 npx tsx test/e2e-roads.ts 2>&1 | t
 rm -rf $E
 ```
 Expected (measured): `mcserver pid <n> on http://127.0.0.1:<free port>`, four `ok` pillar lines, `ok a site with a natural hill and lake
-between two level ends was found`, `info scene: ends 300,122,360 and 348,123,360; hill 9 high over 23 columns, lake 8 columns`,
+between two level ends was found`, `info scene: ends 346,129,268 and 410,129,268; hill 7 high over 23 columns, lake 5 columns`,
 `ok two districts, two taggers, one open road end each`, then `ConfigError: unknown bot "roads"` and `FAIL roads`. The server is
 stopped by its pid (check: `kill -0 <pid>` says no such process). After R3 this step is replaced by step 7.
 
 - [ ] **Step 6: Docs.** Save the two scripts below (any scratch dir you own), then apply them to the worktree. `apply.py` aborts unless every
-`old` text occurs exactly once, so an edit that the text no longer matches is found immediately. It applies 19 edits:
+`old` text occurs exactly once, so an edit that the text no longer matches is found immediately. It applies 20 edits:
 `docs/geotags.md` (the linker recipe now names the real bot; the producers section gains the estate and roads subsections; the limits
 and the off-switch sentence), `docs/bots.md` (the `roads` row, the estate tagging, the architecture line, the state dirs),
 `bots/README.md` (the `roads` command, the estate tags, a new "The roads bot" section, the e2e `--only` list),
@@ -7784,9 +8206,10 @@ and the off-switch sentence), `docs/bots.md` (the `roads` row, the estate taggin
 `docs/bot-builders-guide.md` (Rule 1: the bridge-pier exception recorded as approved by Julien's bridge request, and the roads bot's
 strict kid rule and no `fastBuild`; the geotags pointers).
 
-`docedits.py`:
+`docedits.py` (the fence is `~~~` because the texts hold ``` fences of their own):
 
-```python
+<!-- file: $SCRATCH/docedits.py -->
+~~~python
 # (file, old, new) triples; each `old` must occur exactly once.
 EDITS = []
 def E(f, old, new): EDITS.append((f, old, new))
@@ -7836,12 +8259,22 @@ The `roads` bot (`bots/src/build/bots/roads.ts`, planner `planners/roads.ts`) re
 one `link` per road it has built and verified. The `link` is written once, when every run of the route is `done`
 with nothing skipped and the walk check (`verifyRoute`) passes; an abandoned or too-steep link writes nothing.
 
-- Key `link:<end key>`, `box` the start approach cell, `refs` `[end id, target id]`, and in `data`: `ends` (the two
-  producers' keys), `state: 'done'`, `runs`, `length`. Every update re-sends the full `data` (an update replaces it).
+- Key `<town>/<last element>/link` (the district's id, the road's last element, then `link`: the shape the engine's tag layer
+  parses, so a link whose road is gone is swept like any other tag), `box` the start approach cell, `refs` `[end id, target id]`,
+  and in `data`: `ends` (the two producers' keys), `districts` (the two districts it joins), `state: 'done'`, `runs`, `length`.
+  Every update re-sends the full `data` (an update replaces it). Only a bot's client sees it (the server sends invisible tags
+  to bots only).
 - At every cycle, and whenever a `road-end` or `door` tag is set, it re-resolves its own links by `data.ends`: a producer that
   re-created an end has a new id, so the link's `refs` are re-written, and the end never reads open again.
-- Its target is the nearest open road end of **another** district, else the nearest door with no `link`. One roads bot per
-  world: two could link the same end, and nothing arbitrates.
+- Its target is the nearest open road end of **another** district, else the nearest door with no `link`. **One link per pair
+  of districts**: two districts that already have a link (`data.districts`) are not joined again, however many open ends they
+  have (without it two City districts with 12 rim ends each would get a road per end, forever). One roads bot per world: two
+  could link the same end, and nothing arbitrates.
+- An end whose road failed is left alone for 1, 2, 4, 8, 16 minutes; a road that **left blocks behind** (any placed or cleared) is
+  never retried, because its debris is not natural and a second route would detour round it and build a mostly parallel road
+  (delete the end's entry from `endBackoff` in the state file to free it).
+- Other bots keep clear of a route only where it is built: a district planned across the unbuilt part of a route makes the road
+  skip those cells and end unverified (nothing of anyone's is overwritten). A known limit.
 
 ## Limits, and what the city bots use
 """)
@@ -7893,7 +8326,9 @@ next to water); water and gaps it crosses on a bridge, by span: a deck (up to 8)
 suspension bridge (over 60, up to 160). It checks the finished road by a walk (`verifyRoute`) and only then writes the link.
 
 - A road is at most 160 blocks, as wide as the narrower of its two ends (5 or 3), and never crosses the world's seam (an end
-  within 24 blocks of it is skipped). A failed or unroutable end is retried after 1, 2, 4, 8, 16 minutes.
+  within 24 blocks of it is skipped). A failed or unroutable end is retried after 1, 2, 4, 8, 16 minutes; a road that left blocks
+  behind is never retried (its debris would make a second route detour round it): delete the end's entry from `endBackoff` in
+  `bots/.state/roads/<target>/<world>/<name>.json` to free it. One link joins two districts, however many open ends they have.
 - **Strict kid rules** (any kid edit is a kid cell; plans keep 12 blocks away; the stop signal applies), so it never enters
   Noah's towns, and **no fast building** (`fastBuild` is off: a big bridge takes a while). Bridge piers are the one place
   it builds into water (Julien's bridge request; `docs/bot-builders-guide.md`, rule 1).
@@ -7940,7 +8375,11 @@ engine options only it uses. The pieces, each pure and tested on the fake world:
 What the engine does for it: `BotDef.anchor: 'end'` (the plan's anchor is the nearest open end; its `box` is one cell, so it
 walls nobody off, and kid radii come from each element's own columns), `BotDef.blastFx` (`tunnel_tnt`'s prime and boom
 instead of `flatten_tnt`), `TownPlan.link` (the end and target ids and keys), and `Op.over: 'water'` (a bridge pier into
-water: never lava, only in the link's own columns, each cell still judged by `judgeSafety`).
+water: never lava, only in the link's own columns, each cell still judged by `judgeSafety`). A road bot may also hover in water
+and under a roof, **only inside its own element's columns** (a pier's water, a tunnel's bore: otherwise every such edit was
+unreachable and skipped); every other bot keeps to open sky and dry air. A kid cell by any part of an element, however long
+(an arch or a suspension bridge is one element of up to 160 columns), abandons it before it starts, and a player within 16
+holds a blast only when it would really cut something.
 
 The kid rules are the strict ones and `fastBuild` is off (see the guide's rule 1). Run `cd bots && npx vitest run
 test/build` for all of it; the e2e leg `roads` (`test/e2e-roads.ts`) links two districts over a natural hill and lake on a
@@ -7951,6 +8390,10 @@ local server.
 E('bots/src/build/README.md',
 "Docks, piers and bridges are decks one block\n  above the water.",
 "Docks, piers and bridges are decks one block\n  above the water (the roads bot's bridge piers are the one placement into water: ops marked `over: 'water'`, guide rule 1).")
+
+E('docs/geotags.md',
+"Two linkers can both link one end; nothing arbitrates, and a second link is harmless.",
+"Two linkers can both link one end; nothing arbitrates, and a second link is harmless. (The roads bot is built on the build\n   engine, whose tag layer parses `<town>/<element>/<role>`, so it keys its link `<town>/<last element>/link` and keeps the\n   producers' keys in `data.ends`; a linker of your own may key its link as above.)")
 
 # ---- docs/bot-builders-guide.md
 E('docs/bot-builders-guide.md',
@@ -7974,14 +8417,15 @@ E('docs/bot-builders-guide.md',
 E('docs/bot-builders-guide.md',
 "doorX)` that lists the tags of every finished element, and `joinedAt`. See `planners/city-tags.ts`.",
 "doorX)` that lists the tags of every finished element, and `joinedAt`. See `planners/city-tags.ts` (a grid) or `planners/estate-tags.ts` (a boulevard).")
-```
+~~~
 
 
-`apply.py`:
+`apply.py` (saved beside `docedits.py`):
 
+<!-- file: $SCRATCH/apply.py -->
 ```python
-import sys
-sys.path.insert(0,'/tmp/plan-d-work')
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from docedits import EDITS
 root=sys.argv[1]
 for f,old,new in EDITS:
@@ -7995,7 +8439,7 @@ print(len(EDITS),'edits applied')
 
 
 ```bash
-python3 apply.py /home/julien/Projects/Minicraft/.claude/worktrees/roadbuilder      # expected: 19 edits applied
+python3 $SCRATCH/apply.py /home/julien/Projects/Minicraft/.claude/worktrees/roadbuilder      # expected: 20 edits applied
 cd /home/julien/Projects/Minicraft/.claude/worktrees/roadbuilder && git diff --stat -- docs bots/README.md bots/src/build/README.md
 ```
 Expected: five files changed. Then **read the roads sentences against the built bot** (the code wins; fix the doc, in the same commit):
@@ -8006,7 +8450,7 @@ grep -n "key:\|state:\|ends:\|runs\|length\|refs" bots/src/build/planners/road-t
 grep -rn "160\|24" bots/src/build/planners/roads.ts | head
 grep -n "roads" bots/panel/lib.ts
 ```
-Check: the key is `link:<end key>`; `data` has `ends`, `state: 'done'`, `runs`, `length`; the reach is 160 and the seam margin 24; the
+Check: the key is `<town>/<last element>/link`; `data` has `ends`, `districts`, `state: 'done'`, `runs`, `length`; the reach is 160 and the seam margin 24; the
 backoff is 1, 2, 4, 8, 16 minutes; the bot is `kidRules` strict with `fastBuild` false; the bridge kinds and spans match
 `chooseBridge` (deck up to 8, pier 9 to 24, arch 25 to 60, suspension over 60 up to 160). Also
 `grep -rn "road linker is not shipped" docs bots` must print nothing, and the estate sentences are already tested (14 tags).
@@ -8026,8 +8470,11 @@ Every `ok` line must be present: one link tag with both refs, both ends read clo
 walk exists and a bot walked it, no halt, no error, tagging never off, nothing within 12 of the pillar, the pillar intact, the kid
 sees every edit, and the second run: zero edits, the same owned cells, the same link tag id and revision.
 If a check fails, read `info` lines first (`link:` lists each element's status and progress; `walk:` says how many walk cells were
-over the lake and inside the hill, `0` and `0` means the road went round, which is allowed but means the scene did not test a
-bridge or a tunnel: then pick a scene with `minWet` and `minHill` raised, e.g. `findScene(..., { minHill: 8, minWet: 7 })`, and
+over the lake and inside the hill, counted on the straight line between the ends: the route curves, so the lake count is 0 on the
+current scene (measured: `walk: 67 cells, highest 137, 0 over the lake's columns, 44 inside the hill's columns`) and the hill's count is the cut,
+not a bore, because the router goes round hills on this terrain. The `link:` line is what says a bridge was built: `r0-ground … r1-bridge
+… r2-ground` (measured: `r0-ground done 175+190/175; r1-bridge done 100+0/100; r2-ground done 19+18/19`). No `r1-bridge` element means the
+road went round the water: allowed, but the scene then tested no bridge; pick another with `findScene(..., { minWet: 7, accept })` and
 record the new numbers in step 5's text).
 **Unverified until this step runs:** the real bot's behaviour against the real server (the build time, `town.status` becoming `done`,
 the link tag's exact shape), the physical walk by the SDK's straight-line `walkTo`, and the second run's idleness.
@@ -8058,7 +8505,7 @@ the repair with step 4 again, because repairs have repeatedly introduced defects
 cd /home/julien/Projects/Minicraft/.claude/worktrees/roadbuilder
 git status --short                                      # clean (no probe files, nothing under .claude/agent-memory)
 npm run build:bot                                       # the SDK dist; the bots import it
-(cd bots && npx vitest run)                             # record: Test Files / Tests (R6's scratch figure with R1 to R4 absent: 90 / 996; the real one is higher by their tests)
+(cd bots && npx vitest run)                             # record: Test Files / Tests (measured on the whole composed plan: 105 files / 1948 tests, base 88 / 973; R6's own scratch figure with R1 to R4 absent was 90 / 996)
 (cd bots && npx tsc -p tsconfig.json --noEmit)          # bots typecheck: no output
 (cd bots && npx eslint .)                               # bots lint: no output
 npx tsc -p tsconfig.json --noEmit                       # root typecheck: no output
@@ -8078,7 +8525,7 @@ git diff --stat 7465787..HEAD -- src server packages        # no game, server or
 git diff --name-only 7465787..HEAD | grep -v '^bots/\|^docs/' # nothing outside bots/ and docs/
 grep -rn "8080\|noah.leap-forward\|minicraft-server.leap\|\.env\.local" bots/test/e2e-roads.ts   # none
 grep -rn "kidRules: 'lenient'\|fastBuild: true" bots/src/build/bots/roads.ts                  # none (strict, off)
-grep -rn "over: 'water'" bots/src | grep -v "bridges.ts\|ops.ts\|engine.ts\|safety.ts"          # none: only the bridge generators set it
+grep -rn --include='*.ts' "over: 'water'" bots/src | grep -v "bridges.ts\|ops.ts\|engine.ts\|safety.ts"   # none: only the bridge generators set it
 ```
 Expected: the commands print nothing (the `git diff --stat` for `src server packages` must be empty).
 
@@ -8086,7 +8533,7 @@ Expected: the commands print nothing (the `git diff --stat` for `src server pack
 
 ```bash
 grep -rn "Red on:" bots/test | sed 's/^\([^:]*\):\([0-9]*\):.*Red on:/\1:\2  RED ON:/' > /tmp/red-on.txt; wc -l /tmp/red-on.txt
-grep -rLn "Red on:" $(git diff --name-only 7465787..HEAD | grep -E 'bots/test/.*\.test\.ts$')       # test files of the branch with NO Red on: a plan failure
+git diff --name-only --diff-filter=A 7465787..HEAD | grep -E 'bots/test/.*\.test\.ts$' | xargs grep -L "Red on:"   # test files the branch ADDED with NO Red on: a plan failure (the existing ones it edited are not listed)
 ```
 Expected: the second command lists nothing. Each reviewer receives `/tmp/red-on.txt` and the list of new test files
 (`git diff --name-only 7465787..HEAD | grep test`).

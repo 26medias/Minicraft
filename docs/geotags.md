@@ -116,7 +116,7 @@ The SDK keeps at most 4 requests in flight.
 
 ### A linker, step by step
 
-A bot that connects what others built (the road linker is not shipped; this is the recipe it would follow):
+A bot that connects what others built (the roads bot, `bots/src/build/bots/roads.ts`, follows this recipe, and adds a route, a walk check, tunnels and bridges on top of it):
 
 1. **Find the open ends, nearest first.** `nearest` has no "open" filter, so do it by hand: `query({ type: 'road-end',
    near })`, keep `isOpenRoadEnd(view, e)`, then sort by the distance from your point to `e.data.approach` (an array
@@ -131,7 +131,9 @@ A bot that connects what others built (the road linker is not shipped; this is t
    characters of `[A-Za-z0-9._/:-]`. Key the link on the **producer's key** (`link:${end.key}`) and add the producer's
    tagger when you link ends of several producers: a producer that re-creates its tag gets a new id, and a link that
    refs the dead id leaves the end reading open again, so a restarted linker finds its link by key and replaces it with
-   the new id. Two linkers can both link one end; nothing arbitrates, and a second link is harmless.
+   the new id. Two linkers can both link one end; nothing arbitrates, and a second link is harmless. (The roads bot is built on the build
+   engine, whose tag layer parses `<town>/<element>/<role>`, so it keys its link `<town>/<last element>/link` and keeps the
+   producers' keys in `data.ends`; a linker of your own may key its link as above.)
 5. **Read the errors.** `tag`, `updateTag` and `removeTag` reject with a `TagError` whose `.err` is the code (see "Who may
    do what"). `tagMany` never rejects: each result is `{ ok: true, tag }` or `{ ok: false, err }`, and the code is
    `r.err.err`. All four throw `NotConnectedError` **synchronously** (not a rejection) on a client that is closed or not
@@ -143,11 +145,12 @@ In `bots/`, the port mirrors this (`Body.tag / tagMany / updateTag / removeTag`,
 in `bots/test/fake-port.ts` (`FakeTagServer`, `attachTags`) implements the same rules, and `bots/test/e2e-geotags.ts`
 proves the fake and a real server print the same transcript.
 
-## Producers: the City and Smart City bots
+## Producers: the City, Smart City, Mansion and Roman bots, and the roads bot
 
-Both write invisible tags for what they build (`bots/src/build/planners/city-tags.ts`; the Village, Mansion and
-Roman bots write none). Keys are `<town-id>/<element-id>/<role>`: the district id is part of the key because
-segment ids repeat across districts.
+The City and Smart City bots write invisible tags for what they build (`bots/src/build/planners/city-tags.ts`), the
+Mansion and Roman bots those of their boulevard (`estate-tags.ts`, below), and the roads bot a `link` for each road it
+builds (below); the Village bot writes none. Keys are `<town-id>/<element-id>/<role>`: the district id is part of the
+key because segment ids repeat across districts.
 
 | Element, when it is **done** | Tags |
 |---|---|
@@ -175,6 +178,47 @@ segment ids repeat across districts.
   merging the bots before the server, or rolling the server back, never stops a live city bot. A sweep logs
   `geotag-swept` per tag.
 
+### The Mansion and Roman bots
+
+Both use one planner (`planners/estate.ts`) and one mapping (`planners/estate-tags.ts`, `withEstateTags`): the same rules
+as the City's (only an element built whole is tagged, by key, a restart makes zero creates, the stale sweep, best-effort).
+
+| Element, when it is **done** | Tags |
+|---|---|
+| a boulevard piece `street-m<i>` | its `road` (`segment` `m<i>`, `dir`, `half` 2); on the piece that holds the boulevard's first cell its `end-start`, on the piece that holds its last cell its `end-end` (type `road-end`) |
+| a building `b<n>-<kind>` | its `door`, when the blueprint has one (`facing`, `approach`, `building`) |
+
+- An end's box is the boulevard's first (or last) centre-line cell, at the road block (`plazaY`); `dir` points away from
+  the boulevard; `approach` is the cell just past it on the centre line, one above the road block. An end whose approach
+  would be off the world (north of z = 0, south of z = 511) is not tagged.
+- Both ends are always `open: true`, and these bots close nothing (`joinedAt` is null): the road to an older district starts
+  at the district's box rim, not at a boulevard end, so it joins no end. A boulevard end stays open until a linker (the
+  roads bot) links it.
+- A district is at most 8 pieces, 2 ends and 4 doors: **14 tags** (`bots/test/build/estate-tags.test.ts`).
+
+### The roads bot
+
+The `roads` bot (`bots/src/build/bots/roads.ts`, planner `planners/roads.ts`) reads `road-end` and `door` tags and writes
+one `link` per road it has built and verified. The `link` is written once, when every run of the route is `done`
+with nothing skipped and the walk check (`verifyRoute`) passes; an abandoned or too-steep link writes nothing.
+
+- Key `<town>/<last element>/link` (the district's id, the road's last element, then `link`: the shape the engine's tag layer
+  parses, so a link whose road is gone is swept like any other tag), `box` the start approach cell, `refs` `[end id, target id]`,
+  and in `data`: `ends` (the two producers' keys), `districts` (the two districts it joins), `state: 'done'`, `runs`, `length`.
+  Every update re-sends the full `data` (an update replaces it). Only a bot's client sees it (the server sends invisible tags
+  to bots only).
+- At every cycle, and whenever a `road-end` or `door` tag is set, it re-resolves its own links by `data.ends`: a producer that
+  re-created an end has a new id, so the link's `refs` are re-written, and the end never reads open again.
+- Its target is the nearest open road end of **another** district, else the nearest door with no `link`. **One link per pair
+  of districts**: two districts that already have a link (`data.districts`) are not joined again, however many open ends they
+  have (without it two City districts with 12 rim ends each would get a road per end, forever). One roads bot per world: two
+  could link the same end, and nothing arbitrates.
+- An end whose road failed is left alone for 1, 2, 4, 8, 16 minutes; a road that **left blocks behind** (any placed or cleared) is
+  never retried, because its debris is not natural and a second route would detour round it and build a mostly parallel road
+  (delete the end's entry from `endBackoff` in the state file to free it).
+- Other bots keep clear of a route only where it is built: a district planned across the unbuilt part of a route makes the road
+  skip those cells and end unverified (nothing of anyone's is overwritten). A known limit.
+
 ## Limits, and what the city bots use
 
 | Limit | Value |
@@ -197,13 +241,14 @@ A 4 × 4 district's `data` is 6,312 bytes in all and 97 bytes at most per tag, s
 are about 39 across every bot. A bot that reaches a cap gets `full` once, logs `geotags-off` and stops tagging for
 that session (`full` is sticky; `closed` and `timeout` are not); remove old tags with the operator recipe, or raise the
 caps in the server. Closing an older district's
-end is an update of an existing tag, so it never counts against a cap.
+end is an update of an existing tag, so it never counts against a cap. A Mansion or Roman district is at most 14 tags,
+and a link is one.
 
 ## Switching it off, and rolling back
 
 - **The site:** `localStorage.setItem('mc.hideGeotags', '1')` on a device stops it drawing tags (reload the page);
   `removeItem` brings them back. The site also draws nothing unless the server's `welcome` carried `tags`.
-- **The City bots** have no flag: they switch tagging off by themselves on the first refusal that retrying cannot cure
+- **The tagging bots** (City, Smart City, Mansion, Roman, roads) have no flag: they switch tagging off by themselves on the first refusal that retrying cannot cure
   (`full`, `denied`, `unsupported`, `not-yours`; not `closed` or `timeout`). To stop them tagging
   now, stop the bot (by its exact `mcbot-<name>` unit name, never a `minicraft-*` glob) or roll the server back.
 - **The server, the bots and the site:** the order (the server first, then the bots and the site), the backup of the

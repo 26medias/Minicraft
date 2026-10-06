@@ -24,6 +24,8 @@
  * - `landscaper`: the landscaper bot's CLI in-process on its own free-port server; see `e2e-landscaper.ts`.
  * - `geotags`: the geotag parity script on two real bots through `realPort` against its own server: the fake port's
  *   transcript (`geotag-script.ts`) must equal the real one; see `e2e-geotags.ts`.
+ * - `roads`: the roads bot's CLI in-process on its own free-port server: two districts' road ends with a natural hill and lake
+ *   between them are linked, the walk check passes, a second run makes zero edits; see `e2e-roads.ts`.
  *
  * Safety: never port 8080, never `~/minicraft-mp`, never the live URL. Servers are ours, stopped by
  * PID with SIGTERM. Every temp dir is under BOTS_E2E_SCRATCH, and only those are removed.
@@ -59,6 +61,7 @@ import { architectLeg } from './e2e-architect.js';
 import { foremanLeg } from './e2e-foreman.js';
 import { landscaperLeg } from './e2e-landscaper.js';
 import { geotagsLeg } from './e2e-geotags.js';
+import { roadsLeg } from './e2e-roads.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -803,6 +806,7 @@ async function main(): Promise<void> {
 		if (want('decorator')) await leg('decorator', 'the decorator CLI, engines down: ≥ 10 decoration cells, nothing on the kid pillar', () => decoratorLeg({ check, info }));
 		if (want('foreman')) await leg('foreman', 'the foreman CLI + a builder --join-plan, engines down: roads done and ≥ 1 lot built, nothing on the kid pillar', () => foremanLeg({ check, info }));
 		if (want('landscaper')) await leg('landscaper', 'the landscaper CLI, engines down: mines, crafts one Flattening TNT, blasts an area flat (±1), nothing within 12 of the kid pillar', () => landscaperLeg({ check, info }));
+		if (want('roads')) await leg('roads', 'the roads CLI: links two districts over a hill and a lake, the walk check passes, a second run makes zero edits, nothing near the kid pillar', () => roadsLeg({ check, info }));
 		if (want('geotags')) await leg('geotags', 'the geotag parity script: the fake port and a real server print the same transcript', () => geotagsLeg({ check, info }));
 	} finally {
 		try {

@@ -55,7 +55,7 @@ npm --prefix bots run bot -- <command> --target local|live [--world <uuid|name>]
 ```
 
 Commands: `companion` (the default when the first argument is a flag), `builder`, `decorator`,
-`village`, `town`, `city`, `smartcity`, `mansion`, `roman`, `helper`, `architect`, `foreman`, `landscaper`, `revert`. Without `--world` a command lists
+`village`, `town`, `city`, `smartcity`, `mansion`, `roman`, `roads`, `helper`, `architect`, `foreman`, `landscaper`, `revert`. Without `--world` a command lists
 the target's worlds and exits.
 
 | Flag | Commands | Meaning |
@@ -307,10 +307,36 @@ npm --prefix bots run bot -- city --target local|live --world <uuid|name> --name
 one level with very large buildings facing it on both sides (mansions; or the Colosseum once, a temple, villas and a
 port). They flatten with blasts, use the city's kid-help rule (Julien, 2026-10-05), and build fast: `placeMany`
 batches, every cell judged first. Each district starts beside the other build bots' districts in its world and joins
-the nearest by road. State: `bots/.state/<mansion|roman>/<target>/<world>/<name>.json`. e2e legs: `mansion`, `roman`.
+the nearest by road. Each finished boulevard piece, its two ends and each building's door are tagged as invisible
+geotags (`docs/geotags.md`; at most 14 a district), best-effort like the City's. State: `bots/.state/<mansion|roman>/<target>/<world>/<name>.json`. e2e legs: `mansion`, `roman`.
 
 ```bash
 npm --prefix bots run bot -- mansion|roman --target local|live --world <uuid|name> --name <n> [--skin <s>] \
+	[--when always|players] [--no-edits] [--i-deployed-the-server]
+```
+
+## The roads bot
+
+`roads` (`bots/src/build/bots/roads.ts`, planner `planners/roads.ts`): reads the geotags the City, Mansion and Roman bots
+write (`docs/geotags.md`), picks the nearest open road end and its target (another district's open end, else a door with
+no `link`), routes a road between them, builds it and writes a `link` tag. Where the two ends are at different heights it
+grades the road (at most 1 block of rise per 3 columns); a hill it bores through with tunnel TNT (only natural rock, never
+next to water); water and gaps it crosses on a bridge, by span: a deck (up to 8), piers (9 to 24), arches (25 to 60) or a
+suspension bridge (over 60, up to 160). It checks the finished road by a walk (`verifyRoute`) and only then writes the link.
+
+- A road is at most 160 blocks, as wide as the narrower of its two ends (5 or 3), and never crosses the world's seam (an end
+  within 24 blocks of it is skipped). A failed or unroutable end is retried after 1, 2, 4, 8, 16 minutes; a road that left blocks
+  behind is never retried (its debris would make a second route detour round it): delete the end's entry from `endBackoff` in
+  `bots/.state/roads/<target>/<world>/<name>.json` to free it. One link joins two districts, however many open ends they have.
+- **Strict kid rules** (any kid edit is a kid cell; plans keep 12 blocks away; the stop signal applies), so it never enters
+  Noah's towns, and **no fast building** (`fastBuild` is off: a big bridge takes a while). Bridge piers are the one place
+  it builds into water (Julien's bridge request; `docs/bot-builders-guide.md`, rule 1).
+- Run **one** roads bot per world: two could link the same end, and nothing arbitrates.
+- State: `bots/.state/roads/<target>/<world>/<name>.json`. e2e leg: `roads` (two districts' road ends with a natural hill and
+  lake between them: linked, the walk check passes, a second run makes zero edits). How it is built: `bots/src/build/README.md`.
+
+```bash
+npm --prefix bots run bot -- roads --target local|live --world <uuid|name> --name <n> [--skin <s>] \
 	[--when always|players] [--no-edits] [--i-deployed-the-server]
 ```
 
@@ -726,6 +752,6 @@ It needs `BOTS_E2E_SCRATCH` — there's no default — for the server build, its
 logs. A Laya leg runs automatically if Laya's health check passes at `127.0.0.1:8000`; otherwise
 it prints a clear `SKIP` line rather than failing. `-- --only <legs>` runs a comma-separated subset:
 `companion`, `idle`, `laya`, `cli`, `brain2-help`, `brain2-alone`, `brain2-mine`, `brain2-revert`,
-`brain2-follow-watch`, `brain2-cli`, `brain2-productive`, `builder`, `village`, `town`, `smartcity`, `mansion`, `roman`, `architect`,
+`brain2-follow-watch`, `brain2-cli`, `brain2-productive`, `builder`, `village`, `town`, `smartcity`, `mansion`, `roman`, `roads`, `architect`,
 `helper`, `decorator`, `foreman`, `landscaper`. The navigation leg runs alone:
 `BOTS_E2E_SCRATCH=<dir> node_modules/.bin/tsx bots/test/e2e-nav.ts`.

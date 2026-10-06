@@ -31,6 +31,12 @@ this guide disagree, the code wins: fix the guide in the same commit.
    pools): only into air, always last, and only where the water is walled in on its four sides and below (blocks, or
    the rest of the same pool; `contained`), so it never spreads. Never lava. Each cell goes through `checkPlace` like
    any block.
+   **Fourth (Julien, 2026-10-05, his bridge request): the `roads` bot's bridge piers may stand in water.** Only ops a bridge
+   generator marks `over: 'water'`, never lava, only inside the link's own columns, and each placement still goes through
+   `judgeSafety` and the Tripwire; nothing ever breaks water, and no other bot builds into it.
+   **The `roads` bot has the strict kid rule and no fast building.** Julien granted it neither the lenient rule nor
+   `fastBuild`: any kid edit is a kid cell, plans keep 12 blocks away, the stop signal applies (it never enters Noah's
+   towns), and big bridges are slow. One line each (`kidRules` in `planners/roads.ts`, `fastBuild` in its `BotDef`) switches them, with his say-so.
 2. **Never touch the live server from tests or agents.** Never `minicraft-server.leap-forward.ca`, never port 8080
    (`loadConfig` refuses it), never `~/minicraft-mp/` (the live database and `~/minicraft-mp/token`), never the live
    token (`MC_LIVE_TOKEN`, `bots/.env.live`). Tests start their own `mcserver` on a free port. Never SIGKILL the
@@ -673,12 +679,12 @@ Read [`docs/geotags.md`](geotags.md) (the contract, the standard types, the open
   are different: log them, keep tagging, and let the next reconcile redo the work. A bot must keep working against a
   server that has no tags.
 - **A bot that links what others built** (finds open road ends, writes `link` tags) follows the recipe in
-  `docs/geotags.md` ("A linker, step by step").
+  `docs/geotags.md` ("A linker, step by step"); the `roads` bot (`bots/src/build/bots/roads.ts`) is the shipped example.
 - **Test** against `FakeTagServer` (`bots/test/fake-port.ts`: `attachTags(body, world, name)`); `rejectAll` and
   `supported = false` simulate a refusing and an old server. Its parity with the real server is the e2e leg
   `geotags` (`BOTS_E2E_SCRATCH=<scratch> npm --prefix bots run e2e -- --only geotags`).
 - **A new planner that wants tags** sets `Planner.tags` (`planners/planner.ts`, `PlannerTags`): a pure `wanted(town,
-  doorX)` that lists the tags of every finished element, and `joinedAt`. See `planners/city-tags.ts`.
+  doorX)` that lists the tags of every finished element, and `joinedAt`. See `planners/city-tags.ts` (a grid) or `planners/estate-tags.ts` (a boulevard).
 
 ## How do I find a site or reshape terrain?
 

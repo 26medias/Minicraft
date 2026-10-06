@@ -77,8 +77,10 @@ bot of very large buildings is a layout and a `BotDef`: copy `bots/roman.ts`.
 ## Geotags
 
 A planner may describe the district's geotags (`Planner.tags`, `PlannerTags` in `planners/planner.ts`); the engine
-(`engine/tagging.ts`) makes them. Today the City and Smart City bots do (`withCityTags` in `planners/city-tags.ts`,
-applied in `bots/city.ts` and `bots/smartcity.ts`); the others leave their districts untagged. The contract and the
+(`engine/tagging.ts`) makes them. Today the City and Smart City bots do (`withCityTags` in `planners/city-tags.ts`, applied in `bots/city.ts` and
+`bots/smartcity.ts`), and so do the Mansion and Roman bots (`withEstateTags` in `planners/estate-tags.ts`, applied in
+`bots/mansion.ts` and `bots/roman.ts`: a `road` per boulevard piece, a `road-end` at each end, a `door` per building);
+the roads bot writes `link` tags (`planners/road-tags.ts`); the village and town bots leave their districts untagged. The contract and the
 standard types are in [`docs/geotags.md`](../../../docs/geotags.md).
 
 - **`wanted(town, doorX)`** is pure: the tags of every element that is `done` with nothing skipped, all of them, every
@@ -105,6 +107,34 @@ bigger too (1,200 cells). Every cell is still judged as a single place would be 
 buffer, kid bodies, the stop signal, `--no-edits`, the Tripwire); a cell a kid or the bot stands in goes to the
 block-by-block pass. Julien approved super-human speed for the Mansion and Roman bots (2026-10-05). Use it for very
 large buildings: block by block, a palace would take about ten hours.
+
+## The roads bot
+
+`roads` links what the other bots built. It is a planner like any other (`planners/roads.ts`, `roadPlanner()`), plus a few
+engine options only it uses. The pieces, each pure and tested on the fake world:
+
+| Piece | File | Does |
+|---|---|---|
+| profile | `library/road-profile.ts` `gradeProfile` | the road height per column: at most 1 block of rise per 3 columns, minimal cut and fill, ends exact; `null` is too steep |
+| router | `planners/road-router.ts` `routeRoad` | A* over columns (40,000 nodes) into runs: `ground`, `tunnel`, `bridge`; `unroutable` or `too-steep` otherwise |
+| walk check | `planners/road-verify.ts` `verifyRoute` | each step up at most 1, headroom, no liquid underfoot, no gap; run on the plan and again after building |
+| tunnels | `library/road-tunnel.ts` `tunnelOps` | `null` ops for the prism (width `2·half+1`, 4 high), then floor and lamps; rejected next to liquid or a cave |
+| bridges | `library/bridges.ts` `chooseBridge`, `bridgeOps` | `deck`, `pier`, `arch`, `suspension` by span; placements into water carry `over: 'water'` |
+| graded paving | `engine/ops.ts` `gradedOps` | clears down to the surface, places it, fills under it, a riser at each step |
+| tags | `planners/road-tags.ts` `roadLinkTags` | the `link` tag, written once the whole route is `done` and verified |
+
+What the engine does for it: `BotDef.anchor: 'end'` (the plan's anchor is the nearest open end; its `box` is one cell, so it
+walls nobody off, and kid radii come from each element's own columns), `BotDef.blastFx` (`tunnel_tnt`'s prime and boom
+instead of `flatten_tnt`), `TownPlan.link` (the end and target ids and keys), and `Op.over: 'water'` (a bridge pier into
+water: never lava, only in the link's own columns, each cell still judged by `judgeSafety`). A road bot may also hover in water
+and under a roof, **only inside its own element's columns** (a pier's water, a tunnel's bore: otherwise every such edit was
+unreachable and skipped); every other bot keeps to open sky and dry air. A kid cell by any part of an element, however long
+(an arch or a suspension bridge is one element of up to 160 columns), abandons it before it starts, and a player within 16
+holds a blast only when it would really cut something.
+
+The kid rules are the strict ones and `fastBuild` is off (see the guide's rule 1). Run `cd bots && npx vitest run
+test/build` for all of it; the e2e leg `roads` (`test/e2e-roads.ts`) links two districts over a natural hill and lake on a
+local server.
 
 ## Add a building
 
@@ -252,7 +282,7 @@ one with choices.
   and places into it only for a planner whose `lotLimits` sets
   `shallowWater` (the estate bots, Julien's exception: water at most 3 deep in a lot, filled with the foundation
   first; see the guide's rule 1). Docks, piers and bridges are decks one block
-  above the water. `terrain.surface(x, z)` says `'liquid'` for water and stops there, so it does **not** check kids
+  above the water (the roads bot's bridge piers are the one placement into water: ops marked `over: 'water'`, guide rule 1). `terrain.surface(x, z)` says `'liquid'` for water and stops there, so it does **not** check kids
   for a water cell. Judge every cell over water with **`terrain.deck(x, z)`** instead: the deck's y, or why not
   (`'land'`, `'spawn'`, `'builds'`, `'kid-cells'`). Draw a pier or a quay as a road: `roadOps` paves the land cells
   and decks the water cells.

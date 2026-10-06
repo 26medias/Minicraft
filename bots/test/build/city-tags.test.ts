@@ -168,7 +168,27 @@ describe('city tags: the road to an older district', () => {
 		const closed = cityTags(t, doors).filter((x) => x.type === 'road-end' && x.data.open === false);
 		expect(closed.map((x) => x.key)).toEqual(['tn1/street-h1-0/end-w']);
 		expect(cityTags(t, doors).filter((x) => x.type === 'road-end' && x.data.open === true).length).toBe(11);
-		// Red on: closing every end, none, or the farthest; or closing before the road is built.
+		// Red on: closing every end, none, or the farthest; or closing before the road is built. (The nearest-of-two choice is the next test.)
+	});
+
+	it('at a grid corner, two ends qualify and only the nearer one (end-w) is closed', () => {
+		const t = district(2);
+		const g = t.plan.grid!;
+		const w = rimEnds(g).find((e) => e.owner === 'street-h0-0' && e.role === 'end-w')!;
+		const n = rimEnds(g).find((e) => e.owner === 'street-h0-0' && e.role === 'end-n0')!;
+		// The road starts one block inside from end-w's approach: both ends are within the radius, end-w is nearer
+		// (and is listed first, so a pick of the last end inside the radius would choose end-n0).
+		const from = { x: w.approach.x + 1, z: w.approach.z };
+		const dist = (e: typeof w) => Math.hypot(e.approach.x - from.x, e.approach.z - from.z);
+		expect(dist(w)).toBeLessThanOrEqual(12);
+		expect(dist(w)).toBeLessThan(dist(n));
+		expect(dist(n)).toBeLessThanOrEqual(12);
+		withConnector(t, [from, { x: from.x, z: from.z - 1 }, { x: from.x, z: from.z - 2 }]);
+		const ends = cityTags(t, doors).filter((x) => x.type === 'road-end' && x.key.startsWith('tn1/street-h0-0/'));
+		const closed = ends.filter((x) => x.data.open === false).map((x) => x.key);
+		expect(closed).toEqual(['tn1/street-h0-0/end-w']);
+		expect(ends.find((x) => x.key === 'tn1/street-h0-0/end-n0')!.data.open).toBe(true);
+		// Red on: dropping `d < bestD` in closedEnd (the last end inside the radius is closed, not the nearest).
 	});
 
 	it('a road that starts far from every end closes none', () => {

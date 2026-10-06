@@ -480,6 +480,12 @@ function shape(facts: RoadFacts, path: Col[], start: End, goal: End, half: numbe
 			continue;
 		}
 		const refused: Col[] = [];
+		// A bridge or tunnel is drawn straight: a bend at its end leaves the pivot's footprint corner uncovered, so those pivots are blocked.
+		for (const p of pieces) {
+			if (p.kind === 'ground') continue;
+			if (p.b < n - 1 && p.b > p.a && dir(p.b) !== dir(p.b - 1)) refused.push(path[p.b]);
+			if (p.a > 0 && p.b > p.a && dir(p.a - 1) !== dir(p.a)) refused.push(path[p.a]);
+		}
 		for (const p of pieces) {
 			const cols = path.slice(p.a, p.b + 1);
 			if (p.kind === 'bridge' && cols.some((_, j) => y[p.a + j] - real[p.a + j] > C.PIER_MAX)) return { err: 'unroutable' };

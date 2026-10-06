@@ -223,14 +223,18 @@ describe('routeRoad: tunnel threshold and bends over water', () => {
 		expect(kinds(routeRoad(fnFacts({ ground: ridge(6, 8) }), S, e, 1))).toContain('tunnel');
 	});
 
-	// Red on: `joins` always true (a bridge run would span a bend; the generators assume collinear columns).
-	it('a route forced to bend over water splits its bridge runs at the bends, each run straight', () => {
+	// Red on: shape() not refusing the pivot of a bend at a bridge's end (the route is accepted and the plan walk then fails
+	// at the footprint corner: road-bend.test.ts, road-bend-plan.test.ts). A bend over water has no straight cross-section
+	// to draw, so the only way past the wall is refused; with room to bend on land the route is found, every run straight.
+	it('a bend forced over water is refused (unroutable); with room to bend on land the bridge is one straight run', () => {
 		const lake = (x: number) => (x >= 110 && x <= 140 ? 64 : null);
 		const g = (x: number) => (x >= 110 && x <= 140 ? 50 : 64);
-		const blocked = (x: number, z: number) => (x >= 119 && x <= 122 && z >= 160 && z <= 211) || ((x <= 108 || x >= 142) && Math.abs(z - 200) > 4);
 		const e = { x: 150, z: 200, y: 64 };
-		const r = check(routeRoad(fnFacts({ ground: g, water: lake, blocked }), S, e, 1), S, e);
-		expect(r.runs.filter((u) => u.kind === 'bridge').length).toBeGreaterThan(1);
+		const ring = (x: number, z: number) => (x >= 119 && x <= 122 && z >= 160 && z <= 211) || ((x <= 108 || x >= 142) && Math.abs(z - 200) > 4);
+		expect(routeRoad(fnFacts({ ground: g, water: lake, blocked: ring }), S, e, 1)).toEqual({ err: 'unroutable' });
+		const open = (x: number, z: number) => x >= 119 && x <= 122 && z >= 160 && z <= 211;
+		const r = check(routeRoad(fnFacts({ ground: g, water: lake, blocked: open }), S, e, 1), S, e);
+		expect(r.runs.filter((u) => u.kind === 'bridge').length).toBeGreaterThanOrEqual(1);
 	});
 });
 

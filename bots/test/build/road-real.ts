@@ -10,8 +10,8 @@ import type { WorldView } from '../../src/port.js';
 export interface RoadEnd { x: number; z: number; y: number }
 
 /** The road the planner would make between two standing columns (`y` is the road block), or why it makes none. */
-export function planRealRoad(world: WorldView, start: RoadEnd, goal: RoadEnd, half: number): { route: Route; ops: Op[] } | string {
-	const f = new WorldFacts(world, () => false);
+export function planRealRoad(world: WorldView, start: RoadEnd, goal: RoadEnd, half: number, blocked: (x: number, z: number) => boolean = () => false): { route: Route; ops: Op[] } | string {
+	const f = new WorldFacts(world, blocked);
 	const read = warm(f, { x0: Math.min(start.x, goal.x) - 25, x1: Math.max(start.x, goal.x) + 25, z0: Math.min(start.z, goal.z) - 24, z1: Math.max(start.z, goal.z) + 24 });
 	while (!read.next().done) { /* the columns, in slices */ }
 	const found = routeRoad(f, start, goal, half);

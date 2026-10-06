@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-	botArgs, isLegacyUnit, isLogOf, isPanelUnit, isStoppableUnit, isValidName, isValidSkin, parseAvailableCommands, parseUnitCommand,
-	parseWorlds, personalityCard, personalityCards, summarizeLog, systemdRunArgv, unitFor, validateStart, type StartSpec,
+	BOT_TYPES, GROUPS, SKIN_IDS, botArgs, isLegacyUnit, isLogOf, isPanelUnit, isStoppableUnit, isValidName, isValidSkin, parseAvailableCommands, parseUnitCommand,
+	parseWorlds, personalityCard, personalityCards, summarizeBuildState, summarizeLog, systemdRunArgv, unitFor, validateStart, type StartSpec,
 } from '../panel/lib.js';
 import { PIP, REX } from '../src/brain2/data/personalities.data.js';
 
@@ -168,5 +168,73 @@ describe('log summary', () => {
 		expect(s.cap).toMatchObject({ builds: 12, max: 12 });
 		expect(s.decisions[0]).toMatchObject({ choice: 'block-2', option: 'wall', engine: 'jev', ms: 140, other: 'laya: block-1' });
 		expect(s.movement[0].k).toBe('fly-blocked');
+	});
+});
+
+describe('place builders', () => {
+	const PLACES = ['city', 'roman', 'roads', 'mansion', 'smartcity', 'town'];
+	it('offers every place builder with a title, a blurb and a known group', () => {
+		for (const id of PLACES) {
+			const t = BOT_TYPES.find((x) => x.id === id);
+			expect(t, id).toBeDefined();
+			expect(t!.title && t!.blurb).toBeTruthy();
+			expect(t!.townState).toBe(true);
+			expect(GROUPS.some((g) => g.id === t!.group)).toBe(true);
+		}
+		expect(new Set(BOT_TYPES.map((t) => t.id)).size).toBe(BOT_TYPES.length);
+	});
+	it('starts a road builder like any foreman-family bot', () => {
+		const spec = validateStart({ type: 'roads', name: 'Road Builder', skin: SKIN_IDS[0], target: 'local', world: WORLD }, { types: ['roads'], whenSupported: false });
+		expect('error' in spec).toBe(false);
+		expect(botArgs(spec as StartSpec).slice(0, 3)).toEqual(['roads', '--target', 'local']);
+	});
+	const file = (extra: Record<string, unknown> = {}) => ({
+		v: 1, past: [{}], pastKinds: ['church', 'church', 'house'], owned: { a: 1, b: 2 },
+		town: {
+			id: 'd2', style: 'modern', status: 'building', t: 5, plan: { buildings: [{}, {}], grid: { n: 3 } },
+			elements: [
+				{ id: 'e1', kind: 'street', label: 'street', status: 'done', next: 4, ops: [1, 2, 3, 4] },
+				{ id: 'e2', kind: 'building', label: 'tower', status: 'building', next: 1, ops: [1, 2, 3, 4] },
+				{ id: 'e3', kind: 'building', label: 'park', status: 'todo' },
+				{ id: 'e4', kind: 'building', label: 'villa', status: 'abandoned', why: 'kid cell' },
+			],
+		},
+		...extra,
+	});
+	it('folds a district into counts and per-element progress, without the ops', () => {
+		const s = summarizeBuildState(file(), 1000)!;
+		expect(s.district!.counts).toEqual({ todo: 1, building: 1, done: 1, abandoned: 1 });
+		expect(s.district!.elements.find((e) => e.id === 'e2')!.progress).toBe(0.25);
+		expect(s.district!.grid).toBe(3);
+		expect(s.pastDistricts).toBe(1);
+		expect(s.kinds).toEqual({ church: 2, house: 1 });
+		expect(s.ownedCells).toBe(2);
+		expect(JSON.stringify(s)).not.toContain('"ops"');
+	});
+	it('reports a road link and only the failed ends still waiting', () => {
+		const s = summarizeBuildState(file({
+			endBackoff: { 'a:1': { n: 2, until: 5000 }, 'b:2': { n: 1, until: 10 }, 'c:3': { n: 9, until: Number.MAX_SAFE_INTEGER } },
+			town: { id: 'r', style: 'road', status: 'building', t: 1, plan: { link: { districts: ['d1', 'd2'], verified: false, why: 'gap at x=4' } }, elements: [] },
+		}), 1000)!;
+		expect(s.district!.link).toEqual({ districts: ['d1', 'd2'], verified: false, why: 'gap at x=4' });
+		expect(s.backoff).toEqual([{ ref: 'a:1', n: 2, until: 5000 }, { ref: 'c:3', n: 9, until: null }]);
+	});
+	it('survives junk and an idle bot', () => {
+		expect(summarizeBuildState(null, 0)).toBeNull();
+		expect(summarizeBuildState({ v: 2 }, 0)).toBeNull();
+		expect(summarizeBuildState({ v: 1, town: null, past: [], owned: {} }, 0)!.district).toBeNull();
+	});
+	it('reads road plans and walk checks from the log tail', () => {
+		const tail = [
+			{ k: 'start', t: 1, bot: 'roads' },
+			{ k: 'road-plan', t: 2, kind: 'door', length: 40, runs: [['road', 30], ['bridge', 10]] },
+			{ k: 'road-verified', t: 3, ok: false, why: 'gap' },
+		].map((l) => JSON.stringify(l)).join('\n');
+		const s = summarizeLog(tail, null, null);
+		expect(s.kind).toBe('builder');
+		if (s.kind === 'builder') {
+			expect(s.roadPlans[0]).toMatchObject({ kind: 'door', length: 40, runs: 'road 30 · bridge 10' });
+			expect(s.roadChecks[0]).toMatchObject({ ok: false, why: 'gap' });
+		}
 	});
 });

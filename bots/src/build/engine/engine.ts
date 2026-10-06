@@ -31,15 +31,18 @@ import type { BotDef } from '../bots/bot.js';
 import { BOT_DEFS } from '../bots/index.js';
 import type { SearchCtx } from '../planners/planner.js';
 import { rulesSelector, type Selector } from '../selectors/selector.js';
-import { streetCols, type Box, type Col } from './geometry.js';
+import { ck, streetCols, type Box, type Col } from './geometry.js';
 import { KID_BUILD_GAP, LenientOwnership, nearBuild, type KidBuild } from './kid-builds.js';
 import { buildingOps, contained, floorColsOf, lampOps, LIQUID_NAMES, waterFillOps, type Op } from './ops.js';
-import { loadTownFile, nearKidOf, saveTownFile, type Town, type TownElement, type TownFile } from './state.js';
+import { backoffBook, loadTownFile, nearKidOf, saveTownFile, type Town, type TownElement, type TownFile } from './state.js';
 import { createTagger, type Tagger } from './tagging.js';
 import { KidMap, lotProblem, Terrain } from './terrain.js';
 
 /** How far beyond a city's box its kid builds are looked for (and get a path: planners/city.ts LINK_RANGE). */
 const LINK_RANGE = 40;
+
+/** How far past an element's own columns a road bot (anchor 'end') looks for Noah's builds and kid cells. */
+export const ELEMENT_REACH = 24;
 
 /** Reach used to decide whether to move: a little under PLACE_MAX. */
 const REACH = 4.4;
@@ -147,6 +150,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 	const paused = () => gate.paused();
 	const pace = o.paceMs ?? 650;
 	const file = loadTownFile(o.statePath);
+	const backoff = backoffBook(file, clock);
 	// A city lets a kid help (kid-builds.ts): only his real builds are kid cells; it never pauses when he breaks a block.
 	const lenient = planner.kidRules === 'lenient' ? new LenientOwnership(o.world, () => file.owned, o.shared ? () => o.shared!.cells() : undefined) : null;
 	const own: Ownership = lenient ?? new Ownership(o.world, () => file.owned, o.shared ? () => o.shared!.cells() : undefined);
@@ -159,6 +163,25 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		if (!lenient || (!force && builtAt !== -Infinity && clock() - builtAt < REFRESH_MS)) return;
 		kidBuilds = lenient.refresh(o.world, centre, r);
 		builtAt = clock();
+	};
+	/**
+	 * Where an element's look-out for Noah's builds is centred and how far it reaches: the district for most bots; for a
+	 * road bot (anchor 'end', whose plan box is one cell, the road may run 160 blocks) the element's own columns and
+	 * ELEMENT_REACH around them.
+	 */
+	const lookOuts = new WeakMap<TownElement, { centre: Col; r: number }>();
+	const refreshAround = (t: Town, e: TownElement, cityR: number, force = false) => {
+		let s = lookOuts.get(e);
+		if (!s) {
+			const cols = o.def.anchor === 'end' ? elementCols(e) : [];
+			if (cols.length) {
+				const x0 = Math.min(...cols.map((c) => c.x)), x1 = Math.max(...cols.map((c) => c.x));
+				const z0 = Math.min(...cols.map((c) => c.z)), z1 = Math.max(...cols.map((c) => c.z));
+				s = { centre: { x: Math.round((x0 + x1) / 2), z: Math.round((z0 + z1) / 2) }, r: Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2) + ELEMENT_REACH };
+				lookOuts.set(e, s);
+			}
+		}
+		refreshBuilds(s?.centre ?? t.plan.centre, s?.r ?? cityR, force);
 	};
 	const stop = new StopSignal(LIMITS.STOP_SIGNAL_MS);
 	const trip = new Tripwire();
@@ -289,9 +312,11 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		// A packed bot that found nothing next to its last district tries next to each other district in turn.
 		const pool = o.def.packed && ownLast ? [ownLast, ...olderCities.filter((b) => b !== ownLast)] : [];
 		const last = pool.length ? pool[failedPlans % pool.length] : ownLast;
-		const anchor = last
-			? { x: Math.round((last.x0 + last.x1) / 2), z: Math.round((last.z0 + last.z1) / 2) }
-			: kid ? { x: Math.round(kid.x), z: Math.round(kid.z) } : { x: Math.round(o.spawn.x), z: Math.round(o.spawn.z) };
+		const from = kid ? { x: Math.round(kid.x), z: Math.round(kid.z) } : { x: Math.round(o.spawn.x), z: Math.round(o.spawn.z) };
+		// A bot whose plan is a line between things already in the world (anchor 'end') lets its planner say where to look from.
+		const hinted = o.def.anchor === 'end' ? ((await planner.anchor?.({ world: o.world, from, spawn: o.spawn, backoff, clock })) ?? null) : null;
+		if (stopped) return null;
+		const anchor = hinted ?? (last ? { x: Math.round((last.x0 + last.x1) / 2), z: Math.round((last.z0 + last.z1) / 2) } : from);
 		const maxR = o.maxRadius ?? o.def.searchRadius ?? 90;
 		let lastTer: Terrain | null = null;
 		stats.current = `looking for a place for a ${what}`;
@@ -306,7 +331,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			lastTer = ter;
 			// The style drawn for this attempt (every bot draws, as before the refactor: the rng stream depends on it).
 			const style = styleOverride ?? styles[Math.floor(o.rng() * styles.length) % styles.length];
-			const ctx: SearchCtx = { world: o.world, own, spawn: o.spawn, anchor, minR, maxR: R, terrain: ter, style, styleOverride, styles, rng: o.rng, blasting, pastKinds: file.pastKinds ?? [] };
+			const ctx: SearchCtx = { world: o.world, own, spawn: o.spawn, anchor, minR, maxR: R, terrain: ter, style, styleOverride, styles, rng: o.rng, blasting, pastKinds: file.pastKinds ?? [], backoff };
 			const r = await drive(planner.search(ctx), new Slicer(), () => !stopped);
 			if (!r) return null;
 			if (!('counts' in r)) {
@@ -318,6 +343,8 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		}
 		if (!found || !lastTer) {
 			failedPlans++;
+			// A road bot's search records the ends it gave up on: keep them across a restart.
+			if (o.def.anchor === 'end') save();
 			return null;
 		}
 		failedPlans = 0;
@@ -366,20 +393,24 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		o.log({ k: 'unstick', t: clock(), level: 3, how: sky ? 'teleport to open sky' : 'teleport up', at: { x: p.x, y: p.y, z: p.z }, to: up, why });
 	}
 
-	/** A spot to hover at, within reach of `cell`, clear of the body and of cells still to be placed; nearest first. */
-	function hoverSpot(cell: Vec3, pending: ReadonlySet<string>): Vec3 | null {
+	/**
+	 * A spot to hover at, within reach of `cell`, clear of the body and of cells still to be placed; nearest first. Only
+	 * under open sky and out of the water, except in the `loose` columns (a road bot's own element: a pier's water, a bore).
+	 */
+	function hoverSpot(cell: Vec3, pending: ReadonlySet<string>, loose: ReadonlySet<string> | null = null): Vec3 | null {
 		const p = o.body.pose();
 		let best: Vec3 | null = null, bestD = Infinity;
 		for (const dy of [2, 3, 1, 0, 4]) {
 			for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
 				const fx = cell.x + dx, fy = cell.y + dy, fz = cell.z + dz;
 				if (!bodyFits(o.world, fx, fy, fz)) continue;
-				if (o.world.isLiquid(o.world.getBlock(fx, fy, fz)) || o.world.isLiquid(o.world.getBlock(fx, fy + 1, fz))) continue;
+				const inside = loose?.has(ck(fx, fz)) ?? false;
+				if (!inside && (o.world.isLiquid(o.world.getBlock(fx, fy, fz)) || o.world.isLiquid(o.world.getBlock(fx, fy + 1, fz)))) continue;
 				if (pending.has(`${fx},${fy},${fz}`) || pending.has(`${fx},${fy + 1},${fz}`)) continue;
 				const s = { x: fx + 0.5, y: fy, z: fz + 0.5 };
 				if (eyeDist(s, cell) > REACH || inBodyBox(cell, [s]) || overHead(cell, s)) continue;
 				// Only under open sky: a spot under the roof being built is how a bot gets shut in.
-				if (!openSky(o.world, fx, fz, fy)) continue;
+				if (!inside && !openSky(o.world, fx, fz, fy)) continue;
 				const d = Math.hypot(s.x - p.x, s.y - p.y, s.z - p.z) + (dy === 0 ? 2 : 0);
 				if (d < bestD) {
 					best = s;
@@ -390,10 +421,10 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		return best;
 	}
 
-	async function reach(cell: Vec3, pending: ReadonlySet<string>): Promise<boolean> {
+	async function reach(cell: Vec3, pending: ReadonlySet<string>, loose: ReadonlySet<string> | null = null): Promise<boolean> {
 		const p = o.body.pose();
 		if (eyeDist(p, cell) <= REACH && !inBodyBox(cell, [p]) && !overHead(cell, p)) return true;
-		const spot = hoverSpot(cell, pending);
+		const spot = hoverSpot(cell, pending, loose);
 		if (!spot) return false;
 		const log = (e: Record<string, unknown>) => o.log({ ...e, t: clock() });
 		if (Math.hypot(spot.x - p.x, spot.z - p.z) > 14) {
@@ -435,6 +466,33 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		return eyeDist(o.body.pose(), cell) <= PLACE_MAX && !inBodyBox(cell, [o.body.pose()]);
 	}
 
+	/** The cells of each element's columns, for the two rules that name them (a placement into water, where a road bot may hover). */
+	const colSets = new WeakMap<TownElement, Set<string>>();
+	function colSetOf(e: TownElement): Set<string> {
+		let s = colSets.get(e);
+		if (!s) {
+			s = new Set(elementCols(e).map((c) => ck(c.x, c.z)));
+			colSets.set(e, s);
+		}
+		return s;
+	}
+
+	/**
+	 * The columns a road bot (anchor 'end') may hover in even where water or a roof is over them: its own element's, the
+	 * bore of a tunnel it blasted or the water by a pier it builds. Every other bot keeps to open sky and dry air.
+	 */
+	const looseOf = (e: TownElement): ReadonlySet<string> | null => (o.def.anchor === 'end' ? colSetOf(e) : null);
+
+	/**
+	 * Whether `op` is a placement into water that a bridge generator asked for (`over: 'water'`): the cell holds water
+	 * (never lava) and lies in the element's own columns. The only way a build bot may put a block where water is; the
+	 * place is still judged as any other (checkPlace with `over`).
+	 */
+	function overWater(op: Op, cur: number, e: TownElement): boolean {
+		if (op.over !== 'water' || op.b === null || cur === 0 || o.world.blockName(cur) !== 'water') return false;
+		return colSetOf(e).has(ck(op.x, op.z));
+	}
+
 	/** done / skip (never to be done) / wait (a kid in the way: put off) / pause (stop signal, --no-edits: leave the element as it is) / retry. */
 	type OpResult = 'done' | 'skip' | 'wait' | 'pause' | 'retry' | 'unreachable';
 	let ownBodyTries = 0;
@@ -444,6 +502,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 	async function doOp(op: Op, pending: ReadonlySet<string>, e: TownElement): Promise<OpResult> {
 		const cell = { x: op.x, y: op.y, z: op.z };
 		const cur = o.world.getBlock(op.x, op.y, op.z);
+		const wet = overWater(op, cur, e);
 		const verdict = (): Verdict => op.b === null
 			? (own.classify(op.x, op.y, op.z) !== 'natural'
 				? { ok: false, tier: 'safety', reason: 'not natural', planVeto: false }
@@ -451,14 +510,14 @@ export function runBuildBot(o: TownOpts): TownHandle {
 					world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT, noEdits: o.noEdits, inventory: {}, halted: trip.halted,
 					helpBuild: false, planOwns: () => true, allowFree: true,
 				}))
-			: checkPlace(cell, op.b, { world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose() });
+			: checkPlace(cell, op.b, { world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose(), over: wet ? 'water' : undefined });
 		// A city keeps KID_BUILD_GAP from Noah's builds while it builds, not only when it plans.
 		if (lenient && nearKidOf(e) !== 'allow' && nearBuild(kidBuilds, op.x, op.y, op.z)) return 'skip';
 		if (op.b === null) {
 			if (cur === 0) return 'done';
 			if (o.world.isLiquid(cur)) return 'skip'; // never water or lava
 			if (own.classify(op.x, op.y, op.z) !== 'natural') return 'skip';
-		} else if (cur !== 0) {
+		} else if (cur !== 0 && !wet) {
 			return o.world.blockName(cur) === op.b ? 'done' : 'skip';
 		}
 		// Water only where it stays put: its basin is built first (water ops come last), and the rest of the pool counts.
@@ -480,7 +539,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			if (v.reason === 'kid body buffer') return 'wait';
 			return 'skip';
 		}
-		if (!(await reach(cell, pending))) {
+		if (!(await reach(cell, pending, looseOf(e)))) {
 			stats.failed++;
 			o.log({ k: 'unreachable', t: clock(), cell, el: e.id });
 			return 'unreachable';
@@ -567,18 +626,14 @@ export function runBuildBot(o: TownOpts): TownHandle {
 	};
 
 	async function blastAway(t: Town, e: TownElement, cityR: number): Promise<'done' | 'pause' | 'player' | 'stopped'> {
-		const tnt = blockId('flatten_tnt') ?? 0;
+		const tnt = blockId(o.def.blastFx ?? 'flatten_tnt') ?? 0;
 		while (e.blast!.length) {
 			if (!alive()) return 'stopped';
-			refreshBuilds(t.plan.centre, cityR);
+			refreshAround(t, e, cityR);
 			const batch = e.blast!.slice(0, o.placeMany ? FAST_BLAST_BATCH : BLAST_BATCH);
 			const c = batch.reduce((a, q) => ({ x: a.x + q.x / batch.length, y: Math.max(a.y, q.y), z: a.z + q.z / batch.length }), { x: 0, y: 0, z: 0 });
-			if (playerNear(batch)) {
-				const p = nearestPlayer(batch);
-				o.log({ k: 'blast-held', t: clock(), el: e.id, player: p?.name, dist: p ? Math.round(p.d) : null });
-				return 'player';
-			}
 			const ok: Array<{ x: number; y: number; z: number; expect: number }> = [];
+			let beside = 0;
 			const later: Op[] = [];
 			for (const q of batch) {
 				const v = o.world.getBlock(q.x, q.y, q.z);
@@ -590,7 +645,16 @@ export function runBuildBot(o: TownOpts): TownHandle {
 				if (verdict.ok) ok.push({ x: q.x, y: q.y, z: q.z, expect: v });
 				else if (verdict.reason.startsWith('stop signal') || verdict.reason === '--no-edits' || verdict.reason.startsWith('edits halted')) return 'pause';
 				else if (verdict.reason === 'kid body buffer') later.push(q);
+				// A road bot's cut beside liquid is dropped (nothing may flood): a pillar in the bore. Counted, so the road is not `finished` whole.
+				else if (verdict.reason === 'touches liquid' && o.def.anchor === 'end') beside++;
 			}
+			// A player by the cells that would really be cut holds the blast; one by cells that are already air (a road's headroom over open ground) does not.
+			if (ok.length && playerNear(ok)) {
+				const p = nearestPlayer(ok);
+				o.log({ k: 'blast-held', t: clock(), el: e.id, player: p?.name, dist: p ? Math.round(p.d) : null });
+				return 'player';
+			}
+			e.skipped += beside;
 			if (ok.length) {
 				const tx = Math.round(c.x), tz = Math.round(c.z), ty = c.y + 1;
 				o.body.lookAt(tx + 0.5, ty + 0.5, tz + 0.5);
@@ -604,7 +668,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 					return 'player';
 				}
 				// His builds as they are now (one may have just reached its 25th block): never in a blast.
-				refreshBuilds(t.plan.centre, cityR, true);
+				refreshAround(t, e, cityR, true);
 				const sure = ok.filter((q) => own.classify(q.x, q.y, q.z) === 'natural' && !nearBuild(kidBuilds, q.x, q.y, q.z));
 				const removed = sure.length ? await o.breakMany!(sure) : [];
 				const now = clock();
@@ -668,7 +732,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 	async function fillWater(t: Town, e: TownElement, cityR: number): Promise<'done' | 'pause' | 'stopped'> {
 		while (e.water!.length) {
 			if (!alive()) return 'stopped';
-			refreshBuilds(t.plan.centre, cityR);
+			refreshAround(t, e, cityR);
 			const batch = e.water!.slice(0, PLACE_BATCH);
 			const go: Array<{ x: number; y: number; z: number; name: string; expect: number }> = [];
 			const later: Op[] = [];
@@ -727,9 +791,9 @@ export function runBuildBot(o: TownOpts): TownHandle {
 		const sameCell = (i: number, j: number) => ops[i].x === ops[j].x && ops[i].y === ops[j].y && ops[i].z === ops[j].z;
 		while (e.next < ops.length) {
 			if (!alive()) return 'stopped';
-			refreshBuilds(t.plan.centre, cityR);
+			refreshAround(t, e, cityR);
 			const end = Math.min(ops.length, e.next + PLACE_BATCH);
-			const go: Array<{ x: number; y: number; z: number; name: string }> = [];
+			const go: Array<{ x: number; y: number; z: number; name: string; expect?: number }> = [];
 			const defer: number[] = [];
 			const cells = new Set<string>();
 			let skipped = 0;
@@ -745,12 +809,13 @@ export function runBuildBot(o: TownOpts): TownHandle {
 					continue;
 				}
 				const cur = o.world.getBlock(op.x, op.y, op.z);
-				if (cur !== 0) {
+				const wet = overWater(op, cur, e);
+				if (cur !== 0 && !wet) {
 					if (o.world.blockName(cur) !== op.b) skipped++;
 					continue;
 				}
 				const cell = { x: op.x, y: op.y, z: op.z };
-				const v = checkPlace(cell, op.b, { world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT: null, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose() });
+				const v = checkPlace(cell, op.b, { world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT: null, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose(), over: wet ? 'water' : undefined });
 				if (!v.ok) {
 					if (v.reason.startsWith('stop signal') || v.reason === '--no-edits' || v.reason.startsWith('edits halted')) return 'pause';
 					if (v.reason === 'kid body buffer' || v.reason === 'own body') {
@@ -763,7 +828,8 @@ export function runBuildBot(o: TownOpts): TownHandle {
 					continue;
 				}
 				cells.add(k);
-				go.push({ ...cell, name: op.b });
+				// A pier cell replaces water: placeMany only writes where the cell still holds what it was told to expect.
+				go.push({ ...cell, name: op.b, ...(wet ? { expect: cur } : {}) });
 			}
 			// Water stays only where walled in: drop any cell that is not (by the world, or by a block or water placed in this
 			// batch) until
@@ -807,12 +873,20 @@ export function runBuildBot(o: TownOpts): TownHandle {
 	/** Runs an element's remaining ops; returns when it is finished or interrupted (stopped, paused, halted). */
 	async function buildElement(t: Town, e: TownElement): Promise<void> {
 		const cityR = Math.max(t.plan.box.x1 - t.plan.box.x0, t.plan.box.z1 - t.plan.box.z0) / 2 + LINK_RANGE + 20;
-		refreshBuilds(t.plan.centre, cityR);
+		refreshAround(t, e, cityR);
 		if (e.status === 'todo') {
 			// The 12-from-a-kid's-cell rule, again: a kid may have built nearby since the plan.
 			const cols = elementCols(e);
 			if (cols.length) {
-				const kids = new KidMap(o.world, own, cols[0], 80);
+				// A road bot's element may be long (an arch or a suspension bridge is one of up to 160 columns): look around the whole of it, as `refreshAround` does. Every other bot keeps its first column and 80.
+				let at: Col = cols[0], lookR = 80;
+				if (o.def.anchor === 'end') {
+					const x0 = Math.min(...cols.map((c) => c.x)), x1 = Math.max(...cols.map((c) => c.x));
+					const z0 = Math.min(...cols.map((c) => c.z)), z1 = Math.max(...cols.map((c) => c.z));
+					at = { x: (x0 + x1) >> 1, z: (z0 + z1) >> 1 };
+					lookR = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 2) + kidDist + 1;
+				}
+				const kids = new KidMap(o.world, own, at, lookR);
 				const near = (c: Col) => kids.near(c.x, c.z, kidDist);
 				const rule = nearKidOf(e);
 				if (rule === 'trim') e.cols = e.cols!.filter((c) => !near(c));
@@ -913,7 +987,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			}
 			const op = ops[e.next];
 			stats.current = `building ${e.label} (${e.next}/${ops.length})`;
-			refreshBuilds(t.plan.centre, cityR);
+			refreshAround(t, e, cityR);
 			// A later op on a cell whose earlier op was put off waits with it (a clear, then its place, in order).
 			if (e.deferred.some((i) => ops[i].x === op.x && ops[i].y === op.y && ops[i].z === op.z)) {
 				e.deferred.push(e.next++);
@@ -1032,6 +1106,8 @@ export function runBuildBot(o: TownOpts): TownHandle {
 	}
 
 	async function once(): Promise<void> {
+		// A link's refs follow the ends it joins, which their producers may have re-created since the last cycle.
+		tagger?.sync();
 		const prev = file.town;
 		if (prev?.status === 'done' && prev.doneAt !== undefined && clock() - prev.doneAt >= o.def.cooldownMs) {
 			file.past.push(prev.plan.box);
@@ -1086,9 +1162,12 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			return;
 		}
 		if (t.status !== 'done') {
+			// A planner that checks its finished work (a road's walk check) does it now, before the district counts as done.
+			planner.finish?.(t, { world: o.world, backoff, log: o.log, clock, save });
 			t.status = 'done';
 			t.doneAt = clock();
 			save();
+			tagger?.sync(); // defensive: the build-end and cycle-start syncs normally tag the result first
 			o.log({ k: 'village-end', t: clock(), id: t.id, elements: t.elements.map((e) => `${e.id} ${e.status}`) });
 			o.body.fx({ kind: 'firework', x: t.plan.centre.x, y: t.plan.plazaY + 14, z: t.plan.centre.z });
 		}

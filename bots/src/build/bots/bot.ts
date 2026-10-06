@@ -20,8 +20,14 @@ export interface BotDef {
 	blasting: boolean;
 	/** Lays its blocks in batches at super-human speed (needs the client's placeMany); else block by block. */
 	fastBuild?: boolean;
-	/** Where its next search starts: the nearest kid (else spawn), or the middle of its last district. */
-	anchor: 'kid' | 'last-district';
+	/**
+	 * Where its next search starts: the nearest kid (else spawn), the middle of its last district, or (`'end'`, a road
+	 * bot) the point its planner names (`Planner.anchor`: the nearest open road end). A road bot's plan is one road,
+	 * so its box is a single cell and the engine reads kid cells and builds around each element instead of the box.
+	 */
+	anchor: 'kid' | 'last-district' | 'end';
+	/** The block whose prime and boom effect shows a blast (default `flatten_tnt`; a road bot's tunnels use `tunnel_tnt`). */
+	blastFx?: string;
 	/**
 	 * Plans its next district right beside the others: the search starts at the anchor (no minimum radius, which is
 	 * otherwise half the last district's diagonal + 20), and districts keep a gap of 3 (else 8) from every other one.

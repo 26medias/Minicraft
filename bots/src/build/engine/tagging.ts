@@ -146,7 +146,7 @@ export function createTagger(o: TaggerOpts): Tagger {
 	}
 
 	async function assertWanted(t: Town): Promise<void> {
-		for (const w of o.tags.wanted(t, (b) => o.doorX(t, b))) {
+		for (const w of o.tags.wanted(t, (b) => o.doorX(t, b), { world: o.world, geo })) {
 			if (off || closed) return;
 			const sig = tagSignature(w);
 			if (asserted.get(w.key)?.sig === sig) continue;
@@ -188,12 +188,28 @@ export function createTagger(o: TaggerOpts): Tagger {
 		await syncJob();
 	}
 
+	// A planner that names tag types to watch (a link's ends) runs `wanted` again whenever anyone sets one: a producer that
+	// re-creates an end under a new id gets the link's refs re-written. One pending job at a time, so a burst is one run.
+	const watched = new Set(o.tags.watches ?? []);
+	let kicked = false;
+	const unwatch = watched.size
+		? geo.on('set', (tag) => {
+			if (!watched.has(tag.type) || kicked) return;
+			kicked = true;
+			enqueue('resync', async () => {
+				kicked = false;
+				await syncJob();
+			});
+		})
+		: null;
+
 	return {
 		sync: () => enqueue('sync', syncJob),
 		reconcile: () => enqueue('reconcile', reconcileJob),
 		close() {
 			closed = true;
 			wake?.();
+			unwatch?.();
 		},
 		idle: () => queue,
 		get off() {

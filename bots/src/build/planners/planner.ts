@@ -7,13 +7,13 @@
  */
 import type { TagInput } from 'minicraft-bot';
 import type { Ownership } from '../../brain2/ownership.js';
-import type { WorldView } from '../../port.js';
+import type { GeotagView, WorldView } from '../../port.js';
 import type { Vec3 } from '../../types.js';
 import type { TownStyle } from '../library/styles.data.js';
 import type { Box, Col } from '../engine/geometry.js';
 import type { KidBuild } from '../engine/kid-builds.js';
 import type { Op } from '../engine/ops.js';
-import type { PlacedBuilding, Town, TownElement, TownPlan } from '../engine/state.js';
+import type { Backoff, PlacedBuilding, Town, TownElement, TownPlan } from '../engine/state.js';
 import type { LotLimits, Terrain } from '../engine/terrain.js';
 import type { Selector } from '../selectors/selector.js';
 
@@ -35,7 +35,31 @@ export interface SearchCtx {
 	blasting: boolean;
 	/** Kinds built in this bot's earlier districts (for 'once' buildings). */
 	pastKinds: readonly string[];
+	/** The road ends this bot gave up on, and until when (a road bot only; saved in the state file). */
+	backoff: Backoff;
 }
+
+/** What the engine tells a planner whose bot has `anchor: 'end'`, before its search. */
+export interface AnchorCtx {
+	world: WorldView;
+	/** Where the engine would have looked from: the nearest kid, else the spawn. */
+	from: Col;
+	spawn: Vec3;
+	backoff: Backoff;
+	clock: () => number;
+}
+
+/** What the engine tells a planner when every element of its district is done or abandoned, before it counts as done. */
+export interface FinishCtx {
+	world: WorldView;
+	backoff: Backoff;
+	log: (o: Record<string, unknown>) => void;
+	clock: () => number;
+	save: () => void;
+}
+
+/** What `wanted` may read besides the district's state: the world and its geotags (a road's link finds its ends by key). */
+export interface TagCtx { world: WorldView; geo: GeotagView }
 
 export type SearchResult<C> = { candidate: C } | { candidate: null; counts: Record<string, number>; tried: number };
 
@@ -79,7 +103,9 @@ export interface PlannerTags {
 	 * The tags of every finished element of `t` (status 'done', nothing skipped; never an abandoned or partly skipped
 	 * one): all of them, every time, so the same state always gives the same list. `doorX` is a building's door x.
 	 */
-	wanted(t: Town, doorX: (b: PlacedBuilding) => number | null): WantedTag[];
+	wanted(t: Town, doorX: (b: PlacedBuilding) => number | null, ctx?: TagCtx): WantedTag[];
+	/** Tag types whose being set by anyone (a producer re-creating a road end) runs `wanted` again: a link keeps its refs current. */
+	readonly watches?: readonly string[];
 	/** Where the district's road to an older district lands on that district, once the road is built; else null. */
 	joinedAt(t: Town): Col | null;
 }
@@ -106,6 +132,13 @@ export interface Planner<C = unknown> {
 	extras?(t: Town, at: number, ctx: ExtrasCtx): void;
 	/** Before the building at `at` starts: may move another building (and its streets) to `at` (Smart City asks Jev). */
 	order?(t: Town, at: number, ctx: OrderCtx): Promise<void>;
+	/**
+	 * Only for a bot with `anchor: 'end'`: where its search starts, from the world's geotags (awaits their join). Null: the
+	 * engine's own anchor (the nearest kid, else the spawn).
+	 */
+	anchor?(ctx: AnchorCtx): Promise<Col | null>;
+	/** Once, when every element is done or abandoned and before the district is marked done: check the work, record failures (`ctx.backoff`). */
+	finish?(t: Town, ctx: FinishCtx): void;
 	/** Geotags for the district (spec docs/geotags.md): which roads, crossings, road ends and doors it has. */
 	tags?: PlannerTags;
 }

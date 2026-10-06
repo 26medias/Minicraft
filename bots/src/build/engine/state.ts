@@ -20,6 +20,27 @@ export interface TownPlan {
 	box: Box;
 	/** A city: its grid of blocks (absent for a village). */
 	grid?: { x0: number; z0: number; n: number };
+	/**
+	 * A road bot's plan is one road between two things other bots tagged (its `box` is the start cell, one wide). The ids
+	 * are the geotags it joins; the keys find them again when a producer re-creates one with a new id (`endBy`,
+	 * `targetBy`: the producers' NameKeys, since a key is only unique per tagger).
+	 */
+	link?: {
+		endId: number; endKey: string; targetId: number; targetKey: string;
+		endBy?: string; targetBy?: string;
+		/** The backoff key of the end (`Backoff`). */
+		endRef?: string;
+		/** The standing cell the road starts from, `[x, y, z]`. */
+		start?: [number, number, number];
+		/** The two districts it joins (their `data.town`, with the tagger): one link per pair. */
+		districts?: [string, string];
+		/** The road's half-width (1 or 2), for the walk check. */
+		half?: number;
+		/** The planner's own route (road-router's `Route`), kept so the walk check can run again after the build. */
+		route?: unknown;
+		/** Set by the planner's `finish`: whether the built road passed its walk check, and why not. */
+		verified?: boolean; why?: string;
+	};
 }
 
 /**
@@ -45,6 +66,8 @@ export interface TownElement {
 	 * 'allow' it (a path that joins Noah's build). Unset: by kind (lamps trim, link allow, otherwise abandon).
 	 */
 	nearKid?: 'abandon' | 'trim' | 'allow';
+	/** What the planner that owns this kind needs to draw it again (a road run): plain JSON, the engine never reads it. */
+	detail?: Record<string, unknown>;
 }
 
 export interface Town {
@@ -60,6 +83,43 @@ export interface TownFile {
 	pastKinds?: string[];
 	/** The ids of the districts that moved to `past`: their geotags are kept (the sweep only touches the current district's). */
 	pastTowns?: string[];
+	/** Road ends (by `Backoff` key) that could not be routed or built: when to try each again (1, 2, 4, 8, 16 min). */
+	endBackoff?: Record<string, EndBackoff>;
+}
+
+/** How many times an end failed in a row, and until when it is left alone. */
+export interface EndBackoff { n: number; until: number }
+
+/** The first wait after a failure; each further failure doubles it, up to 16 minutes. */
+export const BACKOFF_BASE_MS = 60_000;
+export const BACKOFF_MAX_DOUBLINGS = 4;
+
+/** What a planner may ask about the ends it gave up on (kept in the state file, so a restart remembers). */
+export interface Backoff {
+	blocked(ref: string): boolean;
+	/**
+	 * Gives the end up: for the next wait of 1, 2, 4, 8, 16 minutes, or (`forever`) for good. A road left half-built
+	 * (blocks placed) is never tried again: its debris is not natural, so a second route would detour round it and
+	 * build a mostly parallel road, again and again.
+	 */
+	fail(ref: string, forever?: boolean): void;
+	clear(ref: string): void;
+}
+
+export function backoffBook(file: TownFile, clock: () => number): Backoff {
+	return {
+		blocked: (ref) => (file.endBackoff?.[ref]?.until ?? 0) > clock(),
+		fail(ref, forever = false) {
+			const book = (file.endBackoff ??= {});
+			const n = (book[ref]?.n ?? 0) + 1;
+			// A give-up for good stays for good: a later plain fail must not turn it back into a timed wait.
+			const perma = forever || book[ref]?.until === Number.MAX_SAFE_INTEGER;
+			book[ref] = { n, until: perma ? Number.MAX_SAFE_INTEGER : clock() + BACKOFF_BASE_MS * 2 ** Math.min(n - 1, BACKOFF_MAX_DOUBLINGS) };
+		},
+		clear(ref) {
+			if (file.endBackoff) delete file.endBackoff[ref];
+		},
+	};
 }
 
 export function townStatePath(stateRoot: string, target: string, world: string, name: string, dir = 'town'): string {

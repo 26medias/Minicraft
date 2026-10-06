@@ -10,8 +10,11 @@ import { isTree, MAX_FILL, waterTop } from './terrain.js';
 
 export { waterTop };
 
-/** One edit: place `b`, or clear the cell when `b` is null. */
-export interface Op { x: number; y: number; z: number; b: string | null }
+/**
+ * One edit: place `b`, or clear the cell when `b` is null. `over: 'water'` (a bridge generator's, for a pier) lets the
+ * place go into a water cell; the engine accepts it only inside the element's own columns, never into lava.
+ */
+export interface Op { x: number; y: number; z: number; b: string | null; over?: 'water' }
 
 /** The liquids a blueprint may hold: water only (never lava), placed last and only where walled in. */
 export const LIQUID_NAMES: ReadonlySet<string> = new Set(['water']);

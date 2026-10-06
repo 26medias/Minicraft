@@ -25,7 +25,7 @@ export interface Build { id: string; template: string; variant: 'small' | 'mediu
  */
 export interface Dig { id: string; block: string; entrance: Vec3; target: Vec3; stepsDone: number; cells: string[]; status: 'active' | 'paused' | 'done' | 'reverted' | 'dropped'; spiral: Spiral; leash?: number }
 export type Action =
-	| { kind: 'place'; cell: Vec3; block: string; free?: boolean }
+	| { kind: 'place'; cell: Vec3; block: string; free?: boolean; over?: 'water' }
 	| { kind: 'break'; cell: Vec3 }
 	| { kind: 'mine'; cell: Vec3 }
 	| { kind: 'walk'; to: { x: number; z: number }; speed: number }

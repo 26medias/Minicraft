@@ -121,6 +121,23 @@ describe('the engine tags what it builds', () => {
 		// Red on: a build loop that awaits the tag queue (it would never reach 'done' while the join is held).
 	}, 60_000);
 
+	it('a reconnect re-asserts what the server lost (the engine wires onReconnect to reconcile)', async () => {
+		const world = new FakeWorld();
+		const server = new FakeTagServer();
+		const path = stateFile(world);
+		const { h, body } = start(world, path, server, []);
+		await wait(() => h.file.town?.status === 'done', 30_000);
+		await h.tagsIdle();
+		expect(server.tags.size).toBe(37);
+		const [gone] = [...server.tags.keys()];
+		server.tags.delete(gone);
+		body.emitReconnect();
+		await h.tagsIdle();
+		expect(server.tags.size).toBe(37);
+		await h.stop();
+		// Red on: an engine that does not call tagger.reconcile() from body.onReconnect.
+	}, 60_000);
+
 	it('a restart makes zero creates', async () => {
 		const world = new FakeWorld();
 		const server = new FakeTagServer();

@@ -275,7 +275,13 @@ export function roadOps(e: TownElement, t: Pick<Town, 'plan'>, style: RoadStyle,
 	const run = pieceOf(route, i0, i1);
 	if (!run) return null;
 	const ops = e.kind === 'road-tunnel' ? tunnelOps(run, half, style, world, route.runs) : run.bridge ? bridgeOps(run.bridge, run, half, style) : [];
-	return Array.isArray(ops) ? (run.kind === 'bridge' ? [...bridgeRoom(run, half), ...ops] : ops) : [];
+	if (!Array.isArray(ops)) return [];
+	if (run.kind !== 'bridge') return ops;
+	// A pier or leg at a side lane stands on a bank higher than the water at the centre: the engine skips a place onto a solid
+	// natural cell (and the element is then never "built whole"), so only the cells the room clears or that are not solid stay.
+	const room = bridgeRoom(run, half);
+	const cleared = new Set(room.map((o) => `${o.x},${o.y},${o.z}`));
+	return [...room, ...ops.filter((o) => cleared.has(`${o.x},${o.y},${o.z}`) || !world.isSolid(world.getBlock(o.x, o.y, o.z)))];
 }
 
 /**

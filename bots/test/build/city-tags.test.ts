@@ -250,9 +250,9 @@ describe('city tags: the numbers the docs quote', () => {
 });
 
 describe('city tags: which bots tag', () => {
-	it('the City and Smart City bots tag their districts; the others (village, mansion, roman) do not', () => {
+	it('the City, Smart City and Roads bots tag; the others (village, mansion, roman) do not', () => {
 		const tagging = BOT_DEFS.filter((d) => d.planner().tags !== undefined).map((d) => d.id).sort();
-		expect(tagging).toEqual(['city', 'smartcity']);
-		// Red on: a bot whose BotDef forgot `withCityTags` (its roads would never be tagged), or a village that starts tagging unasked.
+		expect(tagging).toEqual(['city', 'roads', 'smartcity']);
+		// Red on: a bot whose BotDef forgot `withCityTags` or `withRoadTags` (its roads or links would never be tagged), or a village that starts tagging unasked.
 	});
 });

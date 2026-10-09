@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { BLOCKS, GROUP_ORDER } from '../data/blocks.data';
 import { inventoryRows } from './craft-model';
+import { ACTIVE_PACKS, packOf } from '../mods/registry';
 
 const names = (group: string) => inventoryRows(BLOCKS, group).map((b) => b.name);
 
@@ -24,12 +25,37 @@ describe('inventoryRows: every ore sits in the ORE row (playtest: 10 deepslate d
 		for (const g of GROUP_ORDER) if (g !== 'ore') expect(names(g).filter((n) => n.endsWith('_ore'))).toEqual([]);
 		const all = GROUP_ORDER.flatMap((g) => names(g));
 		expect(new Set(all).size).toBe(all.length);
-		expect(all.length).toBe(BLOCKS.filter((b) => b && b.id !== 0 && !b.retired).length);
+		// A pack's variants (variantOf) and itemOnly drops have no row of their own: an item is listed once, by its base id.
+		const itemOnly = new Set(ACTIVE_PACKS.flatMap((p) => p.blocks.filter((b) => b.itemOnly).map((b) => b.name)));
+		expect(all.length).toBe(BLOCKS.filter((b) => b && b.id !== 0 && !b.retired && !b.variantOf && !itemOnly.has(b.name)).length);
 	});
 
 	it('BASICS keeps hand order and other rows stay sorted by label (catches a sort that reorders grass/dirt/stone)', () => {
 		expect(names('basics').slice(0, 3)).toEqual(['grass_block', 'dirt', 'stone']);
 		const labels = inventoryRows(BLOCKS, 'deepslate').map((b) => b.label);
 		expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b)));
+	});
+});
+
+describe('inventoryRows with packs (mod system spec §4)', () => {
+	const other = (isPackOn?: (pack: string) => boolean) => inventoryRows(BLOCKS, 'other', isPackOn).map((b) => b.name);
+
+	it('lists a pack row once, by its base item: no variant, no itemOnly block (catches 8 tiles for one shooter and a mob drop that can be picked)', () => {
+		const names = other();
+		expect(names).toContain('probe_shooter');
+		expect(names).toContain('probe_mine');
+		expect(names.filter((n) => n.includes('__'))).toEqual([]);
+		expect(names).not.toContain('probe_ingredient');
+	});
+
+	it('hides the blocks of a pack that is off in this world, and only those', () => {
+		// Catches an `isPackOn` that is never asked, and one that hides the core blocks too.
+		const asked: string[] = [];
+		const off = other((p) => { asked.push(p); return p !== 'probe'; });
+		expect(off.filter((n) => n.startsWith('probe_'))).toEqual([]);
+		expect(asked.every((p) => p === 'probe')).toBe(true);
+		expect(off.length).toBe(other().length - 2);
+		expect(inventoryRows(BLOCKS, 'basics', () => false).length).toBe(inventoryRows(BLOCKS, 'basics').length);
+		expect(packOf(65003)?.name).toBe('probe');
 	});
 });

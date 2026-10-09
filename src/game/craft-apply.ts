@@ -1,7 +1,9 @@
-import { AIR, BLOCKS, BLOCK_BY_NAME, type BlockId } from '../data/blocks.data';
-import type { Inventory, PlayerTools } from '../data/crafting.data';
+import { AIR, BLOCK_BY_NAME, type BlockId } from '../data/blocks.data';
+import { STARTING_COUNT, type Inventory, type PlayerTools } from '../data/crafting.data';
 import type { Recipe } from '../data/recipes.data';
 import { canCraft, craft } from './crafting';
+import { researchLabel } from './research';
+import { itemNameOf } from '../mods/variants';
 import { countOf, needsCount } from './inventory';
 
 /**
@@ -15,33 +17,39 @@ export function craftedBlockSlot(hotbar: BlockId[], selected: number, id: BlockI
 	if (holding >= 0) return holding;
 	const empty = hotbar.indexOf(AIR);
 	if (empty >= 0) return empty;
-	const greyed = hotbar.findIndex((b, i) => i !== selected && needsCount(b, mustMine) && countOf(inv, BLOCKS[b].name) === 0);
+	const greyed = hotbar.findIndex((b, i) => i !== selected && needsCount(b, mustMine) && countOf(inv, itemNameOf(b)) === 0);
 	return greyed >= 0 ? greyed : selected;
 }
 
 export type CraftOutcome =
 	| { ok: false }
 	| { ok: true; kind: 'pickaxe'; tier: number }
-	| { ok: true; kind: 'block'; slot: number };
+	| { ok: true; kind: 'block'; slot: number }
+	| { ok: true; kind: 'research'; id: string; label: string };
 
 /**
  * The Craft button (spec §9), headless. Re-checks canCraft, then takes the ingredients and adds
  * the output. A pickaxe is owned and equipped (spec §5). A block goes to the hotbar by the §9 rule
  * through craftedBlockSlot, never through the must-mine auto-hotbar (spec §3: crafting does not
  * trigger it). Mutates `player`; calls `markDirty` once on success, never on a refusal.
+ * A research (mod system spec §5) adds its id to `player.research` and spends the ingredients; it never touches the bar. The
+ * outcome carries the label for the "You learned …!" toast. A recipe with `requires` is refused until that research is owned.
  */
 export function applyCraft(
-	player: { inventory: Inventory; tools: PlayerTools; hotbar: BlockId[]; selected: number },
+	player: { inventory: Inventory; tools: PlayerTools; hotbar: BlockId[]; selected: number; research?: Set<string> },
 	recipe: Recipe,
 	mustMine: boolean,
 	markDirty: () => void,
 ): CraftOutcome {
-	// A research outcome is S23.7's; canCraft already refuses research, this narrows the type for the block/pickaxe code below.
-	if (recipe.output.kind === 'research' || !canCraft(recipe, player.inventory, player.tools)) return { ok: false };
-	const out = craft(recipe, player.inventory, player.tools);
+	const owned = player.research ?? new Set<string>();
+	if (!canCraft(recipe, player.inventory, player.tools, STARTING_COUNT, owned)) return { ok: false };
+	const out = craft(recipe, player.inventory, player.tools, STARTING_COUNT, owned);
 	player.inventory = out.inv;
 	let result: CraftOutcome;
-	if (recipe.output.kind === 'pickaxe') {
+	if (recipe.output.kind === 'research') {
+		player.research = new Set(out.research);
+		result = { ok: true, kind: 'research', id: recipe.output.id, label: researchLabel(recipe.output.id) };
+	} else if (recipe.output.kind === 'pickaxe') {
 		player.tools = { owned: out.tools.owned, equipped: recipe.output.tier };
 		result = { ok: true, kind: 'pickaxe', tier: recipe.output.tier };
 	} else {

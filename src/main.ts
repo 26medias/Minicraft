@@ -497,6 +497,9 @@ async function main() {
 			: resolvePlayerExtras(save?.player, save ? save.mustMine : newMustMine);
 		player.inventory = extras.inventory;
 		player.tools = extras.tools;
+		// Mod system spec §5, §8: learned research (unknown ids kept) and the solo treasure (undefined = never granted).
+		player.research = new Set(extras.research);
+		player.treasure = extras.treasure;
 		const mustMine = extras.mustMine;
 		/**
 		 * Kingdoms spec §3.1: one treasure block while the player owns no kingdom in this world, none while they own one
@@ -559,7 +562,7 @@ async function main() {
 			hud.setHotbar(player.hotbar, player.selected, badges);
 			hud.setPickaxe(player.tools.equipped, pickaxeKeycap);
 			inventory.setHotbar(player.hotbar, player.selected, flashSlot, badges);
-			inventory.setState({ inv: player.inventory, tools: player.tools, mustMine });
+			inventory.setState({ inv: player.inventory, tools: player.tools, mustMine, research: player.research });
 		};
 		syncHotbar();
 		const openInventory = () => {
@@ -674,6 +677,7 @@ async function main() {
 			const out = applyCraft(player, recipe, mustMine, () => autosave.markDirty());
 			if (!out.ok) return false;
 			if (out.kind === 'pickaxe') loop.onPickaxeChanged(); // a crafted pickaxe is equipped: re-arm the floor
+			if (out.kind === 'research') toasts.show(`You learned ${out.label}!`, CHEAT_TOAST_COLOR); // mod system spec §5; the craft sound plays below
 			playCraft();
 			syncHotbar(out.kind === 'block' ? out.slot : undefined);
 			return true;
@@ -1612,7 +1616,7 @@ async function main() {
 				// count refusal, the world write and the count update; the loop's placeBlock /
 				// replaceBlock fire onWorldMutated, which marks the save dirty.
 				const placing = player.hotbar[player.selected];
-				const placed = tryPlace({ loop, world, player, hit, shift: e.shiftKey, mustMine, lampColor: opts.currentLightColor });
+				const placed = tryPlace({ loop, world, player, hit, shift: e.shiftKey, mustMine, lampColor: opts.currentLightColor, yaw: cam.yaw });
 				if (placed.ok) {
 					syncHotbar();
 					if (placing !== undefined) gameAudio?.placed(placing);

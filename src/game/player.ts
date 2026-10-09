@@ -37,6 +37,13 @@ export class Player {
 	inventory: Inventory = {};
 	/** Owned and equipped pickaxe tiers; 0 (the hand) is always owned. */
 	tools: PlayerTools = { owned: [0], equipped: 0 };
+	/** Learned research ids (mod system spec §5); replaced from the save by resolvePlayerExtras. Unknown ids are kept. */
+	research: Set<string> = new Set();
+	/**
+	 * The solo treasure (mod system spec §8): undefined = never granted, null = granted and not placed, a cell = placed.
+	 * Loaded from the save by main.ts; the grant and the place/mine hooks are S7's.
+	 */
+	treasure: { x: number; y: number; z: number } | null | undefined = undefined;
 	flying = false;
 	flySpeedTier = FLY_TIER_DEFAULT;
 	swimming = false;

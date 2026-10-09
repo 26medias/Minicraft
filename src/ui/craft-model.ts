@@ -1,10 +1,14 @@
 import { AIR, BLOCK_BY_NAME, BLOCKS, type BlockDef, type BlockId } from '../data/blocks.data';
 import { PICKAXES, type Inventory, type PlayerTools } from '../data/crafting.data';
-import { isCoreRecipe, type CoreRecipe, type CraftTab, type Recipe } from '../data/recipes.data';
+import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import { pickaxeIconName } from '../data/atlas-derive';
 import { countOf, isCraftedOnly, needsCount, needsCountName } from '../game/inventory';
-import { canCraft, haveOf } from '../game/crafting';
+import { craftState, haveOf, missingResearch } from '../game/crafting';
+import { researchDef, researchLabel, researchTab } from '../game/research';
 import { normalizeCode } from '../game/cheats';
+import { ACTIVE_PACKS, packOf, packTabs } from '../mods/registry';
+import type { PackDef } from '../mods/types';
+import { isItemOnly, itemNameOf } from '../mods/variants';
 
 export type InventoryTab = 'blocks' | 'craft';
 
@@ -51,23 +55,43 @@ export type CraftCardView = {
 	/** "×2" when a recipe makes more than one; null otherwise. */
 	countLabel: string | null;
 	ingredients: IngredientView[];
-	/** ready: button enabled; short: button disabled; owned: a check mark instead of the button, and no ingredient rows. */
-	state: 'ready' | 'short' | 'owned';
+	/**
+	 * ready: button enabled; short: button disabled; owned: a check mark instead of the button, and no ingredient rows;
+	 * locked (mod system spec §5): a research it needs is not owned yet: a lock and `locked`, no ingredient rows, no button.
+	 */
+	state: 'ready' | 'short' | 'owned' | 'locked';
+	/** Only on a locked card: the FIRST unmet research, its picture, and the Craft tab it sits on ('' when no compiled pack has it). */
+	locked?: { researchId: string; picture: Picture; tab: string };
 };
+
+const NO_RESEARCH: ReadonlySet<string> = new Set();
+
+/** A research's picture: its iconBlock, else the first block of its pack, else nothing (a blank tile). */
+function researchPicture(id: string): Picture {
+	const found = researchDef(id);
+	if (!found) return { kind: 'block', id: AIR };
+	const name = found.def.iconBlock ?? found.pack.blocks[0]?.name;
+	const block = name === undefined ? undefined : BLOCK_BY_NAME[name];
+	return { kind: 'block', id: block?.id ?? AIR };
+}
 
 export function badgeText(n: number): string {
 	return n > 999 ? '999+' : String(n);
 }
 
-function outputPicture(recipe: CoreRecipe): Picture {
-	return recipe.output.kind === 'pickaxe'
-		? { kind: 'icon', name: pickaxeIconName(recipe.output.tier) }
-		: { kind: 'block', id: BLOCK_BY_NAME[recipe.output.name].id };
+function outputPicture(recipe: Recipe): Picture {
+	const out = recipe.output;
+	if (out.kind === 'pickaxe') return { kind: 'icon', name: pickaxeIconName(out.tier) };
+	if (out.kind === 'research') return researchPicture(out.id);
+	return { kind: 'block', id: BLOCK_BY_NAME[out.name].id };
 }
 
-/** One card per recipe, in recipe order (7 pickaxes then 3 TNT). */
-export function craftCards(recipes: readonly Recipe[], inv: Inventory, tools: PlayerTools): CraftCardView[] {
-	return recipes.filter(isCoreRecipe).map((recipe) => {
+/**
+ * One card per recipe, in recipe order (core: 7 pickaxes then 3 TNT; packs: their recipes and research). `research` is the
+ * player's set: a recipe whose `requires` are not all owned is `locked`. A learned research and an owned pickaxe show only a check.
+ */
+export function craftCards(recipes: readonly Recipe[], inv: Inventory, tools: PlayerTools, research: ReadonlySet<string> = NO_RESEARCH): CraftCardView[] {
+	return recipes.map((recipe) => {
 		const ingredients = recipe.needs.map((n): IngredientView => {
 			const have = haveOf(n, inv);
 			const first = BLOCK_BY_NAME[n.anyOf[0]];
@@ -82,35 +106,74 @@ export function craftCards(recipes: readonly Recipe[], inv: Inventory, tools: Pl
 			};
 		});
 		const out = recipe.output;
-		const owned = out.kind === 'pickaxe' && tools.owned.includes(out.tier);
-		return {
+		const state = craftState(recipe, inv, tools, research);
+		const card: CraftCardView = {
 			recipeId: recipe.id,
-			outputKey: out.kind === 'pickaxe' ? `pickaxe:${out.tier}` : `block:${out.name}`,
-			title: out.kind === 'pickaxe' ? PICKAXES[out.tier].label : BLOCK_BY_NAME[out.name].label,
+			outputKey: out.kind === 'pickaxe' ? `pickaxe:${out.tier}` : out.kind === 'research' ? `research:${out.id}` : `block:${out.name}`,
+			title: out.kind === 'pickaxe' ? PICKAXES[out.tier].label : out.kind === 'research' ? researchLabel(out.id) : BLOCK_BY_NAME[out.name].label,
 			picture: outputPicture(recipe),
 			countLabel: out.kind === 'block' && out.count > 1 ? `×${out.count}` : null,
-			// An owned pickaxe shows only its check mark: red "0 / 8" bars under it read as "not done" (gate 2 playtest).
-			ingredients: owned ? [] : ingredients,
-			state: owned ? 'owned' : canCraft(recipe, inv, tools) ? 'ready' : 'short',
+			// An owned card shows only its check mark, a locked one only its lock: red "0 / 8" bars under either read as "not done" (gate 2 playtest).
+			ingredients: state === 'owned' || state === 'locked' ? [] : ingredients,
+			state,
 		};
+		if (state === 'locked') {
+			const researchId = missingResearch(recipe, research)[0];
+			const found = researchDef(researchId);
+			card.locked = { researchId, picture: researchPicture(researchId), tab: found ? researchTab(found.pack) : '' };
+		}
+		return card;
 	});
 }
 
-/** The Craft tab's three icon tabs (toys spec §5), in display order. */
-export const CRAFT_TABS: readonly { tab: CraftTab; title: string; picture: Picture }[] = Object.freeze([
-	{ tab: 'pickaxes', title: 'Pickaxes', picture: { kind: 'icon', name: pickaxeIconName(4) } },
-	{ tab: 'boom', title: 'Boom', picture: { kind: 'block', id: BLOCK_BY_NAME['tnt'].id } },
-	{ tab: 'toys', title: 'Toys', picture: { kind: 'block', id: BLOCK_BY_NAME['slime_pad'].id } },
+/** The core Craft tabs (toys spec §5), in display order. A pack's tabs follow as `<pack>:<id>` (CraftTabDef). */
+export const CORE_TAB_DEFS: readonly CraftTabDef[] = Object.freeze([
+	{ id: 'pickaxes', title: 'Pickaxes' },
+	{ id: 'boom', title: 'Boom', iconBlock: 'tnt' },
+	{ id: 'toys', title: 'Toys', iconBlock: 'slime_pad' },
 ]);
 
+/** The tab list of a world: the core tabs, then the tabs of these packs (the packs that are on in the world). */
+export function worldCraftTabs(packs: readonly PackDef[]): CraftTabDef[] {
+	return [...CORE_TAB_DEFS, ...packTabs(packs)];
+}
+
+/** Every tab of the COMPILED packs (all on): the default of the Craft screen until a world's switches are known. */
+export const CRAFT_TAB_DEFS: readonly CraftTabDef[] = Object.freeze(worldCraftTabs(ACTIVE_PACKS));
+
+export type CraftTabEntry = { tab: string; title: string; picture: Picture };
+
+/** A tab as the screen draws it: the pickaxes tab shows the iron pickaxe, every other tab its iconBlock. */
+export function craftTabEntry(def: CraftTabDef): CraftTabEntry {
+	const picture: Picture = def.id === 'pickaxes'
+		? { kind: 'icon', name: pickaxeIconName(4) }
+		: { kind: 'block', id: (def.iconBlock === undefined ? undefined : BLOCK_BY_NAME[def.iconBlock])?.id ?? AIR };
+	return { tab: def.id, title: def.title, picture };
+}
+
+/** The tabs of CRAFT_TAB_DEFS as entries: the core three, then the compiled packs' tabs. */
+export const CRAFT_TABS: readonly CraftTabEntry[] = Object.freeze(CRAFT_TAB_DEFS.map(craftTabEntry));
+
+const CORE_TAB_IDS: ReadonlySet<string> = new Set(CORE_TAB_DEFS.map((t) => t.id));
+
 /** A tab's recipes, in recipe order. */
-export function tabRecipes(recipes: readonly Recipe[], tab: CraftTab): Recipe[] {
+export function tabRecipes(recipes: readonly Recipe[], tab: string): Recipe[] {
 	return recipes.filter((r) => r.tab === tab);
 }
 
-/** Ids of the recipes whose button would be enabled (canCraft: enough of everything, pickaxe not owned). */
-export function readyRecipeIds(recipes: readonly Recipe[], inv: Inventory, tools: PlayerTools): Set<string> {
-	return new Set(recipes.filter((r) => canCraft(r, inv, tools)).map((r) => r.id));
+/** The tabs to draw: a core tab always, a pack tab only when some recipe sits on it (an empty one is hidden). */
+export function visibleCraftTabs(recipes: readonly Recipe[], tabs: readonly CraftTabDef[] = CRAFT_TAB_DEFS): CraftTabDef[] {
+	return tabs.filter((t) => CORE_TAB_IDS.has(t.id) || recipes.some((r) => r.tab === t.id));
+}
+
+/** The active tab if it is still drawn, else the first drawn one (a pack was switched off while its tab was open). */
+export function resolveCraftTab(active: string, visible: readonly CraftTabDef[]): string {
+	return visible.some((t) => t.id === active) ? active : (visible[0]?.id ?? active);
+}
+
+/** Ids of the recipes whose button would be enabled (craftState 'ready': enough of everything, research owned, not done). */
+export function readyRecipeIds(recipes: readonly Recipe[], inv: Inventory, tools: PlayerTools, research: ReadonlySet<string> = NO_RESEARCH): Set<string> {
+	return new Set(recipes.filter((r) => craftState(r, inv, tools, research) === 'ready').map((r) => r.id));
 }
 
 /**
@@ -125,9 +188,10 @@ export const NO_DOTS: CraftDots = Object.freeze({ lastReady: new Set<string>(), 
 /**
  * One step of the dot rule, called on every count change and on every tab view. A recipe that turns craftable is
  * dotted; a dotted recipe that stops being craftable loses it; the tab being viewed (`viewing`, null when the Craft
- * tab is not on screen) clears its recipes last, so nothing that turns craftable under his eyes gets a dot.
+ * tab is not on screen) clears its recipes last, so nothing that turns craftable under his eyes gets a dot. A locked
+ * recipe is never craftable, so the research that opens it is what turns it craftable (mod system spec §5).
  */
-export function stepDots(prev: CraftDots, recipes: readonly Recipe[], ready: ReadonlySet<string>, viewing: CraftTab | null): CraftDots {
+export function stepDots(prev: CraftDots, recipes: readonly Recipe[], ready: ReadonlySet<string>, viewing: string | null): CraftDots {
 	const dotted = new Set<string>();
 	for (const id of prev.dotted) if (ready.has(id)) dotted.add(id);
 	for (const id of ready) if (!prev.lastReady.has(id)) dotted.add(id);
@@ -135,11 +199,11 @@ export function stepDots(prev: CraftDots, recipes: readonly Recipe[], ready: Rea
 	return { lastReady: new Set(ready), dotted };
 }
 
-export type CraftTabView = { tab: CraftTab; title: string; picture: Picture; active: boolean; dot: boolean };
+export type CraftTabView = { tab: string; title: string; picture: Picture; active: boolean; dot: boolean };
 
-/** The three icon buttons: which one is active, which ones carry a dot. */
-export function craftTabViews(recipes: readonly Recipe[], dots: CraftDots, active: CraftTab): CraftTabView[] {
-	return CRAFT_TABS.map((t) => ({
+/** The icon buttons: which one is active, which ones carry a dot. Only the tabs that are drawn (see visibleCraftTabs). */
+export function craftTabViews(recipes: readonly Recipe[], dots: CraftDots, active: string, tabs: readonly CraftTabDef[] = CRAFT_TAB_DEFS): CraftTabView[] {
+	return visibleCraftTabs(recipes, tabs).map(craftTabEntry).map((t) => ({
 		...t,
 		active: t.tab === active,
 		dot: tabRecipes(recipes, t.tab).some((r) => dots.dotted.has(r.id)),
@@ -154,11 +218,12 @@ export type TileView = { visible: boolean; badge: string | null; dimmed: boolean
  * but still assignable.
  */
 export function blockTileView(def: BlockDef, inv: Inventory, mustMine: boolean): TileView {
-	const n = countOf(inv, def.name);
+	const item = def.variantOf ?? def.name; // a variant is counted under its row's item
+	const n = countOf(inv, item);
 	return {
-		visible: !(isCraftedOnly(def.name) && n === 0),
+		visible: !(isCraftedOnly(item) && n === 0),
 		badge: n > 0 ? badgeText(n) : null,
-		dimmed: n === 0 && needsCountName(def.name, mustMine),
+		dimmed: n === 0 && needsCountName(item, mustMine),
 	};
 }
 
@@ -168,7 +233,7 @@ export type HotbarBadge = { text: string; grey: boolean };
 export function hotbarBadges(hotbar: BlockId[], inv: Inventory, mustMine: boolean): Array<HotbarBadge | null> {
 	return hotbar.map((id) => {
 		if (id === AIR || !BLOCKS[id] || !needsCount(id, mustMine)) return null;
-		const n = countOf(inv, BLOCKS[id].name);
+		const n = countOf(inv, itemNameOf(id));
 		return { text: badgeText(n), grey: n === 0 };
 	});
 }
@@ -200,9 +265,16 @@ const ORE_VARIANT = /^(deepslate|nether)_/;
  * their hardness), with each deepslate/nether variant right after its plain ore — a kid looking for
  * his diamonds finds all of them in one place. The raw metal blocks follow. BASICS keeps hand order;
  * other rows sort by label.
+ * Mod system spec §4: a pack row is listed once, by its base item (no `variantOf` block, no `itemOnly` drop), and a block
+ * of a pack that is off in this world is left out. `isPackOn` takes the pack's name; the default is every pack on (S8 passes the world's).
  */
-export function inventoryRows(blocks: readonly BlockDef[], group: string): BlockDef[] {
-	const live = blocks.filter((b) => b && b.id !== AIR && !b.retired);
+export function inventoryRows(blocks: readonly BlockDef[], group: string, isPackOn: (pack: string) => boolean = () => true): BlockDef[] {
+	const listed = (b: BlockDef): boolean => {
+		if (b.variantOf !== undefined || isItemOnly(b.id)) return false;
+		const pack = packOf(b.id);
+		return pack === undefined || isPackOn(pack.name);
+	};
+	const live = blocks.filter((b) => b && b.id !== AIR && !b.retired && listed(b));
 	const isOre = (b: BlockDef) => b.name.endsWith('_ore');
 	if (group === 'ore') {
 		const key = (b: BlockDef) => b.name.replace(ORE_VARIANT, '');

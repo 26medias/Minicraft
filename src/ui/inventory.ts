@@ -1,16 +1,18 @@
 import { AIR, GROUP_ORDER, type BlockDef, type BlockId } from '../data/blocks.data';
 import type { Inventory as Counts, PlayerTools } from '../data/crafting.data';
-import type { CraftTab, Recipe } from '../data/recipes.data';
+import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import type { LoadedAtlas, TileRect } from '../engine/render/atlas';
 import {
-	CRAFT_TABS, NO_DOTS, blockTileView, craftCards, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, stepDots, tabRecipes,
+	CRAFT_TAB_DEFS, NO_DOTS, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, stepDots, tabRecipes, visibleCraftTabs,
 	type CraftCardView, type CraftDots, type HotbarBadge, type InventoryTab, type Picture,
 } from './craft-model';
 
 const TILE_PX = 48;
 
-/** What the I screen shows counts and cards from; pushed by main.ts on every change. */
-export type InventoryState = { inv: Counts; tools: PlayerTools; mustMine: boolean };
+const NO_RESEARCH: ReadonlySet<string> = new Set();
+
+/** What the I screen shows counts and cards from; pushed by main.ts on every change. `research` (mod system spec §5) opens the locked cards. */
+export type InventoryState = { inv: Counts; tools: PlayerTools; mustMine: boolean; research?: ReadonlySet<string> };
 
 /**
  * Full-screen I screen with two tabs (spec §9). Blocks: the pickaxe row (click to
@@ -19,6 +21,8 @@ export type InventoryState = { inv: Counts; tools: PlayerTools; mustMine: boolea
  * showing its recipes' cards, with a green dot for "something new is craftable".
  * The strip at the bottom mirrors the HUD hotbar. Built once per game; the tabs,
  * the craft tab and the grid's scroll position survive open/close for the session.
+ * Mod system spec §5: a pack's tabs follow the core three (a tab with no card is hidden, a pack tab with many cards
+ * scrolls), a card whose research is missing is locked, and `setPacks` re-renders rows and tabs for the packs on in a world.
  */
 export class Inventory {
 	private root: HTMLDivElement;
@@ -26,8 +30,13 @@ export class Inventory {
 	private blocksPanel: HTMLDivElement;
 	private craftPanel: HTMLDivElement;
 	private craftGrid: HTMLDivElement;
-	private craftTabButtons = new Map<CraftTab, HTMLButtonElement>();
-	private craftTab: CraftTab = 'pickaxes';
+	private craftTabsEl: HTMLDivElement;
+	private craftTabButtons = new Map<string, HTMLButtonElement>();
+	private craftTab = 'pickaxes';
+	/** The research card to frame after a locked card sent him to the Research tab; cleared when he picks a tab himself. */
+	private highlight: string | null = null;
+	private tabDefs: readonly CraftTabDef[];
+	private isPackOn: (pack: string) => boolean = () => true;
 	private dots: CraftDots = NO_DOTS;
 	private pickRow: HTMLDivElement;
 	private grid: HTMLDivElement;
@@ -51,7 +60,8 @@ export class Inventory {
 	/** Enter over a code-shaped query (cheat codes spec §5). True: a code was granted, and the box is emptied. */
 	onSearchEnter: ((text: string) => boolean) | null = null;
 
-	constructor(container: HTMLElement, private atlas: LoadedAtlas, blocks: BlockDef[], private recipes: readonly Recipe[]) {
+	constructor(container: HTMLElement, private atlas: LoadedAtlas, blocks: BlockDef[], private recipes: readonly Recipe[], tabDefs: readonly CraftTabDef[] = CRAFT_TAB_DEFS) {
+		this.tabDefs = tabDefs;
 		this.root = document.createElement('div');
 		this.root.id = 'inventory-root';
 		this.root.classList.add('hidden');
@@ -130,11 +140,52 @@ export class Inventory {
 		});
 		this.blocksPanel.appendChild(this.search);
 
-		for (const b of blocks) this.labels.set(b.id, b.label);
 		this.grid = document.createElement('div');
 		this.grid.className = 'inventory-grid';
+		this.buildBlockRows(blocks);
+		this.blocksPanel.appendChild(this.grid);
+		card.appendChild(this.blocksPanel);
+
+		this.craftPanel = document.createElement('div');
+		this.craftPanel.className = 'inventory-panel craft-panel';
+		this.craftTabsEl = document.createElement('div');
+		this.craftTabsEl.className = 'craft-tabs';
+		this.buildCraftTabs();
+		this.craftGrid = document.createElement('div');
+		this.craftGrid.className = 'craft-grid';
+		this.craftPanel.append(this.craftTabsEl, this.craftGrid);
+		card.appendChild(this.craftPanel);
+
+		this.nameEl = document.createElement('div');
+		this.nameEl.className = 'inventory-name';
+		this.nameEl.textContent = ' ';
+		card.appendChild(this.nameEl);
+
+		this.strip = document.createElement('div');
+		this.strip.className = 'inventory-strip';
+		card.appendChild(this.strip);
+
+		this.root.appendChild(card);
+		this.root.addEventListener('click', (e) => e.stopPropagation());
+		window.addEventListener('keydown', (e) => {
+			if (!this.isOpen || e.code !== 'Escape') return;
+			e.preventDefault();
+			this.onClose?.();
+		});
+		container.appendChild(this.root);
+		this.setTab('blocks');
+		this.updateTabButtons();
+	}
+
+	/** Rebuilds the Blocks tab's tiles and group headings from `blocks`; a pack row is listed once and only while its pack is on. */
+	private buildBlockRows(blocks: BlockDef[]): void {
+		this.grid.replaceChildren();
+		this.tiles = [];
+		this.groupHeads = [];
+		this.labels = new Map();
+		for (const b of blocks) this.labels.set(b.id, b.label);
 		for (const group of GROUP_ORDER) {
-			const rows = inventoryRows(blocks, group); // every ore in the ORE row, variants beside their plain ore
+			const rows = inventoryRows(blocks, group, this.isPackOn); // every ore in the ORE row, variants beside their plain ore
 			if (rows.length === 0) continue;
 			const h = document.createElement('div');
 			h.className = 'inventory-group';
@@ -163,14 +214,14 @@ export class Inventory {
 			}
 			this.groupHeads.push({ el: h, members });
 		}
-		this.blocksPanel.appendChild(this.grid);
-		card.appendChild(this.blocksPanel);
+	}
 
-		this.craftPanel = document.createElement('div');
-		this.craftPanel.className = 'inventory-panel craft-panel';
-		const craftTabs = document.createElement('div');
-		craftTabs.className = 'craft-tabs';
-		for (const t of CRAFT_TABS) {
+	/** One icon button per tab of `tabDefs`; renderCraft shows the ones that have cards. */
+	private buildCraftTabs(): void {
+		this.craftTabsEl.replaceChildren();
+		this.craftTabButtons = new Map();
+		for (const def of this.tabDefs) {
+			const t = craftTabEntry(def);
 			const b = document.createElement('button');
 			b.className = 'craft-tab';
 			b.dataset.craftTab = t.tab;
@@ -187,32 +238,28 @@ export class Inventory {
 				b.blur();
 				this.setCraftTab(t.tab);
 			});
-			craftTabs.appendChild(b);
+			this.craftTabsEl.appendChild(b);
 			this.craftTabButtons.set(t.tab, b);
 		}
-		this.craftGrid = document.createElement('div');
-		this.craftGrid.className = 'craft-grid';
-		this.craftPanel.append(craftTabs, this.craftGrid);
-		card.appendChild(this.craftPanel);
+	}
 
-		this.nameEl = document.createElement('div');
-		this.nameEl.className = 'inventory-name';
-		this.nameEl.textContent = ' ';
-		card.appendChild(this.nameEl);
-
-		this.strip = document.createElement('div');
-		this.strip.className = 'inventory-strip';
-		card.appendChild(this.strip);
-
-		this.root.appendChild(card);
-		this.root.addEventListener('click', (e) => e.stopPropagation());
-		window.addEventListener('keydown', (e) => {
-			if (!this.isOpen || e.code !== 'Escape') return;
-			e.preventDefault();
-			this.onClose?.();
-		});
-		container.appendChild(this.root);
-		this.setTab('blocks');
+	/**
+	 * The packs on in a world changed (mod system spec §5): new rows, recipes and tabs. Rebuilds the Blocks tiles and the tab
+	 * buttons, restarts the dot memory, and falls back to the first tab when the active one is gone (its pack was switched off).
+	 * `blocks` is the whole catalog; `isPackOn` (by pack name) hides the blocks of a pack that is off. `tabs` is the full tab list (see worldCraftTabs).
+	 */
+	setPacks(blocks: BlockDef[], recipes: readonly Recipe[], tabs: readonly CraftTabDef[], isPackOn: (pack: string) => boolean = () => true): void {
+		this.recipes = recipes;
+		this.tabDefs = tabs;
+		this.isPackOn = isPackOn;
+		this.buildBlockRows(blocks);
+		this.buildCraftTabs();
+		this.dots = NO_DOTS;
+		this.highlight = null;
+		this.craftTab = resolveCraftTab(this.craftTab, visibleCraftTabs(recipes, tabs)); // before the dot step, which clears the tab being viewed
+		this.refreshDots();
+		this.updateTabButtons(); // also while the Craft tab is not on screen: the active tab and the hidden buttons are right when it opens
+		this.render();
 	}
 
 	private paintRect(el: HTMLElement, rect: TileRect | null, px: number) {
@@ -249,7 +296,7 @@ export class Inventory {
 	}
 
 	/** The icon tab the Craft panel shows (remembered for the session). */
-	get activeCraftTab(): CraftTab {
+	get activeCraftTab(): string {
 		return this.craftTab;
 	}
 
@@ -277,7 +324,13 @@ export class Inventory {
 		else this.search.blur();
 	}
 
-	setCraftTab(tab: CraftTab): void {
+	/** He picked a tab: the highlight of a locked card's jump goes. */
+	setCraftTab(tab: string): void {
+		this.highlight = null;
+		this.showCraftTab(tab);
+	}
+
+	private showCraftTab(tab: string): void {
 		this.craftTab = tab;
 		this.refreshDots();
 		this.render();
@@ -293,7 +346,7 @@ export class Inventory {
 	/** One step of the dot rule (toys spec §5): the craft tab counts as viewed only while it is on screen. */
 	private refreshDots(): void {
 		const viewing = this.isOpen && this.tab === 'craft' ? this.craftTab : null;
-		this.dots = stepDots(this.dots, this.recipes, readyRecipeIds(this.recipes, this.state.inv, this.state.tools), viewing);
+		this.dots = stepDots(this.dots, this.recipes, readyRecipeIds(this.recipes, this.state.inv, this.state.tools, this.state.research ?? NO_RESEARCH), viewing);
 	}
 
 	/** A short sparkle on a card, after a successful craft (spec §9). */
@@ -345,23 +398,72 @@ export class Inventory {
 		for (const g of this.groupHeads) g.el.classList.toggle('hidden', !g.members.some(shown));
 	}
 
-	private renderCraft(): void {
-		const { inv, tools } = this.state;
-		for (const v of craftTabViews(this.recipes, this.dots, this.craftTab)) {
+	/** Which tab buttons are drawn (core always, a pack's only with cards), which is active, which carries a dot. */
+	private updateTabButtons(): void {
+		const visible = visibleCraftTabs(this.recipes, this.tabDefs);
+		this.craftTab = resolveCraftTab(this.craftTab, visible);
+		const shown = new Set(visible.map((t) => t.id));
+		for (const [tab, b] of this.craftTabButtons) b.style.display = shown.has(tab) ? '' : 'none';
+		for (const v of craftTabViews(this.recipes, this.dots, this.craftTab, this.tabDefs)) {
 			const b = this.craftTabButtons.get(v.tab)!;
 			b.classList.toggle('active', v.active);
 			b.classList.toggle('dot', v.dot);
 		}
+	}
+
+	private renderCraft(): void {
+		const { inv, tools } = this.state;
+		const research = this.state.research ?? NO_RESEARCH;
+		this.updateTabButtons();
+		// A pack tab may hold more cards than fit: it scrolls (no paging). Core tabs keep today's layout (the 10-card cap).
+		const scrolls = this.craftTab.includes(':');
+		this.craftGrid.style.maxHeight = scrolls ? 'calc(100vh - 280px)' : '';
+		this.craftGrid.style.overflowY = scrolls ? 'auto' : '';
 		this.craftGrid.replaceChildren();
 		this.cardEls.clear();
-		for (const c of craftCards(tabRecipes(this.recipes, this.craftTab), inv, tools)) {
+		for (const c of craftCards(tabRecipes(this.recipes, this.craftTab), inv, tools, research)) {
 			const el = this.buildCard(c);
+			if (c.recipeId === this.highlight) {
+				el.classList.add('highlight');
+				el.style.outline = '4px solid #ffe066';
+			}
 			this.cardEls.set(c.recipeId, el);
 			this.craftGrid.appendChild(el);
 		}
+		const lit = this.highlight === null ? undefined : this.cardEls.get(this.highlight);
+		lit?.scrollIntoView?.({ block: 'nearest' });
+	}
+
+	/** A locked card (mod system spec §5): a lock and the picture of the research it needs; no text, bars or button. Tapping it shows that research. */
+	private buildLockedCard(c: CraftCardView, locked: NonNullable<CraftCardView['locked']>): HTMLDivElement {
+		const card = document.createElement('div');
+		card.className = 'craft-card locked';
+		card.dataset.recipe = c.recipeId;
+		card.dataset.output = c.outputKey;
+		card.style.cursor = 'pointer';
+		card.style.opacity = '0.75';
+		const head = document.createElement('div');
+		head.className = 'craft-head';
+		const pic = document.createElement('div');
+		pic.className = 'craft-pic';
+		this.paintPicture(pic, locked.picture, 40);
+		const lock = document.createElement('div');
+		lock.className = 'craft-lock';
+		lock.textContent = '🔒';
+		lock.style.fontSize = '34px';
+		head.append(pic, lock);
+		card.appendChild(head);
+		card.addEventListener('click', (e) => {
+			e.stopPropagation();
+			if (locked.tab === '') return; // a research no pack in this build has: nowhere to go
+			this.highlight = locked.researchId;
+			this.showCraftTab(locked.tab);
+		});
+		return card;
 	}
 
 	private buildCard(c: CraftCardView): HTMLDivElement {
+		if (c.state === 'locked' && c.locked) return this.buildLockedCard(c, c.locked);
 		const card = document.createElement('div');
 		card.className = `craft-card ${c.state}`;
 		card.dataset.recipe = c.recipeId;
@@ -417,6 +519,7 @@ export class Inventory {
 				e.stopPropagation();
 				btn.blur();
 				if (btn.disabled) return;
+				this.highlight = null; // crafting the card he was sent to ends the pointing; main's refresh inside onCraft re-renders without it
 				if (this.onCraft?.(c.recipeId)) this.sparkle(c.recipeId);
 			});
 			card.appendChild(btn);

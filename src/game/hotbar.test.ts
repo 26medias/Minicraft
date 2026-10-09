@@ -29,4 +29,11 @@ describe('resolveHotbar', () => {
 		expect(resolveHotbar(DEFAULT_HOTBAR, -1, BLOCKS).selected).toBe(0);
 		expect(resolveHotbar(DEFAULT_HOTBAR, 1.5, BLOCKS).selected).toBe(0);
 	});
+	it('turns a saved variant id into its row\'s base item, and keeps ids it does not know blanked (mod system spec §4)', () => {
+		// Catches a bar that loads a variant id: the slot would hold "probe_shooter__s", whose count is never touched.
+		const saved = [65003, 65007, 65009, 65000, 65500, 6, 7, 8, 9];
+		const r = resolveHotbar(saved, 1, BLOCKS);
+		expect(r.hotbar).toEqual([65000, 65000, 65008, 65000, AIR, 6, 7, 8, 9]);
+		expect(r.selected).toBe(1);
+	});
 });

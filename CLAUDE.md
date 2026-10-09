@@ -9,12 +9,16 @@ Minicraft is a **deliberately minimal** Minecraft-style voxel sandbox for a 7-ye
 **Core loop:** mine blocks, place blocks. That's it.
 
 **Hard non-goals** (do not add, do not suggest adding unless asked):
-- Mobs, combat, health, hunger, damage
+- Player combat, health, hunger, damage to players
 - Accounts, public servers, matchmaking, text chat (voice between the players of a private world exists: `docs/voice.md`)
 - Survival mechanics (day/night gameplay, weather effects, hunger)
 - Redstone, command blocks, automation, farming
-- Mod loading, custom resource packs
-- Achievements, quests, progression systems
+- Mod loading by players, custom resource packs
+- Achievements, quests
+
+**Mobs exist only through mods** (today: the Treasure Siege, `docs/superpowers/specs/2026-10-09-siege-overview-design.md`).
+They never hurt players; players cannot hit them; only defence blocks do. Mods are folders in the repo, built into the
+site and the mod host. The siege's research tree is the one progression system.
 
 **Multiplayer exists as a private two-family feature** (Noah and a friend in the same world, on a server Julien starts by hand). It is not a platform: keep it that small. See `docs/multiplayer.md` (design and UX) and `docs/protocol.md` (the wire protocol).
 

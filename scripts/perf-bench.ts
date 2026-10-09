@@ -589,7 +589,7 @@ async function memory(page: Page, cdp: CDPSession, dir: { dirX: number; dirZ: nu
 
 (async () => {
 	stopDev = await startDev();
-	const browser = await chromium.launch({ headless: false, args: GL === 'angle' ? ['--use-gl=angle'] : [] });
+	const browser = await chromium.launch({ headless: false, args: GL === 'angle' ? ['--use-gl=angle', '--mute-audio'] : ['--mute-audio'] });
 	const out: Record<string, Record<string, unknown>[]> = {};
 	let failed = false;
 	try {

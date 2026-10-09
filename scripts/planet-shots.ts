@@ -41,7 +41,7 @@ async function main() {
 	const stop = () => { spawnSync('fuser', ['-k', `${PORT}/tcp`], { stdio: 'ignore' }); dev.kill(); };
 	process.on('exit', stop);
 	for (let i = 0; i < 60; i++) { try { await fetch(`http://localhost:${PORT}/`); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
-	const browser = await chromium.launch({ headless: true });
+	const browser = await chromium.launch({ headless: true, args: ['--mute-audio'] });
 	try {
 		const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
 		// Only this run's vite may be reached; the dead save API (and anything else) is aborted and logged.

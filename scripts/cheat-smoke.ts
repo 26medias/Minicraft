@@ -92,7 +92,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 
 (async () => {
 	stopDev = await startDev();
-	const browser = await chromium.launch({ headless: true });
+	const browser = await chromium.launch({ headless: true, args: ['--mute-audio'] });
 	try {
 		const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 		// A missing element fails in 10 s, not Playwright's default 30 s per action.

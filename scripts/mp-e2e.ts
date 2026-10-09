@@ -597,7 +597,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 	// since headless Chromium cannot resolve the mDNS names it would otherwise hand out.
 	const browser: Browser = await chromium.launch({
 		headless: true,
-		args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'],
+		args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns', '--mute-audio'],
 	});
 	let ctxA = await browser.newContext({ viewport: { width: 960, height: 600 } });
 	const ctxB = await browser.newContext({ viewport: { width: 960, height: 600 } });

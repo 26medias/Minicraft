@@ -95,7 +95,7 @@ try {
 		try { if ((await fetch(BASE)).ok) break; } catch { /* not yet */ }
 		await new Promise((r) => setTimeout(r, 500));
 	}
-	const browser = await chromium.launch({ headless: true, args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+	const browser = await chromium.launch({ headless: true, args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--mute-audio'] });
 	for (const f of FIXTURES) {
 		if (devExited) throw new Error('our vite exited mid-run');
 		cloud = f.cloud; writes = [];

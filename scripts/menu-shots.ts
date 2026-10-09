@@ -45,7 +45,7 @@ async function main() {
 		for (let i = 0; ; i++) {
 			try { await fetch(BASE); break; } catch { if (i > 60) throw new Error('vite did not start'); await new Promise((r) => setTimeout(r, 500)); }
 		}
-		const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+		const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--mute-audio'] });
 		const page = await browser.newPage({ viewport: { width: W, height: H } });
 		await page.route('**/*', (route) => {
 			const url = new URL(route.request().url());

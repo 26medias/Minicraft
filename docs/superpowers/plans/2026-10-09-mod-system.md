@@ -23,6 +23,7 @@
 - A test counts only if it was shown **red on a broken build** (revert the production line, run, see red, restore). Each slice's report lists its mutations and results.
 - `__MC_DEVPACK__` is read only in `src/mods/devpack.ts`, with the `typeof` guard. Every pack file's call is `/* @__PURE__ */ definePack(...)`.
 - Slice agents work in their own git worktree on their own branch when the wave is parallel (W2); sequential waves use the `mobs` worktree. **Slice agents commit on their own branch; the orchestrator merges.**
+- **Every browser a test starts is muted**: pass `--mute-audio` in the Chromium `args` (Julien hears headless Chromium on his speakers). New scripts and e2e follow this; never play sound from Node.
 - Existing sounds only (no new asset): `playCraft` for "research learned", the existing stone-place sound for R.
 
 ## Review Focus

@@ -77,7 +77,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 
 (async () => {
 	stopDev = await startDev();
-	const browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
+	const browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'] });
 	try {
 		const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 		await guard(page);

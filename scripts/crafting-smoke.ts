@@ -121,7 +121,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 	mkdirSync(OUT, { recursive: true });
 	stopDev = await startDev();
 	// Headless: a headed window steals the user's focus (standing rule).
-	const browser = await chromium.launch({ headless: true });
+	const browser = await chromium.launch({ headless: true, args: ['--mute-audio'] });
 	try {
 		const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 		await guard(page);

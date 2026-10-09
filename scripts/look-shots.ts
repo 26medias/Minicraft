@@ -87,7 +87,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 (async () => {
 	mkdirSync(OUT, { recursive: true });
 	stopDev = await startDev();
-	const browser = await chromium.launch({ headless: true });
+	const browser = await chromium.launch({ headless: true, args: ['--mute-audio'] });
 	try {
 		const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 		page.setDefaultTimeout(10_000);

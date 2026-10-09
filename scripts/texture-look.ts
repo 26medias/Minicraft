@@ -135,7 +135,7 @@ async function main() {
 	const credits = await fetch(new URL('CREDITS.txt', BASE));
 	if (credits.status !== 200 || !(await credits.text()).startsWith('# Minicraft texture credits'))
 		throw new Error('The server on this port is not this worktree (no texture CREDITS.txt): refusing to shoot');
-	const browser = await chromium.launch({ headless: true });
+	const browser = await chromium.launch({ headless: true, args: ['--mute-audio'] });
 	try {
 		const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 		await guard(page);

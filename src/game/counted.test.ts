@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { CRAFTED_ONLY, WORLDGEN_BLOCKS } from '../data/crafting.data';
 import { fixturePack } from '../mods/pack-fixture';
-import { countedSet, craftedOnlySet, isCoreCounted, isCounted, isCraftedOnly, needsCountName } from './inventory';
+import { canPlace, countedSet, craftedOnlySet, isCoreCounted, isCounted, isCraftedOnly, needsCount, needsCountName, onPlaced } from './inventory';
 
 // Mod system spec §5: COUNTED and CRAFTED_ONLY are built from the COMPILED packs (the test pack, in this project).
 describe('the counted and crafted-only sets with packs', () => {
@@ -54,5 +54,26 @@ describe('the counted and crafted-only sets with packs', () => {
 		const free = fixturePack({ blocks: fix.blocks.map((b) => (b.name === 'fix_plain' ? { ...b, craftedOnly: false } : b)) });
 		expect(craftedOnlySet([free]).has('fix_plain')).toBe(false);
 		expect(craftedOnlySet([free]).has('fix_gun')).toBe(true);
+	});
+
+	it('probe_shooter costs a count in every world and every id of its row spends the base count', () => {
+		// Catches a pack block placeable for free: the test pack's shooter would then be a free turret.
+		for (const mustMine of [false, true]) {
+			expect(canPlace({}, 65000, mustMine), `mustMine=${mustMine}`).toBe(false);
+			expect(canPlace({ probe_shooter: 1 }, 65000, mustMine)).toBe(true);
+			for (let i = 0; i < 8; i++) expect(needsCount(65000 + i, mustMine), `+${i}`).toBe(true);
+		}
+		expect(onPlaced({ probe_shooter: 3 }, 65005, false)).toEqual({ probe_shooter: 2 });
+	});
+
+	it('the world\'s switch cannot make a pack block free: the rule is built from the compiled packs and reads no switch', () => {
+		// Nothing in inventory.ts takes an isPackOn: switching the pack off hides recipes and rows only, never the count.
+		expect(needsCountName('probe_shooter', false)).toBe(true);
+		expect(canPlace({ probe_shooter: 0 }, 65000, false)).toBe(false);
+	});
+
+	it('probe_ingredient is counted (a mob drop is mined and spent like any block) and has a count even though it can never be placed', () => {
+		expect(isCounted('probe_ingredient')).toBe(true);
+		expect(needsCountName('probe_ingredient', true)).toBe(true);
 	});
 });

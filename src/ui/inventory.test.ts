@@ -1,0 +1,209 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { BLOCKS } from '../data/blocks.data';
+import { RECIPES, type Recipe } from '../data/recipes.data';
+import type { LoadedAtlas } from '../engine/render/atlas';
+import { ACTIVE_PACKS, packRecipes } from '../mods/registry';
+import { Inventory } from './inventory';
+import { CRAFT_TAB_DEFS, worldCraftTabs } from './craft-model';
+import { FakeEl, installFakeDom } from './fake-dom.test-utils';
+
+// Mod system spec §5: the Craft screen's tabs, locked cards and Inventory.setPacks, driven through a fake DOM.
+const PACK_RECIPES = packRecipes(ACTIVE_PACKS);
+const ALL = [...RECIPES, ...PACK_RECIPES];
+const atlas = {
+	pngUrl: 'atlas.png', size: 1024, tileSize: 16,
+	tileRect: () => ({ u: 0, v: 0, w: 16, h: 16 }), tileRectByName: () => ({ u: 0, v: 0, w: 16, h: 16 }),
+} as unknown as LoadedAtlas;
+const HAND = { owned: [0], equipped: 0 };
+
+let undo: () => void;
+beforeEach(() => { undo = installFakeDom(); });
+afterEach(() => undo());
+
+function build(recipes: readonly Recipe[] = ALL, tabs = CRAFT_TAB_DEFS) {
+	const container = new FakeEl('div');
+	const inv = new Inventory(container as unknown as HTMLElement, atlas, BLOCKS, recipes, tabs);
+	const root = container.children[0];
+	const q = (cls: string) => root.find((e) => e.has(cls));
+	return {
+		inv, root, q,
+		tabButtons: () => q('craft-tab'),
+		shownTabs: () => q('craft-tab').filter((b) => b.style.display !== 'none').map((b) => b.dataset.craftTab),
+		cards: () => q('craft-card'),
+		card: (id: string) => q('craft-card').find((c) => c.dataset.recipe === id),
+		grid: () => q('craft-grid')[0],
+		tiles: () => q('inventory-tile').map((t) => t.dataset.block),
+	};
+}
+const state = (inv: Record<string, number> = {}, research: string[] = []) => ({ inv, tools: HAND, mustMine: true, research: new Set(research) });
+
+describe('Inventory: Blocks tab rows with packs (spec §4)', () => {
+	it('lists the pack row once by its base item: no variant tile, no itemOnly tile', () => {
+		const { tiles } = build();
+		const names = tiles();
+		expect(names).toContain('probe_shooter');
+		expect(names).toContain('probe_mine');
+		expect(names.filter((n) => n!.includes('__'))).toEqual([]);
+		expect(names).not.toContain('probe_ingredient');
+	});
+
+	it('setPacks with the pack off drops its tiles; on again brings them back', () => {
+		const h = build();
+		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), (p) => p !== 'probe');
+		expect(h.tiles().filter((n) => n!.startsWith('probe_'))).toEqual([]);
+		expect(h.tiles()).toContain('stone');
+		h.inv.setPacks(BLOCKS, ALL, worldCraftTabs(ACTIVE_PACKS));
+		expect(h.tiles()).toContain('probe_shooter');
+	});
+});
+
+describe('Inventory: Craft tabs (spec §5)', () => {
+	it('draws a button per tab that has cards: the core three and the pack\'s two', () => {
+		const h = build();
+		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
+	});
+
+	it('draws only the core three when no pack recipe is given (a pack tab with no cards is hidden)', () => {
+		const h = build(RECIPES);
+		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys']);
+	});
+
+	it('a tab with more cards than fit scrolls: a pack tab gets a scrolling grid, a core tab is untouched', () => {
+		const h = build();
+		h.inv.setTab('craft');
+		h.inv.setCraftTab('probe:defence');
+		expect(h.grid().style.overflowY).toBe('auto');
+		h.inv.setCraftTab('boom');
+		expect(h.grid().style.overflowY ?? '').toBe('');
+		expect(h.grid().style.maxHeight ?? '').toBe('');
+	});
+
+	it('setPacks while a pack tab is active falls back to the first tab, hides the pack\'s buttons and shows the first tab\'s cards', () => {
+		// Catches an active tab that points at a tab nobody draws: the screen would show an empty grid and no highlighted button.
+		const h = build();
+		h.inv.setTab('craft');
+		h.inv.setCraftTab('probe:defence');
+		expect(h.inv.activeCraftTab).toBe('probe:defence');
+		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), (p) => p !== 'probe');
+		expect(h.inv.activeCraftTab).toBe('pickaxes');
+		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys']);
+		expect(h.cards().map((c) => c.dataset.output)).toEqual(RECIPES.filter((r) => r.tab === 'pickaxes').map((r) => `pickaxe:${(r.output as { tier: number }).tier}`));
+		expect(h.tabButtons().find((b) => b.dataset.craftTab === 'pickaxes')!.has('active')).toBe(true);
+	});
+
+	it('setPacks keeps the active tab when it is still there, and brings the pack\'s tabs back when it is switched on', () => {
+		const h = build(RECIPES);
+		h.inv.setTab('craft');
+		h.inv.setCraftTab('boom');
+		h.inv.setPacks(BLOCKS, ALL, worldCraftTabs(ACTIVE_PACKS));
+		expect(h.inv.activeCraftTab).toBe('boom');
+		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
+	});
+
+	it('when the active tab disappears while the screen is open, the tab he lands on counts as viewed (no dot on the cards in front of him)', () => {
+		// Catches a dot step that still "views" the vanished tab: the pickaxes tab would show a dot for a card he is looking at.
+		const h = build();
+		h.inv.open();
+		h.inv.setTab('craft');
+		h.inv.setCraftTab('probe:defence');
+		h.inv.setState(state({ oak_log: 8 })); // the wood pickaxe becomes craftable while he looks at another tab
+		expect(h.tabButtons().find((b) => b.dataset.craftTab === 'pickaxes')!.has('dot')).toBe(true);
+		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), (p) => p !== 'probe');
+		expect(h.inv.activeCraftTab).toBe('pickaxes');
+		expect(h.tabButtons().find((b) => b.dataset.craftTab === 'pickaxes')!.has('dot')).toBe(false);
+	});
+
+	it('learning the research dots the Defence tab: the dot rule sees the research the state carries', () => {
+		const h = build();
+		const dot = () => h.tabButtons().find((b) => b.dataset.craftTab === 'probe:defence')!.has('dot');
+		h.inv.open();
+		h.inv.setTab('craft');
+		h.inv.setState(state({ probe_ingredient: 8, dirt: 4 }));
+		expect(dot()).toBe(false); // locked: not craftable
+		h.inv.setState(state({ probe_ingredient: 8, dirt: 4 }, ['probe_research']));
+		expect(dot()).toBe(true);
+	});
+
+	it('the dots are recomputed for the new recipe list: a pack tab dots when its card turns craftable, not before', () => {
+		const h = build();
+		h.inv.setState(state({ dirt: 4 }));
+		const dotOf = (tab: string) => h.tabButtons().find((b) => b.dataset.craftTab === tab)!.has('dot');
+		h.inv.setTab('craft'); // opens on pickaxes, so probe:research is not being viewed
+		expect(dotOf('probe:research')).toBe(true);
+		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), (p) => p !== 'probe');
+		expect(h.tabButtons().find((b) => b.dataset.craftTab === 'probe:research')?.has('dot') ?? false).toBe(false);
+	});
+});
+
+describe('Inventory: cards (spec §5)', () => {
+	const open = (research: string[] = [], inv: Record<string, number> = { probe_ingredient: 8, dirt: 4 }) => {
+		const h = build();
+		h.inv.setState(state(inv, research));
+		h.inv.setTab('craft');
+		return h;
+	};
+
+	it('a locked card is a lock and a picture: no text, no bars, no button', () => {
+		const h = open();
+		h.inv.setCraftTab('probe:defence');
+		const c = h.card('probe_shooter')!;
+		expect(c.has('locked')).toBe(true);
+		expect(c.find((e) => e.has('craft-ing'))).toEqual([]);
+		expect(c.find((e) => e.tag === 'button')).toEqual([]);
+		expect(c.find((e) => e.has('craft-lock')).length).toBe(1);
+		expect(c.find((e) => e.textContent.replace('🔒', '').trim() !== '')).toEqual([]);
+	});
+
+	it('tapping a locked card jumps to the Research tab and highlights the card of the research it needs', () => {
+		// Catches a locked card that does nothing when a seven-year-old taps it.
+		const h = open();
+		h.inv.setCraftTab('probe:defence');
+		h.card('probe_shooter')!.fire('click');
+		expect(h.inv.activeCraftTab).toBe('probe:research');
+		expect(h.card('probe_research')!.has('highlight')).toBe(true);
+		expect(h.card('probe_research')!.style.outline).toBeTruthy();
+	});
+
+	it('the highlight goes when he picks a tab himself', () => {
+		const h = open();
+		h.inv.setCraftTab('probe:defence');
+		h.card('probe_shooter')!.fire('click');
+		h.inv.setCraftTab('boom');
+		h.inv.setCraftTab('probe:research');
+		expect(h.card('probe_research')!.has('highlight')).toBe(false);
+	});
+
+	it('after the research is learned the same card has bars and a button, and the research card shows its check mark', () => {
+		const h = open(['probe_research']);
+		h.inv.setCraftTab('probe:defence');
+		const c = h.card('probe_shooter')!;
+		expect(c.has('locked')).toBe(false);
+		expect(c.has('ready')).toBe(true);
+		expect(c.find((e) => e.has('craft-ing')).length).toBe(2);
+		h.inv.setCraftTab('probe:research');
+		expect(h.card('probe_research')!.has('owned')).toBe(true);
+		expect(h.card('probe_research')!.find((e) => e.has('craft-owned')).length).toBe(1);
+	});
+
+	it('crafting the research he was sent to ends the highlight, even though the refresh inside onCraft re-renders the card', () => {
+		const h = open([], { dirt: 4 });
+		h.inv.open(); // the screen is up, so a state change re-renders
+		h.inv.setCraftTab('probe:defence');
+		// A locked card (no research owned yet in this state) sends him to the Research tab.
+		h.card('probe_shooter')!.fire('click');
+		expect(h.card('probe_research')!.has('highlight')).toBe(true);
+		h.inv.onCraft = () => { h.inv.setState(state({}, ['probe_research'])); return true; };
+		h.card('probe_research')!.find((e) => e.tag === 'button')[0].fire('click');
+		expect(h.card('probe_research')!.has('highlight')).toBe(false);
+		expect(h.card('probe_research')!.has('owned')).toBe(true);
+	});
+
+	it('the craft button of a ready card calls onCraft with the recipe id', () => {
+		const h = open(['probe_research']);
+		h.inv.setCraftTab('probe:defence');
+		const got: string[] = [];
+		h.inv.onCraft = (id) => { got.push(id); return true; };
+		h.card('probe_shooter')!.find((e) => e.tag === 'button')[0].fire('click');
+		expect(got).toEqual(['probe_shooter']);
+	});
+});

@@ -2,9 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { AIR, BLOCK_BY_NAME, BLOCKS, DEFAULT_HOTBAR } from '../data/blocks.data';
 import type { Inventory, PlayerTools } from '../data/crafting.data';
 import { RECIPES, type Recipe } from '../data/recipes.data';
+import { ACTIVE_PACKS, packRecipes } from '../mods/registry';
 import {
 	badgeText, blockTileView, craftCards, hotbarBadges, keycapLabel, pickaxeRow,
-	CRAFT_TABS, NO_DOTS, craftTabViews, readyRecipeIds, stepDots, tabRecipes, type CraftDots,
+	CRAFT_TABS, CRAFT_TAB_DEFS, CORE_TAB_DEFS, NO_DOTS, craftTabViews, readyRecipeIds, resolveCraftTab, stepDots, tabRecipes, visibleCraftTabs, worldCraftTabs, type CraftDots,
 } from './craft-model';
 
 const id = (name: string) => BLOCK_BY_NAME[name].id;
@@ -138,13 +139,15 @@ describe('Craft icon tabs (toys spec §5)', () => {
 	const dotsOf = (d: CraftDots) => Object.fromEntries(craftTabViews(RECIPES, d, 'pickaxes').map((v) => [v.tab, v.dot]));
 	const ids = (...names: string[]) => new Set(names.map(recipeId));
 
-	it('three tabs in order — Pickaxes (iron pickaxe), Boom (TNT), Toys (slime) — each with 10 cards or fewer', () => {
-		// Catches a missing tab, a tab over the 10 cards that fit 1280×720 without scrolling, and a recipe on no tab.
-		expect(CRAFT_TABS.map((t) => t.tab)).toEqual(['pickaxes', 'boom', 'toys']);
-		expect(CRAFT_TABS.map((t) => t.picture)).toEqual([
+	it('the core tabs in order — Pickaxes (iron pickaxe), Boom (TNT), Toys (slime) — each with 10 cards or fewer, then the compiled packs\' tabs', () => {
+		// Catches a missing tab, a core tab over the 10 cards that fit 1280×720 without scrolling, a recipe on no tab, and a pack tab ahead of the core ones.
+		// (This project has the test pack compiled: its two tabs follow the core three. The nopack project pins the bare three.)
+		expect(CRAFT_TABS.map((t) => t.tab)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
+		const core = CRAFT_TABS.slice(0, 3);
+		expect(core.map((t) => t.picture)).toEqual([
 			{ kind: 'icon', name: 'pickaxe_4' }, { kind: 'block', id: id('tnt') }, { kind: 'block', id: id('slime_pad') },
 		]);
-		const counts = CRAFT_TABS.map((t) => tabRecipes(RECIPES, t.tab).length);
+		const counts = core.map((t) => tabRecipes(RECIPES, t.tab).length);
 		expect(counts).toEqual([7, 8, 2]);
 		for (const n of counts) expect(n).toBeLessThanOrEqual(10);
 		expect(counts.reduce((a, b) => a + b)).toBe(RECIPES.length);
@@ -207,5 +210,149 @@ describe('Craft icon tabs (toys spec §5)', () => {
 		expect(dotsOf(d).toys).toBe(false);
 		d = stepDots(d, RECIPES, ids('slime_pad', 'launch_pad'), null);
 		expect(dotsOf(d).toys).toBe(false);
+	});
+});
+
+// ---- Mod system spec §5: research cards, locked cards, pack tabs, the dot rule ----
+describe('pack cards: research, locked and block (spec §5)', () => {
+	const packs = packRecipes(ACTIVE_PACKS);
+	const research = packs.find((r) => r.id === 'probe_research')!;
+	const shooter = packs.find((r) => r.id === 'probe_shooter')!;
+	const OWNED = new Set(['probe_research']);
+	const card = (r: Recipe, inv: Inventory, own = new Set<string>()) => craftCards([r], inv, HAND, own)[0];
+	const pic = (name: string) => ({ kind: 'block', id: id(name) });
+
+	it('a research card shows its label and its iconBlock, with ingredient bars; ready when the ingredients are there', () => {
+		const short = card(research, { dirt: 3 });
+		expect(short).toMatchObject({ recipeId: 'probe_research', outputKey: 'research:probe_research', title: 'Probe Research', countLabel: null, state: 'short' });
+		expect(short.picture).toEqual(pic('probe_ingredient'));
+		expect(short.ingredients).toHaveLength(1);
+		expect(short.ingredients[0]).toMatchObject({ have: 3, need: 4, short: true });
+		expect(card(research, { dirt: 4 }).state).toBe('ready');
+	});
+
+	it('a learned research is a check mark with no ingredient rows', () => {
+		// Catches red "0 / 4" bars under a check mark.
+		const done = card(research, {}, OWNED);
+		expect(done.state).toBe('owned');
+		expect(done.ingredients).toEqual([]);
+	});
+
+	it('a gated recipe with its research missing is locked: no bars, the first unmet research\'s picture and tab, whatever the inventory holds', () => {
+		// Catches a locked card that still shows bars (a promise it cannot keep) and one that shows the shooter instead of the research that opens it.
+		const inv = { probe_ingredient: 8, dirt: 4 };
+		const c = card(shooter, inv);
+		expect(c.state).toBe('locked');
+		expect(c.ingredients).toEqual([]);
+		expect(c.locked).toEqual({ researchId: 'probe_research', picture: pic('probe_ingredient'), tab: 'probe:research' });
+		expect(c.title).toBe('Probe Shooter'); // kept for the tooltip; the card draws no text
+		expect(card(shooter, {}).state).toBe('locked');
+	});
+
+	it('once the research is owned the same card is a normal one: bars, short or ready', () => {
+		const shortCard = card(shooter, { probe_ingredient: 7, dirt: 4 }, OWNED);
+		expect(shortCard.state).toBe('short');
+		expect(shortCard.locked).toBeUndefined();
+		expect(shortCard.ingredients.map((i) => [i.have, i.need])).toEqual([[7, 8], [4, 4]]);
+		const ready = card(shooter, { probe_ingredient: 8, dirt: 4 }, OWNED);
+		expect(ready.state).toBe('ready');
+		expect(ready.picture).toEqual(pic('probe_shooter'));
+		expect(ready.outputKey).toBe('block:probe_shooter');
+	});
+
+	it('with two requires the FIRST unmet one is shown; an owned first one moves the lock to the second', () => {
+		const two: Recipe = { ...shooter, requires: ['probe_research', 'unknown_pack_research'] };
+		expect(card(two, {}).locked?.researchId).toBe('probe_research');
+		const second = card(two, {}, OWNED);
+		expect(second.state).toBe('locked');
+		// A research no compiled pack defines (a pack not in this build): still locked, a blank picture, no tab to jump to.
+		expect(second.locked).toEqual({ researchId: 'unknown_pack_research', picture: { kind: 'block', id: AIR }, tab: '' });
+	});
+
+	it('core cards are unchanged by research: a core recipe is never locked', () => {
+		const wood = pickaxeRecipe(1);
+		expect(craftCards([wood], enough(wood), HAND, OWNED)[0].state).toBe('ready');
+		expect(craftCards(RECIPES, {}, HAND).every((c) => c.locked === undefined && c.state !== 'locked')).toBe(true);
+	});
+
+	it('cards of every pack recipe build with no throw (titles and pictures exist for the block and research outputs)', () => {
+		const all = craftCards(packs, {}, HAND);
+		expect(all.map((c) => c.recipeId)).toEqual(packs.map((r) => r.id));
+		for (const c of all) expect(c.title.length).toBeGreaterThan(0);
+	});
+});
+
+describe('Craft tabs with packs (spec §5)', () => {
+	const packs = packRecipes(ACTIVE_PACKS);
+	const all = [...RECIPES, ...packs];
+
+	it('worldCraftTabs is the core three then each pack\'s tabs as <pack>:<id>; no pack gives the three', () => {
+		expect(worldCraftTabs([]).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys']);
+		expect(worldCraftTabs(ACTIVE_PACKS).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
+		expect(worldCraftTabs(ACTIVE_PACKS).slice(3).map((t) => t.title)).toEqual(['Research', 'Defence']);
+		expect(CORE_TAB_DEFS.map((t) => t.title)).toEqual(['Pickaxes', 'Boom', 'Toys']);
+		expect(CRAFT_TAB_DEFS).toEqual(worldCraftTabs(ACTIVE_PACKS));
+	});
+
+	it('a pack tab\'s picture is its iconBlock', () => {
+		expect(CRAFT_TABS.slice(3).map((t) => t.picture)).toEqual([{ kind: 'block', id: id('probe_ingredient') }, { kind: 'block', id: id('probe_shooter') }]);
+	});
+
+	it('an empty pack tab is hidden, a core tab never is', () => {
+		// Catches the pack tabs showing in a world whose pack is off (no recipes of it are passed) and a core tab that vanishes with an empty list.
+		expect(craftTabViews(RECIPES, NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys']);
+		expect(craftTabViews(all, NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
+		expect(craftTabViews([], NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys']);
+		const onlyResearch = all.filter((r) => r.tab !== 'probe:defence');
+		expect(craftTabViews(onlyResearch, NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research']);
+		expect(visibleCraftTabs(onlyResearch, CRAFT_TAB_DEFS).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research']);
+	});
+
+	it('the active tab is flagged on a pack tab', () => {
+		expect(craftTabViews(all, NO_DOTS, 'probe:defence').map((v) => v.active)).toEqual([false, false, false, false, true]);
+	});
+
+	it('resolveCraftTab keeps a visible tab and falls back to the first one when the active tab is gone', () => {
+		const visible = visibleCraftTabs(RECIPES, CRAFT_TAB_DEFS);
+		expect(resolveCraftTab('toys', visible)).toBe('toys');
+		expect(resolveCraftTab('probe:defence', visible)).toBe('pickaxes');
+		expect(resolveCraftTab('probe:defence', visibleCraftTabs(all, CRAFT_TAB_DEFS))).toBe('probe:defence');
+		expect(resolveCraftTab('x', [])).toBe('x');
+	});
+});
+
+describe('the new-available dot rule on pack cards (spec §5)', () => {
+	const packs = packRecipes(ACTIVE_PACKS);
+	const all = [...RECIPES, ...packs];
+	const OWNED = new Set(['probe_research']);
+	const dots = (d: CraftDots) => Object.fromEntries(craftTabViews(all, d, 'pickaxes').map((v) => [v.tab, v.dot]));
+	const rich: Inventory = { dirt: 10, probe_ingredient: 8 };
+
+	it('a locked recipe is never ready; learning the research makes it ready, and that dots its tab', () => {
+		// Catches a ready set that ignores the gate (a dot on a locked card) and a dot that never appears when the research opens a card.
+		const before = readyRecipeIds(all, rich, HAND, new Set());
+		expect(before.has('probe_shooter')).toBe(false);
+		expect(before.has('probe_research')).toBe(true);
+		let d = stepDots(NO_DOTS, all, before, 'probe:research'); // he is looking at the Research tab
+		expect(dots(d)).toMatchObject({ 'probe:research': false, 'probe:defence': false });
+		const after = readyRecipeIds(all, rich, HAND, OWNED);
+		expect(after.has('probe_shooter')).toBe(true);
+		expect(after.has('probe_research')).toBe(false); // owned
+		d = stepDots(d, all, after, 'probe:research');
+		expect(dots(d)).toMatchObject({ 'probe:research': false, 'probe:defence': true });
+	});
+
+	it('viewing the Defence tab clears its dot, and only its dot', () => {
+		let d = stepDots(NO_DOTS, all, readyRecipeIds(all, rich, HAND, OWNED), null);
+		expect(dots(d)['probe:defence']).toBe(true);
+		d = stepDots(d, all, readyRecipeIds(all, rich, HAND, OWNED), 'probe:defence');
+		expect(dots(d)['probe:defence']).toBe(false);
+	});
+
+	it('the research card itself dots its tab when its ingredients arrive', () => {
+		let d = stepDots(NO_DOTS, all, readyRecipeIds(all, { dirt: 3 }, HAND, new Set()), null);
+		expect(dots(d)['probe:research']).toBe(false);
+		d = stepDots(d, all, readyRecipeIds(all, { dirt: 4 }, HAND, new Set()), null);
+		expect(dots(d)['probe:research']).toBe(true);
 	});
 });

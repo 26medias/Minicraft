@@ -499,7 +499,7 @@ async function main() {
 		player.tools = extras.tools;
 		const mustMine = extras.mustMine;
 		/**
-		 * Kingdoms spec §3.1: one treasure block while the player owns no kingdom in this world, none while he owns one
+		 * Kingdoms spec §3.1: one treasure block while the player owns no kingdom in this world, none while they own one
 		 * (or has a treasure op in flight, which may still make one). A grant also puts it on the hotbar, the way a
 		 * crafted block goes there. Returns whether the count changed, and whether the first-time hint applies.
 		 */
@@ -1388,7 +1388,14 @@ async function main() {
 					case 'kingdom':
 						if (!kingdoms.enabled) break;
 						kingdoms.upsert(m.kingdom);
-						if (kingdoms.isMine(m.kingdom)) ui.toast(`You made the Kingdom of ${m.kingdom.name}!`, skinColor(me.skin));
+						if (kingdoms.isMine(m.kingdom)) {
+							ui.toast(`You made the Kingdom of ${m.kingdom.name}!`, skinColor(me.skin));
+							// A welcome built before an old connection's treasure op landed granted one: owning a kingdom means none.
+							if (applyTreasureGrant(false).changed) {
+								syncHotbar();
+								autosave.markDirty();
+							}
+						}
 						break;
 					case 'kingdom-gone':
 						kingdoms.remove(m.owner);

@@ -43,6 +43,8 @@ owner's colour and as *"Kingdom of {name}"* on the minimap and the M map. Spec:
 - **The name is the identity** (R12), as for geotags (`docs/geotags.md`): this is a private two-family server.
 - **Liquid freezes while the owner is away.** A non-owner's client never simulates liquid inside a foreign kingdom,
   so water or lava there stays still until the owner comes back (or the kingdom ends, which wakes it).
+- **Water pools on a kingdom's invisible wall.** Water poured or falling onto the top of a friend's kingdom cannot
+  enter it, so it spreads sideways on the air there (up to 4 cells), as on a glass roof.
 - **The same colour for the same skin.** Two kids with the same skin get kingdoms of the same colour.
 - **One outline serves both actions.** At a kingdom's edge the target can be red (the place would land inside) while
   mining the aimed block, just outside, still works.

@@ -269,3 +269,43 @@ export function minimapTagRect(
 	if (x >= lim || x + w <= -lim || y >= lim || y + h <= -lim) return null;
 	return { x, y, w, h, large: spanX > LARGE_TAG_BLOCKS || spanZ > LARGE_TAG_BLOCKS };
 }
+
+/** A kingdom's map label (kingdoms spec §6.6): the same words on the minimap and the M map. */
+export function kingdomLabel(name: string): string {
+	return `Kingdom of ${name}`;
+}
+
+/**
+ * A kingdom on the minimap (kingdoms spec §6.6): its footprint in the rotated map frame (as `minimapTagRect`: origin at
+ * the player, px, nearest image of the box), and where its label goes in the **upright** frame (the box centre turned
+ * by `mapRotation(yaw)`, the same point `toMap` gives a player standing there), so the text is drawn after the
+ * rotation is undone and never turns upside down. Null when the footprint cannot touch the round map (a box in a
+ * corner of the bounding square is still off the circle); the label is null while the box centre is off the map.
+ */
+export function minimapKingdom(
+	box: GeoBox,
+	px: number,
+	pz: number,
+	yaw: number,
+	wraps: boolean,
+	cell: number,
+	radiusBlocks: number = MAP_RADIUS_BLOCKS,
+): { rect: { x: number; y: number; w: number; h: number }; label: { x: number; y: number } | null } | null {
+	const r = minimapTagRect(box, px, pz, wraps, cell, radiusBlocks);
+	if (!r) return null;
+	// The nearest point of the footprint to the player (the origin): the circle test is rotation-free.
+	const nx = Math.max(r.x, Math.min(0, r.x + r.w));
+	const ny = Math.max(r.y, Math.min(0, r.y + r.h));
+	const lim = radiusBlocks * cell;
+	if (nx * nx + ny * ny >= lim * lim) return null;
+	const cx = r.x + r.w / 2;
+	const cy = r.y + r.h / 2;
+	let label: { x: number; y: number } | null = null;
+	if (cx * cx + cy * cy < lim * lim) {
+		const a = mapRotation(yaw);
+		const cos = Math.cos(a);
+		const sin = Math.sin(a);
+		label = { x: cx * cos - cy * sin, y: cx * sin + cy * cos };
+	}
+	return { rect: { x: r.x, y: r.y, w: r.w, h: r.h }, label };
+}

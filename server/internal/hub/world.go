@@ -248,6 +248,11 @@ type World struct {
 	tagIDs    *atomic.Int64
 	tagLimits proto.TagLimits
 
+	// kingdoms (kingdoms.go): the world's kingdoms by owner NameKey, and the final state per owner
+	// since the last flush (nil: delete the row).
+	kingdoms     map[string]*proto.Kingdom
+	kingdomDirty map[string]*proto.Kingdom
+
 	// options
 	onIdle    func()
 	idleDelay time.Duration
@@ -284,30 +289,32 @@ func withoutTickers() Option { return func(w *World) { w.tickers = false } }
 // persistence writer's channel.
 func NewWorld(row store.WorldRow, cells map[store.CellKey]proto.Cell, st PlayerLoader, flushCh chan<- store.FlushBatch, opts ...Option) *World {
 	w := &World{
-		row:        row,
-		loader:     st,
-		flushCh:    flushCh,
-		inbox:      make(chan any, inboxSize),
-		done:       make(chan struct{}),
-		cells:      cells,
-		dirty:      map[store.CellKey]struct{}{},
-		players:    map[int]*Player{},
-		byName:     map[string]int{},
-		known:      map[string]store.PlayerRow{},
-		leftDirty:  map[string]struct{}{},
-		seq:        row.LastSeq,
-		flushedSeq: row.LastSeq,
-		tags:       map[int64]proto.Tag{},
-		tagEnc:     map[int64][]byte{},
-		tagByKey:   map[tagKey]int64{},
-		tagUsage:   map[string]tagUse{},
-		tagDirty:   map[int64]bool{},
-		tagIDs:     new(atomic.Int64),
-		tagLimits:  DefaultTagLimits,
-		nextID:     proto.FirstPlayerID,
-		rnd:        rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), uint64(row.WID))),
-		idleDelay:  UnloadDelay,
-		tickers:    true,
+		row:          row,
+		loader:       st,
+		flushCh:      flushCh,
+		inbox:        make(chan any, inboxSize),
+		done:         make(chan struct{}),
+		cells:        cells,
+		dirty:        map[store.CellKey]struct{}{},
+		players:      map[int]*Player{},
+		byName:       map[string]int{},
+		known:        map[string]store.PlayerRow{},
+		leftDirty:    map[string]struct{}{},
+		seq:          row.LastSeq,
+		flushedSeq:   row.LastSeq,
+		tags:         map[int64]proto.Tag{},
+		tagEnc:       map[int64][]byte{},
+		tagByKey:     map[tagKey]int64{},
+		tagUsage:     map[string]tagUse{},
+		tagDirty:     map[int64]bool{},
+		tagIDs:       new(atomic.Int64),
+		tagLimits:    DefaultTagLimits,
+		kingdoms:     map[string]*proto.Kingdom{},
+		kingdomDirty: map[string]*proto.Kingdom{},
+		nextID:       proto.FirstPlayerID,
+		rnd:          rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), uint64(row.WID))),
+		idleDelay:    UnloadDelay,
+		tickers:      true,
 	}
 	for _, o := range opts {
 		o(w)
@@ -666,8 +673,8 @@ func (w *World) welcome(p *Player, s Sender, spawn proto.Spawn, pre *preSnapshot
 		Seq:        seq,
 		CatalogMax: proto.CatalogMax,
 		Tags:       limits,
-		// Kingdoms spec §5: always an array (never null); the kingdoms task fills it.
-		Kingdoms: []proto.Kingdom{},
+		// Kingdoms spec §5: always an array (never null), and the receiver's own name key.
+		Kingdoms: w.kingdomList(),
 		YouKey:   p.NameKey,
 	})
 	if !s.Send(msg) {
@@ -693,13 +700,26 @@ func (w *World) edit(c CmdEdit) {
 		w.drop(p, proto.CloseResync, "resync")
 		return
 	}
-	w.seq++
-	for _, o := range c.Ops {
-		k := store.CellKey{X: o[0], Y: o[1], Z: o[2]}
-		w.cells[k] = proto.Cell{X: o[0], Y: o[1], Z: o[2], ID: o[3], Fluid: o[4], Color: o[5]}
-		w.dirty[k] = struct{}{}
+	// Kingdoms spec §5: each op goes through the kingdom rules, in order. The lifecycle frames go out
+	// first, in op order, so every client knows a kingdom before it sees its treasure cell (and a move
+	// within one batch ends with the new kingdom). An all-denied batch is not sequenced.
+	kept, denied, life := w.filterOps(p, c.Ops)
+	for _, f := range life {
+		w.broadcast(f, 0)
 	}
-	w.broadcast(enc(proto.EditOut{T: proto.TEdit, Seq: w.seq, By: p.ID, Cid: c.Cid, Ops: c.Ops}), 0)
+	if len(kept) > 0 {
+		w.seq++
+		for _, o := range kept {
+			k := store.CellKey{X: o[0], Y: o[1], Z: o[2]}
+			w.cells[k] = proto.Cell{X: o[0], Y: o[1], Z: o[2], ID: o[3], Fluid: o[4], Color: o[5]}
+			w.dirty[k] = struct{}{}
+		}
+		w.broadcast(enc(proto.EditOut{T: proto.TEdit, Seq: w.seq, By: p.ID, Cid: c.Cid, Ops: kept}), 0)
+	}
+	// A deny goes to the sender only and never closes the connection (a full queue still kicks 4002).
+	if len(denied) > 0 && w.players[p.ID] == p && !p.sender.Send(enc(proto.Deny{T: proto.TDeny, Cid: c.Cid, Cells: denied})) {
+		w.dropAll([]*Player{p})
+	}
 }
 
 // voice relays signalling to its one target: never to the sender, a bot, or an unknown id; an
@@ -849,7 +869,7 @@ func (w *World) batch() (store.FlushBatch, bool) {
 	for k := range w.leftDirty {
 		players = append(players, w.known[k])
 	}
-	if len(w.dirty) == 0 && len(players) == 0 && len(w.tagDirty) == 0 && w.seq == w.flushedSeq {
+	if len(w.dirty) == 0 && len(players) == 0 && len(w.tagDirty) == 0 && len(w.kingdomDirty) == 0 && w.seq == w.flushedSeq {
 		return store.FlushBatch{}, false
 	}
 	cells := make([]proto.Cell, 0, len(w.dirty))
@@ -865,13 +885,16 @@ func (w *World) batch() (store.FlushBatch, bool) {
 			tagDel = append(tagDel, id)
 		}
 	}
-	return store.FlushBatch{WID: w.row.WID, LastSeq: w.seq, Cells: cells, Players: players, Tags: tags, TagDel: tagDel}, true
+	kingdoms, kingdomDel := w.kingdomFlush()
+	return store.FlushBatch{WID: w.row.WID, LastSeq: w.seq, Cells: cells, Players: players, Tags: tags, TagDel: tagDel,
+		Kingdoms: kingdoms, KingdomDel: kingdomDel}, true
 }
 
 func (w *World) flushed(b store.FlushBatch) {
 	w.dirty = map[store.CellKey]struct{}{}
 	w.leftDirty = map[string]struct{}{}
 	w.tagDirty = map[int64]bool{}
+	w.kingdomDirty = map[string]*proto.Kingdom{}
 	for _, p := range w.players {
 		p.dirty = false
 	}

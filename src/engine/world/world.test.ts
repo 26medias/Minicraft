@@ -195,3 +195,46 @@ describe('World height', () => {
 		expect(w).toMatchObject({ height: 256, genVersion: 4, saveVersion: 3 });
 	});
 });
+
+describe('World.editGuard (kingdoms spec §6.2.6)', () => {
+	const stone = BLOCK_BY_NAME['stone'].id, water = BLOCK_BY_NAME['water'].id;
+	function guarded() {
+		const w = new World(1);
+		w.ensureChunk(1, 1);
+		const writes: string[] = [];
+		w.onLocalWrite = (x, y, z) => { writes.push(`${x},${y},${z}`); };
+		// The guarded cell is (20, 50, 20); x 532 is the same cell off the 0…511 range on a wrap world, not here.
+		w.editGuard = (x, y, z) => !(x === 20 && y === 50 && z === 20);
+		return { w, writes };
+	}
+
+	it('setBlock and setBlockFlow into a guarded cell change nothing and never call onLocalWrite; the next cell is written', () => {
+		const { w, writes } = guarded();
+		const before = w.getBlock(20, 50, 20);
+		w.setBlock(20, 50, 20, stone);
+		w.setBlockFlow(20, 50, 20, water, 3);
+		expect(w.getBlock(20, 50, 20)).toBe(before);
+		expect(writes).toEqual([]);
+		// Positive control: the cell beside it.
+		w.setBlock(21, 50, 20, stone);
+		w.setBlockFlow(22, 50, 20, water, 3);
+		expect(w.getBlock(21, 50, 20)).toBe(stone);
+		expect(w.getBlock(22, 50, 20)).toBe(water);
+		expect(writes).toEqual(['21,50,20', '22,50,20']);
+	});
+
+	it('writeRemote never consults it', () => {
+		const { w, writes } = guarded();
+		expect(w.writeRemote(20, 50, 20, stone, 0)).toBe(true);
+		expect(w.getBlock(20, 50, 20)).toBe(stone);
+		expect(writes).toEqual([]);
+	});
+
+	it('is passed the canonical x on a wrap world', () => {
+		const w = new World(1, { height: 256, genVersion: 3, saveVersion: 3 });
+		const seen: number[] = [];
+		w.editGuard = (x) => { seen.push(x); return false; };
+		w.setBlock(-1, 100, 5, stone);
+		expect(seen).toEqual([511]);
+	});
+});

@@ -21,16 +21,19 @@ export function mineBlock(world: World, hit: VoxelHit): BlockId | null {
 	return existing;
 }
 
+/** The cell a plain place against the aimed face fills (x not canonicalised). */
+export function placeCell(hit: VoxelHit): [number, number, number] {
+	const [nx, ny, nz] = FACE_NORMAL[hit.face];
+	return [hit.x + nx, hit.y + ny, hit.z + nz];
+}
+
 export function placeBlock(
 	world: World,
 	hit: VoxelHit,
 	block: BlockId,
 	playerAabb: { position: [number, number, number]; size: [number, number, number] },
 ): boolean {
-	const [nx, ny, nz] = FACE_NORMAL[hit.face];
-	const tx = hit.x + nx;
-	const ty = hit.y + ny;
-	const tz = hit.z + nz;
+	const [tx, ty, tz] = placeCell(hit);
 
 	if (isSolid(world.getBlock(tx, ty, tz))) return false;
 	// Planet spec §A2: the player box is in the player's frame; test the target's nearest image to it.

@@ -12,6 +12,8 @@ import {
 	fillMap,
 	heightArrow,
 	mapRotation,
+	kingdomLabel,
+	minimapKingdom,
 	minimapTagRect,
 	toMap,
 	type MapWorld,
@@ -326,5 +328,68 @@ describe('minimapTagRect (geotags)', () => {
 		expect(minimapTagRect([100, 0, 100, 139, 0, 109], 105, 105, true, CELL)!.large).toBe(true); // 40 wide
 		expect(minimapTagRect([100, 0, 100, 100, 0, 129], 105, 105, true, CELL)!.large).toBe(true); // 30 deep
 		expect(minimapTagRect([100, 0, 100, 123, 0, 109], 105, 105, true, CELL)!.large).toBe(false); // 24 wide: not over
+	});
+});
+
+describe('minimapKingdom (kingdoms)', () => {
+	const CELL = R_PX / MAP_RADIUS_BLOCKS;
+	// A 31-block kingdom centred on cell (110, 100): x 95..125, z 85..115. Its centre point is (110.5, 100.5).
+	const BOX: GeoBox = [95, 50, 85, 125, 80, 115];
+
+	// Red on: a footprint placed off the box's west/north edge, or one block short (x1 - x0).
+	it('a player inside the kingdom: the footprint is the box, relative to the player', () => {
+		const k = minimapKingdom(BOX, 100, 100, 0, true, CELL)!;
+		expect(k).not.toBeNull();
+		expect(k.rect.x).toBeCloseTo(-5 * CELL, 6);
+		expect(k.rect.y).toBeCloseTo(-15 * CELL, 6);
+		expect(k.rect.w).toBeCloseTo(31 * CELL, 6);
+		expect(k.rect.h).toBeCloseTo(31 * CELL, 6);
+	});
+
+	// Red on: a label drawn in the rotated frame (upside down when the player faces south), or anchored on the
+	// box's corner. The anchor is the box centre turned by the map rotation, exactly where a player dot standing on
+	// the centre would be (toMap), so the text can be drawn upright.
+	it('the label anchor is the box centre, in the upright (unrotated) frame', () => {
+		for (const yaw of [0, Math.PI / 2, 2.1, -0.7, Math.PI]) {
+			const k = minimapKingdom(BOX, 100, 100, yaw, true, CELL)!;
+			const dot = toMap(100, 100, yaw, 110.5, 100.5, MAP_RADIUS_BLOCKS, R_PX);
+			expect(dot.clamped).toBe(false);
+			expect(k.label).not.toBeNull();
+			expect(k.label!.x).toBeCloseTo(dot.x, 6);
+			expect(k.label!.y).toBeCloseTo(dot.y, 6);
+		}
+	});
+
+	// Red on: no image choice for the box (from x = 2 a seam kingdom 490..8 would be 488 blocks away and culled).
+	it('a seam kingdom seen from just east of the seam is drawn across it', () => {
+		const k = minimapKingdom([490, 50, 85, 8, 80, 115], 2, 100, 0, true, CELL)!;
+		expect(k).not.toBeNull();
+		expect(k.rect.x).toBeCloseTo(-24 * CELL, 6);
+		expect(k.rect.w).toBeCloseTo(31 * CELL, 6);
+		expect(k.label!.x).toBeCloseTo(-8.5 * CELL, 6); // centre x 505.5 → -6.5, player at 2
+	});
+
+	// Red on: a label kept when its anchor is off the round map (it would be a clipped stub of text on the rim).
+	it('a kingdom near the player: drawn, and the label only while its centre is on the map', () => {
+		const near = minimapKingdom([130, 50, 85, 160, 80, 115], 100, 100, 0, true, CELL)!; // centre 45.5 east
+		expect(near).not.toBeNull();
+		expect(near.rect.x).toBeCloseTo(30 * CELL, 6);
+		expect(near.label).not.toBeNull();
+		const edge = minimapKingdom([140, 50, 85, 170, 80, 115], 100, 100, 0, true, CELL)!; // centre 55.5 east
+		expect(edge).not.toBeNull();
+		expect(edge.label).toBeNull();
+	});
+
+	// Red on: culling by the bounding square only: this box overlaps the square's corner, but its nearest corner
+	// is 56.6 blocks away, outside the round map.
+	it('clips to the circle: a box in the corner of the square but off the round map is null', () => {
+		expect(minimapKingdom([140, 50, 140, 170, 80, 170], 100, 100, 0, true, CELL)).toBeNull();
+		expect(minimapKingdom([140, 50, 140, 170, 80, 170], 100, 100, 1.3, true, CELL)).toBeNull(); // whatever the yaw
+		// Positive control: the same box moved 10 blocks in on both axes reaches the circle (nearest corner 42.4 away).
+		expect(minimapKingdom([130, 50, 130, 160, 80, 160], 100, 100, 0, true, CELL)).not.toBeNull();
+	});
+
+	it('the label text', () => {
+		expect(kingdomLabel('Noah')).toBe('Kingdom of Noah');
 	});
 });

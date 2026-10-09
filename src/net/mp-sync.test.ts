@@ -209,3 +209,79 @@ describe('T16: extras (spec §7.1)', () => {
 		expect(a.storage.getItem('mp:extras')).toBeNull();
 	});
 });
+
+describe('kingdoms: deny support (kingdoms spec §6.3)', () => {
+	it('hasNewerWrite: a pending write with a newer cid counts, the denied cid itself does not', () => {
+		const { world, sync } = setup();
+		world.setBlock(5, Y, 5, STONE);
+		sync.flushFrame(); // cid 1
+		expect(sync.hasNewerWrite(5, Y, 5, 1)).toBe(false);
+		world.setBlock(5, Y, 5, DIRT);
+		sync.flushFrame(); // cid 2
+		expect(sync.hasNewerWrite(5, Y, 5, 1)).toBe(true);
+		expect(sync.hasNewerWrite(5, Y, 5, 2)).toBe(false);
+		expect(sync.hasNewerWrite(6, Y, 6, 1)).toBe(false);
+	});
+
+	it('hasNewerWrite: an unsent write still waiting in touched counts as newer', () => {
+		const { world, sync } = setup();
+		world.setBlock(5, Y, 5, STONE);
+		sync.flushFrame(); // cid 1
+		world.setBlock(5, Y, 5, DIRT); // not flushed
+		expect(sync.hasNewerWrite(5, Y, 5, 1)).toBe(true);
+		// A cell that is only touched (never sent) counts too.
+		world.setBlock(7, Y, 7, STONE);
+		expect(sync.hasNewerWrite(7, Y, 7, 1)).toBe(true);
+	});
+
+	it('hasNewerWrite wraps x like record does', () => {
+		const { world, sync } = setup();
+		world.setBlock(5, Y, 5, STONE);
+		sync.flushFrame(); // cid 1
+		world.setBlock(5, Y, 5, DIRT);
+		sync.flushFrame(); // cid 2
+		expect(sync.hasNewerWrite(5 + 512, Y, 5, 1)).toBe(true);
+	});
+
+	it('clearPending forgets the cell only at that cid', () => {
+		const { world, sync } = setup();
+		world.setBlock(5, Y, 5, STONE);
+		world.setBlock(6, Y, 6, STONE);
+		sync.flushFrame(); // cid 1: both cells
+		world.setBlock(6, Y, 6, DIRT);
+		sync.flushFrame(); // cid 2: (6,Y,6)
+		sync.clearPending(5, Y, 5, 1);
+		sync.clearPending(6, Y, 6, 1); // (6,Y,6) is pending at cid 2: kept
+		expect([...sync.pendingCells()]).toEqual([[6, Y, 6]]);
+		sync.clearPending(6, Y, 6, 2);
+		expect([...sync.pendingCells()]).toEqual([]);
+	});
+
+	it('pendingCells lists sent, unechoed cells and the unsent ones, once each', () => {
+		const { world, sync } = setup();
+		world.setBlock(5, Y, 5, STONE);
+		world.setBlock(6, Y, 6, STONE);
+		sync.flushFrame(); // cid 1
+		sync.onEdit({ t: 'edit', seq: 1, by: 1, cid: 1, ops: [[6, Y, 6, STONE, 0, 0]] }, 1); // echo: (6,Y,6) settled
+		world.setBlock(5, Y, 5, DIRT); // touched and pending
+		world.setBlock(8, Y, 8, STONE); // touched only
+		const cells = [...sync.pendingCells()].map((c) => c.join(',')).sort();
+		expect(cells).toEqual([`5,${Y},5`, `8,${Y},8`]);
+	});
+
+	it('onSent reports the cid and cells of every batch sent, split batches included', () => {
+		const { world, sync } = setup();
+		const seen: Array<[number, number]> = [];
+		const first: Array<[number, number, number]>[] = [];
+		sync.onSent = (cid, cells) => {
+			seen.push([cid, cells.length]);
+			first.push(cells.slice(0, 1));
+		};
+		world.setBlock(1, Y, 2, STONE);
+		sync.flushFrame();
+		for (let i = 0; i < MAX_OPS_PER_EDIT + 3; i++) world.setBlock(i % 16, 60 + Math.floor(i / 256), Math.floor(i / 16) % 16, STONE);
+		sync.flushFrame();
+		expect(seen).toEqual([[1, 1], [2, MAX_OPS_PER_EDIT], [3, 3]]);
+		expect(first[0]).toEqual([[1, Y, 2]]);
+	});
+});

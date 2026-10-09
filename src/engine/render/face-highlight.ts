@@ -13,6 +13,8 @@ const BORDER_OPACITY = 0.85;
 export const HIGHLIGHT_WHITE = 0xffffff;
 /** Face border for a multi-block tier (spec §5). */
 export const HIGHLIGHT_AREA = 0xff8c1a;
+/** Face border where the place or the mine would be refused: a foreign kingdom, or a treasure that cannot go here (kingdoms spec §6.4). */
+export const HIGHLIGHT_DENIED = 0xff3030;
 /** Warm glow laid over each block an area break will remove. */
 export const GLOW_COLOR = 0xffa033;
 const GLOW_OPACITY = 0.35;
@@ -72,6 +74,9 @@ export class FaceHighlight {
 	 */
 	private glow: THREE.InstancedMesh;
 	private glowKey = '';
+	/** setCells' choice (white or orange); setDenied overrides it while true. */
+	private borderColor = HIGHLIGHT_WHITE;
+	private denied = false;
 
 	constructor(scene: THREE.Scene) {
 		const side = 1 - 2 * INSET;
@@ -128,7 +133,8 @@ export class FaceHighlight {
 	 * face outline and no glow. `multi` true: orange face outline plus a glow on each cell.
 	 */
 	setCells(cells: ReadonlyArray<{ x: number; y: number; z: number }>, multi: boolean): void {
-		this.borderMaterial.color.setHex(multi ? HIGHLIGHT_AREA : HIGHLIGHT_WHITE);
+		this.borderColor = multi ? HIGHLIGHT_AREA : HIGHLIGHT_WHITE;
+		this.borderMaterial.color.setHex(this.denied ? HIGHLIGHT_DENIED : this.borderColor);
 		const n = multi ? Math.min(cells.length, MAX_GLOW_CELLS) : 0;
 		this.glow.visible = n > 0 && this.group.visible;
 		let key = '';
@@ -142,6 +148,12 @@ export class FaceHighlight {
 		}
 		this.glow.count = n;
 		this.glow.instanceMatrix.needsUpdate = true;
+	}
+
+	/** Kingdoms spec §6.4: a red border while true, whatever setCells chose; false gives setCells' colour back. */
+	setDenied(denied: boolean): void {
+		this.denied = denied;
+		this.borderMaterial.color.setHex(denied ? HIGHLIGHT_DENIED : this.borderColor);
 	}
 
 	show(x: number, y: number, z: number, face: Face): void {

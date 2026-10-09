@@ -49,6 +49,11 @@ CREATE TABLE IF NOT EXISTS geotags (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS geotags_key ON geotags (wid, tagger, key) WHERE key != '';
 CREATE INDEX IF NOT EXISTS geotags_wid ON geotags (wid);
+CREATE TABLE IF NOT EXISTS kingdoms (
+	wid INTEGER NOT NULL, owner TEXT NOT NULL, name TEXT NOT NULL, skin TEXT NOT NULL,
+	x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL, created INTEGER NOT NULL,
+	PRIMARY KEY (wid, owner)
+);
 `
 
 // CellKey addresses one cell of a world.
@@ -90,16 +95,29 @@ type TagRow struct {
 	Data                  []byte
 }
 
+// KingdomRow is one row of the kingdoms table (kingdoms spec §5): at most one per (world, owner).
+// Owner is the owner's NameKey; X, Y, Z is the treasure cell. The box is not stored: it is
+// proto.KingdomBox of the cell and the world's height. Created is Unix milliseconds.
+type KingdomRow struct {
+	Owner, Name, Skin string
+	X, Y, Z           int
+	Created           int64
+}
+
 // FlushBatch is what the world goroutine hands the persistence writer: a copy of the cells and
 // players dirtied since the last flush, and the world's seq as of the copy. Tags are upserted by id
-// and TagDel ids are deleted, in the same transaction as the cells.
+// and TagDel ids are deleted, in the same transaction as the cells. Kingdoms are upserted by owner
+// and KingdomDel owners deleted, in that transaction too, so a treasure cell and its kingdom row are
+// always saved together (kingdoms spec §5).
 type FlushBatch struct {
-	WID     int64
-	LastSeq uint32
-	Cells   []proto.Cell
-	Players []PlayerRow
-	Tags    []TagRow
-	TagDel  []int64
+	WID        int64
+	LastSeq    uint32
+	Cells      []proto.Cell
+	Players    []PlayerRow
+	Tags       []TagRow
+	TagDel     []int64
+	Kingdoms   []KingdomRow
+	KingdomDel []string
 }
 
 // Store is an open SQLite database.
@@ -205,7 +223,7 @@ func (s *Store) GetWorld(uuid string) (WorldRow, bool, error) {
 	return w, true, nil
 }
 
-// DeleteWorld removes a world's rows from all four tables in one transaction.
+// DeleteWorld removes a world's rows from every table in one transaction.
 func (s *Store) DeleteWorld(wid int64) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -216,6 +234,7 @@ func (s *Store) DeleteWorld(wid int64) error {
 		`DELETE FROM cells WHERE wid = ?`,
 		`DELETE FROM players WHERE wid = ?`,
 		`DELETE FROM geotags WHERE wid = ?`,
+		`DELETE FROM kingdoms WHERE wid = ?`,
 		`DELETE FROM worlds WHERE wid = ?`,
 	} {
 		if _, err := tx.Exec(q, wid); err != nil {
@@ -282,6 +301,28 @@ func (s *Store) LoadTags(wid int64) ([]TagRow, error) {
 	return out, nil
 }
 
+// LoadKingdoms returns every kingdom row of a world, ordered by creation time then owner. Any error
+// fails the world's load. The orphan check (a treasure cell that is no longer TreasureID) is the hub's.
+func (s *Store) LoadKingdoms(wid int64) ([]KingdomRow, error) {
+	rows, err := s.db.Query(`SELECT owner, name, skin, x, y, z, created FROM kingdoms WHERE wid = ? ORDER BY created, owner`, wid)
+	if err != nil {
+		return nil, fmt.Errorf("store: load kingdoms: %w", err)
+	}
+	defer rows.Close()
+	var out []KingdomRow
+	for rows.Next() {
+		var k KingdomRow
+		if err := rows.Scan(&k.Owner, &k.Name, &k.Skin, &k.X, &k.Y, &k.Z, &k.Created); err != nil {
+			return nil, fmt.Errorf("store: load kingdoms: %w", err)
+		}
+		out = append(out, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: load kingdoms: %w", err)
+	}
+	return out, nil
+}
+
 // tagIDGap is added to the highest tag id ever assigned when the id counter is seeded: it covers an id
 // handed out in memory whose row never reached the disk before a crash (geotags spec §3.6).
 const tagIDGap = 10000
@@ -322,8 +363,8 @@ func (s *Store) LoadPlayer(wid int64, nameKey string) (PlayerRow, bool, error) {
 	return p, true, nil
 }
 
-// Flush upserts exactly b.Cells, b.Players and b.Tags, deletes b.TagDel, and sets worlds.last_seq, all in
-// one transaction, and returns
+// Flush upserts exactly b.Cells, b.Players, b.Tags and b.Kingdoms, deletes b.TagDel and b.KingdomDel,
+// and sets worlds.last_seq, all in one transaction, and returns
 // the number of cell rows written. It never touches cells outside the batch (the differential
 // rule, spec §4). Each cell row records b.LastSeq as its seq: the batch does not carry per-cell
 // seqs, and the batch's seq is an upper bound on each cell's last write.
@@ -382,6 +423,9 @@ func (s *Store) Flush(b FlushBatch) (int, error) {
 	if err := flushTags(tx, b); err != nil {
 		return 0, err
 	}
+	if err := flushKingdoms(tx, b); err != nil {
+		return 0, err
+	}
 	res, err := tx.Exec(`UPDATE worlds SET last_seq = ? WHERE wid = ?`, int64(b.LastSeq), b.WID)
 	if err != nil {
 		return 0, fmt.Errorf("store: flush last_seq: %w", err)
@@ -437,6 +481,33 @@ func flushTags(tx *sql.Tx, b FlushBatch) error {
 			t.Box[0], t.Box[1], t.Box[2], t.Box[3], t.Box[4], t.Box[5],
 			boolInt(t.Visible), t.Label, t.Rev, t.Created, t.Updated, data); err != nil {
 			return fmt.Errorf("store: flush tag: %w", err)
+		}
+	}
+	return nil
+}
+
+// flushKingdoms applies a batch's kingdom deletions, then its upserts (by owner). The hub hands the
+// final state per owner, so a move within one flush window is a single upsert over the old row; the
+// deletes still go first, so a batch that names one owner in both ends with the upsert.
+func flushKingdoms(tx *sql.Tx, b FlushBatch) error {
+	for _, owner := range b.KingdomDel {
+		if _, err := tx.Exec(`DELETE FROM kingdoms WHERE wid = ? AND owner = ?`, b.WID, owner); err != nil {
+			return fmt.Errorf("store: flush kingdom delete: %w", err)
+		}
+	}
+	if len(b.Kingdoms) == 0 {
+		return nil
+	}
+	up, err := tx.Prepare(`INSERT INTO kingdoms (wid, owner, name, skin, x, y, z, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(wid, owner) DO UPDATE SET name = excluded.name, skin = excluded.skin,
+			x = excluded.x, y = excluded.y, z = excluded.z, created = excluded.created`)
+	if err != nil {
+		return fmt.Errorf("store: flush kingdoms: %w", err)
+	}
+	defer up.Close()
+	for _, k := range b.Kingdoms {
+		if _, err := up.Exec(b.WID, k.Owner, k.Name, k.Skin, k.X, k.Y, k.Z, k.Created); err != nil {
+			return fmt.Errorf("store: flush kingdom: %w", err)
 		}
 	}
 	return nil

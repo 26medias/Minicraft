@@ -399,3 +399,58 @@ describe('lake (toys spec §3.7)', () => {
 		expect(r.water).toEqual([]);
 	});
 });
+
+describe('kingdoms: mayEdit and the treasure (kingdoms spec §6.2.4)', () => {
+	const treasure = BLOCK_BY_NAME['treasure_block'].id, lake = BLOCK_BY_NAME['lake_tnt'].id, bomb = BLOCK_BY_NAME['block_bomb'].id;
+	/** A foreign box from x 265 east: every crater cell with x ≥ 265 is in it. */
+	const foreign = (x: number) => x >= 265;
+	const mayEdit = (x: number) => !foreign(x);
+
+	it('a treasure is never destroyed by a blast, with or without mayEdit', () => {
+		const w = emptyWorld();
+		w.setBlock(O.x + 1, O.y, O.z, treasure);
+		w.setBlock(O.x - 1, O.y, O.z, stone);
+		const r = detonate(w, O.x, O.y, O.z, never, 3);
+		expect(keys(r.destroyed).has(`${O.x + 1},${O.y},${O.z}`)).toBe(false);
+		expect(keys(r.destroyed).has(`${O.x - 1},${O.y},${O.z}`)).toBe(true);
+	});
+
+	it('Lake TNT at a foreign box: no destroyed cell and no water cell inside the box (catches a filter applied after the lake pass)', () => {
+		const w = emptyWorld();
+		fill(w, O.x - 10, O.x + 10, O.y - 10, O.y - 1, O.z - 10, O.z + 10, stone);
+		w.setBlock(O.x, O.y, O.z, lake);
+		// Positive control: without mayEdit the crater reaches into the box.
+		const open = detonate(w, O.x, O.y, O.z, never, 4, { shape: 'lake' });
+		expect(open.destroyed.some((c) => foreign(c.x))).toBe(true);
+		const r = detonate(w, O.x, O.y, O.z, never, 4, { shape: 'lake', mayEdit });
+		expect(r.destroyed.length).toBeGreaterThan(0);
+		expect(r.destroyed.filter((c) => foreign(c.x))).toEqual([]);
+		expect((r.water ?? []).filter((c) => foreign(c.x))).toEqual([]);
+		for (const c of r.water ?? []) expect(keys(r.destroyed).has(key(c))).toBe(true);
+	});
+
+	it('a foreign TNT is not chain-primed; one outside is', () => {
+		const w = emptyWorld();
+		w.setBlock(O.x + 1, O.y, O.z, tnt);
+		w.setBlock(O.x - 1, O.y, O.z, tnt);
+		const r = detonate(w, O.x, O.y, O.z, never, 3, { mayEdit });
+		expect(r.primed.map(key)).toEqual([`${O.x - 1},${O.y},${O.z}`]);
+	});
+
+	it('Block Bomb\'s dome builds no glass inside a foreign box', () => {
+		const w = emptyWorld();
+		const open = detonate(w, O.x, O.y, O.z, never, 5, { shape: 'dome' });
+		expect(open.build!.cells.some((c) => foreign(c.x))).toBe(true);
+		w.setBlock(O.x, O.y, O.z, bomb);
+		const r = detonate(w, O.x, O.y, O.z, never, 5, { shape: 'dome', mayEdit });
+		expect(r.build!.cells.length).toBeGreaterThan(0);
+		expect(r.build!.cells.filter((c) => foreign(c.x))).toEqual([]);
+	});
+
+	it('the origin itself is not destroyed when it is foreign (a kingdom made while the fuse burned)', () => {
+		const w = emptyWorld();
+		w.setBlock(O.x, O.y, O.z, tnt);
+		const r = detonate(w, O.x, O.y, O.z, never, 3, { mayEdit: () => false });
+		expect(r.destroyed).toEqual([]);
+	});
+});

@@ -13,6 +13,9 @@ import {
 	WorldMapImage,
 	clampView,
 	headingOnMap,
+	kingdomLabels,
+	kingdomOnScreen,
+	placeLabels,
 	minScale,
 	openingView,
 	panBy,
@@ -252,5 +255,72 @@ describe('tag footprints on the M map (geotags)', () => {
 		expect(showTagLabel(5.9, 'Main St')).toBe(false);
 		expect(showTagLabel(6, 'Main St')).toBe(true);
 		expect(showTagLabel(16, '')).toBe(false);
+	});
+});
+
+describe('kingdoms on the M map', () => {
+	const W = 1000;
+	const H = 800;
+	const SEAM: GeoBox = [490, 50, 100, 8, 80, 130]; // 490..511 then 0..8: 22 + 9 = 31 wide
+	/** A fixed-width font: 7 px per character. */
+	const measure = (text: string) => text.length * 7;
+	const k = (name: string, box: GeoBox) => ({ name, box });
+
+	// Red on: drawing a seam kingdom as one rectangle from x0 (it would run off the east edge into the dark margin
+	// and leave the 0..8 part bare).
+	it('a seam kingdom splits into two footprints, and the label hangs on the wider one', () => {
+		const v = clampView({ cx: 256, cz: 256, scale: minScale(W, H) }, W, H);
+		const s = kingdomOnScreen(v, W, H, SEAM)!;
+		expect(s).not.toBeNull();
+		expect(s.rects).toHaveLength(2);
+		const east = worldToScreen(v, W, H, 490, 100);
+		const west = worldToScreen(v, W, H, 0, 100);
+		expect(s.rects[0].x).toBeCloseTo(east.x, 6);
+		expect(s.rects[0].w).toBeCloseTo(22 * v.scale, 6);
+		expect(s.rects[1].x).toBeCloseTo(west.x, 6);
+		expect(s.rects[1].w).toBeCloseTo(9 * v.scale, 6);
+		// The anchor is the centre of the wider half (the label sits on the kingdom, not on its top edge).
+		expect(s.anchor.x).toBeCloseTo(east.x + 11 * v.scale, 6);
+		expect(s.anchor.y).toBeCloseTo(east.y + 15.5 * v.scale, 6);
+	});
+
+	// Red on: gating kingdom labels on the geotag zoom (TAG_LABEL_SCALE): at the opening zoom there would be none.
+	it('a label is placed at every zoom, even where geotag labels are hidden', () => {
+		const box: GeoBox = [240, 50, 240, 270, 80, 270];
+		for (const scale of [minScale(W, H), 1, 2, 4, MAX_SCALE]) {
+			const v = clampView({ cx: 255.5, cz: 255.5, scale }, W, H);
+			const labels = kingdomLabels(v, W, H, [k('Noah', box)], measure);
+			expect(labels).toHaveLength(1);
+			expect(labels[0].text).toBe('Kingdom of Noah');
+			expect(labels[0].x).toBeCloseTo(W / 2, 6);
+			expect(labels[0].y).toBeCloseTo(H / 2, 6);
+		}
+		expect(showTagLabel(minScale(W, H), 'a tag')).toBe(false);
+	});
+
+	// Red on: no overlap skipping (two touching kingdoms' labels drawn over each other at the opening zoom).
+	it('a second label overlapping the first is skipped; zoomed in, both show', () => {
+		const a = k('Noah', [100, 50, 100, 130, 80, 130]);
+		const b = k('Leo', [131, 50, 100, 161, 80, 130]); // touching A's east face
+		const out = clampView({ cx: 130, cz: 115, scale: minScale(W, H) }, W, H);
+		expect(kingdomLabels(out, W, H, [a, b], measure).map((l) => l.text)).toEqual(['Kingdom of Noah']);
+		const zoomed = clampView({ cx: 130, cz: 115, scale: 8 }, W, H);
+		expect(kingdomLabels(zoomed, W, H, [a, b], measure).map((l) => l.text)).toEqual(['Kingdom of Noah', 'Kingdom of Leo']);
+	});
+
+	it('no label for a kingdom off screen', () => {
+		const v = clampView({ cx: 50, cz: 50, scale: 8 }, W, H);
+		expect(kingdomLabels(v, W, H, [k('Noah', [400, 50, 400, 430, 80, 430])], measure)).toEqual([]);
+	});
+
+	// Red on: a skipped label still blocking later ones (C only overlaps the skipped B, so it shows).
+	it('placeLabels keeps the first, skips an overlap, and a skipped label blocks nothing', () => {
+		const a = { x: 0, y: 0, w: 100, h: 16 };
+		const b = { x: 60, y: 5, w: 100, h: 16 }; // overlaps a
+		const c = { x: 120, y: 5, w: 50, h: 16 }; // overlaps only b
+		const d = { x: 100, y: 0, w: 10, h: 16 }; // touches a's right edge: no shared pixel
+		expect(placeLabels([a, b, c])).toEqual([true, false, true]);
+		expect(placeLabels([a, d])).toEqual([true, true]);
+		expect(placeLabels([])).toEqual([]);
 	});
 });

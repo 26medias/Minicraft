@@ -2,7 +2,7 @@
 import { AIR } from '../data/blocks.data';
 import type { Chunk } from '../engine/world/chunk';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z, WORLD_CHUNKS_X, WORLD_CHUNKS_Z } from '../engine/world/coords';
-import { ColumnCache, LIQUID_ALPHA, type ColumnEntry, type MapWorld } from './minimap-model';
+import { ColumnCache, LIQUID_ALPHA, kingdomLabel, type ColumnEntry, type MapWorld } from './minimap-model';
 import { splitSeam, type GeoBox } from '../net/geotag-box';
 
 /** The world is finite: the map image is one pixel per column. */
@@ -294,4 +294,71 @@ export function tagOnScreen(v: MapView, w: number, h: number, box: GeoBox): TagS
 /** A label only when zoomed in and the tag has one. */
 export function showTagLabel(scale: number, label: string): boolean {
 	return scale >= TAG_LABEL_SCALE && label.length > 0;
+}
+
+// ── kingdoms ──
+
+/** A kingdom label's box: this much padding either side of the text, and this tall (12 px text). */
+export const KINGDOM_LABEL_PAD = 4;
+export const KINGDOM_LABEL_H = 16;
+
+export type KingdomScreen = { rects: ScreenRect[]; anchor: { x: number; y: number } };
+export type KingdomLabel = { text: string; x: number; y: number; rect: ScreenRect };
+
+/**
+ * A kingdom's footprint on screen (each half of a seam box on its own, as `tagOnScreen`), and its label anchor: the
+ * centre of the wider half, so the name sits on the kingdom. Null when nothing is on screen.
+ */
+export function kingdomOnScreen(v: MapView, w: number, h: number, box: GeoBox): KingdomScreen | null {
+	const s = tagOnScreen(v, w, h, box);
+	if (!s) return null;
+	let widest = s.rects[0];
+	for (const r of s.rects) if (r.w > widest.w) widest = r;
+	return { rects: s.rects, anchor: { x: widest.x + widest.w / 2, y: widest.y + widest.h / 2 } };
+}
+
+/**
+ * Greedy label placement: each label is kept unless it overlaps one already kept (a skipped label blocks nothing).
+ * Rectangles that only touch do not overlap. Returns one flag per rectangle, in order.
+ */
+export function placeLabels(rects: readonly ScreenRect[]): boolean[] {
+	const kept: ScreenRect[] = [];
+	return rects.map((r) => {
+		for (const k of kept) {
+			if (r.x < k.x + k.w && k.x < r.x + r.w && r.y < k.y + k.h && k.y < r.y + r.h) return false;
+		}
+		kept.push(r);
+		return true;
+	});
+}
+
+/**
+ * The "Kingdom of {name}" labels to draw, at every zoom (kingdoms spec R7, unlike geotag labels), centred on each
+ * kingdom on screen, minus any that would overlap one placed before it. `measure` is the text width in px at the
+ * label font (the canvas's `measureText`).
+ */
+export function kingdomLabels(
+	v: MapView,
+	w: number,
+	h: number,
+	kingdoms: readonly { name: string; box: GeoBox }[],
+	measure: (text: string) => number,
+): KingdomLabel[] {
+	const all: KingdomLabel[] = [];
+	for (const k of kingdoms) {
+		const s = kingdomOnScreen(v, w, h, k.box);
+		if (!s) continue;
+		const { x, y } = s.anchor;
+		if (x < 0 || x > w || y < 0 || y > h) continue;
+		const text = kingdomLabel(k.name);
+		const tw = measure(text);
+		all.push({
+			text,
+			x,
+			y,
+			rect: { x: x - tw / 2 - KINGDOM_LABEL_PAD, y: y - KINGDOM_LABEL_H / 2, w: tw + 2 * KINGDOM_LABEL_PAD, h: KINGDOM_LABEL_H },
+		});
+	}
+	const shown = placeLabels(all.map((l) => l.rect));
+	return all.filter((_, i) => shown[i]);
 }

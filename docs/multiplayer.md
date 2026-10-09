@@ -187,6 +187,17 @@ edits or removes a tag. The minimap and the M map draw the visible ones as recta
 seam box correctly across the east–west seam. Single-player has none. The contract, limits, rollback and the standard
 types are in [`geotags.md`](geotags.md); the messages are in [`protocol.md`](protocol.md).
 
+### Kingdoms
+
+Each player gets one Treasure Block (id 1009, never crafted). Placing it claims a 31³ kingdom around it where only its
+owner may change blocks: no other player, no bot, no TNT, no liquid flowing in. The server filters every edit op
+against the world's kingdoms (a refused op is answered with `deny` to its sender only), creates a kingdom on a 1009
+place and ends it when its treasure cell changes, and announces them with `welcome.kingdoms`, `kingdom` and
+`kingdom-gone`. Every client mirrors the rule in each write path through one `KingdomStore`, so a refusal is a red
+target and a "nope", not a correction. A kingdom shows as a faint force field in the owner's colour and as
+"Kingdom of {name}" on the minimap and the M map; Esc → "Leave this kingdom" gets a walled-in friend out. Single-player
+has none. Rules, rulings and rollout: [`kingdoms.md`](kingdoms.md).
+
 ## Server internals, in one paragraph each
 
 - **Concurrency:** one goroutine per loaded world owns its cells, players and `seq`. Joins,
@@ -243,6 +254,7 @@ production build, never written to `.env.local`.
   fixtures), the echo rule, MpSync and MpClient, remote batches and liquid convergence, spawn,
   the leaving countdown, the reconnect schedule and boot.
 - `npm run e2e:mp`: two headless browsers against a local `mcserver`. It blocks every
-  non-local host. Its scenario E17 is geotags end to end (bots and a player-flagged client, no browser).
+  non-local host. Its scenario E17 is geotags end to end (bots and a player-flagged client, no browser), and E18
+  kingdoms (a treasure placed, mined and placed against, a denied raw write, a quick rejoin).
 - `src/net/protocol-docs.test.ts`: `docs/protocol.md`'s tables against the code (see
   [Protocol](#protocol) above).

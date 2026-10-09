@@ -275,3 +275,16 @@ box, label, data. The bot SDK adds three codes of its own that never appear on t
 
 **Frames are encoded with HTML escaping off** (`proto.Marshal`; the hub's `enc` uses it), so `<`, `>` and `&` in
 `data` and `label` travel as themselves, not as six-byte `\u00xx` escapes. It is the same JSON value to any reader.
+
+## 11. Kingdoms
+
+A treasure block (id 1009, `proto.TreasureID`, generated from the catalog) claims a kingdom: the inclusive 31³ box
+of radius 15 around its cell, clamped on y to `0…height−1` and on z to `0…511`, wrapping on x (a seam box has
+`x0 > x1`; `src/net/kingdom-box.ts` and `server/internal/proto/kingdom.go` share `kingdom-box.vectors.json`). The
+server filters each op of an `edit` in order (the kingdoms as they stand after the earlier ops of the batch): an op
+inside someone else's kingdom, or from a bot inside any kingdom, is denied; 1009 onto your own treasure cell is an
+accepted no-op; 1009 elsewhere creates your kingdom when you are a player who owns none and its box overlaps none
+(touching is allowed), and is denied otherwise; changing your own treasure cell ends your kingdom. The `kingdom` /
+`kingdom-gone` frames go out in op order, before the batch's `edit`; the kept ops are sequenced and echoed as one
+batch; the denied cells go back to the sender in one `deny`. No message goes up: a kingdom is made by placing the
+block. Player rules and the rollout: [`kingdoms.md`](kingdoms.md).

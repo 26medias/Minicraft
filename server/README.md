@@ -376,6 +376,84 @@ A world's `wid` is reused after a manual `DELETE FROM worlds`, so deleting a wor
 never reused (the registry's counter is seeded from `max(sqlite_sequence, MAX(id)) + 10000`), so deleting rows
 by hand is safe. A kill -9 or a crash loses up to about a second of recent tags and removals, as it does blocks.
 
+### Kingdoms rollout (treasure block, client 3)
+
+Kingdoms (`docs/kingdoms.md`, `docs/superpowers/specs/2026-10-08-kingdoms-design.md`) add block 1009 (the treasure
+block, with a new atlas tile), a `kingdoms` table, `welcome.kingdoms` / `welcome.youKey`, and three messages down
+(`kingdom`, `kingdom-gone`, `deny`). `CLIENT_VERSION` goes to **3**, and the server must then refuse older clients
+(`MC_MIN_CLIENT=3`): an old client ignores `deny` and would keep editing inside kingdoms and being corrected. The new
+site copes with the old server (no `welcome.kingdoms`: no treasure, no kingdom UI), so the site goes **first**. Julien
+runs every step by hand, in order, in one sitting; no agent or test touches the live server, its units or
+`~/minicraft-mp`.
+
+**Which commit.** Build everything from the exact merge commit, never from whatever the shared checkout has checked out:
+
+```bash
+git -C ~/Projects/Minicraft rev-parse <kingdoms-merge-ref>      # the commit you are shipping
+git -C ~/Projects/Minicraft worktree add /tmp/mc-ship <that-commit>
+```
+
+1. **Site first, with the new atlas.** Build in `/tmp/mc-ship` exactly as in the geotags rollout, step 3 (the
+   `set -e` subshell with `VITE_MINICRAFT_API_URL`, the multiplayer URL and the token on the command line, and its two
+   `grep` checks). Then upload the assets, **then the atlas** (it gained the treasure tile; `atlas.png` and
+   `atlas.json` have fixed names, and a new bundle with the old atlas fails to start with `Atlas missing tile`), and
+   `index.html` last:
+
+   ```bash
+   export CLOUDSDK_CORE_ACCOUNT=julien@leap-forward.ca
+   gcloud storage cp --cache-control="public, max-age=31536000, immutable" /tmp/mc-ship/dist/assets/* gs://noah.leap-forward.ca/minicraft/assets/
+   gcloud storage cp --cache-control="no-cache, must-revalidate" /tmp/mc-ship/dist/atlas.png /tmp/mc-ship/dist/atlas.json gs://noah.leap-forward.ca/minicraft/
+   gcloud storage cp --cache-control="no-cache, must-revalidate" /tmp/mc-ship/dist/index.html gs://noah.leap-forward.ca/minicraft/index.html
+   ```
+
+   **Purge `/minicraft/` in Cloudflare** (the whole path, so the atlas and `index.html` both refresh), then check:
+
+   ```bash
+   curl -s https://noah.leap-forward.ca/minicraft/ | grep -o 'index-[A-Za-z0-9_]*\.js'          # the new bundle hash
+   curl -s https://noah.leap-forward.ca/minicraft/atlas.json | grep -c treasure_block            # must print 1
+   ```
+
+   On the old server the new site plays as before: no treasure block, no field, no label.
+
+2. **Bots second.** The bots share `CLIENT_VERSION`, so an old bot would be refused once step 3 raises the minimum.
+   Stop them, merge, rebuild and restart them exactly as in the geotags rollout, step 2 (list with the `mcbot-*` glob,
+   never `minicraft-*`; Stop in the panel; a clean `git status`; merge; `npm run bots:install`; typecheck and
+   `npm run bots:test`; Start in the panel). On the old server they run as before.
+
+3. **Server last, one restart with the new binary and `MC_MIN_CLIENT=3` together.**
+
+   ```bash
+   cp -n ~/minicraft-mp/mcserver ~/minicraft-mp/mcserver.bak-prekingdoms   # FIRST: the live binary, for the rollback
+   cd /tmp/mc-ship/server
+   ~/.local/go/bin/go test -race ./...
+   ~/.local/go/bin/go build -o ~/minicraft-mp/mcserver.new ./cmd/mcserver
+   mv -f ~/minicraft-mp/mcserver.new ~/minicraft-mp/mcserver   # rename into place: cp onto a running binary fails ("Text file busy")
+   sed -i 's/^MC_MIN_CLIENT=.*/MC_MIN_CLIENT=3/' ~/minicraft-mp/env
+   grep MC_MIN_CLIENT ~/minicraft-mp/env                       # must print MC_MIN_CLIENT=3
+   systemctl --user restart minicraft-server
+   journalctl --user -u minicraft-server -n 20
+   ```
+
+   The new binary creates the `kingdoms` table by itself (`CREATE TABLE IF NOT EXISTS`, no migration). A tab still on
+   the old bundle gets the "outdated" refusal and reloads once onto the new one. Every player gets a treasure block on
+   their next join; existing worlds and builds are unchanged.
+
+   Then `git -C ~/Projects/Minicraft worktree remove /tmp/mc-ship`.
+
+**Rollback.** Put the old binary back and the minimum back to 2, in one restart (the new site and bots work against
+the old server: no kingdoms):
+
+```bash
+cp ~/minicraft-mp/mcserver.bak-prekingdoms ~/minicraft-mp/mcserver.new \
+  && mv -f ~/minicraft-mp/mcserver.new ~/minicraft-mp/mcserver \
+  && sed -i 's/^MC_MIN_CLIENT=.*/MC_MIN_CLIENT=2/' ~/minicraft-mp/env \
+  && systemctl --user restart minicraft-server
+journalctl --user -u minicraft-server -n 20
+```
+
+The old server ignores the `kingdoms` table; its rows (and the treasure blocks in the world, ordinary blocks to the
+old server) are still there if kingdoms is deployed again.
+
 ### Voice (TURN relay)
 
 Voice ([`docs/voice.md`](../docs/voice.md)) connects the players' browsers directly; the audio never

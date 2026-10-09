@@ -1150,6 +1150,8 @@ async function buildBotCommand(cfg: Config, deps: CliDeps, def: BotDef): Promise
 		breakMany: def.blasting ? (cells) => client.breakMany(cells) : undefined,
 		// A fast-building bot lays its blocks in batches (every cell judged first), at super-human speed.
 		placeMany: def.fastBuild ? (cells) => client.placeMany(cells) : undefined,
+		// The world's kingdoms (docs/kingdoms.md): planned around like Noah's builds; the SDK refuses edits inside anyway.
+		kingdoms: () => client.kingdoms(),
 		paceMs: deps.foremanPaceMs, shared: new SharedCells(sharedCellsPath(deps.stateRoot, cfg.target.name, uuid), cfg.name), log,
 		status: (line) => deps.print(`[${new Date().toISOString()}] ${line}`),
 	});

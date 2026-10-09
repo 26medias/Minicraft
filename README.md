@@ -96,7 +96,7 @@ In fly or swim mode: pitch the camera up to ascend, down to descend — W moves 
 - **C** — open the light-color picker (20-tile pastel palette). If you're aimed at a lamp block when you press C, selecting a color recolors *that* lamp and sets the default for future placements. If you're not aimed at a lamp, the color becomes the default.
 
 ### Menu
-- **Esc** — open the game menu: **Return to Game**, **Controls** (every key, read-only), **Audio**, **Graphics** (switch the small effects and clouds off, or halve the resolution, for a faster game), in multiplayer **Talk to friends** (voice on/off, off by default) and **Quit to Menu** (saves, then back to the main menu). Solo play stops while it is open; in multiplayer your friend's world keeps going. The play timer keeps counting. With the I screen or the color picker open, Esc closes that instead.
+- **Esc** — open the game menu: **Return to Game**, **Controls** (every key, read-only), **Audio**, **Graphics** (switch the small effects and clouds off, or halve the resolution, for a faster game), in multiplayer **Talk to friends** (voice on/off, off by default) and, while you stand in a friend's kingdom, **Leave this kingdom**, and **Quit to Menu** (saves, then back to the main menu). Solo play stops while it is open; in multiplayer your friend's world keeps going. The play timer keeps counting. With the I screen or the color picker open, Esc closes that instead.
 - Back on the main menu you can create new worlds, continue existing ones, delete them, and remap keys via **Options**.
 
 ## Features
@@ -119,6 +119,7 @@ In fly or swim mode: pitch the camera up to ascend, down to descend — W moves 
 - **Auto-save** every ~5s and on window blur / tab hide, to `localStorage`. Only modified chunks are persisted; untouched chunks regenerate from the seed. Lights are recomputed from blocks on load (not stored). Primed-TNT fuse state is intentionally not saved (resets to inert on reload).
 - **Rebindable keys** via the in-game Options menu. Unknown / deprecated keybindings in old save files are silently dropped at load time so stale mappings can't shadow current actions.
 - **Play time.** Free play: the kid picks how long before each game (10 min … No limit). A parent can press **Schedule** in Single Player or Multiplayer (behind a 4-digit PIN): pick the world (or let him choose), when it starts and for how long; the menu is then locked onto that one session — "Not yet · play at 7:00 AM", then "25 minutes left", then "All done! · your world is saved" — until a parent ends it (+15 min, Change and End schedule sit behind the PIN on the locked screen). Large `END IN 5 MINUTES` / `END IN 2 MINUTES` warnings. Only visible play counts. Forgot the PIN: `localStorage.removeItem('minicraft:v1:pin')` in the browser console on the game's tab. See [`docs/playtime.md`](docs/playtime.md).
+- **Kingdoms** (multiplayer). Each player gets one Treasure Block, which cannot be crafted. Placing it claims the 31×31×31 area around it: only its owner can mine or place blocks there (friends and bots can walk through). It shows as a faint force field in the owner's colour and as "Kingdom of {name}" on the minimap and the M map. Kingdoms may touch but not overlap (the target turns red); mine your treasure to move your kingdom. See [`docs/kingdoms.md`](docs/kingdoms.md).
 
 ## Project layout
 

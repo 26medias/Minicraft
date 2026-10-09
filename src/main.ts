@@ -54,7 +54,7 @@ import { TICK_MS } from './data/playtime.data';
 import { Inventory } from './ui/inventory';
 import { RECIPES } from './data/recipes.data';
 import { MpLink } from './game/mp-link';
-import { applyCraft } from './game/craft-apply';
+import { applyCraft, craftedBlockSlot } from './game/craft-apply';
 import { hotbarBadges, keycapLabel } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
@@ -72,18 +72,26 @@ import { onFatalClose, type FatalDeps } from './game/mp-exit';
 import { Reconnector } from './game/mp-reconnect';
 import { LeavingCountdown, leavingText } from './game/leaving';
 import { resolveMpSpawn } from './game/mp-spawn';
+import { safeSpawn, surfaceFinder } from './game/kingdom-exit';
+import { treasureGrant } from './game/treasure-grant';
 import { tntKey } from './game/tnt';
 import { MpClient } from './net/mp-client';
 import { GeotagStore } from './net/geotags';
+import { KingdomStore } from './net/kingdoms';
+import { TREASURE_ID } from './net/kingdom-box';
+import { planDenyRestore } from './net/deny';
 import { geotagsEnabled } from './net/geotag-switch';
 import { MpSync } from './net/mp-sync';
 import { mpApiFromEnv } from './net/mp-api';
 import { decodeSnapshot } from './net/snapshot';
-import { CLIENT_VERSION, intToColor, POS_EVERY_MS, PROTO, welcomePose, type ExtrasData, type FxKind, type FxMsg, type Hello, type Welcome } from './net/protocol';
+import { CLIENT_VERSION, intToColor, POS_EVERY_MS, PROTO, welcomePose, type DenyMsg, type ExtrasData, type FxKind, type FxMsg, type Hello, type Kingdom, type Op, type Welcome } from './net/protocol';
 import { catalogBlocks, catalogHotbar, catalogRecipes } from './net/catalog-filter';
 import { ChunkOverlay } from './engine/world/overlay';
-import { WORLD_CHUNKS_X, WORLD_CHUNKS_Z, type WorldHeight } from './engine/world/coords';
-import { NEWEST_GEN_VERSION } from './engine/world/generation';
+import { CHUNK_SIZE_X, CHUNK_SIZE_Z, WORLD_CHUNKS_X, WORLD_CHUNKS_Z, indexOf, worldToChunk, type WorldHeight } from './engine/world/coords';
+import { generateChunk, NEWEST_GEN_VERSION } from './engine/world/generation';
+import { Chunk } from './engine/world/chunk';
+import { MESH_RADIUS } from './engine/world/radii';
+import { KingdomFields } from './engine/render/kingdom-fields';
 import { RemotePlayers } from './engine/render/remote-players';
 import { colorTableFromAtlas } from './engine/render/block-colors';
 import { Minimap } from './ui/minimap';
@@ -373,11 +381,17 @@ async function main() {
 		// Multiplayer: seed plus the server's overlay, never a saved record (spec §7.1). A modified chunk
 		// is evictable there: generation plus the overlay rebuild it (spec §6).
 		let world: World;
+		/** Multiplayer: the world's kingdoms (kingdoms spec §6.1). null in solo, where nothing changes. */
+		let kingdoms: KingdomStore | null = null;
 		if (mp) {
 			const info = mp.welcome.world;
 			world = new World(seed, { height: info.height as WorldHeight, genVersion: info.gen, saveVersion: 3 });
 			world.overlay = mp.overlay;
 			world.modifiedPins = false;
+			// Kingdoms (docs/kingdoms.md): filled from the welcome before the spawn is resolved and the treasure counted.
+			// A server whose catalog stops below the treasure block (an old one) gets a disabled store: no grant, no UI.
+			kingdoms = new KingdomStore(world.height);
+			kingdoms.reset(mp.welcome.catalogMax >= TREASURE_ID ? mp.welcome.kingdoms : undefined, mp.welcome.youKey);
 		} else {
 			world = save ? worldFromSave(save) : World.create(seed);
 		}
@@ -448,7 +462,11 @@ async function main() {
 				await nextFrame(); await nextFrame();
 			}
 			const spawn = resolveMpSpawn(world, seed, mp.welcome.spawn);
-			player.position = spawn.pos;
+			// Kingdoms spec R10: never spawn inside a friend's kingdom (he could have walled it in); just outside it instead.
+			const spot = kingdoms
+				? safeSpawn({ x: spawn.pos[0], y: spawn.pos[1], z: spawn.pos[2] }, kingdoms, surfaceFinder(world))
+				: { x: spawn.pos[0], y: spawn.pos[1], z: spawn.pos[2] };
+			player.position = [spot.x, spot.y, spot.z];
 			cam.yaw = spawn.yaw;
 			cam.pitch = spawn.pitch;
 			menu.hide();
@@ -480,6 +498,25 @@ async function main() {
 		player.inventory = extras.inventory;
 		player.tools = extras.tools;
 		const mustMine = extras.mustMine;
+		/**
+		 * Kingdoms spec §3.1: one treasure block while the player owns no kingdom in this world, none while he owns one
+		 * (or has a treasure op in flight, which may still make one). A grant also puts it on the hotbar, the way a
+		 * crafted block goes there. Returns whether the count changed, and whether the first-time hint applies.
+		 */
+		const applyTreasureGrant = (ownsInFlight: boolean): { changed: boolean; hint: boolean } => {
+			const g = kingdoms ? treasureGrant(player.inventory, kingdoms, ownsInFlight) : null;
+			if (!g || g.count === null) return { changed: false, hint: false };
+			const name = BLOCKS[TREASURE_ID].name;
+			const changed = (player.inventory[name] ?? 0) !== g.count;
+			if (changed) player.inventory = { ...player.inventory, [name]: g.count };
+			if (g.granted) {
+				const slot = craftedBlockSlot(player.hotbar, player.selected, TREASURE_ID, player.inventory, mustMine);
+				player.hotbar = player.hotbar.map((b, i) => (i === slot ? TREASURE_ID : b));
+			}
+			return { changed, hint: g.hint };
+		};
+		// At join: after resolvePlayerExtras and the stash override above. Saved with the extras once MpSync exists.
+		const joinTreasure = applyTreasureGrant(false);
 		// First paint of the bar, now that counts and the mode are known (the badges need both).
 		hud.setHotbar(player.hotbar, player.selected, hotbarBadges(player.hotbar, player.inventory, mustMine));
 		// The HUD pickaxe shows the cyclePickaxe key; an unbound action ('') hides the keycap.
@@ -552,6 +589,8 @@ async function main() {
 		let mpMarkers: (() => MapMarker[]) | null = null;
 		/** Multiplayer with geotags on: the visible geotags for the map (set once the session is wired). null in solo, and when hidden. */
 		let mpTags: (() => readonly GeoTag[]) | null = null;
+		/** Multiplayer: the kingdoms for the map (set once the session is wired). null in solo. */
+		let mpKingdoms: (() => readonly Kingdom[]) | null = null;
 		// The whole world, generated from the seed in a worker (docs/map.md): 10 s into the game, or at
 		// once when the map is opened before that. Nearest chunks first.
 		let mapGen: Worker | null = null;
@@ -920,7 +959,7 @@ async function main() {
 				lastMapPaint = now;
 				mapImage.update(world, player.position[0], player.position[2], mapOpen ? 8 : 1);
 			}
-			if (mapOpen) worldMap.draw({ x: player.position[0], z: player.position[2], yaw: cam.yaw }, mpMarkers?.() ?? [], mpTags?.() ?? []);
+			if (mapOpen) worldMap.draw({ x: player.position[0], z: player.position[2], yaw: cam.yaw }, mpMarkers?.() ?? [], mpTags?.() ?? [], mpKingdoms?.() ?? []);
 			audio.frame(now, mi, loop.paused);
 			perfOverlay.tick(now, { t: now, frameMs, tickMs }, () => {
 				const mem = (performance as { memory?: { usedJSHeapSize: number } }).memory;
@@ -952,6 +991,8 @@ async function main() {
 		loop.onWorldMutated = () => autosave.markDirty();
 		loop.onMiningProgress = (p) => hud.setMiningProgress(p);
 		loop.onFlyStateChange = (tier) => hud.setFlySpeed(tier);
+		// Kingdoms spec §6.2.2–3: a mine click or an ignite refused by a kingdom (multiplayer only) gets the soft "nope".
+		loop.onDenied = () => playNope();
 		// --- Play-time limit -------------------------------------------------
 		// startGame runs at most once per page load (the menu is only reachable
 		// at boot and from Options before a game starts; unlock is by reload),
@@ -1057,15 +1098,15 @@ async function main() {
 			document.addEventListener('visibilitychange', tickPlaytime);
 		}
 		/** DEV oracle (plan I2): the session's parts, and every server message but `tick`, in arrival order. */
-		let mpDebug: { sync: MpSync; client: MpClient; remote: RemotePlayers; overlay: ChunkOverlay; log: ServerMsg[]; overlayCells: () => number[]; voice: VoiceMesh | null; tags: GeotagStore | null } | null = null;
-		if (mp && mpSync) wireMultiplayer(mp, mpSync);
+		let mpDebug: { sync: MpSync; client: MpClient; remote: RemotePlayers; overlay: ChunkOverlay; log: ServerMsg[]; overlayCells: () => number[]; voice: VoiceMesh | null; tags: GeotagStore | null; kingdoms: KingdomStore; fields: KingdomFields } | null = null;
+		if (mp && mpSync && kingdoms) wireMultiplayer(mp, mpSync, kingdoms);
 
 		/**
 		 * Spec §7.1–§7.5: everything a multiplayer session adds on top of the shared wiring. Runs
 		 * after the loop, the save stand-in and the timer exist; drains the messages buffered
 		 * since `welcome`.
 		 */
-		function wireMultiplayer(mp: MpSession, sync: MpSync): void {
+		function wireMultiplayer(mp: MpSession, sync: MpSync, kingdoms: KingdomStore): void {
 			const { client, welcome, link, ui } = mp;
 			const you = welcome.you;
 			loop.mp = { overlay: mp.overlay };
@@ -1151,6 +1192,7 @@ async function main() {
 
 			mpMarkers = () => remote.positions().map((p) => ({ id: p.id, name: p.name, skin: p.skin, x: p.x, z: p.z, bot: p.bot }));
 			if (tagStore) mpTags = () => tagStore.all();
+			mpKingdoms = () => kingdoms.all();
 
 			mpStopVoice = () => {
 				voiceEnded = true;
@@ -1161,6 +1203,87 @@ async function main() {
 
 			// Extras mined just before a reconnect reload (C4 handoff).
 			sync.resendStashed();
+
+			// Kingdoms (docs/kingdoms.md). Every local write path asks the store: the loop (hand, area, blast, liquids),
+			// and World.editGuard as the backstop for any write path that forgot (writeRemote never asks it).
+			loop.kingdoms = kingdoms;
+			world.editGuard = (x, y, z) => kingdoms.mayEdit(x, y, z);
+			const fields = new KingdomFields(renderer.scene, kingdoms, (k) => kingdoms.isMine(k));
+			// The count set at join is the server's to keep. The first-time hint shows once per session (a reconnect
+			// reload is the same session), in the player's colour.
+			if (joinTreasure.changed) autosave.markDirty();
+			const HINT_KEY = `mp:treasure-hint:${stashTag}`;
+			let hinted = false;
+			try {
+				hinted = sessionStorage.getItem(HINT_KEY) !== null;
+			} catch {
+				// private mode: show it every time
+			}
+			if (joinTreasure.hint && !hinted) {
+				ui.toast('You have a Treasure Block! Place it to make your kingdom.', skinColor(me.skin));
+				try {
+					sessionStorage.setItem(HINT_KEY, '1');
+				} catch {
+					// best effort
+				}
+			}
+			// Esc "Leave this kingdom" (kingdoms spec R10): shown while standing in a kingdom that is not ours; puts the
+			// player just outside it on solid ground, then back to the game.
+			const standingIn = (): Kingdom | null => {
+				const [x, y, z] = player.position;
+				return kingdoms.at(Math.floor(x), Math.floor(y), Math.floor(z));
+			};
+			pauseMenu.leaveKingdomItem = () => {
+				const k = standingIn();
+				return k !== null && !kingdoms.isMine(k);
+			};
+			pauseMenu.onLeaveKingdom = () => {
+				const [x, y, z] = player.position;
+				const s = safeSpawn({ x, y, z }, kingdoms, surfaceFinder(world));
+				player.position = [s.x, s.y, s.z];
+				player.vy = 0;
+				closePause();
+				const p = canvas.requestPointerLock() as unknown;
+				if (p instanceof Promise) p.catch(() => {});
+			};
+			/**
+			 * Kingdoms spec §6.3, a `deny` (a race): restore the denied cells the player has not written since, to the
+			 * server's value (the overlay's, else the seed's from a scratch chunk generated once per chunk per deny), through
+			 * the remote-apply path without the overlay write. A denied treasure re-applies the §3.1 count.
+			 */
+			const onDeny = (m: DenyMsg) => {
+				const hadTreasure = m.cells.some(([x, y, z]) => loadedBlock(x, y, z) === TREASURE_ID);
+				const scratch = new Map<string, Chunk>();
+				const generated = (x: number, y: number, z: number): Op => {
+					const { cx, cz, lx, lz } = worldToChunk(world.canonX(x), z);
+					let c = scratch.get(`${cx},${cz}`);
+					if (!c) {
+						c = new Chunk(cx, cz, world.height);
+						generateChunk(c, world.seed, world.genVersion);
+						scratch.set(`${cx},${cz}`, c);
+					}
+					return [x, y, z, c.get(lx, y, lz), c.fluidMeta.get(indexOf(lx, y, lz)) ?? 0, 0];
+				};
+				const ops = planDenyRestore(
+					m,
+					sync,
+					(x, y, z) => {
+						const c = mp.overlay.get(x, y, z);
+						return c ? [x, y, z, c[0], c[1], c[2]] : null;
+					},
+					(x, z) => world.getChunk(Math.floor(x / CHUNK_SIZE_X), Math.floor(z / CHUNK_SIZE_Z)) !== undefined,
+					generated,
+				);
+				loop.restoreRemote(ops);
+				if (!hadTreasure) return;
+				// A treasure op of mine still in flight (sent or not, its cell holding 1009 here) may still make my kingdom.
+				let inFlight = false;
+				for (const [x, y, z] of sync.pendingCells()) if (loadedBlock(x, y, z) === TREASURE_ID) inFlight = true;
+				if (applyTreasureGrant(inFlight).changed) {
+					syncHotbar();
+					autosave.markDirty();
+				}
+			};
 
 			// Cosmetic TNT effects (spec §6): a remote fuse shows until fuse + 2 s, in case the igniter leaves.
 			const remotePrimes = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1262,6 +1385,17 @@ async function main() {
 					case 'tag-gone':
 						tagStore?.apply(m);
 						break;
+					case 'kingdom':
+						if (!kingdoms.enabled) break;
+						kingdoms.upsert(m.kingdom);
+						if (kingdoms.isMine(m.kingdom)) ui.toast(`You made the Kingdom of ${m.kingdom.name}!`, skinColor(me.skin));
+						break;
+					case 'kingdom-gone':
+						kingdoms.remove(m.owner);
+						break;
+					case 'deny':
+						onDeny(m);
+						break;
 					case 'vstate': {
 						const p = m.by !== undefined ? who.get(m.by) : undefined;
 						if (p && m.by !== undefined) {
@@ -1310,7 +1444,9 @@ async function main() {
 				}
 				cracks.retain(keep);
 				remote.update(now, renderer.camera, miners);
-				minimap.update(now, world, player, cam.yaw, remote.positions(), tagStore ? tagStore.all() : []);
+				minimap.update(now, world, player, cam.yaw, remote.positions(), tagStore ? tagStore.all() : [], kingdoms.all());
+				// The force fields within the render distance (the mesh ring), at the camera's nearest image.
+				fields.tick(player.position[0], player.position[1], player.position[2], now, MESH_RADIUS * CHUNK_SIZE_X);
 				if (now - lastPosAt < POS_EVERY_MS) return;
 				const [x, y, z] = player.position;
 				const key = `${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)},${cam.yaw.toFixed(3)},${cam.pitch.toFixed(3)}`;
@@ -1332,6 +1468,7 @@ async function main() {
 				loop.mpDisconnected = true;
 				mpStopVoice?.();
 				tagStore?.clear();
+				kingdoms.clear();
 				audio.silence();
 				closeInventory();
 				closeMap(false);
@@ -1362,7 +1499,7 @@ async function main() {
 				}).start();
 			}, freezeForNetwork);
 
-			if (import.meta.env.DEV) mpDebug = { sync, client, remote, overlay: mp.overlay, log: debugLog, overlayCells: () => overlayCells(mp.overlay), get voice() { return voice; }, tags: tagStore };
+			if (import.meta.env.DEV) mpDebug = { sync, client, remote, overlay: mp.overlay, log: debugLog, overlayCells: () => overlayCells(mp.overlay), get voice() { return voice; }, tags: tagStore, kingdoms, fields };
 		}
 		// Pause menu (spec §3). Return to Game asks for the lock and leaves the menu up: the menu
 		// closes only when the lock is really granted, so a refusal (Chromium's ~1.5 s cooldown after
@@ -1473,7 +1610,7 @@ async function main() {
 					syncHotbar();
 					if (placing !== undefined) gameAudio?.placed(placing);
 				} // a place that needed a count spent one; markDirty comes from onWorldMutated
-				else if (placed.reason === 'no-count') playNope(); // spec §3's soft "nope"
+				else if (placed.reason === 'no-count' || placed.reason === 'kingdom') playNope(); // spec §3's soft "nope"; kingdoms spec §6.2.1
 			}
 		});
 

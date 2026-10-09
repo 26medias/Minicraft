@@ -37,13 +37,13 @@ describe('geotag wiring in main.ts', () => {
 	it('assigns the map tag source only inside wireMultiplayer, and the map draw reads it', () => {
 		expect(count(src, 'mpTags = ')).toBe(1);
 		expect(count(wireMultiplayerBody(), 'mpTags = ')).toBe(1);
-		expect(src).toContain('worldMap.draw({ x: player.position[0], z: player.position[2], yaw: cam.yaw }, mpMarkers?.() ?? [], mpTags?.() ?? [])');
+		expect(src).toContain('worldMap.draw({ x: player.position[0], z: player.position[2], yaw: cam.yaw }, mpMarkers?.() ?? [], mpTags?.() ?? [], mpKingdoms?.() ?? [])');
 	});
 
 	// Red on: forgetting to feed the minimap, or to clear on a lost connection.
 	it('feeds the minimap and clears on freeze', () => {
 		const body = wireMultiplayerBody();
-		expect(body).toContain('minimap.update(now, world, player, cam.yaw, remote.positions(), tagStore ? tagStore.all() : [])');
+		expect(body).toContain('minimap.update(now, world, player, cam.yaw, remote.positions(), tagStore ? tagStore.all() : [], kingdoms.all())');
 		expect(body).toMatch(/loop\.mpDisconnected = true;\s*mpStopVoice\?\.\(\);\s*tagStore\?\.clear\(\);/);
 	});
 

@@ -686,6 +686,13 @@ Read [`docs/geotags.md`](geotags.md) (the contract, the standard types, the open
 - **A new planner that wants tags** sets `Planner.tags` (`planners/planner.ts`, `PlannerTags`): a pure `wanted(town,
   doorX)` that lists the tags of every finished element, and `joinedAt`. See `planners/city-tags.ts` (a grid) or `planners/estate-tags.ts` (a boulevard).
 
+### Kingdoms: never build in a kid's kingdom
+
+A kid's Treasure Block claims the 31³ box around it ([`docs/kingdoms.md`](kingdoms.md)). No bot may change a cell
+inside one: the SDK refuses those edits itself and the server denies them, so plan around `BotClient.kingdoms()` /
+`inKingdom(x, y, z)` like Noah's builds (the build engine keeps `KID_BUILD_GAP` from every kingdom box), and never try
+to place a treasure block (`placeable(1009)` is false).
+
 ## How do I find a site or reshape terrain?
 
 ### Build sites: `bots/src/brain2/behaviours/site-search.ts`

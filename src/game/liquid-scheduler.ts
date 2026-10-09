@@ -274,7 +274,7 @@ export class LiquidScheduler {
 			this.onBlockChanged(c.x, c.y, c.z);
 			this.markDirty(touched, c.x, c.z);
 		}
-		this.world.setBlock(sx, sy, sz, WET_SPONGE);
+		this.writeLabelled(sx, sy, sz, WET_SPONGE);
 		this.onBlockChanged(sx, sy, sz);
 		this.markDirty(touched, sx, sz);
 		this.changed = true;
@@ -379,7 +379,7 @@ export class LiquidScheduler {
 		const touchedChunks = new Set<string>();
 		for (const w of reactionWrites) {
 			if (this.read(w.x, w.y, w.z) === w.id) continue;
-			this.world.setBlock(w.x, w.y, w.z, w.id);
+			this.writeLabelled(w.x, w.y, w.z, w.id);
 			this.changed = true;
 			this.onBlockChanged(w.x, w.y, w.z);
 			this.markDirty(touchedChunks, w.x, w.z);
@@ -600,6 +600,15 @@ export class LiquidScheduler {
 
 	// -----------------------------------------------------------------------------------------
 
+	/**
+	 * World.setBlock, labelled `world` for the mods (spec §7.3) only when the new id is neither a liquid nor air: a wet sponge,
+	 * obsidian, a cobblestone. Every other scheduler write (flow, drain, commit, absorb to air) has no kind and is dropped.
+	 */
+	private writeLabelled(x: number, y: number, z: number, id: number): void {
+		if (id === AIR || isLiquid(id)) this.world.setBlock(x, y, z, id);
+		else this.world.withKind('world', () => this.world.setBlock(x, y, z, id));
+	}
+
 	private commit(pending: PendingWrite[]): void {
 		// Dedup: liquid beats AIR on the same coord; lower flowDistance wins among liquids.
 		const map = new Map<string, PendingWrite>();
@@ -623,7 +632,7 @@ export class LiquidScheduler {
 			const current = this.read(x, y, z);
 			if (current === w.id && !isLiquid(w.id)) continue;
 			if (w.flowDistance === null) {
-				this.world.setBlock(x, y, z, w.id);
+				this.writeLabelled(x, y, z, w.id);
 				this.changed = true;
 			} else {
 				this.world.setBlockFlow(x, y, z, w.id, w.flowDistance);

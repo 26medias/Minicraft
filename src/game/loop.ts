@@ -1,4 +1,4 @@
-import type { World } from '../engine/world/world';
+import type { World, EditKind } from '../engine/world/world';
 import type { Chunk } from '../engine/world/chunk';
 import type { FpCamera } from '../engine/render/camera';
 import type { Renderer } from '../engine/render/renderer';
@@ -507,23 +507,26 @@ export class GameLoop {
 	 * Kingdoms spec §6.2.4: a cell in a foreign kingdom and every treasure block are skipped (an aimed treasure is mined
 	 * alone by updateMining and never comes here), so neither is ever reported in `removed`.
 	 */
-	removeBlocks(cells: Array<{ x: number; y: number; z: number }>, anchor: { x: number; y: number; z: number }): { removed: BlockBrokenEvent[] } {
+	removeBlocks(cells: Array<{ x: number; y: number; z: number }>, anchor: { x: number; y: number; z: number }, kind: EditKind = 'blast'): { removed: BlockBrokenEvent[] } {
 		const removed: BlockBrokenEvent[] = [];
 		const stride = Math.max(1, Math.ceil(cells.length / REMOVE_PARTICLE_CAP));
 		let k = 0;
 		const batch = this.newBatch();
-		for (const cell of cells) {
-			const r = this.world.resolve(cell.x, cell.y, cell.z);
-			if (!r || !isRemovable(this.world, r.x, r.y, r.z) || !this.mayEdit(r.x, r.y, r.z)) continue;
-			const { x, y, z } = r;
-			const id = this.world.getBlock(x, y, z);
-			if (id === TREASURE_ID) continue;
-			// Spread the capped particles over the whole batch: detonate() lists cells bottom-up, so the first 16 are buried.
-			this.clearBlockEffects(x, y, z, id, k++ % stride === 0);
-			this.world.setBlock(x, y, z, AIR);
-			removed.push({ x, y, z, blockId: id });
-			this.batchCell(batch, x, y, z);
-		}
+		// Mod system spec §7.3: the whole batch is one kind scope (`blast` for TNT, `mine` for an area tool); one closure per batch.
+		this.world.withKind(kind, () => {
+			for (const cell of cells) {
+				const r = this.world.resolve(cell.x, cell.y, cell.z);
+				if (!r || !isRemovable(this.world, r.x, r.y, r.z) || !this.mayEdit(r.x, r.y, r.z)) continue;
+				const { x, y, z } = r;
+				const id = this.world.getBlock(x, y, z);
+				if (id === TREASURE_ID) continue;
+				// Spread the capped particles over the whole batch: detonate() lists cells bottom-up, so the first 16 are buried.
+				this.clearBlockEffects(x, y, z, id, k++ % stride === 0);
+				this.world.setBlock(x, y, z, AIR);
+				removed.push({ x, y, z, blockId: id });
+				this.batchCell(batch, x, y, z);
+			}
+		});
 		if (removed.length > 0) this.routeBatch(batch, anchor);
 		return { removed };
 	}
@@ -541,15 +544,18 @@ export class GameLoop {
 		const box = playerBox(this.player.position);
 		const batch = this.newBatch();
 		const px = this.player.position[0];
-		for (const cell of cells) {
-			const r = this.world.resolve(cell.x, cell.y, cell.z);
-			if (!r) continue;
-			const { x, y, z } = r;
-			if (this.world.getBlock(x, y, z) !== AIR || cellInBox(nearImageX(x, px, this.world.wraps), y, z, box) || !this.mayEdit(x, y, z)) continue;
-			this.world.setBlock(x, y, z, blockId);
-			placed.push({ x, y, z });
-			this.batchCell(batch, x, y, z);
-		}
+		// Mod system spec §7.3: a built blast shape (dome, lake) is `blast`, like the crater next to it.
+		this.world.withKind('blast', () => {
+			for (const cell of cells) {
+				const r = this.world.resolve(cell.x, cell.y, cell.z);
+				if (!r) continue;
+				const { x, y, z } = r;
+				if (this.world.getBlock(x, y, z) !== AIR || cellInBox(nearImageX(x, px, this.world.wraps), y, z, box) || !this.mayEdit(x, y, z)) continue;
+				this.world.setBlock(x, y, z, blockId);
+				placed.push({ x, y, z });
+				this.batchCell(batch, x, y, z);
+			}
+		});
 		if (placed.length > 0) this.routeBatch(batch, anchor);
 		return { placed };
 	}
@@ -619,7 +625,7 @@ export class GameLoop {
 		const m = this.mining;
 		if (m && m.target.x === x && m.target.y === y && m.target.z === z) this.mining = null;
 		this.clearBlockEffects(x, y, z, oldId);
-		this.world.setBlock(x, y, z, newId);
+		this.world.withKind('replace', () => this.world.setBlock(x, y, z, newId));
 		// lights.add must precede applyLightUpdate, which reads the colour back.
 		if (newId === LAMP_ID) this.lights?.add(x, y, z, lampColor);
 		this.markChunkDirtyAround(x, z);
@@ -637,7 +643,7 @@ export class GameLoop {
 	placeBlock(hit: VoxelHit, id: BlockId, lampColor: string): boolean {
 		const [tx, ty, tz] = placeCell(hit);
 		if (this.kingdomRefuses(tx, ty, tz, id)) return false;
-		if (!placeBlock(this.world, hit, id, { position: this.player.position, size: [0.6, 1.8, 0.6] })) return false;
+		if (!this.world.withKind('place', () => placeBlock(this.world, hit, id, { position: this.player.position, size: [0.6, 1.8, 0.6] }))) return false;
 		const [dx, dy, dz] = FACE_OFFSET[hit.face];
 		const x = this.world.canonX(hit.x + dx), y = hit.y + dy, z = hit.z + dz;
 		if (id === LAMP_ID) this.lights?.add(x, y, z, lampColor);
@@ -961,14 +967,14 @@ export class GameLoop {
 			if (isMultiBlock(tier) && blockId !== TREASURE_ID) {
 				// Area break (spec §5, §7): the whole shape goes to removeBlocks, which skips air, liquids,
 				// hardness-0 and out-of-bounds cells; the aimed block is the anchor (edit lane).
-				const { removed } = this.removeBlocks(areaCells(target, hit.face, tier), target);
+				const { removed } = this.removeBlocks(areaCells(target, hit.face, tier), target, 'mine');
 				this.lastArea = { ...areaBounds(target, hit.face, tier), face: hit.face };
 				this.floorArmed = false;
 				if (removed.length > 0) this.onBlocksRemoved?.(removed);
 				return;
 			}
 			this.clearBlockEffects(target.x, target.y, target.z, blockId);
-			this.world.setBlock(target.x, target.y, target.z, AIR);
+			this.world.withKind('mine', () => this.world.setBlock(target.x, target.y, target.z, AIR));
 			this.markChunkDirtyAround(target.x, target.z);
 			this.applyLightUpdate(target.x, target.y, target.z);
 			this.onBlockBroken?.({ x: target.x, y: target.y, z: target.z, blockId });

@@ -1,0 +1,28 @@
+{
+	"about": "Shared by src/mods/storage-size.test.ts and the API test (api/src, S4): the byte cap and the key pattern must agree on both sides. A key is { key } or { keyRepeat: { unit, times } }. A record is built from `build`: { repeat: { key, unit, times } } is { [key]: unit repeated times }, { keys: { count, prefix, value } } is { prefix0: value, prefix1: value, ... }, { json } is the value itself.",
+	"capBytes": 65536,
+	"bytes": [
+		{ "name": "ascii record at exactly 65536 bytes fits", "build": { "repeat": { "key": "a", "unit": "x", "times": 65528 } }, "bytes": 65536, "fits": true },
+		{ "name": "ascii record at 65537 bytes does not fit", "build": { "repeat": { "key": "a", "unit": "x", "times": 65529 } }, "bytes": 65537, "fits": false },
+		{ "name": "40000 two-byte letters (80000 bytes, 40000 characters) do not fit", "build": { "repeat": { "key": "a", "unit": "é", "times": 40000 } }, "bytes": 80008, "fits": false },
+		{ "name": "a lone surrogate is written as the six characters \\ud800", "build": { "repeat": { "key": "a", "unit": "\ud800", "times": 3 } }, "bytes": 26, "fits": true },
+		{ "name": "2000 small keys", "build": { "keys": { "count": 2000, "prefix": "k", "value": 1 } }, "bytes": 18891, "fits": true },
+		{ "name": "an empty record is two bytes", "build": { "json": {} }, "bytes": 2, "fits": true }
+	],
+	"keys": [
+		{ "key": "a", "valid": true },
+		{ "key": "wave:3.best-score_v2", "valid": true },
+		{ "key": "A_Z-0.9:x", "valid": true },
+		{ "keyRepeat": { "unit": "k", "times": 64 }, "valid": true },
+		{ "key": "", "valid": false },
+		{ "keyRepeat": { "unit": "k", "times": 65 }, "valid": false },
+		{ "key": "has space", "valid": false },
+		{ "key": "slash/path", "valid": false },
+		{ "key": "é", "valid": false },
+		{ "key": "__proto__", "valid": false },
+		{ "key": "constructor", "valid": false },
+		{ "key": "prototype", "valid": false },
+		{ "key": "proto", "valid": true },
+		{ "key": "constructors", "valid": true }
+	]
+}

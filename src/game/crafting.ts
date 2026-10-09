@@ -9,6 +9,8 @@ export function haveOf(ing: Ingredient, inv: Inventory, start: number = STARTING
 
 /** False when any ingredient is short, or the output pickaxe is already owned. */
 export function canCraft(recipe: Recipe, inv: Inventory, tools: PlayerTools, start: number = STARTING_COUNT): boolean {
+	// Research is crafted by the research path (S23.5); until then a research recipe is never craftable here.
+	if (recipe.output.kind === 'research') return false;
 	if (recipe.output.kind === 'pickaxe' && tools.owned.includes(recipe.output.tier)) return false;
 	return recipe.needs.every((ing) => haveOf(ing, inv, start) >= ing.count);
 }
@@ -37,6 +39,7 @@ export function craft(recipe: Recipe, inv: Inventory, tools: PlayerTools, start:
 		next[recipe.output.name] = countOf(next, recipe.output.name, start) + recipe.output.count;
 		return { inv: next, tools };
 	}
+	if (recipe.output.kind === 'research') return { inv, tools };
 	const tier = recipe.output.tier;
 	return { inv: next, tools: { owned: [...tools.owned, tier].sort((a, b) => a - b), equipped: tier } };
 }

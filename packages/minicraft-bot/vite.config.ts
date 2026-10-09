@@ -29,6 +29,10 @@ export type BotConfigOptions = {
 	extraAllowed?: string[];
 	/** false: build in memory (tests). */
 	write?: boolean;
+	/** false: do NOT define __MC_DEVPACK__ (tests only: proves the bundle loads where nothing defines it, and that the define is what folds the test pack out). */
+	define?: boolean;
+	/** The output folder (default: dist). Tests build into a temp folder. */
+	outDir?: string;
 };
 
 export function botConfig(opts: BotConfigOptions = {}): UserConfig {
@@ -38,11 +42,13 @@ export function botConfig(opts: BotConfigOptions = {}): UserConfig {
 		// Otherwise public/ (the block atlas) is copied into dist.
 		publicDir: false,
 		plugins: [guardPlugin({ repoRoot: REPO_ROOT, extraAllowed: opts.extraAllowed })],
+		// Mod system spec §3.1: the SDK never has the test pack. The define lets the bundler fold the flag and drop it.
+		...(opts.define === false ? {} : { define: { __MC_DEVPACK__: 'false' } }),
 		ssr: { noExternal: true, target: 'node' },
 		build: {
 			ssr: opts.entry ?? resolve(PKG_ROOT, 'src/index.ts'),
 			target: 'node22',
-			outDir: resolve(PKG_ROOT, 'dist'),
+			outDir: opts.outDir ?? resolve(PKG_ROOT, 'dist'),
 			emptyOutDir: true,
 			minify: false,
 			sourcemap: false,

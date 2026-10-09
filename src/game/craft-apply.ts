@@ -36,7 +36,8 @@ export function applyCraft(
 	mustMine: boolean,
 	markDirty: () => void,
 ): CraftOutcome {
-	if (!canCraft(recipe, player.inventory, player.tools)) return { ok: false };
+	// A research outcome is S23.7's; canCraft already refuses research, this narrows the type for the block/pickaxe code below.
+	if (recipe.output.kind === 'research' || !canCraft(recipe, player.inventory, player.tools)) return { ok: false };
 	const out = craft(recipe, player.inventory, player.tools);
 	player.inventory = out.inv;
 	let result: CraftOutcome;

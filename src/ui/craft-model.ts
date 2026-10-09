@@ -1,6 +1,6 @@
 import { AIR, BLOCK_BY_NAME, BLOCKS, type BlockDef, type BlockId } from '../data/blocks.data';
 import { PICKAXES, type Inventory, type PlayerTools } from '../data/crafting.data';
-import type { CraftTab, Recipe } from '../data/recipes.data';
+import { isCoreRecipe, type CoreRecipe, type CraftTab, type Recipe } from '../data/recipes.data';
 import { pickaxeIconName } from '../data/atlas-derive';
 import { countOf, isCraftedOnly, needsCount, needsCountName } from '../game/inventory';
 import { canCraft, haveOf } from '../game/crafting';
@@ -59,7 +59,7 @@ export function badgeText(n: number): string {
 	return n > 999 ? '999+' : String(n);
 }
 
-function outputPicture(recipe: Recipe): Picture {
+function outputPicture(recipe: CoreRecipe): Picture {
 	return recipe.output.kind === 'pickaxe'
 		? { kind: 'icon', name: pickaxeIconName(recipe.output.tier) }
 		: { kind: 'block', id: BLOCK_BY_NAME[recipe.output.name].id };
@@ -67,7 +67,7 @@ function outputPicture(recipe: Recipe): Picture {
 
 /** One card per recipe, in recipe order (7 pickaxes then 3 TNT). */
 export function craftCards(recipes: readonly Recipe[], inv: Inventory, tools: PlayerTools): CraftCardView[] {
-	return recipes.map((recipe) => {
+	return recipes.filter(isCoreRecipe).map((recipe) => {
 		const ingredients = recipe.needs.map((n): IngredientView => {
 			const have = haveOf(n, inv);
 			const first = BLOCK_BY_NAME[n.anyOf[0]];

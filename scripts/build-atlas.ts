@@ -1,13 +1,9 @@
 import { Buffer } from 'node:buffer';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { exit } from 'node:process';
+import { argv, exit } from 'node:process';
 import sharp from 'sharp';
-import { BLOCKS } from '../src/data/blocks.data.js';
-import { textureNames } from '../src/data/catalog-rules.js';
-import { DERIVED_TEXTURES, PICKAXE_TIERS, greyTint, iconOver, pickaxeIcon, pickaxeIconName, toySide } from '../src/data/atlas-derive.js';
 import { TEXTURE_TINTS } from './build-atlas-tints.js';
-import { DECOR_TEXTURES } from '../src/data/texture-sources.js';
 
 const ATLAS_SIZE = 1024;
 const TILE = 16;
@@ -16,8 +12,14 @@ const CELL = TILE + PADDING * 2;         // 32
 const TILES_PER_ROW = Math.floor(ATLAS_SIZE / CELL); // 32
 
 const ASSETS_DIR = 'src/assets/blocks';
-const OUT_PNG = 'public/atlas.png';
-const OUT_JSON = 'public/atlas.json';
+
+// `--devpack` adds the test pack's tiles (mod system spec §3.1). `--out <dir>` writes atlas.png and atlas.json there
+// instead of public/ (the tests build into a temp dir and never touch the atlas on disk). Production never passes --devpack.
+const DEVPACK_FLAG = argv.includes('--devpack');
+const outArg = argv.indexOf('--out');
+const OUT_DIR = outArg >= 0 ? argv[outArg + 1] : 'public';
+const OUT_PNG = join(OUT_DIR, 'atlas.png');
+const OUT_JSON = join(OUT_DIR, 'atlas.json');
 
 function applyTint(raw: Uint8Array, tint: [number, number, number]): Uint8Array {
 	const [tr, tg, tb] = tint;
@@ -32,6 +34,12 @@ function applyTint(raw: Uint8Array, tint: [number, number, number]): Uint8Array 
 }
 
 async function main() {
+	// The flag must be set BEFORE anything that loads blocks.data: static imports hoist above this line, so these are dynamic.
+	if (DEVPACK_FLAG) (globalThis as { __MC_DEVPACK__?: boolean }).__MC_DEVPACK__ = true;
+	const { BLOCKS } = await import('../src/data/blocks.data.js');
+	const { textureNames } = await import('../src/data/catalog-rules.js');
+	const { DERIVED_TEXTURES, PICKAXE_TIERS, greyTint, iconOver, pickaxeIcon, pickaxeIconName, toySide } = await import('../src/data/atlas-derive.js');
+	const { DECOR_TEXTURES } = await import('../src/data/texture-sources.js');
 	const names = new Set<string>();
 	for (const b of BLOCKS) {
 		if (b.textures === null) continue;

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { BLOCKS, BLOCK_BY_NAME, GENERATED_ID_START } from './blocks.data';
 import { EXTRA_BLOCKS, EXTRA_ID_START } from './blocks.extra.data';
 import idMap from './blocks.catalog.ids.json';
+import { ACTIVE_PACKS, packBlocks } from '../mods/registry';
 
 const catalogIds = idMap.ids as Record<string, number>;
 
@@ -30,7 +31,11 @@ describe('extra blocks (spec §6)', () => {
 	it('BLOCKS stays dense and id-aligned up to the extras; the gap is tombstones', () => {
 		// Catches dense() being fed without EXTRA_BLOCKS (BLOCK_BY_NAME.big_tnt undefined)
 		// and a gap filled with anything that could render or be picked.
-		expect(BLOCKS.length).toBe(1010);
+		// The core is 1010 entries (ids 0-1009). Mod packs (always in BLOCKS) sit above it; with no pack compiled in
+		// (production, and the no-pack project) the array is exactly the core, and with the test pack it ends at its top id.
+		const packTop = Math.max(1009, ...ACTIVE_PACKS.flatMap((p) => packBlocks([p]).map((b) => b.id)));
+		expect(BLOCKS.length).toBe(packTop + 1);
+		expect(BLOCKS.length).toBe(ACTIVE_PACKS.length > 0 ? 65011 : 1010);
 		for (let i = 0; i < BLOCKS.length; i++) expect(BLOCKS[i].id).toBe(i);
 		expect(BLOCKS[1000].name).toBe('big_tnt');
 		expect(BLOCKS[1001].name).toBe('mega_tnt');

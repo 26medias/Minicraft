@@ -3,6 +3,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { botConfig, PKG_ROOT, REPO_ROOT } from '../vite.config';
+import { ALLOWED_DIRS } from '../src/guard-plugin';
 import { buildCode, cleanup, fixture, tempDir } from './build-helpers';
 
 afterAll(cleanup);
@@ -56,6 +57,18 @@ describe('the import guard', () => {
 		const dir = tempDir('guard-glob');
 		const entry = fixture(dir, 'entry.ts', `const m = import.meta.glob('./*.ts', { eager: true });\nexport default m;\n`);
 		await expect(buildEntry(entry, [dir])).rejects.toThrow(/GUARD: glob/);
+	});
+
+	it('6. the allow-list admits the mod system (src/mods, mods) and still refuses the UI', async () => {
+		// Catches the allow-list losing the mod folders (the SDK build fails with "outside the SDK allow-list" because
+		// blocks.data now merges the packs) and over-widening to all of src.
+		expect(ALLOWED_DIRS).toContain('src/mods/');
+		expect(ALLOWED_DIRS).toContain('mods/');
+		expect(ALLOWED_DIRS).not.toContain('src/');
+		expect(ALLOWED_DIRS).not.toContain('src/ui/');
+		const dir = tempDir('guard-mods');
+		const entry = fixture(dir, 'entry.ts', `export { ACTIVE_PACKS } from ${JSON.stringify(join(REPO_ROOT, 'src/mods/registry.ts'))};\nexport { default as probe } from ${JSON.stringify(join(REPO_ROOT, 'mods/_test/pack.ts'))};\n`);
+		await expect(buildEntry(entry, [dir])).resolves.toContain('probe');
 	});
 
 	it('the package paths it guards are the real ones', () => {

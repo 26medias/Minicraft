@@ -1,0 +1,5 @@
+{
+	"probe_shooter": 65000,
+	"probe_mine": 65008,
+	"probe_ingredient": 65010
+}

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import sharp from 'sharp';
 import { existsSync, readFileSync } from 'node:fs';
 import {
@@ -8,6 +8,8 @@ import {
 } from './atlas-derive';
 import { BLOCKS } from './blocks.data';
 import { textureNames } from './catalog-rules';
+import { isDevPackBlock } from '../mods/registry';
+import { fixturePack } from '../mods/pack-fixture';
 
 async function tile(name: string): Promise<Uint8Array> {
 	const { data } = await sharp(`src/assets/blocks/${name}.png`).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -149,13 +151,51 @@ describe('pickaxe icons (spec §5)', () => {
 });
 
 describe('built atlas (npm run build-atlas)', () => {
+	if (!existsSync('public/atlas.json')) throw new Error('public/atlas.json missing: run npm run build-atlas (it is gitignored)');
+	const tiles = (JSON.parse(readFileSync('public/atlas.json', 'utf8')) as { tiles: Record<string, unknown> }).tiles;
+	/** The (block, tile) pairs the atlas on disk lacks. A dev pack's blocks are skipped: that atlas is built without the dev flag (mod system spec §3.1). */
+	const missing = (blocks: readonly { id: number; name: string; textures: Parameters<typeof textureNames>[0] | null }[], isDev: (id: number) => boolean): string[] =>
+		blocks.filter((b) => b.textures && !isDev(b.id)).flatMap((b) => textureNames(b.textures!).filter((t) => !tiles[t]).map((t) => `${b.name}:${t}`));
+
 	it('holds every block face texture and every pickaxe icon', () => {
 		// Catches build-atlas collecting names from BLOCKS only (no icons: blank HUD pickaxe) and a
 		// stale public/atlas.json from before the TNT tiers (the bundle would throw "Atlas missing tile").
-		if (!existsSync('public/atlas.json')) throw new Error('public/atlas.json missing: run npm run build-atlas (it is gitignored)');
-		const tiles = (JSON.parse(readFileSync('public/atlas.json', 'utf8')) as { tiles: Record<string, unknown> }).tiles;
-		for (const b of BLOCKS) if (b.textures) for (const t of textureNames(b.textures)) expect(tiles[t], t).toBeDefined();
+		expect(missing(BLOCKS, isDevPackBlock)).toEqual([]);
 		for (const t of PICKAXE_TIERS) expect(tiles[pickaxeIconName(t)], pickaxeIconName(t)).toBeDefined();
+	});
+
+	it('a SHIPPED pack\'s missing tile still fails; only the dev pack is skipped', async () => {
+		// Catches the dev-pack skip turned into "skip every pack": a shipped pack that forgot to rebuild the atlas would pass.
+		vi.resetModules();
+		vi.doMock('../mods/shipped', () => ({ SHIPPED_PACKS: [fixturePack()] }));
+		try {
+			const blocks = await import('./blocks.data');
+			const registry = await import('../mods/registry');
+			const lacking = missing(blocks.BLOCKS, registry.isDevPackBlock);
+			expect(lacking).toContain('fix_gun:fix_gun_front');
+			expect(lacking.some((m) => m.startsWith('probe_'))).toBe(false);   // the dev pack is still skipped
+		} finally {
+			vi.doUnmock('../mods/shipped');
+			vi.resetModules();
+		}
+	});
+});
+
+describe('pack rows in DERIVED_TEXTURES (mod system spec §3.3)', () => {
+	it('the compiled packs\' rows are merged in, and a pack row named like a core tile cannot shadow it', async () => {
+		// Catches the merge order flipped: a pack that named a tile `big_tnt_top` would repaint the core block in every world.
+		expect(DERIVED_TEXTURES['probe_shooter_front']).toBeDefined();
+		vi.resetModules();
+		const base = fixturePack();
+		vi.doMock('../mods/shipped', () => ({ SHIPPED_PACKS: [fixturePack({ derivedTextures: { ...base.derivedTextures, big_tnt_top: { source: 'dirt', tint: [1, 2, 3] } } })] }));
+		try {
+			const merged = (await import('./atlas-derive')).DERIVED_TEXTURES;
+			expect(merged['fix_gun_front']).toBeDefined();
+			expect(merged['big_tnt_top'].source).toBe('tnt_top');
+		} finally {
+			vi.doUnmock('../mods/shipped');
+			vi.resetModules();
+		}
 	});
 });
 

@@ -14,6 +14,10 @@ export type PlayerSave = {
 	inventory?: Inventory;
 	/** Owned and equipped pickaxe tiers. Absent in saves from before crafting. */
 	tools?: PlayerTools;
+	/** Learned research ids (mod system spec §5). Absent = none ever learned; unknown ids are kept on load. */
+	research?: string[];
+	/** The solo treasure block (spec §8): undefined = never granted, null = granted but not placed, else where it stands. */
+	treasure?: { x: number; y: number; z: number } | null;
 };
 
 export type WorldSummary = {
@@ -70,6 +74,8 @@ export type WorldSave = {
 	mustMine?: boolean;
 	/** GCS generation this copy was derived from; null when never synced. */
 	lastSyncedGeneration?: string | null;
+	/** Mod packs (spec §6): which are on in this world and their keyed storage. Absent = the world never had a pack on. */
+	mods?: { enabled: string[]; storage: Record<string, Record<string, unknown>> };
 };
 
 /**

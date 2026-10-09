@@ -33,6 +33,11 @@ export type BlockDef = {
 	// What mining and placing it sounds like (sound spec §2). Absent: resolved by name from
 	// SOUND_RULES (block-sounds.data.ts), else 'stone'.
 	sound?: BlockSound;
+	// A pack block that is one of several ids of a row (mod system spec §3.2): `variantOf` is the row's base name
+	// (absent on the base id itself, which is the inventory item); `variant` says which one it is. Facing is
+	// 0..3 = N, E, S, W, or null for an empty-only row.
+	variantOf?: string;
+	variant?: { facing: 0 | 1 | 2 | 3 | null; empty: boolean };
 };
 
 export type BlockSound = 'stone' | 'dirt' | 'wood' | 'sand' | 'leaves' | 'glass';

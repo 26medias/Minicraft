@@ -22,7 +22,8 @@ export type GuardOptions = {
 };
 
 /** Directories (repo-relative) whose modules may be bundled. */
-export const ALLOWED_DIRS = ['src/engine/world/', 'src/data/', 'src/net/', 'packages/minicraft-bot/src/'] as const;
+// `src/mods/` and `mods/`: blocks.data merges the mod packs (mod system spec §3.1). The test pack is in the graph but folded out of the bundle.
+export const ALLOWED_DIRS = ['src/engine/world/', 'src/data/', 'src/net/', 'src/mods/', 'mods/', 'packages/minicraft-bot/src/'] as const;
 /** Single files (repo-relative) outside those directories that may be bundled. */
 export const ALLOWED_FILES = [
 	'src/engine/input/raycast.ts',

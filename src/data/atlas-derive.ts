@@ -6,6 +6,8 @@
  *   - pickaxe icons: original 16×16 pixel art drawn from the templates below (spec §5).
  */
 
+import { ACTIVE_PACKS } from '../mods/registry';
+
 export type Rgb = [number, number, number];
 
 /** Mean luminance a derived tile is scaled to (texture spec §5.6). 180 is the only tried value where every derived tile passes the brightness assertions. */
@@ -80,7 +82,8 @@ export const CROWN_ICON: string[] = [
  */
 export type DerivedTexture = { source: string; tint: Rgb; targetLum?: number; icon?: string[]; over?: { icon: string[]; colour: Rgb } };
 
-export const DERIVED_TEXTURES: Record<string, DerivedTexture> = {
+/** The core rows. Pack rows are merged into DERIVED_TEXTURES below; the pack check needs the core names apart. */
+export const CORE_DERIVED_TEXTURES: Record<string, DerivedTexture> = {
 	big_tnt_top: { source: 'tnt_top', tint: [0xff, 0x8c, 0x1a] },
 	big_tnt_bottom: { source: 'tnt_bottom', tint: [0xff, 0x8c, 0x1a] },
 	big_tnt_side: { source: 'tnt_side', tint: [0xff, 0x8c, 0x1a] },
@@ -92,6 +95,16 @@ export const DERIVED_TEXTURES: Record<string, DerivedTexture> = {
 	// Kingdoms spec §3 (R2): gold, with a red crown on every face, so it reads as the kid's treasure.
 	treasure_block: { source: 'gold_block', tint: [0xff, 0xd0, 0x40], over: { icon: CROWN_ICON, colour: [0xd0, 0x20, 0x30] } },
 	...toyTints(),
+};
+
+/**
+ * Every derived tile: the core rows plus the compiled packs' rows (mod system spec §3.3), so `requiredTextureNames`,
+ * `alphaModeFor` and `build-atlas` see them. The core rows come LAST: a pack row named like a core tile cannot shadow
+ * it (the pack check refuses that name anyway).
+ */
+export const DERIVED_TEXTURES: Record<string, DerivedTexture> = {
+	...Object.assign({}, ...ACTIVE_PACKS.map((p) => p.derivedTextures)),
+	...CORE_DERIVED_TEXTURES,
 };
 
 /** Toys spec §2: each blast toy is TNT, greyed, then tinted. Block Bomb is white (achromatic), the rest ≥ 20° of hue apart. */

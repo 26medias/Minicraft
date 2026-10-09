@@ -1,6 +1,7 @@
 import { BASE_BLOCKS, type BlockDef, type BlockId, type Face } from './blocks.base.data';
 import { CATALOG_BLOCKS } from './blocks.catalog.data';
 import { EXTRA_BLOCKS } from './blocks.extra.data';
+import { ACTIVE_PACKS, packBlocks } from '../mods/registry';
 
 export * from './blocks.base.data';
 
@@ -25,7 +26,9 @@ function dense(rows: BlockDef[]): BlockDef[] {
 }
 
 // Extras sit at EXTRA_ID_START (1000); dense() tombstones the gap, so BLOCKS.length is ~1002.
-export const BLOCKS: BlockDef[] = dense([...BASE_BLOCKS, ...CATALOG_BLOCKS, ...EXTRA_BLOCKS]);
+// Mod packs (mods/<name>/) are always in BLOCKS (ruling A1): shipped packs sit in 1100–64999, the test pack (dev flag only)
+// in 65000–65099, so the dense array reaches 65100 entries under the flag and stays 1010 without it.
+export const BLOCKS: BlockDef[] = dense([...BASE_BLOCKS, ...CATALOG_BLOCKS, ...EXTRA_BLOCKS, ...packBlocks(ACTIVE_PACKS)]);
 
 export const BLOCK_BY_NAME: Record<string, BlockDef> = Object.fromEntries(
 	BLOCKS.filter((b) => !b.retired).map((b) => [b.name, b]),

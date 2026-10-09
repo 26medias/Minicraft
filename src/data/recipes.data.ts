@@ -2,24 +2,36 @@ import type { PickaxeTier } from './crafting.data';
 
 /** Block names; the count is summed across `anyOf` and taken in listed order (plain before deepslate). */
 export type Ingredient = { anyOf: string[]; count: number };
-/** The Craft tab's icon tabs (toys spec §5), in display order. */
+/** The core Craft tabs (toys spec §5), in display order. Pack tabs are `<pack>:<id>` strings (CraftTabDef), never this union. */
 export type CraftTab = 'pickaxes' | 'boom' | 'toys';
+/** A Craft tab as data: core tabs keep their id and title; a pack's tab is `<pack>:<id>`. */
+export type CraftTabDef = { id: string; title: string; iconBlock?: string };
+type PickaxeOutput = { kind: 'pickaxe'; tier: PickaxeTier };
+type BlockOutput = { kind: 'block'; name: string; count: number };
 export type Recipe = {
 	id: string;
-	output: { kind: 'pickaxe'; tier: PickaxeTier } | { kind: 'block'; name: string; count: number };
+	/** `research` (mod system spec §5): learning it adds `id` to the player's research; it never touches the inventory. */
+	output: PickaxeOutput | BlockOutput | { kind: 'research'; id: string };
 	needs: Ingredient[];
-	/** Which icon tab shows its card. Required: a row with no tab would be on no tab, so never craftable. */
-	tab: CraftTab;
+	/** Which icon tab shows its card. Required: a row with no tab would be on no tab, so never craftable. A pack's tab is `<pack>:<id>`. */
+	tab: string;
+	/** Research ids that must be owned before this recipe can be crafted (a pack's recipes and research). */
+	requires?: string[];
 };
+/** A core recipe: no research, a core tab. RECIPES keeps this narrow type so core consumers read `.tier` and `.name` without a guard. */
+export type CoreRecipe = Omit<Recipe, 'output' | 'tab'> & { output: PickaxeOutput | BlockOutput; tab: CraftTab };
+
+/** True for a recipe that makes a pickaxe or a block (research has no card until the Craft screen learns it, S23.6). */
+export const isCoreRecipe = (r: Recipe): r is CoreRecipe => r.output.kind !== 'research';
 
 /** "any worldgen *_log" (spec §4). */
 const LOGS = ['oak_log', 'birch_log', 'spruce_log', 'acacia_log', 'cherry_log'];
 /** "X ore" = plain first, then deepslate. */
-const ore = (x: string, count: number): Ingredient => ({ anyOf: [`${x}_ore`, `deepslate_${x}_ore`], count });
-const one = (name: string, count: number): Ingredient => ({ anyOf: [name], count });
+export const ore = (x: string, count: number): Ingredient => ({ anyOf: [`${x}_ore`, `deepslate_${x}_ore`], count });
+export const one = (name: string, count: number): Ingredient => ({ anyOf: [name], count });
 
 /** Spec §4. Adding a recipe is adding a row; every ingredient name must be a counted block (crafting.test.ts). */
-export const RECIPES: readonly Recipe[] = Object.freeze([
+export const RECIPES: readonly CoreRecipe[] = Object.freeze([
 	{ id: 'wood_pickaxe', output: { kind: 'pickaxe', tier: 1 }, needs: [{ anyOf: LOGS, count: 8 }], tab: 'pickaxes' },
 	{ id: 'stone_pickaxe', output: { kind: 'pickaxe', tier: 2 }, needs: [one('stone', 24), { anyOf: LOGS, count: 4 }], tab: 'pickaxes' },
 	{ id: 'copper_pickaxe', output: { kind: 'pickaxe', tier: 3 }, needs: [ore('copper', 16), one('stone', 32)], tab: 'pickaxes' },

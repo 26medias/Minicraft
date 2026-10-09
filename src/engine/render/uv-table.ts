@@ -1,6 +1,7 @@
 // Pure UV table: no THREE, DOM or import.meta — shared by loadAtlas and the chunk worker (spec §3.D).
 import { BLOCKS, faceTexture, type Face } from '../../data/blocks.data';
 import type { UvFn } from '../world/mesher';
+import { isDevPackBlock } from '../../mods/registry';
 
 export type TileRect = { u: number; v: number; w: number; h: number };
 export type AtlasJson = { size: number; tileSize: number; tiles: Record<string, TileRect> };
@@ -14,11 +15,14 @@ const FACE_INDEX: Record<Face, number> = { px: 0, nx: 1, py: 2, ny: 3, pz: 4, nz
 /** `[u0, v0, u1, v1]` at `(id * 6 + faceIndex) * 4`; NaN where a face has no texture. */
 export function buildUvTable(atlas: AtlasJson): Float32Array {
 	const table = new Float32Array(TUFT_OFFSET + 4).fill(NaN);
+	// A dev pack's block (the test pack) may have no tile in an atlas built without the dev flag: the first tile stands in.
+	// A shipped pack's missing tile still throws, like a core block's.
+	const placeholder = Object.values(atlas.tiles)[0];
 	for (const b of BLOCKS) {
 		for (let fi = 0; fi < 6; fi++) {
 			const name = faceTexture(b.id, FACES[fi]);
 			if (!name) continue;
-			const rect = atlas.tiles[name];
+			const rect = atlas.tiles[name] ?? (isDevPackBlock(b.id) ? placeholder : undefined);
 			if (!rect) throw new Error(`Atlas missing tile ${name} for ${b.name}/${FACES[fi]}`);
 			const o = (b.id * 6 + fi) * 4;
 			table[o] = rect.u / atlas.size;

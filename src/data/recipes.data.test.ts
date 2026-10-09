@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { RECIPES, type CraftTab } from './recipes.data';
+import { RECIPES, one, ore, type CraftTab, type CraftTabDef, type Recipe } from './recipes.data';
 
 const flat = (id: string) => {
 	const r = RECIPES.find((x) => x.id === id)!;
@@ -65,5 +65,26 @@ describe('pad recipes and Craft tabs (toys spec §3.1, §3.2, §5)', () => {
 		expect(boom.slice(0, 3)).toEqual(['tnt', 'big_tnt', 'mega_tnt']);
 		expect([...boom].sort()).toEqual(['big_tnt', 'block_bomb', 'fireworks', 'flatten_tnt', 'lake_tnt', 'mega_tnt', 'tnt', 'tunnel_tnt']);
 		expect(inTab('toys')).toEqual(['slime_pad', 'launch_pad']);
+	});
+});
+
+describe('recipe types for packs (mod system spec §3.1)', () => {
+	it('exports the ingredient helpers; a research recipe on a pack tab with requires is a valid Recipe', () => {
+		// Catches `one`/`ore` staying private (a pack file could not write its recipes) and Recipe refusing a
+		// research output, a `<pack>:<id>` tab or `requires` (type errors would fail `npm run typecheck`).
+		expect(one('stone', 24)).toEqual({ anyOf: ['stone'], count: 24 });
+		expect(ore('iron', 16)).toEqual({ anyOf: ['iron_ore', 'deepslate_iron_ore'], count: 16 });
+		const research: Recipe = { id: 'probe_research', output: { kind: 'research', id: 'probe_research' }, needs: [one('dirt', 4)], tab: 'probe:research', requires: ['a'] };
+		const tab: CraftTabDef = { id: 'probe:research', title: 'Research', iconBlock: 'dirt' };
+		expect(research.output.kind).toBe('research');
+		expect(tab.id).toBe(research.tab);
+	});
+
+	it('the core table stays narrow: core tabs are the literal union and no core output is research', () => {
+		// Catches RECIPES widening to Recipe: every existing consumer of a core recipe's `.tier` / `.name` would stop compiling.
+		for (const r of RECIPES) {
+			expect(r.output.kind === 'pickaxe' || r.output.kind === 'block').toBe(true);
+			expect(r.tab.includes(':')).toBe(false);
+		}
 	});
 });

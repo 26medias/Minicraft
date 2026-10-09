@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import request from 'supertest';
 import { createApp, type BucketLike } from './handlers';
 import { FakeBucket } from './fakeStorage';
@@ -187,7 +188,7 @@ describe('worlds API', () => {
 	});
 
 	it('health check responds', async () => {
-		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, playLog: 0, geo: 0 });
+		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, modsField: 1, playLog: 0, geo: 0 });
 	});
 });
 
@@ -431,8 +432,179 @@ describe('old-client guard (crafting spec §10)', () => {
 		});
 	}
 
-	it('health reports the crafting build', async () => {
-		// Catches: deploying an API without the guard; deploy.sh --verify greps this.
-		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, playLog: 0, geo: 0 });
+	it('health reports the crafting build and the mod fields', async () => {
+		// Catches: deploying an API without the guard or the mods field; deploy.sh --verify greps both, and the site's
+		// "switch a pack on" gate (ruling A14) reads modsField.
+		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, modsField: 1, playLog: 0, geo: 0 });
 	});
+});
+
+describe('deploy.sh --verify and /health agree on modsField', () => {
+	it('the pattern deploy.sh greps for matches the /health text', async () => {
+		// Catches: a verify line that greps a pattern the API never prints (the check could never go red), or a line removed.
+		// Reads the script as text; it is never run.
+		const script = readFileSync(new URL('../../deploy.sh', import.meta.url), 'utf8');
+		const m = /grep -q '("modsField":1)'/.exec(script);
+		expect(m, 'deploy.sh has no modsField grep').not.toBeNull();
+		const app = createApp(new FakeBucket() as unknown as BucketLike);
+		const r = await request(app).get('/health').expect(200);
+		expect(r.text).toContain(m![1]);
+	});
+});
+
+describe('mod fields through the API (mod system spec §6)', () => {
+	let bucket: FakeBucket;
+	let app: ReturnType<typeof createApp>;
+	beforeEach(() => {
+		bucket = new FakeBucket();
+		app = createApp(bucket as unknown as BucketLike);
+	});
+
+	const MODS = { enabled: ['probe'], storage: { probe: { best: 3, 'wave:1': [1, 2] } } };
+	const RESEARCH = ['probe_research'];
+	const AT = { x: 4, y: 70, z: -9 };
+
+	for (const route of [
+		{ name: 'v2', prefix: '/worlds', object: 'worlds/', make: () => validWire() as Record<string, unknown> },
+		{ name: 'v3', prefix: '/v3/worlds', object: 'worlds3/', make: () => validWireV3() as unknown as Record<string, unknown> },
+	]) {
+		const objectName = `${route.object}${FIXTURE_ID}.json`;
+		const url = `${route.prefix}/${FIXTURE_ID}`;
+		const withPlayer = (player: object, top: object = {}) => {
+			const base = route.make();
+			return { ...base, ...top, player: { ...(base.player as object), ...player } };
+		};
+		const seed = (player: object, top: object = {}): string => {
+			bucket.putRaw(objectName, JSON.stringify(withPlayer(player, top)), {});
+			return String(bucket.entries.get(objectName)!.generation);
+		};
+		const stored = () => JSON.parse(bucket.entries.get(objectName)!.contents);
+		const put = (body: unknown, gen: string) => request(app).put(url).set({ 'If-Match': gen }).send(body as object);
+
+		it(`${route.name}: round-trips mods, research and treasure with exact equality`, async () => {
+			// Catches: v2 stripping the fields (200 and gone) or v3 refusing them (400 on the unknown key).
+			await request(app).put(url).set(NEW).send(withPlayer({ research: RESEARCH, treasure: AT }, { mods: MODS })).expect(200);
+			const got = await request(app).get(url).expect(200);
+			expect(got.body.mods).toEqual(MODS);
+			expect(got.body.player.research).toEqual(RESEARCH);
+			expect(got.body.player.treasure).toEqual(AT);
+		});
+
+		it(`${route.name}: treasure null is stored as null`, async () => {
+			// Catches: dropping null as if it were undefined (the world would read "never granted" and be granted again).
+			await request(app).put(url).set(NEW).send(withPlayer({ treasure: null })).expect(200);
+			expect(stored().player.treasure).toBeNull();
+		});
+
+		it(`${route.name}: a world that never had a pack stores no mods, research or treasure key`, async () => {
+			await request(app).put(url).set(NEW).send(route.make()).expect(200);
+			expect('mods' in stored()).toBe(false);
+			expect('research' in stored().player).toBe(false);
+			expect('treasure' in stored().player).toBe(false);
+		});
+
+		it(`${route.name}: other unknown keys are still refused (v3) or stripped (v2), mods alongside`, async () => {
+			const body = withPlayer({}, { mods: MODS, bogus: 1 });
+			if (route.name === 'v3') {
+				await request(app).put(url).set(NEW).send(body).expect(400);
+			} else {
+				await request(app).put(url).set(NEW).send(body).expect(200);
+				expect('bogus' in stored()).toBe(false);
+				expect(stored().mods).toEqual(MODS);
+			}
+		});
+
+		it(`${route.name}: a storage record of exactly 65536 bytes is stored (200)`, async () => {
+			// Catches: a cap one byte under the client's, which would 400 a save the game allowed (and the client retries for ever).
+			const record = { a: 'x'.repeat(65528) };
+			expect(JSON.stringify(record).length).toBe(65536);
+			await request(app).put(url).set(NEW).send(withPlayer({}, { mods: { enabled: ['probe'], storage: { probe: record } } })).expect(200);
+			expect(stored().mods.storage.probe).toEqual(record);
+		});
+
+		it(`${route.name}: 40000 two-byte letters (80000 bytes, 40000 characters) are refused (400)`, async () => {
+			// Catches: measuring characters.
+			const record = { a: 'é'.repeat(40000) };
+			const r = await request(app).put(url).set(NEW).send(withPlayer({}, { mods: { enabled: ['probe'], storage: { probe: record } } })).expect(400);
+			expect(r.body.code).toBe('BAD_BODY');
+			expect(bucket.entries.has(objectName)).toBe(false);
+		});
+
+		it(`${route.name}: a bad pack name or storage key is refused (400)`, async () => {
+			await request(app).put(url).set(NEW).send(withPlayer({}, { mods: { enabled: ['Bad Name'], storage: {} } })).expect(400);
+			await request(app).put(url).set(NEW).send(withPlayer({}, { mods: { enabled: [], storage: { probe: { 'bad/key': 1 } } } })).expect(400);
+			// A raw body, so `__proto__` reaches the server as an own key.
+			const raw = JSON.stringify(withPlayer({}, { mods: { enabled: [], storage: { probe: {} } } })).replace('"probe":{}', '"probe":{"__proto__":1}');
+			expect(raw).toContain('"__proto__"');
+			await request(app).put(url).set(NEW).set('Content-Type', 'application/json').send(raw).expect(400);
+		});
+
+		describe(`${route.name}: old-client guard for the mod fields`, () => {
+			const STORED = { research: RESEARCH, treasure: AT };
+
+			it('a save that omits all three keeps the stored ones', async () => {
+				// Catches: no guard (an old cached bundle strips the fields from the browser's copy and the next autosave wipes them).
+				const gen = seed(STORED, { mods: MODS });
+				await put(route.make(), gen).expect(200);
+				expect(stored().mods).toEqual(MODS);
+				expect(stored().player.research).toEqual(RESEARCH);
+				expect(stored().player.treasure).toEqual(AT);
+			});
+
+			it('a stored treasure null is kept too (granted, not placed)', async () => {
+				// Catches: a truthiness test on the stored value, which would let an old client re-open the grant.
+				const gen = seed({ treasure: null });
+				await put(route.make(), gen).expect(200);
+				expect(stored().player.treasure).toBeNull();
+			});
+
+			it('fields that are sent REPLACE the stored ones: last pack off, treasure mined back, research []', async () => {
+				// Catches (Review Focus 5): keeping the stored value because the sent one is empty or null.
+				const gen = seed(STORED, { mods: MODS });
+				await put(withPlayer({ research: [], treasure: null }, { mods: { enabled: [], storage: {} } }), gen).expect(200);
+				expect(stored().mods).toEqual({ enabled: [], storage: {} });
+				expect(stored().player.research).toEqual([]);
+				expect(stored().player.treasure).toBeNull();
+			});
+
+			it('a placed treasure replaces a stored null', async () => {
+				const gen = seed({ treasure: null });
+				await put(withPlayer({ treasure: AT }), gen).expect(200);
+				expect(stored().player.treasure).toEqual(AT);
+			});
+
+			it('each omitted field is kept on its own', async () => {
+				// Catches: an all-or-nothing guard keyed on one field.
+				const gen = seed(STORED, { mods: MODS });
+				await put(withPlayer({ research: ['other'] }), gen).expect(200);
+				expect(stored().player.research).toEqual(['other']);
+				expect(stored().player.treasure).toEqual(AT);
+				expect(stored().mods).toEqual(MODS);
+			});
+
+			it('an invalid stored value is not carried over', async () => {
+				// Catches: copying stored values blind (a bad record would be re-written for ever).
+				const gen = seed({ research: [1, 2], treasure: { x: 1.5, y: 0, z: 0 } }, { mods: { enabled: ['Bad Name'], storage: {} } });
+				await put(route.make(), gen).expect(200);
+				expect('mods' in stored()).toBe(false);
+				expect('research' in stored().player).toBe(false);
+				expect('treasure' in stored().player).toBe(false);
+			});
+
+			it('a stored mods record over the cap is not carried over', async () => {
+				const big = { enabled: ['probe'], storage: { probe: { a: 'é'.repeat(40000) } } };
+				const gen = seed({}, { mods: big });
+				await put(route.make(), gen).expect(200);
+				expect('mods' in stored()).toBe(false);
+			});
+
+			it('a world with nothing stored and nothing sent stays without the keys', async () => {
+				const gen = seed({});
+				await put(route.make(), gen).expect(200);
+				expect('mods' in stored()).toBe(false);
+				expect('research' in stored().player).toBe(false);
+				expect('treasure' in stored().player).toBe(false);
+			});
+		});
+	}
 });

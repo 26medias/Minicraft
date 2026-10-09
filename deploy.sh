@@ -119,6 +119,13 @@ assert c.get("numNewerVersions")==10, c
 			echo "  FAIL: ${uri}/health -> '${body}' (expected \"playerExtras\":1; pre-crafting API still deployed?)"
 			failures=$((failures + 1))
 		fi
+		# Mod system save fields: mods, player.research, player.treasure (mod system spec §6). The site gates "switch a pack on" on it.
+		if echo "${body}" | grep -q '"modsField":1'; then
+			echo "  ok: ${uri}/health -> modsField 1"
+		else
+			echo "  FAIL: ${uri}/health -> '${body}' (expected \"modsField\":1; pre-mods API still deployed?)"
+			failures=$((failures + 1))
+		fi
 	fi
 
 	echo "==> Verifying the play log"

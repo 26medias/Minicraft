@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { worldSaveWireSchema, worldSaveWireSchemaV3 } from './schema';
 import { validWire, validWireV3, manyChunks } from './testFixtures';
 
@@ -150,5 +151,142 @@ describe('crafting fields (crafting spec §10)', () => {
 	it('v3 still refuses unknown top-level keys alongside mustMine', () => {
 		// Catches: loosening `.strict()` (or `.passthrough()`) to let mustMine in.
 		expect(worldSaveWireSchemaV3.safeParse(v3With(EXTRAS, { mustMine: true, bogus: 1 })).success).toBe(false);
+	});
+});
+
+// Mod system spec §6 and ruling A6. api/ deploys alone and cannot import src/mods/storage-size.ts, so the byte measure and
+// the key pattern exist twice; this file runs the SAME vectors the root test runs against the game's copy.
+type Build = { repeat?: { key: string; unit: string; times: number }; keys?: { count: number; prefix: string; value: unknown }; json?: unknown };
+const vectors = JSON.parse(readFileSync(new URL('../../src/mods/storage-size.vectors.json', import.meta.url), 'utf8')) as {
+	capBytes: number;
+	bytes: Array<{ name: string; build: Build; bytes: number; fits: boolean }>;
+	keys: Array<{ key?: string; keyRepeat?: { unit: string; times: number }; valid: boolean }>;
+};
+function buildRecord(b: Build): unknown {
+	if (b.repeat) return { [b.repeat.key]: b.repeat.unit.repeat(b.repeat.times) };
+	if (b.keys) return Object.fromEntries(Array.from({ length: b.keys.count }, (_, i) => [`${b.keys!.prefix}${i}`, b.keys!.value]));
+	return b.json;
+}
+
+describe('mod fields (spec §6)', () => {
+	const RESEARCH = ['probe_research', 'wall_2'];
+	const MODS = { enabled: ['probe'], storage: { probe: { best: 3, 'wave:1': [1, 2] } } };
+	const v2With = (player: object, top: object = {}) =>
+		({ ...validWire(), ...top, player: { ...validWire().player, ...player } }) as unknown;
+	const v3With = (player: object, top: object = {}) =>
+		({ ...validWireV3(), ...top, player: { ...validWireV3().player, ...player } }) as unknown;
+	const both = [
+		['v2', worldSaveWireSchema, v2With],
+		['v3', worldSaveWireSchemaV3, v3With],
+	] as const;
+	/** A world body whose `mods.storage.probe` is `record`. */
+	const withStorage = (make: typeof v2With, record: unknown) => make({}, { mods: { enabled: ['probe'], storage: { probe: record } } });
+
+	for (const [name, schema, make] of both) {
+		it(`${name}: keeps mods, research and treasure in the parsed output`, () => {
+			// Catches: a schema without them. The v2 object strips unknown keys (200, fields gone); v3 is strict (400).
+			const r = schema.safeParse(make({ research: RESEARCH, treasure: { x: 1, y: 2, z: -3 } }, { mods: MODS }));
+			expect(r.success).toBe(true);
+			if (!r.success) return;
+			expect(r.data.mods).toEqual(MODS);
+			expect(r.data.player.research).toEqual(RESEARCH);
+			expect(r.data.player.treasure).toEqual({ x: 1, y: 2, z: -3 });
+		});
+
+		it(`${name}: treasure null and an empty mods record are valid values`, () => {
+			// Catches: .nullable() missing (granted-not-placed would 400), or `enabled: []` refused (last pack off).
+			const r = schema.safeParse(make({ treasure: null, research: [] }, { mods: { enabled: [], storage: {} } }));
+			expect(r.success).toBe(true);
+			if (r.success) {
+				expect(r.data.player.treasure).toBeNull();
+				expect(r.data.mods).toEqual({ enabled: [], storage: {} });
+			}
+		});
+
+		it(`${name}: a body without the new fields is still valid and gains none`, () => {
+			// Catches: making any of them required (every save from an old bundle would 400).
+			const r = schema.safeParse(make({}));
+			expect(r.success).toBe(true);
+			if (r.success) {
+				expect('mods' in r.data).toBe(false);
+				expect('research' in r.data.player).toBe(false);
+				expect('treasure' in r.data.player).toBe(false);
+			}
+		});
+
+		it(`${name}: refuses bad research and treasure`, () => {
+			const bad: object[] = [
+				{ research: Array.from({ length: 513 }, (_, i) => `r${i}`) },
+				{ research: ['x'.repeat(65)] },
+				{ research: [1] },
+				{ research: 'probe_research' },
+				{ treasure: { x: 1.5, y: 2, z: 3 } },
+				{ treasure: { x: 1, y: 2 } },
+				{ treasure: [1, 2, 3] },
+			];
+			for (const player of bad) expect(schema.safeParse(make(player)).success, JSON.stringify(player).slice(0, 60)).toBe(false);
+		});
+
+		it(`${name}: accepts the upper bounds of research`, () => {
+			const research = Array.from({ length: 512 }, (_, i) => `${i}`.padEnd(64, 'r'));
+			expect(schema.safeParse(make({ research })).success).toBe(true);
+		});
+
+		it(`${name}: pack names must match ^[a-z0-9_-]{1,32}$`, () => {
+			for (const bad of ['', 'Probe', 'has space', 'a'.repeat(33), 'é', 'a.b', 'a/b']) {
+				expect(schema.safeParse(make({}, { mods: { enabled: [bad], storage: {} } })).success, `enabled ${bad}`).toBe(false);
+				expect(schema.safeParse(make({}, { mods: { enabled: [], storage: { [bad]: {} } } })).success, `storage ${bad}`).toBe(false);
+			}
+			for (const good of ['probe', 'a', 'a'.repeat(32), 'wave_2-b', '0']) {
+				expect(schema.safeParse(make({}, { mods: { enabled: [good], storage: { [good]: {} } } })).success, good).toBe(true);
+			}
+		});
+
+		it(`${name}: enabled holds at most 32 packs, storage at most 32 packs`, () => {
+			const names = (n: number) => Array.from({ length: n }, (_, i) => `p${i}`);
+			const storage = (n: number) => Object.fromEntries(names(n).map((k) => [k, {}]));
+			expect(schema.safeParse(make({}, { mods: { enabled: names(32), storage: {} } })).success).toBe(true);
+			expect(schema.safeParse(make({}, { mods: { enabled: names(33), storage: {} } })).success).toBe(false);
+			expect(schema.safeParse(make({}, { mods: { enabled: [], storage: storage(32) } })).success).toBe(true);
+			expect(schema.safeParse(make({}, { mods: { enabled: [], storage: storage(33) } })).success).toBe(false);
+		});
+
+		it(`${name}: mods needs both enabled and storage, and storage values must be records`, () => {
+			expect(schema.safeParse(make({}, { mods: { enabled: [] } })).success).toBe(false);
+			expect(schema.safeParse(make({}, { mods: { storage: {} } })).success).toBe(false);
+			expect(schema.safeParse(make({}, { mods: { enabled: [], storage: { probe: [1] } } })).success).toBe(false);
+			expect(schema.safeParse(make({}, { mods: { enabled: [], storage: { probe: 'x' } } })).success).toBe(false);
+			expect(schema.safeParse(make({}, { mods: null })).success).toBe(false);
+		});
+
+		it(`${name}: the storage vectors agree with the game's copy (bytes)`, () => {
+			// Catches: counting characters instead of UTF-8 bytes of the stringified record, or a cap off by one.
+			expect(vectors.capBytes).toBe(65536);
+			for (const v of vectors.bytes) {
+				const ok = schema.safeParse(withStorage(make, buildRecord(v.build))).success;
+				expect(ok, v.name).toBe(v.fits);
+			}
+		});
+
+		it(`${name}: the storage vectors agree with the game's copy (key patterns)`, () => {
+			// Catches: a pattern that differs by a character or a length, or a missing forbidden name.
+			for (const v of vectors.keys) {
+				const key = v.keyRepeat ? v.keyRepeat.unit.repeat(v.keyRepeat.times) : v.key!;
+				// JSON.parse makes `__proto__` an own property, as it is in a request body.
+				const record = JSON.parse(`{${JSON.stringify(key)}: 1}`) as unknown;
+				expect(schema.safeParse(withStorage(make, record)).success, JSON.stringify(key.slice(0, 20))).toBe(v.valid);
+			}
+		});
+
+		it(`${name}: the byte cap is per pack, not for all packs together`, () => {
+			const big = { k: 'x'.repeat(40000) };
+			expect(schema.safeParse(make({}, { mods: { enabled: [], storage: { a: big, b: big } } })).success).toBe(true);
+			expect(schema.safeParse(make({}, { mods: { enabled: [], storage: { a: big, b: { k: 'x'.repeat(65540) } } } })).success).toBe(false);
+		});
+	}
+
+	it('v3 still refuses unknown top-level keys alongside mods', () => {
+		// Catches: loosening `.strict()` to let mods in.
+		expect(worldSaveWireSchemaV3.safeParse(v3With({}, { mods: MODS, bogus: 1 })).success).toBe(false);
 	});
 });

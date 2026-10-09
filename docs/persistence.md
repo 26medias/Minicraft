@@ -119,6 +119,50 @@ to `resolveHotbar`) turns whatever is there into usable values:
 
 The cloud wire carries the same fields unchanged.
 
+### Mod fields (both namespaces)
+
+Three more optional fields (mod system spec §6; design in `docs/mods.md` once S9
+lands). All are absent from every save that predates the mod system.
+
+| Field | Where | Meaning |
+|---|---|---|
+| `mods` | top level of `WorldSave`, in the meta record and the cloud body | `{ enabled: string[]; storage: Record<pack, Record<key, json>> }`: which packs are on in this world, and their keyed storage (at most 64 KiB per pack) |
+| `research` | `player` | learned research ids; unknown ids are kept on load |
+| `treasure` | `player` | the solo treasure block: `undefined` = never granted, `null` = granted but not placed, `{x,y,z}` = where it stands |
+
+**The omit rule.** A field is sent once the world has *ever* had a value, and is
+omitted only when it is `undefined`. So `mods` is written from the first switch-on
+(as `{ enabled: [], storage: {...} }` after the last pack goes off), `treasure: null`
+after the first grant, and `research` from the first research. Omission therefore
+means "never set". Every layer follows it, because the API guard and
+`fillMissingFrom` refill an *omitted* field from the other copy and must not be able
+to bring back a value the player removed:
+
+| Layer | Behaviour |
+|---|---|
+| `LocalStorageAdapter` | `mods` is added to the meta record only when defined; `research` and `treasure` ride in `player`, which is stored whole. |
+| `CloudAdapter` | `mods` is added to the PUT body only when defined, and decoded only when present. `null`, `[]` and an empty `mods` record go out as themselves. |
+| `AutoSave` | The snapshot takes `mods` from the optional last constructor parameter `getMods?: () => WorldSave['mods']` (like `getPlayer`) and adds the key only when it is defined. `research` and `treasure` come inside `getPlayer()`. |
+| `DualAdapter` | `samePlayerAndMode` compares the three RAW (not through `resolvePlayerExtras`, which would turn "never set" into a default): `undefined`, `null`, `[]` and an empty record are all different states; object key order is ignored, array order is not. `fillMissingFrom` refills a field from the cloud copy only when the local copy's value is `undefined`. |
+
+A world that never had a pack writes a byte-identical meta record, cloud body and
+autosave snapshot: no `mods`, `research` or `treasure` key, not even `null`
+(`src/persistence/persistence.nopack.test.ts`, run in the no-pack vitest project
+against strings captured before the fields existed).
+
+Two saves that must REPLACE the stored value, and do (this is where review found
+bugs): switching the **last pack off** saves `mods: { enabled: [], storage: {...} }`,
+and **mining the treasure back** saves `treasure: null`. Neither is omitted, so
+neither the API guard nor the dual store's refill can resurrect the old value.
+
+**Old cached client.** A bundle from before the mod system re-saves local storage
+*without* the fields. Its copy is not lost: the cloud keeps them (the API guard,
+below) and, on the next load, the dual store refills what the local copy lacks
+from the cloud copy before it compares. Offline, the next load may lack them (the
+local record stays stripped until a cloud load happens). Pack block ids in the
+chunks are unknown cells to that bundle: they draw as nothing and survive a
+re-save.
+
 ## Adapters
 
 All three implement one interface (`src/persistence/adapter.ts`).
@@ -210,7 +254,7 @@ region `us-central1`, bucket `gs://minicraft-worlds`. No auth by design.
 | GET | `/v3/worlds/:id` | Same as `/worlds/:id`, strict v3 schema (`version: 3`, `height`, `genVersion`) |
 | PUT | `/v3/worlds/:id` | Same preconditions; stores `height` and `genVersion` as custom metadata |
 | DELETE | `/v3/worlds/:id` | Plain delete — leaves a recoverable version |
-| GET | `/health` | Liveness; reports `codec: 3` and `playerExtras: 1` (crafting fields + old-client guard) |
+| GET | `/health` | Liveness; reports `codec: 3`, `playerExtras: 1` (crafting fields + old-client guard) and `modsField: 1` (mod fields + their guard) |
 
 One object per world at `worlds/{uuid}.json` (v2) or `worlds3/{uuid}.json` (v3).
 The old routes never list or open a `worlds3/` object, so a stale bundle cannot
@@ -239,6 +283,42 @@ other than a 404 answers **503**, which the client retries. Treating an error
 as "nothing stored", as the shrink guard used to, would let the stale bundle's
 save wipe the counts. A stored body that does not parse is overwritten, as
 before. `If-None-Match: *` (a new world) never reads.
+
+### Mod fields and their guard
+
+Both namespaces accept `mods` at the top level (`baseShape`, so v2 and v3 alike;
+v3 stays strict for every other unknown key) and `player.research` and
+`player.treasure`. The same bounds apply to a body and to a stored value:
+
+| Field | Bounds |
+|---|---|
+| `player.research` | at most 512 strings, each at most 64 characters |
+| `player.treasure` | `{ x, y, z }` integers, or `null` |
+| `mods.enabled` | at most 32 pack names, each `^[a-z0-9_-]{1,32}$` |
+| `mods.storage` | at most 32 packs (same name pattern); each pack's record has keys `^[A-Za-z0-9_:.-]{1,64}$` minus `__proto__`, `constructor`, `prototype`; **at most 65536 bytes per pack, measured as the UTF-8 byte length of `JSON.stringify(storage[pack])`** |
+
+The byte measure and the key pattern exist twice (`src/mods/storage-size.ts` in the
+game and `api/src/schema.ts`, because `api/` deploys alone and cannot import `src/`).
+`src/mods/storage-size.vectors.json` is read by both test suites, so they cannot
+drift: a record at exactly 65536 bytes is accepted, `'é'` repeated 40000 times
+(80 000 bytes, 40 000 characters) is refused.
+
+`keepStoredExtras` extends the old-client guard to the three fields, on an
+`If-Match` PUT only. A field is carried over from the stored object only when the
+save **omits** it (`=== undefined`) and the stored value passes the same sub-schema
+(`safeParse`). A field that is sent wins: `treasure: null`, `research: []` and
+`mods: { enabled: [], storage: {} }` replace the stored value. A stored
+`treasure: null` is a valid value and is kept for an old client that omits it.
+
+**What an API from before this change does.** A v3 PUT with a top-level `mods` is
+refused with **400** (strict schema). The existing `AutoSave` retries the whole PUT
+for ever on any 4xx (`cloud: 'failed'` sets the world dirty again with back-off up
+to 8 s); that behaviour is old and accepted, and this is why the API is deployed
+before the site. `player.research` and `player.treasure` get a 200 and are silently
+stripped, and `mods` on v2 is stripped. The site therefore reads `/health` before it
+lets a pack be switched **on** (ruling A14): an answer without `modsField` greys the
+switch ("Not ready yet"); a network failure allows it (offline play is local);
+switching off is never gated.
 
 ## Size
 
@@ -269,6 +349,14 @@ broken build.
 
 **`deploy.sh` never touches `gs://noah.leap-forward.ca`.** The website is
 deployed by hand, separately.
+
+**Order for a release that adds save fields (mod system):** the API first, always.
+`./deploy.sh`, then `./deploy.sh --verify`, which must print
+`ok: …/health -> modsField 1`. Then the site, by hand (steps 2 to 4 below). A new
+bundle against the old API gets 400 on every v3 save that carries `mods`, and the
+client retries it for ever (see above). The pack switch is gated on `modsField`
+for exactly this reason, but a world that already has `mods` in local storage is
+not protected by that gate.
 
 **Order for a release that adds save fields (crafting):**
 1. The API first: `./deploy.sh`, then `./deploy.sh --verify`, which must print

@@ -3,7 +3,10 @@ import type { z } from 'zod';
 import { decodeChunk, decodeFluidMeta, LEGACY_BLOCKS_PER_CHUNK } from './codec';
 import {
 	inventorySchema,
+	modsSchema,
+	researchSchema,
 	toolsSchema,
+	treasureSchema,
 	worldSaveWireSchema,
 	worldSaveWireSchemaV3,
 	WORLD_ID_RE,
@@ -152,8 +155,10 @@ export function createApp(bucket: BucketLike, playLog?: PlayLogDeps): Express {
 	app.get('/health', (_req, res) => {
 		// playerExtras: this build stores inventory/tools/mustMine and runs the
 		// old-client guard. `deploy.sh --verify` asserts it.
+		// modsField: this build stores `mods`, `player.research` and `player.treasure` (mod system spec §6). The site
+		// reads it before it lets a pack be switched on (ruling A14); `deploy.sh --verify` asserts it too.
 		// playLog/geo: the /sessions route is on, and its country database loaded (docs/play-log.md).
-		res.json({ ok: true, codec: 3, playerExtras: 1, playLog: playLog ? 1 : 0, geo: playLog?.geoReady ? 1 : 0 });
+		res.json({ ok: true, codec: 3, playerExtras: 1, modsField: 1, playLog: playLog ? 1 : 0, geo: playLog?.geoReady ? 1 : 0 });
 	});
 
 	registerWorldRoutes(app, bucket, {
@@ -372,7 +377,14 @@ function registerWorldRoutes<W extends WireBase>(
 }
 
 /** The stored object as read back, trusted for nothing until each field is checked. */
-type StoredWorld = { chunks?: unknown; player?: { inventory?: unknown; tools?: unknown }; mustMine?: unknown; height?: unknown; genVersion?: unknown };
+type StoredWorld = {
+	chunks?: unknown;
+	player?: { inventory?: unknown; tools?: unknown; research?: unknown; treasure?: unknown };
+	mustMine?: unknown;
+	mods?: unknown;
+	height?: unknown;
+	genVersion?: unknown;
+};
 
 /**
  * The stored object, or `null` when there is none. Only a real 404 means "nothing
@@ -441,5 +453,19 @@ function keepStoredExtras(stored: StoredWorld | null, world: WireBase): void {
 	}
 	if (world.mustMine === undefined && typeof stored.mustMine === 'boolean') {
 		world.mustMine = stored.mustMine;
+	}
+	// Mod system fields (spec §6). Only `undefined` means "this client did not send it": null, [] and an empty mods
+	// record are values that REPLACE the stored one (last pack off, treasure mined back).
+	if (world.mods === undefined) {
+		const mods = modsSchema.safeParse(stored.mods);
+		if (mods.success) world.mods = mods.data;
+	}
+	if (world.player.research === undefined) {
+		const research = researchSchema.safeParse(stored.player?.research);
+		if (research.success) world.player.research = research.data;
+	}
+	if (world.player.treasure === undefined) {
+		const treasure = treasureSchema.safeParse(stored.player?.treasure);
+		if (treasure.success) world.player.treasure = treasure.data;
 	}
 }

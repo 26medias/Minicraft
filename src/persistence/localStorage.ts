@@ -170,7 +170,7 @@ export class LocalStorageAdapter implements PersistenceAdapter {
 		const ns = save.version === 3 ? V3_NS : V2_NS;
 		// A 64-high (v2) world never learns height/genVersion. Both namespaces carry
 		// mustMine (crafting spec §10: the new client always writes it; an older bundle
-		// ignores the key). player is stored whole, inventory and tools included.
+		// ignores the key). player is stored whole, inventory, tools, research and treasure included.
 		const metaPayload: Record<string, unknown> = {
 			version: save.version,
 			id: save.id,
@@ -187,6 +187,10 @@ export class LocalStorageAdapter implements PersistenceAdapter {
 			metaPayload.height = save.height;
 			metaPayload.genVersion = save.genVersion;
 		}
+		// Omit rule (mod system spec §6): written once the world has ever had a value, omitted only when undefined. An
+		// empty record (the last pack switched off) is a value and REPLACES the stored one. player.research and
+		// player.treasure ride in `player`, which is stored whole.
+		if (save.mods !== undefined) metaPayload.mods = save.mods;
 
 		const encoded = pre ?? this.encode(save);
 

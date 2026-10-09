@@ -50,6 +50,8 @@ export class AutoSave {
 		meta: { id: string; name: string; createdAt: number; mustMine?: boolean },
 		public onQuotaExceeded: () => void = () => {},
 		private getLights: () => LightSave[] = () => [],
+		/** The world's mod state (spec §6): undefined until the world has ever had a pack on. */
+		private getMods?: () => WorldSave['mods'],
 	) {
 		this.adapter = adapter as SyncCapableAdapter;
 		this.id = meta.id;
@@ -113,6 +115,7 @@ export class AutoSave {
 	}
 
 	private snapshot(): WorldSave {
+		const mods = this.getMods?.();
 		return {
 			version: this.world.saveVersion,
 			height: this.world.height,
@@ -132,6 +135,8 @@ export class AutoSave {
 			lights: this.getLights(),
 			// Always written, false included (crafting spec §10).
 			mustMine: this.mustMine,
+			// No key at all while undefined, so a world that never had a pack saves exactly what it saved before.
+			...(mods !== undefined ? { mods } : {}),
 		};
 	}
 

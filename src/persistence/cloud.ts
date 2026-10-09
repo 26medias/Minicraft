@@ -38,6 +38,8 @@ type Wire = {
 	lights?: WorldSave['lights'];
 	/** Absent on a save from before crafting. */
 	mustMine?: boolean;
+	/** Absent until the world first had a pack on (mod system spec §6). player.research / player.treasure ride in `player`. */
+	mods?: WorldSave['mods'];
 	generation?: string;
 };
 
@@ -129,6 +131,8 @@ export class CloudAdapter implements PersistenceAdapter {
 			lights: wire.lights,
 			// Passed through as stored; resolvePlayerExtras applies the default.
 			...(typeof wire.mustMine === 'boolean' ? { mustMine: wire.mustMine } : {}),
+			// As stored, undefined kept as no key: an empty record is a value (the last pack went off).
+			...(wire.mods !== undefined ? { mods: wire.mods } : {}),
 			lastSyncedGeneration: wire.generation ?? null,
 		};
 	}
@@ -168,6 +172,9 @@ export class CloudAdapter implements PersistenceAdapter {
 			// Always sent: omitting it would let the API's old-client guard keep a
 			// stored value this save meant to replace.
 			mustMine: save.mustMine === true,
+			// Sent once the world has ever had a value, omitted only when undefined (spec §6): the API's old-client guard
+			// keeps a stored value for an OMITTED field, so an empty record or null must go out as itself.
+			...(save.mods !== undefined ? { mods: save.mods } : {}),
 		};
 
 		const headers: Record<string, string> = { 'Content-Type': 'application/json' };

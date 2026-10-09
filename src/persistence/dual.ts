@@ -37,10 +37,24 @@ function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
 	return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
+/** JSON-shaped values equal by content, object key order ignored; `undefined` and `null` are different values. */
+function sameJson(a: unknown, b: unknown): boolean {
+	if (a === b) return true;
+	if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+	if (Array.isArray(a) !== Array.isArray(b)) return false;
+	if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((v, i) => sameJson(v, (b as unknown[])[i]));
+	const ka = Object.keys(a);
+	if (ka.length !== Object.keys(b).length) return false;
+	return ka.every((k) => Object.hasOwn(b, k) && sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
 /**
  * Player and mode, compared after load-time defaulting, so a copy written before
  * crafting (no inventory/tools/mustMine) equals one holding the defaults. `lights`
  * are deliberately not compared (crafting spec §10).
+ *
+ * The mod fields (spec §6) are compared RAW, not through resolvePlayerExtras: for them "never set" (undefined) and the
+ * empty value (`null`, `[]`, an empty mods record) are different states, and the omit rule depends on telling them apart.
  */
 function samePlayerAndMode(a: WorldSave, b: WorldSave): boolean {
 	const pa = a.player;
@@ -51,6 +65,7 @@ function samePlayerAndMode(a: WorldSave, b: WorldSave): boolean {
 	if (!sameNumbers(pa.hotbar ?? [], pb.hotbar ?? [])) return false;
 	const ea = resolvePlayerExtras(pa, a.mustMine);
 	const eb = resolvePlayerExtras(pb, b.mustMine);
+	if (!sameJson(pa.research, pb.research) || !sameJson(pa.treasure, pb.treasure) || !sameJson(a.mods, b.mods)) return false;
 	if (ea.mustMine !== eb.mustMine) return false;
 	if (ea.tools.equipped !== eb.tools.equipped || !sameNumbers(ea.tools.owned, eb.tools.owned)) return false;
 	const keys = Object.keys(ea.inventory);
@@ -64,7 +79,9 @@ function samePlayerAndMode(a: WorldSave, b: WorldSave): boolean {
  * RAW local copy lacks is taken from the cloud copy, before any defaulting, so
  * the old bundle's copy can still win on what it did change (it walked, it
  * built) without wiping counts, pickaxes or the mode. A field the local copy
- * carries is kept as is, `{}` and `false` included.
+ * carries is kept as is, `{}` and `false` included. The mod fields follow the same rule (spec §6): only `undefined` is
+ * refilled, so `treasure: null`, `research: []` and an empty mods record (the last pack off) REPLACE the cloud value, while
+ * a copy an old bundle stripped gets all three back.
  */
 function fillMissingFrom(localCopy: WorldSave, cloudCopy: WorldSave): WorldSave {
 	const player = { ...localCopy.player };
@@ -74,8 +91,15 @@ function fillMissingFrom(localCopy: WorldSave, cloudCopy: WorldSave): WorldSave 
 	if (player.tools === undefined && cloudCopy.player?.tools !== undefined) {
 		player.tools = cloudCopy.player.tools;
 	}
+	if (player.research === undefined && cloudCopy.player?.research !== undefined) {
+		player.research = cloudCopy.player.research;
+	}
+	if (player.treasure === undefined && cloudCopy.player?.treasure !== undefined) {
+		player.treasure = cloudCopy.player.treasure;
+	}
 	const out: WorldSave = { ...localCopy, player };
 	if (localCopy.mustMine === undefined && cloudCopy.mustMine !== undefined) out.mustMine = cloudCopy.mustMine;
+	if (localCopy.mods === undefined && cloudCopy.mods !== undefined) out.mods = cloudCopy.mods;
 	return out;
 }
 

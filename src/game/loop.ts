@@ -1,4 +1,4 @@
-import type { World } from '../engine/world/world';
+import type { World, EditKind } from '../engine/world/world';
 import type { Chunk } from '../engine/world/chunk';
 import type { FpCamera } from '../engine/render/camera';
 import type { Renderer } from '../engine/render/renderer';
@@ -20,7 +20,7 @@ import { updateLightsForBlockChange } from '../engine/world/lighting';
 import { RENDER_SPACE } from '../engine/render/render-space';
 import { STREAM_PAUSE_EYE_Y } from '../engine/world/planet-view';
 import { LiquidScheduler } from './liquid-scheduler';
-import { chunkIndex, WORLD_CHUNKS_Z, chunkDistX, nearImageX } from '../engine/world/coords';
+import { chunkIndex, WORLD_CHUNKS_Z, chunkDistX, nearImageX, worldToChunk } from '../engine/world/coords';
 import { planFrame, chebyshev, budgetFor, MESH_RADIUS, UNMOUNT_RADIUS, DATA_RADIUS } from './chunk-scheduler';
 import { areaBounds, areaCells, inHeldZone, isMultiBlock, isRemovableId, miningDuration, removableCellsBy, type AreaBounds } from './tools';
 import type { PickaxeTier } from '../data/crafting.data';
@@ -31,6 +31,12 @@ import type { KingdomStore } from '../net/kingdoms';
 import { TREASURE_ID } from '../net/kingdom-box';
 
 const LAMP_ID = BLOCK_BY_NAME['lamp'].id;
+const BEDROCK_ID = BLOCK_BY_NAME['bedrock'].id;
+/** Mod system spec §7.3: a mod writes at most this many cells per call and per tick (the host resets the tick counter with beginModTick). */
+export const MOD_WRITE_CALL_MAX = 512;
+export const MOD_WRITE_TICK_MAX = 2048;
+/** A lamp a mod places has no colour of its own: the warm white of the default light setting. */
+const MOD_LAMP_COLOR = '#FFF5E0';
 const FACE_OFFSET: Readonly<Record<Face, [number, number, number]>> = {
 	px: [1, 0, 0], nx: [-1, 0, 0], py: [0, 1, 0], ny: [0, -1, 0], pz: [0, 0, 1], nz: [0, 0, -1],
 };
@@ -118,6 +124,8 @@ export class GameLoop {
 	private moving = false;
 	private editStartedAt = 0;
 	private mining: MiningState | null = null;
+	/** Cells written by setCell/setCells since the last beginModTick (cap MOD_WRITE_TICK_MAX). */
+	private modWrites = 0;
 	private aim: VoxelHit | null = null;
 	private leftMouseDown = false;
 	/**
@@ -507,23 +515,26 @@ export class GameLoop {
 	 * Kingdoms spec §6.2.4: a cell in a foreign kingdom and every treasure block are skipped (an aimed treasure is mined
 	 * alone by updateMining and never comes here), so neither is ever reported in `removed`.
 	 */
-	removeBlocks(cells: Array<{ x: number; y: number; z: number }>, anchor: { x: number; y: number; z: number }): { removed: BlockBrokenEvent[] } {
+	removeBlocks(cells: Array<{ x: number; y: number; z: number }>, anchor: { x: number; y: number; z: number }, kind: EditKind = 'blast'): { removed: BlockBrokenEvent[] } {
 		const removed: BlockBrokenEvent[] = [];
 		const stride = Math.max(1, Math.ceil(cells.length / REMOVE_PARTICLE_CAP));
 		let k = 0;
 		const batch = this.newBatch();
-		for (const cell of cells) {
-			const r = this.world.resolve(cell.x, cell.y, cell.z);
-			if (!r || !isRemovable(this.world, r.x, r.y, r.z) || !this.mayEdit(r.x, r.y, r.z)) continue;
-			const { x, y, z } = r;
-			const id = this.world.getBlock(x, y, z);
-			if (id === TREASURE_ID) continue;
-			// Spread the capped particles over the whole batch: detonate() lists cells bottom-up, so the first 16 are buried.
-			this.clearBlockEffects(x, y, z, id, k++ % stride === 0);
-			this.world.setBlock(x, y, z, AIR);
-			removed.push({ x, y, z, blockId: id });
-			this.batchCell(batch, x, y, z);
-		}
+		// Mod system spec §7.3: the whole batch is one kind scope (`blast` for TNT, `mine` for an area tool); one closure per batch.
+		this.world.withKind(kind, () => {
+			for (const cell of cells) {
+				const r = this.world.resolve(cell.x, cell.y, cell.z);
+				if (!r || !isRemovable(this.world, r.x, r.y, r.z) || !this.mayEdit(r.x, r.y, r.z)) continue;
+				const { x, y, z } = r;
+				const id = this.world.getBlock(x, y, z);
+				if (id === TREASURE_ID) continue;
+				// Spread the capped particles over the whole batch: detonate() lists cells bottom-up, so the first 16 are buried.
+				this.clearBlockEffects(x, y, z, id, k++ % stride === 0);
+				this.world.setBlock(x, y, z, AIR);
+				removed.push({ x, y, z, blockId: id });
+				this.batchCell(batch, x, y, z);
+			}
+		});
 		if (removed.length > 0) this.routeBatch(batch, anchor);
 		return { removed };
 	}
@@ -541,15 +552,18 @@ export class GameLoop {
 		const box = playerBox(this.player.position);
 		const batch = this.newBatch();
 		const px = this.player.position[0];
-		for (const cell of cells) {
-			const r = this.world.resolve(cell.x, cell.y, cell.z);
-			if (!r) continue;
-			const { x, y, z } = r;
-			if (this.world.getBlock(x, y, z) !== AIR || cellInBox(nearImageX(x, px, this.world.wraps), y, z, box) || !this.mayEdit(x, y, z)) continue;
-			this.world.setBlock(x, y, z, blockId);
-			placed.push({ x, y, z });
-			this.batchCell(batch, x, y, z);
-		}
+		// Mod system spec §7.3: a built blast shape (dome, lake) is `blast`, like the crater next to it.
+		this.world.withKind('blast', () => {
+			for (const cell of cells) {
+				const r = this.world.resolve(cell.x, cell.y, cell.z);
+				if (!r) continue;
+				const { x, y, z } = r;
+				if (this.world.getBlock(x, y, z) !== AIR || cellInBox(nearImageX(x, px, this.world.wraps), y, z, box) || !this.mayEdit(x, y, z)) continue;
+				this.world.setBlock(x, y, z, blockId);
+				placed.push({ x, y, z });
+				this.batchCell(batch, x, y, z);
+			}
+		});
 		if (placed.length > 0) this.routeBatch(batch, anchor);
 		return { placed };
 	}
@@ -590,13 +604,14 @@ export class GameLoop {
 	}
 
 	/** A batch's lanes: the anchor's chunk to the edit lane, every other dirty chunk to the bulk lane, SE shadow neighbours shadow-only. */
-	private routeBatch(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }, anchor: { x: number; y: number; z: number }): void {
+	private routeBatch(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }, anchor: { x: number; y: number; z: number }, anchorLane: 'edit' | 'bulk' = 'edit'): void {
 		const { dirty, shadow } = batch;
 		const a = this.world.chunkIndexOf(Math.floor(this.world.canonX(anchor.x) / 16), Math.floor(anchor.z / 16));
 		for (const i of dirty) {
 			// It must re-mesh whatever its sunlit does: a shadowOnly flag would let the sunlitHash skip drop it.
 			this.shadowOnly.delete(i);
-			if (i === a) {
+			// `anchorLane` 'bulk' (a mod write, spec §7.3): the anchor's chunk is not under the crosshair, so it spreads too.
+			if (i === a && anchorLane === 'edit') {
 				this.editLane.add(i);
 				if (!this.editStartedAt) this.editStartedAt = performance.now();
 			} else {
@@ -605,6 +620,85 @@ export class GameLoop {
 			}
 		}
 		for (const [i, n] of shadow) if (!dirty.has(i)) this.markChunkDirty(n.cx, n.cz, { shadowOnly: true });
+	}
+
+	/**
+	 * The mod write path (mod system spec §7.3, §7.2): one cell. True when the cell now holds `id` (including when it
+	 * already did); false for a refusal. Refused: a non-integer or unknown id, a cell outside the world, in a chunk that is
+	 * not loaded (never generated), any cell whose old or new id is the treasure (1009) or bedrock, a cell the editGuard
+	 * refuses, a solid block inside the player (nearest image on a wrap world), and any write past the per-tick budget.
+	 * Per written cell: the old block's effects end (a primed TNT, a lamp's light; no particles), a mine on this cell is
+	 * cancelled (no dupe), the write is labelled `mod` and goes through World (so editGuard applies), a new lamp registers
+	 * its light, and the light update runs. Never applyRemoved/onPlaced: a mod write gives no count and takes none.
+	 * Chunks re-mesh through the BULK lane, the anchor's chunk too: a mod write is never under the crosshair.
+	 */
+	setCell(x: number, y: number, z: number, id: number): boolean {
+		const batch = this.newBatch();
+		const r = this.writeModCell(batch, x, y, z, id);
+		if (r === 'written') {
+			this.dropUnloaded(batch);
+			this.routeBatch(batch, { x, y, z }, 'bulk');
+			this.onWorldMutated?.();
+		}
+		return r !== 'refused';
+	}
+
+	/**
+	 * setCell for a list: the first MOD_WRITE_CALL_MAX entries only, and no more than MOD_WRITE_TICK_MAX written cells per
+	 * tick. Returns how many cells now hold the requested id (a refused or over-budget cell is not counted). One routing
+	 * pass and one onWorldMutated for the whole call.
+	 */
+	setCells(cells: ReadonlyArray<{ x: number; y: number; z: number; id: number }>): number {
+		const batch = this.newBatch();
+		const n = Math.min(cells.length, MOD_WRITE_CALL_MAX);
+		let ok = 0, anchor: { x: number; y: number; z: number } | null = null;
+		for (let i = 0; i < n; i++) {
+			const c = cells[i];
+			const r = this.writeModCell(batch, c.x, c.y, c.z, c.id);
+			if (r === 'refused') continue;
+			ok++;
+			if (r === 'written') anchor ??= { x: c.x, y: c.y, z: c.z };
+		}
+		if (anchor) {
+			this.dropUnloaded(batch);
+			this.routeBatch(batch, anchor, 'bulk');
+			this.onWorldMutated?.();
+		}
+		return ok;
+	}
+
+	/** The host calls this at the start of each mod tick: the 2048-cells-per-tick budget starts again. */
+	beginModTick(): void {
+		this.modWrites = 0;
+	}
+
+	/** A bulk-lane entry for a chunk that is not loaded would make the next mount generate it: a mod write never does (batchCell adds a border neighbour's index whether it exists or not). */
+	private dropUnloaded(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }): void {
+		for (const i of batch.dirty) if (!this.world.getChunkByIndex(i)) batch.dirty.delete(i);
+	}
+
+	private writeModCell(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }, x: number, y: number, z: number, id: number): 'written' | 'same' | 'refused' {
+		if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || !Number.isInteger(id) || BLOCKS[id] === undefined) return 'refused';
+		const r = this.world.resolve(x, y, z);
+		if (!r) return 'refused';
+		const { cx, cz, lx, lz } = worldToChunk(r.x, r.z);
+		const chunk = this.world.getChunk(cx, cz);
+		if (!chunk) return 'refused'; // never generate a chunk for a mod
+		const oldId = chunk.get(lx, r.y, lz);
+		if (id === TREASURE_ID || oldId === TREASURE_ID || id === BEDROCK_ID || oldId === BEDROCK_ID) return 'refused';
+		if (this.world.editGuard && !this.world.editGuard(r.x, r.y, r.z)) return 'refused';
+		if (isSolid(id) && cellInBox(nearImageX(r.x, this.player.position[0], this.world.wraps), r.y, r.z, playerBox(this.player.position))) return 'refused';
+		if (oldId === id) return 'same';
+		if (this.modWrites >= MOD_WRITE_TICK_MAX) return 'refused';
+		this.modWrites++;
+		const m = this.mining;
+		if (m && m.target.x === r.x && m.target.y === r.y && m.target.z === r.z) this.mining = null;
+		this.clearBlockEffects(r.x, r.y, r.z, oldId, false);
+		this.world.withKind('mod', () => this.world.setBlock(r.x, r.y, r.z, id));
+		// lights.add must precede the light update, which reads the colour back.
+		if (id === LAMP_ID) this.lights?.add(r.x, r.y, r.z, MOD_LAMP_COLOR);
+		this.batchCell(batch, r.x, r.y, r.z);
+		return 'written';
 	}
 
 	/**
@@ -619,7 +713,7 @@ export class GameLoop {
 		const m = this.mining;
 		if (m && m.target.x === x && m.target.y === y && m.target.z === z) this.mining = null;
 		this.clearBlockEffects(x, y, z, oldId);
-		this.world.setBlock(x, y, z, newId);
+		this.world.withKind('replace', () => this.world.setBlock(x, y, z, newId));
 		// lights.add must precede applyLightUpdate, which reads the colour back.
 		if (newId === LAMP_ID) this.lights?.add(x, y, z, lampColor);
 		this.markChunkDirtyAround(x, z);
@@ -637,7 +731,7 @@ export class GameLoop {
 	placeBlock(hit: VoxelHit, id: BlockId, lampColor: string): boolean {
 		const [tx, ty, tz] = placeCell(hit);
 		if (this.kingdomRefuses(tx, ty, tz, id)) return false;
-		if (!placeBlock(this.world, hit, id, { position: this.player.position, size: [0.6, 1.8, 0.6] })) return false;
+		if (!this.world.withKind('place', () => placeBlock(this.world, hit, id, { position: this.player.position, size: [0.6, 1.8, 0.6] }))) return false;
 		const [dx, dy, dz] = FACE_OFFSET[hit.face];
 		const x = this.world.canonX(hit.x + dx), y = hit.y + dy, z = hit.z + dz;
 		if (id === LAMP_ID) this.lights?.add(x, y, z, lampColor);
@@ -961,14 +1055,14 @@ export class GameLoop {
 			if (isMultiBlock(tier) && blockId !== TREASURE_ID) {
 				// Area break (spec §5, §7): the whole shape goes to removeBlocks, which skips air, liquids,
 				// hardness-0 and out-of-bounds cells; the aimed block is the anchor (edit lane).
-				const { removed } = this.removeBlocks(areaCells(target, hit.face, tier), target);
+				const { removed } = this.removeBlocks(areaCells(target, hit.face, tier), target, 'mine');
 				this.lastArea = { ...areaBounds(target, hit.face, tier), face: hit.face };
 				this.floorArmed = false;
 				if (removed.length > 0) this.onBlocksRemoved?.(removed);
 				return;
 			}
 			this.clearBlockEffects(target.x, target.y, target.z, blockId);
-			this.world.setBlock(target.x, target.y, target.z, AIR);
+			this.world.withKind('mine', () => this.world.setBlock(target.x, target.y, target.z, AIR));
 			this.markChunkDirtyAround(target.x, target.z);
 			this.applyLightUpdate(target.x, target.y, target.z);
 			this.onBlockBroken?.({ x: target.x, y: target.y, z: target.z, blockId });

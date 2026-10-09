@@ -5,6 +5,12 @@ import { WORLD_CHUNKS_X, WORLD_CHUNKS_Z, WRAP_X, LEGACY_HEIGHT, inBounds, worldT
 import { generateChunk, worldProfile, worldWraps, NEWEST_GEN_VERSION } from './generation';
 import { fillChunkLights } from './lighting';
 import type { ChunkOverlay } from './overlay';
+import type { EditKind } from '../../mods/types';
+
+// EditKind lives in src/mods/types.ts (one definition); the World re-exports it for the loop and the tests.
+export type { EditKind };
+/** An edit listener (mod system spec §7.3): called after a labelled write that changed the cell. x is canonical. */
+export type EditListener = (x: number, y: number, z: number, oldId: BlockId, newId: BlockId, kind: EditKind) => void;
 
 export type WorldOptions = { height?: WorldHeight; genVersion?: number; saveVersion?: 2 | 3 };
 
@@ -31,6 +37,15 @@ export class World {
 	 */
 	editGuard: ((x: number, y: number, z: number) => boolean) | null = null;
 	private static guardWarned = new Set<string>();
+	/**
+	 * The event funnel (mod system spec §7.3). Empty in a world with no pack: setBlock and setBlockFlow then read no old id
+	 * and build nothing. Copy-on-write, so a listener may unsubscribe itself while it is called.
+	 */
+	private editListeners: readonly EditListener[] = [];
+	/** The kind of the write in progress, set by withKind. null = no kind: the write is not reported. */
+	private editKind: EditKind | null = null;
+	/** `editListeners.length !== 0 && editKind !== null`, kept up to date by its three writers: the hot path reads one field. */
+	private reporting = false;
 
 	constructor(seed: number, opts: WorldOptions = {}) {
 		this.seed = seed;
@@ -128,6 +143,43 @@ export class World {
 		return cx >= 0 && cx < WORLD_CHUNKS_X && cz >= 0 && cz < WORLD_CHUNKS_Z;
 	}
 
+	/** Hear every labelled block write that changes a cell (setBlock and setBlockFlow, never writeRemote). Returns the unsubscribe function. */
+	addEditListener(fn: EditListener): () => void {
+		this.editListeners = [...this.editListeners, fn];
+		this.reporting = this.editKind !== null;
+		return () => {
+			this.editListeners = this.editListeners.filter((l) => l !== fn);
+			this.reporting = this.editListeners.length !== 0 && this.editKind !== null;
+		};
+	}
+
+	/**
+	 * Run `fn` with writes labelled `kind`. Saves and restores the previous kind (try/finally), so a nested scope does
+	 * not drop the outer kind from later writes. A write made outside every scope has no kind and is not reported.
+	 */
+	withKind<T>(kind: EditKind, fn: () => T): T {
+		const prev = this.editKind;
+		this.editKind = kind;
+		this.reporting = this.editListeners.length !== 0;
+		try {
+			return fn();
+		} finally {
+			this.editKind = prev;
+			this.reporting = prev !== null && this.editListeners.length !== 0;
+		}
+	}
+
+	private emitEdit(x: number, y: number, z: number, oldId: BlockId, newId: BlockId): void {
+		const kind = this.editKind!;
+		for (const l of this.editListeners) {
+			try {
+				l(x, y, z, oldId, newId, kind);
+			} catch (e) {
+				console.error('World edit listener threw', e);
+			}
+		}
+	}
+
 	getBlock(x: number, y: number, z: number): BlockId {
 		x = this.canonX(x);
 		if (!this.inBounds(x, y, z)) return AIR;
@@ -142,6 +194,9 @@ export class World {
 		if (this.editGuard && !this.editGuard(x, y, z)) return this.guardRefused('setBlock');
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
 		const c = this.ensureChunk(cx, cz);
+		// The funnel's only cost without a listener: this one field read. The old id is read only when someone will hear it.
+		const report = this.reporting;
+		const oldId = report ? c.get(lx, y, lz) : AIR;
 		c.set(lx, y, lz, id);
 		if (isLiquid(id)) c.hasLiquid = true;
 		// Regular writes (player placement, world-gen, scheduler-AIR) carry no flow state:
@@ -160,6 +215,7 @@ export class World {
 		this.markLiquidFrontier(x, y, z + 1);
 		this.markLiquidFrontier(x, y, z - 1);
 		this.onLocalWrite?.(x, y, z);
+		if (report && oldId !== id) this.emitEdit(x, y, z, oldId, id);
 	}
 
 	/** Scheduler-only: write a liquid voxel as flow with the given distance from source. */
@@ -169,6 +225,8 @@ export class World {
 		if (this.editGuard && !this.editGuard(x, y, z)) return this.guardRefused('setBlockFlow');
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
 		const c = this.ensureChunk(cx, cz);
+		const report = this.reporting;
+		const oldId = report ? c.get(lx, y, lz) : AIR;
 		c.set(lx, y, lz, id);
 		if (isLiquid(id)) c.hasLiquid = true;
 		c.setFluidMeta(lx, y, lz, distance);
@@ -182,6 +240,7 @@ export class World {
 		this.markLiquidFrontier(x, y, z + 1);
 		this.markLiquidFrontier(x, y, z - 1);
 		this.onLocalWrite?.(x, y, z);
+		if (report && oldId !== id) this.emitEdit(x, y, z, oldId, id);
 	}
 
 	private guardRefused(path: string): void {

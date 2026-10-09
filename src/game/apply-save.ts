@@ -11,8 +11,12 @@ export function worldFromSave(save: WorldSave): World {
 	return new World(save.seed, { height: save.height, genVersion: save.genVersion, saveVersion: save.version });
 }
 
-/** All-or-nothing: a record that does not fit the world is never half-applied (and therefore never autosaved). */
-export function applySave(world: World, save: WorldSave): void {
+/**
+ * All-or-nothing: a record that does not fit the world is never half-applied (and therefore never autosaved).
+ * `onApplied` runs once the chunks and their lights are in (mod system spec §7.3): the tracked index rebuilds there,
+ * because its scan must see the SAVED blocks, not the generated ones.
+ */
+export function applySave(world: World, save: WorldSave, onApplied?: () => void): void {
 	const len = blocksPerChunk(world.height);
 	for (const rc of save.chunks) {
 		// localStorage builds cx/cz with Number() from the key; a malformed key gives NaN,
@@ -37,4 +41,5 @@ export function applySave(world: World, save: WorldSave): void {
 		const c = world.getChunk(rc.cx, rc.cz);
 		if (c) fillChunkLights(world, c);
 	}
+	onApplied?.();
 }

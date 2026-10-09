@@ -88,7 +88,8 @@ All numbers are first values in pack rows. They are tuned after Noah plays.
   (kingdoms R3); only a mob's treasure attack does.
 - **Research.** A research row has a tier, ingredients and the research it needs. Crafting it uses the ingredients
   and adds it to the tree for good. It is never placed, never mined, never on the hotbar. Recipes may need research.
-  Research shows in a new "Research" tab in the inventory, as a tree.
+  Research cards sit in the Craft screen's "Research" tab (a pack craft tab); a card whose research is missing is locked
+  and shows the picture of what it needs (spec A, §5).
 - **Multiplayer.** Each player has their own waves, at their own treasure, only while they play. A friend's defences
   shoot at any mob. A wave's mobs go only to their owner's treasure.
 
@@ -118,7 +119,8 @@ mods/siege/
   rules/           // TypeScript on the Mod API only
 ```
 
-Each pack owns a frozen block id range (siege: 1100–1999). Ids are never renumbered, like the catalog.
+Each pack owns a frozen block id range (siege: 1100–1999; dev packs 65000–65099 never ship). Ids are never renumbered,
+like the catalog.
 
 ### 5.3 Example rows (names and numbers are examples)
 
@@ -146,7 +148,7 @@ Part kinds in the first pack: triggers `touch`, `distance`, `sight`; aims `none`
 `projectile`, `blast`. Julien's "explodes and moves around" effect is a later part kind (`move: { kind: 'roll' }`).
 The pack check refuses mixes that make no sense (for example `touch` + `auto`).
 
-### 5.4 The Mod API (sketch; spec A owns the exact shape)
+### 5.4 The Mod API (sketch; spec A, `2026-10-09-mod-system-design.md` §7, owns the exact shape and has superseded this list)
 
 - **World:** read a block; edit blocks; find a path for a move kind.
 - **Players:** who is in, where, their research level, their treasure.

@@ -52,7 +52,7 @@ and listed at the end with their cost).
 The invariant is checked **when the player joins a world** (after the snapshot and kingdoms are received, and after
 `resolvePlayerExtras` *and* the sessionStorage stash override in `main.ts`), and again on every denied treasure op:
 `inventory.treasure_block = (this player owns a kingdom in this world) ? 0 : 1`. Ownership is decided by the name key
-the server sends in `welcome.you` (§5), never by a key the client computes (JS and Go case-fold some names
+the server sends in `welcome.youKey` (§5), never by a key the client computes (JS and Go case-fold some names
 differently, e.g. "ΝΟΑΣ"). Against a server that sends no `welcome.kingdoms` (an old server) or whose `catalogMax` is
 below 1009, there is **no grant** and no kingdom UI. It is
 enforced in both directions:
@@ -153,7 +153,7 @@ overlap, so their number is bounded by space.
   Accepted ops are written, sequenced and broadcast exactly as today, with one `seq` per batch. If every op of a batch
   is denied, nothing is broadcast and `seq` does not move. A denial never closes the connection.
 - **New messages down** (additive):
-  - `welcome.kingdoms: Kingdom[]` (always sent, and ignored by old clients) and `welcome.you: string`, the receiver's
+  - `welcome.kingdoms: Kingdom[]` (always sent, and ignored by old clients) and `welcome.youKey: string`, the receiver's
     own name key.
   - `kingdom {k}` on create.
   - `kingdom-gone {owner}` on end.
@@ -182,7 +182,7 @@ cleared on disconnect. It exposes:
 
 - `at(x, y, z)`: the kingdom containing the cell, or null.
 - `mayEdit(x, y, z)`: true when the cell is in no kingdom, or in the local player's own.
-- `mine()`: the local player's kingdom (matched by `welcome.you`).
+- `mine()`: the local player's kingdom (matched by `welcome.youKey`).
 - `treasureRefusal(x, y, z)`: why a treasure cannot go here, or null.
 
 It is pure: no three.js imports, so the bot SDK can import it.
@@ -371,7 +371,7 @@ One reviewer (senior-spec-reviewer) covered all four lenses against the code.
 | B3 | A kingdom can capture a friend's house | Accepted as a risk (R11) and documented |
 | B4 | A refused treasure op could give the owner a phantom second treasure | Accepted: an own-center write is a no-op, and the invariant is re-applied |
 | N1 | The rollout order left a window for stale tabs | Accepted |
-| N2 | The name key differs between JS and Go | Accepted: `welcome.you` |
+| N2 | The name key differs between JS and Go | Accepted: `welcome.youKey` |
 | N3 | A bot with the owner's name could edit | Accepted: bots are denied |
 | N4 | Storage: the move, the orphan cell, `DeleteWorld` | Accepted |
 | N5 | The liquid rule as written | Accepted (§6.2.5) |

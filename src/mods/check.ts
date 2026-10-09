@@ -9,7 +9,7 @@ import { BLOCKS } from '../data/blocks.data';
 import { textureNames } from '../data/catalog-rules';
 import { RECIPES } from '../data/recipes.data';
 import { DECOR_TEXTURES } from '../data/texture-sources';
-import { isCounted } from '../game/inventory';
+import { isCoreCounted } from '../game/inventory';
 import { packBlocks } from './registry';
 import { validStorageKey } from './storage-size';
 import type { FacingTiles, PackBlock, PackDef } from './types';
@@ -46,7 +46,7 @@ export function defaultContext(): CheckContext {
 		coreBlockNames: new Set(core.map((b) => b.name)),
 		coreTiles: new Set([...files, ...Object.keys(CORE_DERIVED_TEXTURES), ...icons]),
 		sourceExists: (source) => existsSync(`${ASSETS}/${source}.png`),
-		isCounted,
+		isCounted: isCoreCounted,
 		coreRecipeIds: new Set(RECIPES.map((r) => r.id)),
 		atlasCoreTileCount: atlas.size,
 		atlasCapacity: 1024,

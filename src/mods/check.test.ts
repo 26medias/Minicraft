@@ -95,6 +95,12 @@ describe('checkPack: recipes and research (spec §3.4)', () => {
 		expect(problems(p)).toMatch(/research a: input stone_stairs_nonexistent is not a counted block/);
 	});
 
+	it('another pack\'s recipe input does not count as a core counted block (isCounted includes pack inputs; the check must use the core set)', () => {
+		// probe_ingredient is an input of the test pack's recipe, so game/inventory.isCounted() is true for it; a different pack may not rely on that.
+		const p = withRecipes([{ id: 'r2', output: { kind: 'block', name: 'fix_plain', count: 1 }, needs: [one('probe_ingredient', 1)], tab }]);
+		expect(problems(p, false, defaultContext())).toMatch(/recipe r2: input probe_ingredient is not a counted block/);
+	});
+
 	it('a recipe output must be a block of this pack', () => {
 		expect(problems(withRecipes([{ id: 'fix_plain', output: { kind: 'block', name: 'nope', count: 1 }, needs: [one('dirt', 1)], tab }]))).toMatch(/recipe fix_plain: output nope is not a block of this pack/);
 	});

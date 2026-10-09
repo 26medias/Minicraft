@@ -1,6 +1,6 @@
 # Mod system and generic engine parts (spec A)
 
-Status: v3.1, after gate 1, its re-gate and gate 2 on the plan (four reviewers each time, every claim run against code). 2026-10-09.
+Status: v3.2, after gate 1, its re-gate and gate 2 on the plan (and its re-check) (four reviewers each time, every claim run against code). 2026-10-09.
 Branch `mobs`. Parent: `2026-10-09-siege-overview-design.md` (decisions D1–D9).
 Scope: single player only. Multiplayer is spec C; the siege mod itself is spec B.
 
@@ -29,7 +29,7 @@ key bindings (cut: R is a core action).
 | A5 | Research and recipes use the Craft screen; locked cards show a lock and the picture of the first unmet research (§5). |
 | A6 | Mod storage is keyed JSON, **at most 64 KiB per mod per world, measured as the UTF-8 byte length of `JSON.stringify(storage[pack])`**, by one function in the game (`src/mods/storage-size.ts`) and one in the API (`api/` deploys alone and cannot import `src/`), with shared test vectors that cover bytes **and** key patterns. A write past the cap returns `false`. A bad key throws `TypeError` (a mod bug, not a runtime condition). |
 | A7 | The solo treasure is granted at world load and when a pack with `usesTreasure` is switched on, once per world (§8). |
-| A8 | No pack ships in A. With none shipped, "Mods" is hidden in the Esc menu. The test pack exists only when `__MC_DEVPACK__` is true. |
+| A8 | No pack ships in A. With none shipped, "Mods" is hidden in the Esc menu. The test pack exists only when `__MC_DEVPACK__` is true. Accepted: once spec B compiles a pack in, the Mods entry, the R row (when it has facing blocks) and the KeyR claim appear in every world, even with the pack off, and the no-pack golden values are replaced by the "pack compiled but off" form. |
 | A9 | Accepted: an **old cached client** re-saves local storage without the new fields; the cloud keeps them through the API guard. Offline, the next load may lack them. |
 | A10 | `now()` is per session (restarts at 0 on load). Mods store remaining durations, never absolute times. |
 | A11 | Mod writes never give counts, never touch the inventory except through `give`, cannot write or remove the treasure (id 1009), cannot write bedrock or outside the world, and cannot place a solid block inside a player. |
@@ -68,8 +68,8 @@ calls a function, so the test pack would ship. Every pack file's call is `/* @__
 imported only from the test pack's module. `scripts/check-dist.ts` scans `dist/` **and** `packages/minicraft-bot/dist`
 (the SDK build has no define; it also gets `define: { __MC_DEVPACK__: 'false' }`). **Import order:** `registry.ts` must
 not import `blocks.data`; tile helpers (`rotatedIcon`, `facingTiles`) live in `src/mods/tiles.ts`; `atlas-derive.ts` imports
-only the registry; pack files and `rules/` import only `src/mods/{types,tiles}` and `src/data/*` (the SDK guard and the TDZ
-both depend on it). `declare const __MC_DEVPACK__: boolean` lives in `src/mods/devpack.d.ts`. `tsconfig.json` and
+only the registry; pack files and `rules/` import only `src/mods/{types,tiles}` and, **as types only**, `src/data/*` (a value import of
+`blocks.data` or `atlas-derive` cycles through the registry; the SDK guard and the TDZ both depend on it). `declare const __MC_DEVPACK__: boolean` lives in `src/mods/devpack.d.ts`. `tsconfig.json` and
 `vitest.config.ts` include `mods/**` so pack tests type-check and run. The registry and pack types live under `src/mods`, `mods/` and `ids.json`; the bot SDK's
 `guard-plugin.ts` allow-list gains `src/mods` and `mods` (the SDK build failed with "outside the SDK allow-list"
 otherwise, proved).
@@ -143,7 +143,12 @@ cycle) so `requiredTextureNames`, `alphaModeFor` and `build-atlas` see them. Emp
 colour alone). **Top arrows:** measured on the real mesher, the top face's PNG up is **south** and PNG left is **west**,
 so facing **N draws the arrow toward the PNG bottom, E toward the right, S toward the top, W toward the left**; a rotated
 arrow is 7×8 and sits half a pixel off centre (accepted); a helper `rotatedIcon(icon, quarterTurns)` does the rotation.
-A facing row costs 12 tiles, an empty-only row 6, a plain row 1. The atlas has 1024 tiles and 480 are used, so the pack
+A facing row costs 12 tiles, an empty-only row 6, a plain row 1. Helpers in `src/mods/tiles.ts` build them (an author may also write rows by hand):
+`facingTiles(prefix, source, tint, icon): { tiles: FacingTiles; rows: Record<string, DerivedTexture> }` makes the 12 names
+`<prefix>_front`, `_side`, `_top_n`, `_top_e`, `_top_s`, `_top_w` and the same with `_empty`; `icon` is the front picture; the
+top arrows and the grey empty mark are built in. `emptyOnlyTiles(prefix, source, tint, icon)` makes the 6 names and `plainTile(name,
+source, tint, icon?)` the single row. For the test pack the **folder** is `mods/_test` and `PackDef.name` is `probe`; `name` is the key
+for saves, storage and tile prefixes (`probe_…`); `ids.json` is found by folder through the pack's own module. The atlas has 1024 tiles and 480 are used, so the pack
 check enforces `core + all compiled packs ≤ 1024` and prints the margin. Adding tiles moves every tile: **an atlas change
 needs the atlas re-upload at deploy** (spec B).
 
@@ -175,7 +180,12 @@ needs the atlas re-upload at deploy** (spec B).
   (`ACTIVE_PACKS` has none, as in production A) the row is hidden and the key is ignored**, so a world with no mod plays
   and looks as today. It ignores every key combination with Ctrl/Meta/Alt and never calls `preventDefault` (Ctrl+R / Cmd+R
   still reload the page); a saved binding that already holds KeyR keeps it (the new action gets an empty binding, the
-  existing `loadOptions` behaviour). The pure
+  existing `loadOptions` behaviour). `rotate` stays in the type `Action` and in `DEFAULT_KEYBINDINGS` (a `Record<Action,string>`),
+  so every player's stored options JSON gains `"rotate"` on the next save (accepted, invisible). **Both screens that list
+  actions hide it with no facing block**: the controls screen row and the Options screen's rebinding row (`options.ts` iterates
+  `ACTIONS`; it filters through `visibleActions(hasFacingBlocks)`). Tests pin that the controls rows, the Options rows and every
+  other binding equal the golden values, that `rotate` is ignored with no facing block, and that rebinding another action to
+  KeyR works without error. The pure
   `rotateKeyAction(event, state)` in `input-gate.ts` decides (not under the colour picker, not `e.repeat`, not frozen);
   `main.ts` calls `loop.rotateAimed()`, a new loop method (the aim is private). It acts only when the aimed block's
   `variant.facing !== null`, writes `facing = (facing + 1) % 4` keeping `empty`, using `world.setBlock` and
@@ -203,8 +213,10 @@ export type ResearchDef = { id: string; label: string; tier: number; needs: Ingr
   gets the existing dot (a test pins this).
 - **Level.** `researchLevel(owned, defs)` = max tier among owned research of the **calling pack** (0 when none); tiers need
   not be consecutive.
-- **Tabs.** `CRAFT_TABS` = core tabs + `<pack>:<id>` tabs of the packs on in this world; empty tabs are hidden; more
-  cards than a page paginate like existing tabs (the 10-card pin in `craft-model.test.ts` is updated, not bypassed).
+- **Tabs.** `CRAFT_TABS` = core tabs + `<pack>:<id>` tabs of the packs on in this world; empty tabs are hidden; a tab
+  with more cards scrolls like the existing craft panel (**no paging is added**; the 10-card cap in `craft-model.test.ts`
+  applies to core tabs only and is updated, not bypassed). `Inventory` gets a `setPacks(blocks, recipes, tabs)` method that
+  re-renders rows and tab buttons, resets the dots, and falls back to the first tab when the active tab disappears.
 - **Counted and crafted-only.** `COUNTED` and `CRAFTED_ONLY` are built from the **compiled** packs (`ACTIVE_PACKS`), not
   from the world's switches: so switching a pack off never turns `pea_shooter` into a free block. Effective
   `CRAFTED_ONLY` = core list + pack blocks with `craftedOnly` (default true); `itemOnly` blocks are counted and never
@@ -261,7 +273,7 @@ export type ModInstance = {
 	onCraft?(e: { playerId: number; recipeId: string; kind: 'block' | 'pickaxe' | 'research' }): void;
 	onJoin?(p: ModPlayer): void;       // solo: once at init for me()
 	onLeave?(p: ModPlayer): void;
-	dispose?(): void;                  // the host also clears this mod's HUD line, bar and merge-toasts
+	dispose?(): void;                  // the host also clears this mod's HUD line, bar and merge-toasts; the host also exposes notifyCraft(playerId, recipeId, kind), called after applyCraft
 };
 export type EditKind = 'place' | 'mine' | 'replace' | 'rotate' | 'blast' | 'mod' | 'world';
 export type BlockEdit = { x: number; y: number; z: number; oldId: number; newId: number; kind: EditKind }
@@ -273,7 +285,7 @@ export type ModPlayer = { id: number; key: string; name: string; x: number; y: n
 
 | Group | Members |
 |---|---|
-| Reads | `block(x,y,z)` (id, or **−1 when the chunk is not loaded**; never generates); `isLoaded(x,z)`; `isSolid(x,y,z)` (false when unloaded); `surfaceY(x,z)` (−1 when unloaded; scans down from the top with the non-generating read, up to 256 reads, cached per column per tick); `blockInfo(id): { name; hardness; solid; liquid; transparent }`; `name(id)`, `idOf(name)`; `height`; `dx(ax,bx)` wrapped east–west delta and `canonX(x)`: positions are canonical, never use `\|dx\|` on raw x |
+| Reads | `block(x,y,z)` (id, or **−1 when the chunk is not loaded**; never generates); `isLoaded(x,z)`; `isSolid(x,y,z)` (false when unloaded); `surfaceY(x,z)` (−1 when unloaded; the first solid block scanning down from the top, leaves included; up to 256 non-generating reads, about 0.45 µs per call, no cache); `blockInfo(id): { name; hardness; solid; liquid; transparent }`; `name(id)`, `idOf(name)`; `height`; `dx(ax,bx)` wrapped east–west delta and `canonX(x)`: positions are canonical, never use `\|dx\|` on raw x |
 | Variants | `variant(id): { base; facing; empty } \| null`; `withVariant(id, { facing?, empty? }): number` |
 | Writes | `setBlock(x,y,z,id): boolean`; `setBlocks(cells: {x,y,z,id}[]): number` (≤ 512 cells per call, ≤ 2048 per tick; returns how many applied). Refused: unloaded cell, out of the world, bedrock, **any cell whose old or new id is 1009**, `editGuard` refusal, a solid block inside a player (using `nearImageX` on wrap worlds). Lamp ids register their light |
 | Tracked | `tracked(): Iterable<{x,y,z,id}>`: every block of the pack's tracked rows in this world (§7.3) |
@@ -312,7 +324,7 @@ shows the toast. It cannot write elsewhere.
 - **Zero cost without a pack.** `World.setBlock`/`setBlockFlow` read the old id and build the event **only when a listener
   exists**; with no pack enabled in the world the host registers no listener, builds no tracked index and no queue (the
   index is built on the first switch-on, from `world.modifiedChunks()`, and rebuilt the same way when a pack is switched
-  on later: about 6 ms per 100 chunks). `npm run bench` runs before and after the funnel slice and must not regress.
+  on later: about 6 ms per 100 chunks). `npm run perf:bench` (headless, under `xvfb-run`, §10) and a node micro-benchmark `scripts/funnel-bench.ts` (1e6 `setBlock`/`setBlockFlow` calls with no listener) run before and after the funnel slice. **Limits:** the micro-benchmark may not exceed baseline + 5 % (measured: 127 ns per call at baseline, 127–128 ns with the listener-length check); the bench's p95 frame time may not exceed baseline + 10 % (software rendering: compare only against a baseline taken the same way).
 - **Tracked index.** Keyed by **row** (a variant change at a position is not an add or remove). Built once after
   `applySave` from `world.modifiedChunks()` (a scan at `ensureChunk` would see generated terrain before the save is
   applied), then updated synchronously from the funnel; `onTracked` is delivered later with the queue. In solo every
@@ -320,8 +332,11 @@ shows the toast. It cannot write elsewhere.
   neighbours read −1**; mods must treat −1 as blocked and pause what depends on unloaded ground. Measured: a flag-table
   scan of one 256-high chunk is 0.09 ms, 100 chunks 6 ms.
 - **Craft hook.** `applyCraft` calls `host.onCraft`.
-- **Treasure funnel (solo only).** The same listener clears `player.treasure` whenever the treasure cell stops being 1009
-  and sets it when 1009 is placed. In multiplayer the `KingdomStore` owns the treasure; this code is off there.
+- **Treasure bookkeeping (solo only, no listener).** The treasure works with the pack **off**, so it cannot depend on the
+  host's listener (there is none then). Direct hooks in the loop paths that already know the id keep `player.treasure`
+  right: `placeBlock` and `replaceBlock` (set it when 1009 is placed; clear it when 1009 is replaced), `updateMining` (clears it
+  when the treasure is mined), `setCell`/`loseTreasure` (clear it). In multiplayer the `KingdomStore` owns the treasure and
+  these hooks are off. A test: pack on, place, pack off, mine back, pack on → `treasure()` is correct.
 
 ### 7.4 Browser host (`src/mods/host-browser.ts`)
 
@@ -429,12 +444,15 @@ Each test must be shown **red on a broken build** at gate 2 and at verify:
   "Mods"). The same values are asserted in-process with the test pack compiled but **off** in the world (rows, tabs,
   recipes, badges, sounds). A world that never had a pack writes a byte-identical meta record, cloud body and autosave
   snapshot (no `mods`, `research`, `treasure` key, not even null). With no listener, `World.setBlock` does no extra work
-  (no old-id read, no allocation). With no pack enabled the host registers no listener and builds no index.
+  (no old-id read, no allocation). With no pack enabled the host registers no listener and builds no index. Also pinned: the
+  sha256 of `public/atlas.json` and `public/atlas.png` built without the flag; the F3 overlay text; no `console` output at boot;
+  the SDK's `blockNames()` output (in `packages/minicraft-bot`'s own suite); the Esc-menu items through the pure function
+  `pauseMenuItems(hasPacks)` against the Playwright-captured golden. `npm test` runs both vitest projects.
 - **Unknown ids (production path).** A save that names a pack, or contains an id above every dev id (65500), loads: the
   unknown id reads `undefined` in `BLOCKS`, draws nothing, `enabled` keeps the name, nothing throws (vitest's dense array
   would hide this at lower ids, so the test uses 65500).
-- **Catalog script.** `tsx scripts/gen-server-catalog.ts --check` computes, compares with `catalog_gen.go`, exits 1 on a
-  difference and **never writes**; its subprocess test goes red when a pack id is added to the core rows or the Go file
+- **Catalog script.** `tsx scripts/gen-server-catalog.ts --check [--file <path>]` computes, compares with `catalog_gen.go` (or the
+  given file, so the red test edits a temp copy and never the tracked file), exits 1 on a difference and **never writes**; its subprocess test goes red when a pack id is added to the core rows or the Go file
   is edited.
 - **Bots:** `blockNames()` hides variants and itemOnly blocks (tested in the root vitest, which has the test pack, because
   the SDK suites run without it); `bot-world.test.ts:241` is updated; the SDK builds (`npm run test:bot`) with the new

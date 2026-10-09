@@ -5,13 +5,14 @@
  *
  * Keyed exactly like `fields.json`: golden message names, with `edit` (client → server) distinct
  * from `edit-out` (server → client, the same "t" but a different Go/TS type), and nested structs
- * keyed by path (`welcome.world`, `welcome.spawn`, `welcome.players`, `worlds-row.online`).
+ * keyed by path (`welcome.world`, `welcome.spawn`, `welcome.players`, `worlds-row.online`, `welcome.kingdoms`).
  *
  * `fields<T>()(...)` only compiles when the argument list names every key of `T` and no other, so
  * this file cannot drift from the TS types it lists — the two test files read `WIRE_FIELDS`
  * instead of keeping their own copies.
  */
 import type {
+	DenyMsg,
 	EditMsg,
 	EditOut,
 	ErrorMsg,
@@ -20,6 +21,9 @@ import type {
 	GeoTag,
 	Hello,
 	Join,
+	Kingdom,
+	KingdomGoneMsg,
+	KingdomMsg,
 	Left,
 	LeavingMsg,
 	OnlinePlayer,
@@ -50,6 +54,8 @@ function fields<T>() {
 
 /** The fields of a tag, shared by the three messages that nest one. */
 const GEO_TAG = fields<GeoTag>()('id', 'type', 'key', 'box', 'visible', 'label', 'tagger', 'by', 'rev', 'created', 'updated', 'data');
+/** The fields of a kingdom, shared by `welcome.kingdoms` and `kingdom`. */
+const KINGDOM = fields<Kingdom>()('owner', 'name', 'skin', 'x', 'y', 'z', 'box', 'created');
 
 export const WIRE_FIELDS: Record<string, readonly string[]> = {
 	hello: fields<Hello>()('t', 'world', 'name', 'skin', 'bid', 'proto', 'gen', 'resume', 'ver', 'bot', 'tags'),
@@ -61,7 +67,7 @@ export const WIRE_FIELDS: Record<string, readonly string[]> = {
 	leaving: fields<LeavingMsg>()('t', 'secondsLeft', 'by'),
 	voice: fields<VoiceMsg>()('t', 'to', 'by', 'kind', 'data'),
 	vstate: fields<VstateMsg>()('t', 'on', 'ready', 'by'),
-	welcome: fields<Welcome>()('t', 'you', 'world', 'spawn', 'extras', 'players', 'seq', 'catalogMax', 'tags'),
+	welcome: fields<Welcome>()('t', 'you', 'world', 'spawn', 'extras', 'players', 'seq', 'catalogMax', 'tags', 'kingdoms', 'youKey'),
 	'edit-out': fields<EditOut>()('t', 'seq', 'by', 'cid', 'ops'),
 	tick: fields<Tick>()('t', 'poses'),
 	join: fields<Join>()('t', 'id', 'name', 'skin', 'bot'),
@@ -73,6 +79,9 @@ export const WIRE_FIELDS: Record<string, readonly string[]> = {
 	tags: fields<TagsMsg>()('t', 'tags', 'last'),
 	tag: fields<TagMsg>()('t', 'tag'),
 	'tag-gone': fields<TagGoneMsg>()('t', 'id'),
+	kingdom: fields<KingdomMsg>()('t', 'kingdom'),
+	'kingdom-gone': fields<KingdomGoneMsg>()('t', 'owner'),
+	deny: fields<DenyMsg>()('t', 'cid', 'cells'),
 	'worlds-row': fields<WorldListing>()('uuid', 'name', 'mustMine', 'createdAt', 'online'),
 	'welcome.world': fields<WorldInfo>()('uuid', 'name', 'seed', 'gen', 'height', 'mustMine'),
 	'welcome.spawn': fields<Spawn>()('mode', 'x', 'y', 'z', 'yaw', 'pitch', 'target'),
@@ -82,4 +91,6 @@ export const WIRE_FIELDS: Record<string, readonly string[]> = {
 	'tag-ack.tag': GEO_TAG,
 	'tags.tags': GEO_TAG,
 	'tag.tag': GEO_TAG,
+	'welcome.kingdoms': KINGDOM,
+	'kingdom.kingdom': KINGDOM,
 };

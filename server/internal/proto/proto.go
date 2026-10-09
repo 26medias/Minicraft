@@ -60,6 +60,10 @@ const (
 	TTags    = "tags"
 	TTag     = "tag"
 	TTagGone = "tag-gone"
+	// Kingdoms (kingdoms spec §5), server → client only.
+	TKingdom     = "kingdom"
+	TKingdomGone = "kingdom-gone"
+	TDeny        = "deny"
 )
 
 // Spawn modes (spec §7.2).
@@ -224,6 +228,12 @@ type Welcome struct {
 	CatalogMax int             `json:"catalogMax"`
 	// Tags is the geotag limits, sent only to a client whose hello had tags: true.
 	Tags *TagLimits `json:"tags,omitempty"`
+	// Kingdoms is every kingdom of the world (kingdoms spec §5). Never nil: always an array, so a
+	// client tells this server from an old one (which sends no kingdoms) by the field's presence.
+	Kingdoms []Kingdom `json:"kingdoms"`
+	// YouKey is the receiver's own NameKey: the client matches its kingdom by it, never by a key it
+	// computes (JS and Go case-fold some names differently).
+	YouKey string `json:"youKey"`
 }
 
 type WorldInfo struct {
@@ -350,6 +360,40 @@ type TagMsg struct {
 type TagGone struct {
 	T  string `json:"t"`
 	ID int64  `json:"id"`
+}
+
+// Kingdom is one kingdom as it travels (kingdoms spec §4.2). Owner is the owner's NameKey; Name and
+// Skin are the owner's display name and skin when the treasure was placed. X, Y, Z is the treasure
+// cell; Box is [x0 y0 z0 x1 y1 z1], inclusive, x0 > x1 across the east–west seam. Created is unix ms.
+type Kingdom struct {
+	Owner   string   `json:"owner"`
+	Name    string   `json:"name"`
+	Skin    string   `json:"skin"`
+	X       int      `json:"x"`
+	Y       int      `json:"y"`
+	Z       int      `json:"z"`
+	Box     [6]int32 `json:"box"`
+	Created int64    `json:"created"`
+}
+
+// KingdomMsg announces a new (or moved) kingdom to everyone, before the edit that placed its treasure.
+type KingdomMsg struct {
+	T       string  `json:"t"`
+	Kingdom Kingdom `json:"kingdom"`
+}
+
+// KingdomGone ends a kingdom (its treasure cell changed), before the edit that changed it.
+type KingdomGone struct {
+	T     string `json:"t"`
+	Owner string `json:"owner"`
+}
+
+// Deny lists the cells of an edit batch's denied ops, sent to the sender only. It never closes the
+// connection.
+type Deny struct {
+	T     string   `json:"t"`
+	Cid   int64    `json:"cid"`
+	Cells [][3]int `json:"cells"`
 }
 
 // TagLimits is Welcome.Tags: the numbers of MaxTags… and MaxTagData.

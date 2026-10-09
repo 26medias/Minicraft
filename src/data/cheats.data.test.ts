@@ -37,6 +37,11 @@ describe('CHEATS (cheat codes spec §2, §6, §8)', () => {
 		}
 	});
 
+	it('no cheat grants the treasure block (kingdoms spec §3: one per player, from the server only)', () => {
+		// Catches a cheat row that hands out treasure blocks: every one would be a second kingdom key.
+		for (const c of CHEATS) for (const g of c.grants) if (g.kind === 'block') expect(g.name, c.id).not.toBe('treasure_block');
+	});
+
 	it('normalised codes and aliases are non-empty and unique across rows (catches a new row shadowing an old one)', () => {
 		const all = CHEATS.flatMap(cheatKeys);
 		for (const k of all) expect(k).not.toBe('');

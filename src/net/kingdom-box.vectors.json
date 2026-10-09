@@ -1,0 +1,41 @@
+{
+	"boxes": [
+		{"name": "interior", "centre": [100, 64, 200], "height": 256, "box": [85, 49, 185, 115, 79, 215]},
+		{"name": "seam box centred at 505", "centre": [505, 64, 100], "height": 256, "box": [490, 49, 85, 8, 79, 115]},
+		{"name": "box centred at x=3 crosses the seam westward", "centre": [3, 64, 100], "height": 256, "box": [500, 49, 85, 18, 79, 115]},
+		{"name": "centred at 511", "centre": [511, 64, 100], "height": 256, "box": [496, 49, 85, 14, 79, 115]},
+		{"name": "centred at 0", "centre": [0, 64, 100], "height": 256, "box": [497, 49, 85, 15, 79, 115]},
+		{"name": "centred at 15: x0 is exactly 0, no seam", "centre": [15, 64, 100], "height": 256, "box": [0, 49, 85, 30, 79, 115]},
+		{"name": "centred at 496: x1 is exactly 511, no seam", "centre": [496, 64, 100], "height": 256, "box": [481, 49, 85, 511, 79, 115]},
+		{"name": "centred at 497: x1 wraps to 0", "centre": [497, 64, 100], "height": 256, "box": [482, 49, 85, 0, 79, 115]},
+		{"name": "y clamped at 5 (bedrock side)", "centre": [100, 5, 200], "height": 256, "box": [85, 0, 185, 115, 20, 215]},
+		{"name": "y clamped at 0", "centre": [100, 0, 200], "height": 256, "box": [85, 0, 185, 115, 15, 215]},
+		{"name": "y clamped at 250 (sky side)", "centre": [100, 250, 200], "height": 256, "box": [85, 235, 185, 115, 255, 215]},
+		{"name": "y clamped at 255", "centre": [100, 255, 200], "height": 256, "box": [85, 240, 185, 115, 255, 215]},
+		{"name": "y clamped by a 384-tall world at 380", "centre": [100, 380, 200], "height": 384, "box": [85, 365, 185, 115, 383, 215]},
+		{"name": "y not clamped at 300 in a 384-tall world", "centre": [100, 300, 200], "height": 384, "box": [85, 285, 185, 115, 315, 215]},
+		{"name": "z clamped at 4", "centre": [100, 64, 4], "height": 256, "box": [85, 49, 0, 115, 79, 19]},
+		{"name": "z clamped at 509", "centre": [100, 64, 509], "height": 256, "box": [85, 49, 494, 115, 79, 511]},
+		{"name": "corner: seam, y and z all clamped", "centre": [508, 2, 510], "height": 256, "box": [493, 0, 495, 11, 17, 511]}
+	],
+	"overlaps": [
+		{"name": "touching faces on x (115 | 116)", "a": [85, 49, 85, 115, 79, 115], "b": [116, 49, 85, 146, 79, 115], "overlap": false},
+		{"name": "one shared column of cells on x (115 = 115)", "a": [85, 49, 85, 115, 79, 115], "b": [115, 49, 85, 145, 79, 115], "overlap": true},
+		{"name": "one shared cell (corner)", "a": [85, 49, 185, 115, 79, 215], "b": [115, 79, 215, 145, 109, 245], "overlap": true},
+		{"name": "touching corners only (diagonal, no shared cell)", "a": [85, 49, 185, 115, 79, 215], "b": [116, 80, 216, 146, 110, 246], "overlap": false},
+		{"name": "touching across the seam (seam box 490..8 | 9..39)", "a": [490, 49, 85, 8, 79, 115], "b": [9, 49, 85, 39, 79, 115], "overlap": false},
+		{"name": "touching across the seam the other way (459..489 | 490..8)", "a": [459, 49, 85, 489, 79, 115], "b": [490, 49, 85, 8, 79, 115], "overlap": false},
+		{"name": "touching at the seam itself (481..511 | 0..30)", "a": [481, 49, 85, 511, 79, 115], "b": [0, 49, 85, 30, 79, 115], "overlap": false},
+		{"name": "overlapping across the seam (490..8 and 8..38)", "a": [490, 49, 85, 8, 79, 115], "b": [8, 49, 85, 38, 79, 115], "overlap": true},
+		{"name": "overlapping across the seam (490..8 and 500..18)", "a": [490, 49, 85, 8, 79, 115], "b": [500, 49, 85, 18, 79, 115], "overlap": true},
+		{"name": "two seam boxes overlap", "a": [490, 49, 85, 8, 79, 115], "b": [495, 49, 85, 13, 79, 115], "overlap": true},
+		{"name": "overlapping at the seam itself (482..0 and 0..30)", "a": [482, 49, 85, 0, 79, 115], "b": [0, 49, 85, 30, 79, 115], "overlap": true},
+		{"name": "y-disjoint (49..79 | 80..110)", "a": [85, 49, 85, 115, 79, 115], "b": [85, 80, 85, 115, 110, 115], "overlap": false},
+		{"name": "y-overlapping by one", "a": [85, 49, 85, 115, 79, 115], "b": [85, 79, 85, 115, 109, 115], "overlap": true},
+		{"name": "z-touching", "a": [85, 49, 85, 115, 79, 115], "b": [85, 49, 116, 115, 79, 146], "overlap": false},
+		{"name": "z-overlapping by one", "a": [85, 49, 85, 115, 79, 115], "b": [85, 49, 115, 115, 79, 145], "overlap": true},
+		{"name": "same x and z, y clamped boxes overlap", "a": [85, 0, 85, 115, 15, 115], "b": [85, 5, 85, 115, 35, 115], "overlap": true},
+		{"name": "far apart", "a": [85, 49, 85, 115, 79, 115], "b": [285, 49, 85, 315, 79, 115], "overlap": false},
+		{"name": "opposite side of the world, no false wrap", "a": [490, 49, 85, 8, 79, 115], "b": [235, 49, 85, 265, 79, 115], "overlap": false}
+	]
+}

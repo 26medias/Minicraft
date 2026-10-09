@@ -666,6 +666,9 @@ func (w *World) welcome(p *Player, s Sender, spawn proto.Spawn, pre *preSnapshot
 		Seq:        seq,
 		CatalogMax: proto.CatalogMax,
 		Tags:       limits,
+		// Kingdoms spec §5: always an array (never null); the kingdoms task fills it.
+		Kingdoms: []proto.Kingdom{},
+		YouKey:   p.NameKey,
 	})
 	if !s.Send(msg) {
 		return false

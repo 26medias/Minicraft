@@ -30,11 +30,12 @@ describe('extra blocks (spec §6)', () => {
 	it('BLOCKS stays dense and id-aligned up to the extras; the gap is tombstones', () => {
 		// Catches dense() being fed without EXTRA_BLOCKS (BLOCK_BY_NAME.big_tnt undefined)
 		// and a gap filled with anything that could render or be picked.
-		expect(BLOCKS.length).toBe(1009);
+		expect(BLOCKS.length).toBe(1010);
 		for (let i = 0; i < BLOCKS.length; i++) expect(BLOCKS[i].id).toBe(i);
 		expect(BLOCKS[1000].name).toBe('big_tnt');
 		expect(BLOCKS[1001].name).toBe('mega_tnt');
 		expect(BLOCKS.slice(1004, 1009).map((b) => b.name)).toEqual(['fireworks', 'tunnel_tnt', 'block_bomb', 'flatten_tnt', 'lake_tnt']);
+		expect(BLOCKS[1009].name).toBe('treasure_block');
 		const maxCatalog = Math.max(...Object.values(catalogIds));
 		for (let i = maxCatalog + 1; i < EXTRA_ID_START; i++) {
 			expect(BLOCKS[i].retired).toBe(true);
@@ -91,5 +92,20 @@ describe('pad blocks (toys spec §2, §3.1, §3.2)', () => {
 	it('exactly the two pads carry a pad field', () => {
 		// Catches a stray pad field on another row (every landing on it would bounce or launch him).
 		expect(BLOCKS.filter((b) => b.pad).map((b) => [b.name, b.pad])).toEqual([['slime_pad', 'slime'], ['launch_pad', 'launch']]);
+	});
+});
+
+describe('treasure block (kingdoms spec §3)', () => {
+	it('is 1009, basics, a solid opaque glowing cube with hardness 1 and its own derived texture', () => {
+		// Catches a renumbered treasure (the server's TreasureID and every saved kingdom key on 1009), a
+		// non-solid or translucent row, a treasure that does not glow (the kid must find it again) and a
+		// texture name build-atlas cannot find.
+		expect(BLOCKS[1009]).toMatchObject({
+			id: 1009, name: 'treasure_block', label: 'Treasure Block', solid: true, transparent: false, translucent: false,
+			group: 'basics', hardness: 1, lightLevel: 10, lightFilter: 15, liquid: 'none',
+		});
+		expect(BLOCKS[1009].textures).toEqual({ kind: 'uniform', all: 'treasure_block' });
+		expect(BLOCKS[1009].tnt).toBeUndefined();
+		expect(BLOCKS[1009].pad).toBeUndefined();
 	});
 });

@@ -10,8 +10,12 @@ import {
 	welcomePose,
 	TAG_ERR_CODES,
 	type EditOut,
+	type DenyMsg,
 	type GeoTag,
 	type Hello,
+	type Kingdom,
+	type KingdomGoneMsg,
+	type KingdomMsg,
 	type Op,
 	type PlayerInfo,
 	type TagAckMsg,
@@ -24,6 +28,7 @@ import {
 } from './protocol';
 import { WIRE_FIELDS } from './wire-fields';
 import { boxError } from './geotag-box';
+import { kingdomBox } from './kingdom-box';
 
 const GO_TESTDATA = 'server/internal/proto/testdata';
 
@@ -65,6 +70,9 @@ describe('T1: Go golden messages parse with the TS types, field for field', () =
 		'msg-tags.json',
 		'msg-tag.json',
 		'msg-tag-gone.json',
+		'msg-kingdom.json',
+		'msg-kingdom-gone.json',
+		'msg-deny.json',
 	];
 	const cases: Record<string, readonly string[]> = {};
 	for (const file of files) cases[file] = WIRE_FIELDS[goldenKeyFromFile(file)];
@@ -93,6 +101,9 @@ describe('T1: Go golden messages parse with the TS types, field for field', () =
 		expect(keysOf(golden<TagAckMsg>('msg-tag-ack.json').tag)).toEqual([...WIRE_FIELDS['tag-ack.tag']].sort());
 		expect(keysOf(golden<TagsMsg>('msg-tags.json').tags[0])).toEqual([...WIRE_FIELDS['tags.tags']].sort());
 		expect(keysOf(golden<TagMsg>('msg-tag.json').tag)).toEqual([...WIRE_FIELDS['tag.tag']].sort());
+		expect(w.kingdoms!.length).toBeGreaterThan(0);
+		expect(keysOf(w.kingdoms![0])).toEqual([...WIRE_FIELDS['welcome.kingdoms']].sort());
+		expect(keysOf(golden<KingdomMsg>('msg-kingdom.json').kingdom)).toEqual([...WIRE_FIELDS['kingdom.kingdom']].sort());
 	});
 
 	it('values carry the types the TS side expects', () => {
@@ -152,10 +163,35 @@ describe('geotag wire (geotags spec §3.1, §3.5)', () => {
 	});
 });
 
+describe('kingdom wire (kingdoms spec §5)', () => {
+	it('the golden kingdom is a seam kingdom whose box is kingdomBox of its treasure cell', () => {
+		// Catches a Go Box that is not the [x0,y0,z0,x1,y1,z1] order the TS side reads, and x/y/z swapped.
+		const k = golden<KingdomMsg>('msg-kingdom.json').kingdom as Kingdom;
+		expect(k.box).toEqual(kingdomBox(k.x, k.y, k.z, 256));
+		expect(k.box[0]).toBeGreaterThan(k.box[3]);
+		expect(boxError(k.box, 256)).toBeNull();
+		for (const f of ['owner', 'name', 'skin'] as const) expect(typeof k[f]).toBe('string');
+		expect(Number.isSafeInteger(k.created)).toBe(true);
+	});
+
+	it('welcome carries kingdoms (an array) and youKey; kingdom-gone an owner; deny a cid and [x,y,z] cells', () => {
+		const w = golden<Welcome>('msg-welcome.json');
+		expect(Array.isArray(w.kingdoms)).toBe(true);
+		expect(typeof w.youKey).toBe('string');
+		expect(w.youKey).not.toBe('');
+		expect(typeof golden<KingdomGoneMsg>('msg-kingdom-gone.json').owner).toBe('string');
+		const d = golden<DenyMsg>('msg-deny.json');
+		expect(typeof d.cid).toBe('number');
+		expect(d.cells.length).toBeGreaterThan(0);
+		for (const c of d.cells) expect(c).toHaveLength(3);
+	});
+});
+
 describe('protocol constants (spec §5)', () => {
-	it('CLIENT_VERSION is 2 and POS_EVERY_MS is 100', () => {
-		// 2: planet worlds (gen 4, east–west wrap). The server's MC_MIN_CLIENT is raised to 2 with the site deploy (planet spec §4).
-		expect(CLIENT_VERSION).toBe(2);
+	it('CLIENT_VERSION is 3 and POS_EVERY_MS is 100', () => {
+		// 2: planet worlds (gen 4, east–west wrap). 3: kingdoms (a client that ignores `deny` would drift; the server's
+		// MC_MIN_CLIENT is raised to 3 at the kingdoms rollout, kingdoms spec §5).
+		expect(CLIENT_VERSION).toBe(3);
 		expect(POS_EVERY_MS).toBe(100);
 	});
 

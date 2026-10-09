@@ -20,7 +20,7 @@ import { updateLightsForBlockChange } from '../engine/world/lighting';
 import { RENDER_SPACE } from '../engine/render/render-space';
 import { STREAM_PAUSE_EYE_Y } from '../engine/world/planet-view';
 import { LiquidScheduler } from './liquid-scheduler';
-import { chunkIndex, WORLD_CHUNKS_Z, chunkDistX, nearImageX } from '../engine/world/coords';
+import { chunkIndex, WORLD_CHUNKS_Z, chunkDistX, nearImageX, worldToChunk } from '../engine/world/coords';
 import { planFrame, chebyshev, budgetFor, MESH_RADIUS, UNMOUNT_RADIUS, DATA_RADIUS } from './chunk-scheduler';
 import { areaBounds, areaCells, inHeldZone, isMultiBlock, isRemovableId, miningDuration, removableCellsBy, type AreaBounds } from './tools';
 import type { PickaxeTier } from '../data/crafting.data';
@@ -681,10 +681,10 @@ export class GameLoop {
 		if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || !Number.isInteger(id) || BLOCKS[id] === undefined) return 'refused';
 		const r = this.world.resolve(x, y, z);
 		if (!r) return 'refused';
-		const cx = Math.floor(r.x / 16), cz = Math.floor(r.z / 16);
+		const { cx, cz, lx, lz } = worldToChunk(r.x, r.z);
 		const chunk = this.world.getChunk(cx, cz);
 		if (!chunk) return 'refused'; // never generate a chunk for a mod
-		const oldId = chunk.get(r.x - cx * 16, r.y, r.z - cz * 16);
+		const oldId = chunk.get(lx, r.y, lz);
 		if (id === TREASURE_ID || oldId === TREASURE_ID || id === BEDROCK_ID || oldId === BEDROCK_ID) return 'refused';
 		if (this.world.editGuard && !this.world.editGuard(r.x, r.y, r.z)) return 'refused';
 		if (isSolid(id) && cellInBox(nearImageX(r.x, this.player.position[0], this.world.wraps), r.y, r.z, playerBox(this.player.position))) return 'refused';

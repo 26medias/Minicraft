@@ -1612,7 +1612,7 @@ async function main() {
 				// count refusal, the world write and the count update; the loop's placeBlock /
 				// replaceBlock fire onWorldMutated, which marks the save dirty.
 				const placing = player.hotbar[player.selected];
-				const placed = tryPlace({ loop, world, player, hit, shift: e.shiftKey, mustMine, lampColor: opts.currentLightColor });
+				const placed = tryPlace({ loop, world, player, hit, shift: e.shiftKey, mustMine, lampColor: opts.currentLightColor, yaw: cam.yaw });
 				if (placed.ok) {
 					syncHotbar();
 					if (placing !== undefined) gameAudio?.placed(placing);

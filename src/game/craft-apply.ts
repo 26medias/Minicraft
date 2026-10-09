@@ -1,7 +1,8 @@
-import { AIR, BLOCKS, BLOCK_BY_NAME, type BlockId } from '../data/blocks.data';
+import { AIR, BLOCK_BY_NAME, type BlockId } from '../data/blocks.data';
 import type { Inventory, PlayerTools } from '../data/crafting.data';
 import type { Recipe } from '../data/recipes.data';
 import { canCraft, craft } from './crafting';
+import { itemNameOf } from '../mods/variants';
 import { countOf, needsCount } from './inventory';
 
 /**
@@ -15,7 +16,7 @@ export function craftedBlockSlot(hotbar: BlockId[], selected: number, id: BlockI
 	if (holding >= 0) return holding;
 	const empty = hotbar.indexOf(AIR);
 	if (empty >= 0) return empty;
-	const greyed = hotbar.findIndex((b, i) => i !== selected && needsCount(b, mustMine) && countOf(inv, BLOCKS[b].name) === 0);
+	const greyed = hotbar.findIndex((b, i) => i !== selected && needsCount(b, mustMine) && countOf(inv, itemNameOf(b)) === 0);
 	return greyed >= 0 ? greyed : selected;
 }
 

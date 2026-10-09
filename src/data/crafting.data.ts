@@ -1,3 +1,5 @@
+import type { PackDef } from '../mods/types';
+
 /**
  * Crafting: constants and the save-side shapes of counts and tools (spec §2, §10).
  * Later phases add the counted-block list, pickaxe table and mining floors here.
@@ -34,6 +36,24 @@ export const WORLDGEN_BLOCKS: readonly string[] = Object.freeze([
 
 /** Spec §3: blocks that only crafting makes, plus the treasure block, which only the multiplayer grant gives (kingdoms spec §3.1). They need a count to place in every world. */
 export const CRAFTED_ONLY: readonly string[] = Object.freeze(['big_tnt', 'mega_tnt', 'fireworks', 'tunnel_tnt', 'block_bomb', 'flatten_tnt', 'lake_tnt', 'slime_pad', 'launch_pad', 'treasure_block']);
+
+/**
+ * Mod system spec §5: the names a set of packs adds to the counted set: every ingredient of its recipes and research,
+ * the block each recipe makes, and every itemOnly block (a mob drop is counted even when no recipe uses it).
+ * Built from the COMPILED packs, never from the switches of a world, so switching a pack off cannot make a block free.
+ */
+export function packCountedNames(packs: readonly PackDef[]): string[] {
+	return packs.flatMap((p) => [
+		...[...p.research, ...p.recipes].flatMap((r) => r.needs.flatMap((n) => n.anyOf)),
+		...p.recipes.flatMap((r) => (r.output.kind === 'block' ? [r.output.name] : [])),
+		...p.blocks.filter((b) => b.itemOnly).map((b) => b.name),
+	]);
+}
+
+/** Mod system spec §5: the pack blocks that need a count to place in every world (`craftedOnly`, default true). */
+export function packCraftedOnly(packs: readonly PackDef[]): string[] {
+	return packs.flatMap((p) => p.blocks.filter((b) => b.craftedOnly !== false).map((b) => b.name));
+}
 
 export type PickaxeTier = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
 /** `bonus` is a fraction (0.15 = +15 %). `area`: w × h on the hit face, `d` cells deep away from the player. */

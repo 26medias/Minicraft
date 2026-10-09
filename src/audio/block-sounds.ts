@@ -29,7 +29,7 @@ const cache = new Map<number, BlockSound>();
 export function blockSound(def: BlockDef): BlockSound {
 	let s = cache.get(def.id);
 	if (!s) {
-		s = def.sound ?? soundByName(def.name);
+		s = def.sound ?? soundByName(def.variantOf ?? def.name); // a variant sounds like its row (mod system spec §4)
 		cache.set(def.id, s);
 	}
 	return s;

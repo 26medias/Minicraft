@@ -5,6 +5,8 @@ import { pickaxeIconName } from '../data/atlas-derive';
 import { countOf, isCraftedOnly, needsCount, needsCountName } from '../game/inventory';
 import { canCraft, haveOf } from '../game/crafting';
 import { normalizeCode } from '../game/cheats';
+import { packOf } from '../mods/registry';
+import { isItemOnly, itemNameOf } from '../mods/variants';
 
 export type InventoryTab = 'blocks' | 'craft';
 
@@ -154,11 +156,12 @@ export type TileView = { visible: boolean; badge: string | null; dimmed: boolean
  * but still assignable.
  */
 export function blockTileView(def: BlockDef, inv: Inventory, mustMine: boolean): TileView {
-	const n = countOf(inv, def.name);
+	const item = def.variantOf ?? def.name; // a variant is counted under its row's item
+	const n = countOf(inv, item);
 	return {
-		visible: !(isCraftedOnly(def.name) && n === 0),
+		visible: !(isCraftedOnly(item) && n === 0),
 		badge: n > 0 ? badgeText(n) : null,
-		dimmed: n === 0 && needsCountName(def.name, mustMine),
+		dimmed: n === 0 && needsCountName(item, mustMine),
 	};
 }
 
@@ -168,7 +171,7 @@ export type HotbarBadge = { text: string; grey: boolean };
 export function hotbarBadges(hotbar: BlockId[], inv: Inventory, mustMine: boolean): Array<HotbarBadge | null> {
 	return hotbar.map((id) => {
 		if (id === AIR || !BLOCKS[id] || !needsCount(id, mustMine)) return null;
-		const n = countOf(inv, BLOCKS[id].name);
+		const n = countOf(inv, itemNameOf(id));
 		return { text: badgeText(n), grey: n === 0 };
 	});
 }
@@ -200,9 +203,16 @@ const ORE_VARIANT = /^(deepslate|nether)_/;
  * their hardness), with each deepslate/nether variant right after its plain ore — a kid looking for
  * his diamonds finds all of them in one place. The raw metal blocks follow. BASICS keeps hand order;
  * other rows sort by label.
+ * Mod system spec §4: a pack row is listed once, by its base item (no `variantOf` block, no `itemOnly` drop), and a block
+ * of a pack that is off in this world is left out. `isPackOn` takes the pack's name; the default is every pack on (S8 passes the world's).
  */
-export function inventoryRows(blocks: readonly BlockDef[], group: string): BlockDef[] {
-	const live = blocks.filter((b) => b && b.id !== AIR && !b.retired);
+export function inventoryRows(blocks: readonly BlockDef[], group: string, isPackOn: (pack: string) => boolean = () => true): BlockDef[] {
+	const listed = (b: BlockDef): boolean => {
+		if (b.variantOf !== undefined || isItemOnly(b.id)) return false;
+		const pack = packOf(b.id);
+		return pack === undefined || isPackOn(pack.name);
+	};
+	const live = blocks.filter((b) => b && b.id !== AIR && !b.retired && listed(b));
 	const isOre = (b: BlockDef) => b.name.endsWith('_ore');
 	if (group === 'ore') {
 		const key = (b: BlockDef) => b.name.replace(ORE_VARIANT, '');

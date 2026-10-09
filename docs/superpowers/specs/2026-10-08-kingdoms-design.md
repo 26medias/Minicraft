@@ -66,7 +66,7 @@ Mining your own treasure block gives +1 through the normal mining path, so the c
 also clamped to at most 1 wherever the inventory is loaded.
 
 - **Hotbar:** when the grant gives the block, it is also put on the hotbar, the way a crafted result is
-  (`craft-apply`): the selected slot if it is empty, else the first empty slot, else the selected slot. A 7-year-old
+  (`craftedBlockSlot` in `craft-apply.ts`, with its own slot rule). A 7-year-old
   will not find it in the inventory from a toast alone.
 - **First-time hint:** at join, when the count is 1 and the player owns no kingdom, a toast in the player's colour
   says *"You have a Treasure Block! Place it to make your kingdom."* It shows once per session. When the player's own

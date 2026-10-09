@@ -1,4 +1,9 @@
 {
+	"deny": [
+		"cells",
+		"cid",
+		"t"
+	],
 	"edit": [
 		"cid",
 		"ops",
@@ -52,6 +57,24 @@
 		"name",
 		"skin",
 		"t"
+	],
+	"kingdom": [
+		"kingdom",
+		"t"
+	],
+	"kingdom-gone": [
+		"owner",
+		"t"
+	],
+	"kingdom.kingdom": [
+		"box",
+		"created",
+		"name",
+		"owner",
+		"skin",
+		"x",
+		"y",
+		"z"
 	],
 	"leaving": [
 		"by?",
@@ -172,13 +195,25 @@
 	"welcome": [
 		"catalogMax",
 		"extras",
+		"kingdoms",
 		"players",
 		"seq",
 		"spawn",
 		"t",
 		"tags?",
 		"world",
-		"you"
+		"you",
+		"youKey"
+	],
+	"welcome.kingdoms": [
+		"box",
+		"created",
+		"name",
+		"owner",
+		"skin",
+		"x",
+		"y",
+		"z"
 	],
 	"welcome.players": [
 		"bot?",

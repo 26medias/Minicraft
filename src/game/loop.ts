@@ -13,7 +13,7 @@ import type { ParticleSystem } from '../engine/render/particles';
 import type { PrimedOverlay } from '../engine/render/primed-overlay';
 import type { LightRegistry } from '../engine/render/light-registry';
 import type { FaceHighlight } from '../engine/render/face-highlight';
-import { canReplace, igniteTnt, placeBlock, type PrimedEntry } from './actions';
+import { canReplace, igniteTnt, placeBlock, placeCell, type PrimedEntry } from './actions';
 import { tntKey, TNT_CHAIN_FUSE } from './tnt';
 import { cellInBox, detonate, playerBox, yawDir } from './blast-shapes';
 import { updateLightsForBlockChange } from '../engine/world/lighting';
@@ -27,6 +27,8 @@ import type { PickaxeTier } from '../data/crafting.data';
 import type { ChunkOverlay } from '../engine/world/overlay';
 import { applyRemoteOp } from '../engine/world/apply-remote';
 import { intToColor, type Op } from '../net/protocol';
+import type { KingdomStore } from '../net/kingdoms';
+import { TREASURE_ID } from '../net/kingdom-box';
 
 const LAMP_ID = BLOCK_BY_NAME['lamp'].id;
 const FACE_OFFSET: Readonly<Record<Face, [number, number, number]>> = {
@@ -73,9 +75,16 @@ export function isRemovable(world: World, x: number, y: number, z: number): bool
 	return isRemovableId(world.getBlock(r.x, y, z));
 }
 
-/** The cells of `cells` that removeBlocks would actually remove: what the area highlight glows. */
-export function removableCells(world: World, cells: ReadonlyArray<{ x: number; y: number; z: number }>): Array<{ x: number; y: number; z: number }> {
-	return removableCellsBy((x, y, z) => (world.resolve(x, y, z) ? world.getBlock(x, y, z) : -1), cells);
+/**
+ * The cells of `cells` that removeBlocks would actually remove: what the area highlight glows. Like removeBlocks it
+ * skips treasure blocks and, given `mayEdit`, cells in a foreign kingdom (kingdoms spec §6.2.4).
+ */
+export function removableCells(world: World, cells: ReadonlyArray<{ x: number; y: number; z: number }>, mayEdit?: (x: number, y: number, z: number) => boolean): Array<{ x: number; y: number; z: number }> {
+	return removableCellsBy((x, y, z) => {
+		if (!world.resolve(x, y, z) || (mayEdit && !mayEdit(x, y, z))) return -1;
+		const id = world.getBlock(x, y, z);
+		return id === TREASURE_ID ? -1 : id;
+	}, cells);
 }
 
 /** Time a new chunk needs (generate + light, measured ≈ 7.5 ms median on v3): don't start one with less left. */
@@ -119,6 +128,12 @@ export class GameLoop {
 	private lastArea: (AreaBounds & { face: Face }) | null = null;
 	private primedTnt = new Map<string, PrimedEntry>();
 	private scheduler: LiquidScheduler;
+	private kingdomStore: KingdomStore | null = null;
+	private kingdomUnsub: (() => void) | null = null;
+	/** onDenied fired for the current press already (a held button over a foreign cell nopes once). */
+	private deniedThisPress = false;
+	/** The denied colour last given to the highlight (setDenied is called on a change only). */
+	private deniedShown = false;
 	/**
 	 * Multiplayer (spec §6): server-sequenced ops waiting to be applied, at most REMOTE_OPS_PER_FRAME per frame. The target
 	 * chunk is resolved at apply time (a chunk can be evicted while ops wait). `recolor`: the enqueue changed the lamp
@@ -135,6 +150,11 @@ export class GameLoop {
 	frozenByTimer = false;
 
 	onBlockBroken: ((ev: BlockBrokenEvent) => void) | null = null;
+	/**
+	 * Kingdoms spec §6.2.2–3: a hand action refused because of a kingdom (a mine click, an ignite), once per click;
+	 * main.ts plays the "nope". A refused place is reported by tryPlace's reason 'kingdom' instead, never here.
+	 */
+	onDenied: (() => void) | null = null;
 	/**
 	 * Crafting spec §2/§7: the blocks one batch removed. Fired by a TNT detonation (without the detonating TNT's own cell;
 	 * chain-primed TNT is never removed by a blast) and by area mining. Single-block mining keeps onBlockBroken.
@@ -210,6 +230,48 @@ export class GameLoop {
 			this.jobs.onReply = (job, sunlit, mesh) => this.onJobReply(job.chunk, sunlit, mesh);
 			this.jobs.onDropped = (job) => this.onJobDropped(job.cx, job.cz);
 		}
+	}
+
+	/**
+	 * Kingdoms (multiplayer; null in solo, set by main.ts): every local write path asks it. Setting it also hands it to
+	 * the liquid scheduler and reseeds the liquid in every box that changes (a kingdom that ends or moves wakes the
+	 * liquid it froze); setting it again drops the previous store's listener.
+	 */
+	get kingdoms(): KingdomStore | null {
+		return this.kingdomStore;
+	}
+
+	set kingdoms(store: KingdomStore | null) {
+		this.kingdomUnsub?.();
+		this.kingdomUnsub = null;
+		this.kingdomStore = store;
+		this.scheduler.kingdoms = store;
+		if (store) this.kingdomUnsub = store.addListener((boxes) => boxes.forEach((b) => this.scheduler.reseedBox(b)));
+		if (!store && this.deniedShown) {
+			this.deniedShown = false;
+			this.highlight?.setDenied(false);
+		}
+	}
+
+	/** True when this client may change the cell: no kingdoms (solo), no kingdom there, or my own. */
+	private mayEdit = (x: number, y: number, z: number): boolean => this.kingdomStore?.mayEdit(x, y, z) ?? true;
+
+	/**
+	 * Kingdoms spec §6.2.1: would writing `id` at (x, y, z) be refused? A foreign cell always is; a treasure block also
+	 * is wherever `treasureRefusal` objects, and always without a store (solo never has one).
+	 */
+	kingdomRefuses(x: number, y: number, z: number, id: BlockId): boolean {
+		const k = this.kingdomStore;
+		if (!k) return id === TREASURE_ID;
+		if (!k.mayEdit(x, y, z)) return true;
+		return id === TREASURE_ID && k.treasureRefusal(x, y, z) !== null;
+	}
+
+	/** onDenied, at most once per press. */
+	private noteDenied(): void {
+		if (this.deniedThisPress) return;
+		this.deniedThisPress = true;
+		this.onDenied?.();
 	}
 
 	/** Spec §3.D "wanted": within MESH_RADIUS of the CURRENT player chunk (the enqueue ring, not the evictor's). */
@@ -355,6 +417,7 @@ export class GameLoop {
 		if (down && this.paused) return;
 		this.leftMouseDown = down;
 		this.floorArmed = true;
+		this.deniedThisPress = false;
 		if (!down) this.mining = null;
 	}
 
@@ -392,8 +455,9 @@ export class GameLoop {
 		const tier = this.equippedTier();
 		const onTarget = this.aim && this.aim.x === m.target.x && this.aim.y === m.target.y && this.aim.z === m.target.z;
 		const face = this.aim!.face; // never null while m is: updateMining nulls `mining` the instant the aim leaves the target
-		const cells = onTarget && isMultiBlock(tier)
-			? removableCells(this.world, areaCells(m.target, face, tier))
+		// An aimed treasure is mined alone, whatever the tier (kingdoms spec §3).
+		const cells = onTarget && isMultiBlock(tier) && m.blockId !== TREASURE_ID
+			? removableCells(this.world, areaCells(m.target, face, tier), this.mayEdit)
 			: [{ ...m.target }];
 		return { ...m.target, blockId: m.blockId, durationMs: m.duration * 1000, elapsedMs: m.elapsed * 1000, cells, tier, face };
 	}
@@ -403,6 +467,11 @@ export class GameLoop {
 	 * A Tunnel TNT takes its direction from the yaw, snapped to ±x or ±z (toys spec §3.4).
 	 */
 	ignite(hit: VoxelHit, yaw: number): boolean {
+		// Kingdoms spec §6.2.3: a TNT in a foreign kingdom cannot be lit.
+		if (!this.mayEdit(hit.x, hit.y, hit.z)) {
+			this.onDenied?.();
+			return false;
+		}
 		const ok = igniteTnt(this.world, hit, this.primedTnt, yawDir(yaw));
 		if (ok) this.overlay?.add(hit.x, hit.y, hit.z);
 		return ok;
@@ -434,6 +503,9 @@ export class GameLoop {
 	 * chunk the light touched — goes to the bulk lane. The south-east shadow neighbours stay shadow-only (stream lane with
 	 * the sunlitHash skip), as for a single edit. Single-block mine, place and replace never come here. The caller applies
 	 * counts from `removed`.
+	 *
+	 * Kingdoms spec §6.2.4: a cell in a foreign kingdom and every treasure block are skipped (an aimed treasure is mined
+	 * alone by updateMining and never comes here), so neither is ever reported in `removed`.
 	 */
 	removeBlocks(cells: Array<{ x: number; y: number; z: number }>, anchor: { x: number; y: number; z: number }): { removed: BlockBrokenEvent[] } {
 		const removed: BlockBrokenEvent[] = [];
@@ -442,9 +514,10 @@ export class GameLoop {
 		const batch = this.newBatch();
 		for (const cell of cells) {
 			const r = this.world.resolve(cell.x, cell.y, cell.z);
-			if (!r || !isRemovable(this.world, r.x, r.y, r.z)) continue;
+			if (!r || !isRemovable(this.world, r.x, r.y, r.z) || !this.mayEdit(r.x, r.y, r.z)) continue;
 			const { x, y, z } = r;
 			const id = this.world.getBlock(x, y, z);
+			if (id === TREASURE_ID) continue;
 			// Spread the capped particles over the whole batch: detonate() lists cells bottom-up, so the first 16 are buried.
 			this.clearBlockEffects(x, y, z, id, k++ % stride === 0);
 			this.world.setBlock(x, y, z, AIR);
@@ -461,6 +534,7 @@ export class GameLoop {
 	 * overlaps. Per cell: world.setBlock (wakes liquids, sets `modified`) and the per-block light update; then the anchor
 	 * chunk goes to the edit lane and every other touched chunk to the bulk lane, exactly as removeBlocks routes.
 	 * Placed blocks are free: nothing is counted and no event fires. Not for lamps (no light registry colour is set).
+	 * Cells in a foreign kingdom are skipped (kingdoms spec §6.2.4).
 	 */
 	placeBlocks(cells: ReadonlyArray<{ x: number; y: number; z: number }>, blockId: BlockId, anchor: { x: number; y: number; z: number }): { placed: Array<{ x: number; y: number; z: number }> } {
 		const placed: Array<{ x: number; y: number; z: number }> = [];
@@ -471,7 +545,7 @@ export class GameLoop {
 			const r = this.world.resolve(cell.x, cell.y, cell.z);
 			if (!r) continue;
 			const { x, y, z } = r;
-			if (this.world.getBlock(x, y, z) !== AIR || cellInBox(nearImageX(x, px, this.world.wraps), y, z, box)) continue;
+			if (this.world.getBlock(x, y, z) !== AIR || cellInBox(nearImageX(x, px, this.world.wraps), y, z, box) || !this.mayEdit(x, y, z)) continue;
 			this.world.setBlock(x, y, z, blockId);
 			placed.push({ x, y, z });
 			this.batchCell(batch, x, y, z);
@@ -539,7 +613,7 @@ export class GameLoop {
 	 * onBlockBroken: nothing was mined.
 	 */
 	replaceBlock(hit: VoxelHit, newId: BlockId, lampColor: string): boolean {
-		if (!canReplace(this.world, hit, newId)) return false;
+		if (!canReplace(this.world, hit, newId) || this.kingdomRefuses(hit.x, hit.y, hit.z, newId)) return false;
 		const { x, y, z } = hit;
 		const oldId = this.world.getBlock(x, y, z);
 		const m = this.mining;
@@ -561,6 +635,8 @@ export class GameLoop {
 	 * Fires onWorldMutated (main.ts: autosave.markDirty, as the old handler did).
 	 */
 	placeBlock(hit: VoxelHit, id: BlockId, lampColor: string): boolean {
+		const [tx, ty, tz] = placeCell(hit);
+		if (this.kingdomRefuses(tx, ty, tz, id)) return false;
 		if (!placeBlock(this.world, hit, id, { position: this.player.position, size: [0.6, 1.8, 0.6] })) return false;
 		const [dx, dy, dz] = FACE_OFFSET[hit.face];
 		const x = this.world.canonX(hit.x + dx), y = hit.y + dy, z = hit.z + dz;
@@ -583,9 +659,21 @@ export class GameLoop {
 	 * drainRemote.
 	 */
 	enqueueRemote(ops: readonly Op[]): void {
+		this.queueRemote(ops, true);
+	}
+
+	/**
+	 * Kingdoms spec §6.3: restore cells the server denied, through the same drain path as enqueueRemote (lamp registry,
+	 * primed TNT, relight, remesh, player lift) but WITHOUT the overlay write: a generated value is not the server's.
+	 */
+	restoreRemote(ops: readonly Op[]): void {
+		this.queueRemote(ops, false);
+	}
+
+	private queueRemote(ops: readonly Op[], toOverlay: boolean): void {
 		for (const op of ops) {
 			const [x, y, z, id, fluid, color] = op;
-			this.mp?.overlay.set(x, y, z, id, fluid, color);
+			if (toOverlay) this.mp?.overlay.set(x, y, z, id, fluid, color);
 			this.renderer.noteRemoteEdit?.(x, y, z, id); // far land on the globe, loaded chunk or not
 			let recolor = false;
 			if (this.lights) {
@@ -722,10 +810,12 @@ export class GameLoop {
 			if (tunnel) this.highlight?.setCells(tunnel, true);
 			else {
 				const tier = this.equippedTier();
-				const multi = isMultiBlock(tier);
+				// An aimed treasure is mined alone (kingdoms spec §3): the single-cell look.
+				const multi = isMultiBlock(tier) && this.world.getBlock(this.aim.x, this.aim.y, this.aim.z) !== TREASURE_ID;
 				// Glow exactly the cells the break will remove (same rule as removeBlocks), never the air in the area.
-				this.highlight?.setCells(multi ? removableCells(this.world, areaCells(this.aim, this.aim.face, tier)) : [], multi);
+				this.highlight?.setCells(multi ? removableCells(this.world, areaCells(this.aim, this.aim.face, tier), this.mayEdit) : [], multi);
 			}
+			this.updateDenied(this.aim);
 		} else this.highlight?.hide();
 
 		this.updateMining(dt);
@@ -741,13 +831,32 @@ export class GameLoop {
 	}
 
 	/**
+	 * Kingdoms spec §6.4, the red target: the aimed cell is foreign, or the held block could not go in the cell a place
+	 * would fill (foreign, or a treasure that `treasureRefusal` refuses). setDenied is called on a change only.
+	 */
+	private updateDenied(aim: VoxelHit): void {
+		let denied = false;
+		if (this.kingdomStore) {
+			const id = this.player.hotbar[this.player.selected];
+			if (!this.mayEdit(aim.x, aim.y, aim.z)) denied = true;
+			else if (id !== undefined && id !== AIR) {
+				const [tx, ty, tz] = placeCell(aim);
+				denied = this.kingdomRefuses(tx, ty, tz, id);
+			}
+		}
+		if (denied === this.deniedShown) return;
+		this.deniedShown = denied;
+		this.highlight?.setDenied(denied);
+	}
+
+	/**
 	 * Toys spec §3.4: aimed at a primed Tunnel TNT, the cells its blast will remove (the origin first), in its stored
 	 * direction; null for anything else. Nothing is primed by a preview (alreadyPrimed answers true for every cell).
 	 */
 	private tunnelPreview(hit: VoxelHit): Array<{ x: number; y: number; z: number }> | null {
 		const e = this.primedTnt.get(tntKey(hit.x, hit.y, hit.z));
 		if (!e?.dir) return null;
-		return detonate(this.world, e.x, e.y, e.z, () => true, e.radius, { shape: 'tunnel', dir: e.dir }).destroyed;
+		return detonate(this.world, e.x, e.y, e.z, () => true, e.radius, { shape: 'tunnel', dir: e.dir, mayEdit: this.mayEdit }).destroyed;
 	}
 
 	/**
@@ -818,6 +927,14 @@ export class GameLoop {
 			this.mining = null;
 		}
 
+		// Kingdoms spec §6.2.2: a foreign cell never starts a mine (no crack), and one in progress stops when a kingdom
+		// arrives over it. One "nope" per click.
+		if (!this.mayEdit(hit.x, hit.y, hit.z)) {
+			if (this.mining || isRemovable(this.world, hit.x, hit.y, hit.z)) this.noteDenied();
+			this.mining = null;
+			return;
+		}
+
 		if (!this.mining) {
 			const blockId = this.world.getBlock(hit.x, hit.y, hit.z);
 			const def = BLOCKS[blockId];
@@ -840,7 +957,8 @@ export class GameLoop {
 			const { target, blockId } = this.mining;
 			this.mining = null;
 			const tier = this.equippedTier();
-			if (isMultiBlock(tier)) {
+			// Kingdoms spec §3: an aimed treasure is mined alone, whatever the tier (the owner gets it back, +1).
+			if (isMultiBlock(tier) && blockId !== TREASURE_ID) {
 				// Area break (spec §5, §7): the whole shape goes to removeBlocks, which skips air, liquids,
 				// hardness-0 and out-of-bounds cells; the aimed block is the anchor (edit lane).
 				const { removed } = this.removeBlocks(areaCells(target, hit.face, tier), target);
@@ -893,8 +1011,9 @@ export class GameLoop {
 		const { x: ox, y: oy, z: oz } = entry;
 		const origin = { x: ox, y: oy, z: oz };
 		const shape = BLOCKS[entry.blockId]?.tnt?.shape ?? 'sphere';
+		// Kingdoms spec §6.2.4: the blast filters foreign cells itself, so Lake TNT's water and the dome see the real crater.
 		const result = detonate(this.world, ox, oy, oz, (x, y, z) => this.primedTnt.has(tntKey(x, y, z)), entry.radius,
-			{ shape, dir: entry.dir, player: playerBox(this.player.position) });
+			{ shape, dir: entry.dir, player: playerBox(this.player.position), mayEdit: this.mayEdit });
 		// Crafting spec §7: one batch anchored at the origin (edit lane); the rest of the blast goes to the bulk lane.
 		const { removed } = this.removeBlocks(result.destroyed, origin);
 		// The detonating TNT's own cell is not a mined block (spec §2: a lone TNT adds 0 TNT).

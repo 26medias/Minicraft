@@ -46,6 +46,11 @@ the selected slot and never replaces a free block.
 need a count in *every* world and show in the Blocks tab only when he has one.
 Plain TNT needs a count only in must-mine worlds.
 
+The **Treasure Block** (id 1009) is in `CRAFTED_ONLY` too, but it is never
+crafted: it has no recipe, is never an ingredient and no cheat gives it. In
+multiplayer each player is given one; placing it makes his kingdom, and mining
+it back gives it back (see [kingdoms](kingdoms.md)).
+
 Unlimited worlds may farm counts (place an ore, mine it back). That is
 accepted; it is also how old worlds without ores reach the high tiers.
 

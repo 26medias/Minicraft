@@ -1,7 +1,7 @@
 /**
  * BotClient (spec §6, §12a): one bot in one Minicraft multiplayer world. It connects with the game's own
  * `MpClient`, keeps a `BotWorld`, and acts like a player: move, walk, look, place, break, mine.
- * - Refusals (a bad block, bedrock, a kid's cell, not connected any more) RESOLVE `false`; they never
+ * - Refusals (a bad block, bedrock, a kid's cell, a cell in a kingdom, not connected any more) RESOLVE `false`; they never
  *   reject, so a fire-and-forget call can't crash the bot with an unhandled rejection. Only programming
  *   errors throw: `NotConnectedError` (before `connect()` resolved or after `close()`), a malformed colour.
  * - The safety net: every edit waits `editGapMs` (150 ms) after the previous one, and is journaled so
@@ -26,9 +26,11 @@ import {
 	colorToInt,
 	type EditOut,
 	type ErrorMsg,
+	type DenyMsg,
 	type FxMsg,
 	type GeoTag,
 	type Hello,
+	type Kingdom,
 	type LeavingMsg,
 	type PlayerInfo,
 	type ServerMsg,
@@ -39,6 +41,8 @@ import {
 	type WorldListing,
 } from '../../../src/net/protocol';
 import type { StorageLike } from '../../../src/net/mp-sync';
+import { KingdomStore } from '../../../src/net/kingdoms';
+import { TREASURE_ID } from '../../../src/net/kingdom-box';
 import { createWorld, blockId, type BotWorld, type Pose, type WorldCore } from './bot-world';
 import { BlockedError, NotConnectedError, OutdatedClientError, ReplacedError, ServerRefusedError, TagError, type TagFailCode } from './errors';
 import { tagSetBody, type TagInput, type TagResult } from './geotag-wire';
@@ -112,7 +116,12 @@ export type WalkResult = 'arrived' | 'cancelled';
 
 /** One of the bot's own edits: the cell, what was there, what the bot put, and when (`Date.now()`). */
 /** `oldColor`: the lamp colour that was there (#RRGGBB), when there was one; `revert` restores it. */
-export type JournalEntry = { x: number; y: number; z: number; oldId: number; newId: number; t: number; oldColor?: string };
+/**
+ * `cid`: the edit batch that sent it, on the current connection only (kingdoms spec §7: a `deny` names a cid of the
+ * current connection). In memory only: never saved, never returned by `journal()`, and cleared on a reconnect, so an
+ * entry loaded from disk or made before a reconnect is never dropped by a deny.
+ */
+export type JournalEntry = { x: number; y: number; z: number; oldId: number; newId: number; t: number; oldColor?: string; cid?: number };
 
 /** A pose update for `move`: yaw and pitch default to the current ones. */
 export type PoseInput = { x: number; y: number; z: number; yaw?: number; pitch?: number };
@@ -242,8 +251,15 @@ function readState(path: string): SavedState {
 	return {
 		bid: typeof o.bid === 'string' ? o.bid : undefined,
 		world: typeof o.world === 'string' ? o.world : undefined,
-		journal: Array.isArray(o.journal) ? o.journal.filter(isEntry) : [],
+		journal: Array.isArray(o.journal) ? o.journal.filter(isEntry).map(withoutCid) : [],
 	};
+}
+
+/** A journal entry as saved and as `journal()` hands it out: no `cid` (it means nothing outside its connection). */
+function withoutCid(e: JournalEntry): JournalEntry {
+	const out = { ...e };
+	delete out.cid;
+	return out;
 }
 
 /** A geotag request waiting its turn, or sent and waiting for its ack. */
@@ -292,6 +308,10 @@ export class BotClient {
 	/** The world the loaded journal belongs to (a journal is only ever reverted in its own world). */
 	private journalWorld: string | undefined;
 	private reconnector: Reconnector | null = null;
+	/** The world's kingdoms (kingdoms spec §7), from the welcome and the `kingdom` / `kingdom-gone` frames. A bot never owns one. */
+	private kingdomStore: KingdomStore | null = null;
+	/** Cell → cid of the batches sent during one flush (the edit sender's onSent), read right after it to tag the journal entries. */
+	private sentCids = new Map<string, number>();
 	private pending: { resolve: (r: ConnectResult) => void; reject: (e: Error) => void } | null = null;
 	private listeners = new Map<keyof BotEvents, Set<unknown>>();
 
@@ -352,6 +372,16 @@ export class BotClient {
 	/** The bot's own current pose. */
 	pose(): Pose {
 		return { ...this.cur };
+	}
+
+	/** The world's kingdoms (kingdoms spec §7): no bot ever edits a cell inside one. Empty before the first welcome. */
+	kingdoms(): readonly Kingdom[] {
+		return this.kingdomStore?.all() ?? [];
+	}
+
+	/** True when the cell is inside any kingdom (x wraps): `place`, `break`, `mine`, the batches and `revert` skip it. */
+	inKingdom(x: number, y: number, z: number): boolean {
+		return (this.kingdomStore?.at(Math.floor(x), Math.floor(y), Math.floor(z)) ?? null) !== null;
 	}
 
 	/** The other players (never the bot itself), with their latest poses. */
@@ -445,7 +475,8 @@ export class BotClient {
 	/**
 	 * Places block `name` at a cell (`color` `#RRGGBB` for a lamp). Waits the edit gap first. Resolves
 	 * false (sending nothing) for: an unknown or retired name, air, bedrock, an id above the server's
-	 * catalog, a cell out of the world, a cell inside a kid's body, or a lost connection.
+	 * catalog, the treasure block (a bot never owns a kingdom), a cell out of the world, a cell inside a kid's body, a
+	 * cell inside a kingdom, or a lost connection.
 	 */
 	place(x: number, y: number, z: number, name: string, color?: string): Promise<boolean> {
 		this.assertConnected('place');
@@ -453,18 +484,18 @@ export class BotClient {
 		if (id === LAMP_ID && color !== undefined) colorToInt(color);
 		const fx = this.core!.canonX(x), fy = Math.floor(y), fz = Math.floor(z);
 		return this.edit(() => {
-			if (id === null || !this.placeable(id, name) || !this.core!.inBounds(fx, fy, fz) || this.insideKid(fx, fy, fz)) return false;
+			if (id === null || !this.placeable(id, name) || !this.core!.inBounds(fx, fy, fz) || this.insideKid(fx, fy, fz) || this.inKingdom(fx, fy, fz)) return false;
 			return this.write(fx, fy, fz, id, id === LAMP_ID ? color : undefined);
 		});
 	}
 
-	/** Breaks the block at a cell (to air). Waits the edit gap. Resolves false for bedrock, air, out of the world. */
+	/** Breaks the block at a cell (to air). Waits the edit gap. Resolves false for bedrock, air, out of the world, a cell in a kingdom. */
 	break(x: number, y: number, z: number): Promise<boolean> {
 		this.assertConnected('break');
 		const fx = this.core!.canonX(x), fy = Math.floor(y), fz = Math.floor(z);
 		return this.edit(() => {
 			const w = this.core!;
-			if (!w.inBounds(fx, fy, fz)) return false;
+			if (!w.inBounds(fx, fy, fz) || this.inKingdom(fx, fy, fz)) return false;
 			const id = w.getBlock(fx, fy, fz);
 			if (id === AIR || id === BEDROCK_ID) return false;
 			return this.write(fx, fy, fz, AIR);
@@ -474,8 +505,8 @@ export class BotClient {
 	/**
 	 * Breaks many cells (to air) as one batch, the way a blast removes them: waits the edit gap once, then writes every
 	 * cell and sends them in messages of at most MAX_OPS_PER_EDIT ops (as `revert` does), each journaled. A cell is
-	 * skipped when it is out of the world, air, a liquid, bedrock, inside a kid's body, or (with `expect`) no longer
-	 * holds that id. Resolves the cells broken.
+	 * skipped when it is out of the world, air, a liquid, bedrock, inside a kid's body, inside a kingdom, or (with
+	 * `expect`) no longer holds that id. Resolves the cells broken.
 	 */
 	breakMany(cells: ReadonlyArray<{ x: number; y: number; z: number; expect?: number }>): Promise<Array<{ x: number; y: number; z: number }>> {
 		this.assertConnected('breakMany');
@@ -486,19 +517,20 @@ export class BotClient {
 			if (this.state !== 'connected') return [];
 			const w = this.core!;
 			const out: Array<{ x: number; y: number; z: number }> = [];
+			const fresh: JournalEntry[] = [];
 			const t = Date.now();
 			for (const c of cells) {
 				const x = w.canonX(c.x), y = Math.floor(c.y), z = Math.floor(c.z);
-				if (!w.inBounds(x, y, z)) continue;
+				if (!w.inBounds(x, y, z) || this.inKingdom(x, y, z)) continue;
 				const id = w.getBlock(x, y, z);
 				if (id === AIR || id === BEDROCK_ID || isLiquid(id) || (c.expect !== undefined && id !== c.expect) || this.insideKid(x, y, z)) continue;
 				const oldColor = w.colorAt(x, y, z);
 				w.localSet(x, y, z, AIR, undefined, false);
-				this.entries.push({ x, y, z, oldId: id, newId: AIR, t, ...(oldColor ? { oldColor } : {}) });
+				fresh.push({ x, y, z, oldId: id, newId: AIR, t, ...(oldColor ? { oldColor } : {}) });
 				out.push({ x, y, z });
 			}
 			if (out.length === 0) return out;
-			w.flushWrites();
+			this.flushJournaled(fresh);
 			this.lastEditAt = t;
 			if (this.entries.length > JOURNAL_MAX) this.entries.splice(0, this.entries.length - JOURNAL_MAX);
 			this.persist();
@@ -513,8 +545,9 @@ export class BotClient {
 	 * Places many blocks as one batch (a builder laying a whole stretch of wall at once), the way `breakMany` breaks
 	 * them: waits the edit gap once, then writes every cell and sends them in messages of at most MAX_OPS_PER_EDIT ops,
 	 * each journaled. A cell is skipped where `place` would refuse it (an unknown or retired name, air, bedrock, an id
-	 * above the server's catalog, out of the world, inside a kid's body) and where it no longer holds `expect` (default:
-	 * air, so a cell a kid filled meanwhile is never overwritten). Resolves the cells placed.
+	 * above the server's catalog, the treasure block, out of the world, inside a kid's body, inside a kingdom) and
+	 * where it no longer holds `expect` (default: air, so a cell a kid filled meanwhile is never overwritten).
+	 * Resolves the cells placed.
 	 */
 	placeMany(cells: ReadonlyArray<{ x: number; y: number; z: number; name: string; color?: string; expect?: number }>): Promise<Array<{ x: number; y: number; z: number; name: string }>> {
 		this.assertConnected('placeMany');
@@ -526,20 +559,21 @@ export class BotClient {
 			if (this.state !== 'connected') return [];
 			const w = this.core!;
 			const out: Array<{ x: number; y: number; z: number; name: string }> = [];
+			const fresh: JournalEntry[] = [];
 			const t = Date.now();
 			for (const c of cells) {
 				const x = Math.floor(c.x), y = Math.floor(c.y), z = Math.floor(c.z);
 				const id = blockId(c.name);
-				if (id === null || !this.placeable(id, c.name) || !w.inBounds(x, y, z) || this.insideKid(x, y, z)) continue;
+				if (id === null || !this.placeable(id, c.name) || !w.inBounds(x, y, z) || this.insideKid(x, y, z) || this.inKingdom(x, y, z)) continue;
 				const old = w.getBlock(x, y, z);
 				if (old !== (c.expect ?? AIR)) continue;
 				const oldColor = w.colorAt(x, y, z);
 				w.localSet(x, y, z, id, id === LAMP_ID ? c.color : undefined, false);
-				this.entries.push({ x, y, z, oldId: old, newId: id, t, ...(oldColor ? { oldColor } : {}) });
+				fresh.push({ x, y, z, oldId: old, newId: id, t, ...(oldColor ? { oldColor } : {}) });
 				out.push({ x, y, z, name: c.name });
 			}
 			if (out.length === 0) return out;
-			w.flushWrites();
+			this.flushJournaled(fresh);
 			this.lastEditAt = t;
 			if (this.entries.length > JOURNAL_MAX) this.entries.splice(0, this.entries.length - JOURNAL_MAX);
 			this.persist();
@@ -555,7 +589,8 @@ export class BotClient {
 	 * `ms` (default: the hand's mining time for that block), then breaks it. Resolves false (no fx) for a
 	 * block that can't be mined (air, liquid, bedrock), and false with `fx mine-stop` when cancelled by a
 	 * new `mine`, a lost connection or `close()`, or when the cell no longer holds the block it started on
-	 * just before the break (a kid changed it). Doesn't cancel a walk or a flight. `tool` (a pickaxe tier, and the hit
+	 * just before the break (a kid changed it), or when a kingdom covers the cell by then. A cell already inside a
+	 * kingdom resolves false with no fx. Doesn't cancel a walk or a flight. `tool` (a pickaxe tier, and the hit
 	 * face) mines with that pickaxe's time (the game's 'armed' floor for a multi-block tier) when `ms` is not given;
 	 * it breaks only the one cell (area cells are the caller's, e.g. via `breakMany`).
 	 */
@@ -565,7 +600,7 @@ export class BotClient {
 		if (this.state !== 'connected') return Promise.resolve(false);
 		const fx = this.core!.canonX(x), fy = Math.floor(y), fz = Math.floor(z);
 		const id = this.core!.getBlock(fx, fy, fz);
-		if (!isRemovableId(id)) return Promise.resolve(false);
+		if (!isRemovableId(id) || this.inKingdom(fx, fy, fz)) return Promise.resolve(false);
 		this.face(fx + 0.5, fy + 0.5, fz + 0.5);
 		const tier = (tool && PICKAXES[tool.tier] ? tool.tier : 0) as PickaxeTier;
 		const dur = ms !== undefined ? Math.max(0, Math.round(ms)) : Math.round(miningDuration(BLOCKS[id].hardness, tier, tool ? 'armed' : 'none') * 1000);
@@ -586,7 +621,7 @@ export class BotClient {
 					// have put another block in the cell by then. Never destroy it.
 					resolve(
 						this.edit(() => {
-							if (this.core!.getBlock(fx, fy, fz) !== id) {
+							if (this.core!.getBlock(fx, fy, fz) !== id || this.inKingdom(fx, fy, fz)) {
 								this.send({ t: 'fx', kind: 'mine-stop', x: fx, y: fy, z: fz });
 								return false;
 							}
@@ -607,13 +642,14 @@ export class BotClient {
 
 	/** The bot's edit journal, oldest first. */
 	journal(): JournalEntry[] {
-		return this.entries.map((e) => ({ ...e }));
+		return this.entries.map(withoutCid);
 	}
 
 	/**
 	 * Undoes the bot's own edits, newest first, made at or after `sinceMs` (a `Date.now()` timestamp;
 	 * default: all). A cell is restored only while it still holds what the bot put there, so a kid's later
-	 * change is never overwritten; a solid block is not restored into a kid's body (kept for a later revert).
+	 * change is never overwritten; a solid block is not restored into a kid's body, nor any cell inside a kingdom
+	 * (both kept for a later revert).
 	 * Every restored cell is written first, then the whole batch is sent in messages of at most
 	 * MAX_OPS_PER_EDIT ops — never one `edit` per cell. Revert's own writes are not journaled and skip the
 	 * edit gap. Resolves the number of cells restored.
@@ -634,7 +670,7 @@ export class BotClient {
 					continue;
 				}
 				if (w.getBlock(e.x, e.y, e.z) !== e.newId) continue;
-				if (isSolid(e.oldId) && this.insideKid(e.x, e.y, e.z)) {
+				if ((isSolid(e.oldId) && this.insideKid(e.x, e.y, e.z)) || this.inKingdom(e.x, e.y, e.z)) {
 					deferred.add(key);
 					kept.push(e);
 					continue;
@@ -818,8 +854,13 @@ export class BotClient {
 				const made = createWorld(welcome, buf, (m) => this.send(m), welcome.you);
 				this.botWorld = made.view;
 				this.core = made.core;
+				this.core.onSent = (cid, cells) => {
+					for (const [x, y, z] of cells) this.sentCids.set(`${x},${y},${z}`, cid);
+				};
 			} else {
 				this.core!.reset(welcome, buf, welcome.you);
+				// Edit ids restart with the new connection: an old cid would name another batch now.
+				for (const e of this.entries) delete e.cid;
 			}
 		} catch (err) {
 			// A malformed snapshot: this connection is useless.
@@ -838,6 +879,9 @@ export class BotClient {
 		this.me = welcome.you;
 		this.catalogMax = welcome.catalogMax;
 		this.tagLimits = welcome.tags ?? null;
+		// The store stays across a reconnect (its last state keeps protecting while the bot is away); each welcome resets it.
+		this.kingdomStore ??= new KingdomStore(welcome.world.height);
+		this.kingdomStore.reset(welcome.kingdoms, welcome.youKey);
 		this.others = new Map(welcome.players.filter((p) => p.id !== welcome.you).map((p) => [p.id, toPlayer(p)]));
 		this.lostSince = null;
 		if (first) this.cur = this.core!.spawnPose(welcome.spawn);
@@ -894,7 +938,30 @@ export class BotClient {
 			case 'tag-gone':
 				this.core?.geotags.gone(m.id);
 				break;
+			case 'kingdom':
+				this.kingdomStore?.upsert(m.kingdom);
+				break;
+			case 'kingdom-gone':
+				this.kingdomStore?.remove(m.owner);
+				break;
+			case 'deny':
+				this.onDeny(m);
+				break;
 		}
+	}
+
+	/**
+	 * Kingdoms spec §6.3 / §7: the server refused some ops of batch `cid` (a race with a kingdom). The bot's world gets
+	 * the server's truth back, and only that batch's journal entries for those cells are dropped: there is nothing of
+	 * the bot's to revert there, while an earlier accepted write to the same cell stays revertible.
+	 */
+	private onDeny(m: DenyMsg): void {
+		if (!this.core) return;
+		this.core.restoreDenied(m);
+		const denied = new Set(m.cells.map(([x, y, z]) => `${x},${y},${z}`));
+		const before = this.entries.length;
+		this.entries = this.entries.filter((e) => e.cid !== m.cid || !denied.has(`${e.x},${e.y},${e.z}`));
+		if (this.entries.length !== before) this.persist();
 	}
 
 	private onSocketState(st: MpState, code: number | undefined, err: ErrorMsg | undefined): void {
@@ -1229,7 +1296,8 @@ export class BotClient {
 	}
 
 	private placeable(id: number, name: string): boolean {
-		if (id < 1 || id > this.catalogMax || id === BEDROCK_ID) return false;
+		// A bot never owns a kingdom (kingdoms spec §3.1): the server denies its treasure anyway.
+		if (id < 1 || id > this.catalogMax || id === BEDROCK_ID || id === TREASURE_ID) return false;
 		if (name.startsWith('retired_') || BLOCKS[id]?.retired) return false;
 		return isSolid(id) || isLiquid(id);
 	}
@@ -1257,19 +1325,34 @@ export class BotClient {
 		const w = this.core!;
 		const oldId = w.getBlock(x, y, z);
 		const oldColor = w.colorAt(x, y, z);
-		w.localSet(x, y, z, id, color);
+		w.localSet(x, y, z, id, color, false);
 		this.lastEditAt = Date.now();
-		this.entries.push({ x, y, z, oldId, newId: id, t: this.lastEditAt, ...(oldColor ? { oldColor } : {}) });
+		this.flushJournaled([{ x, y, z, oldId, newId: id, t: this.lastEditAt, ...(oldColor ? { oldColor } : {}) }]);
 		if (this.entries.length > JOURNAL_MAX) this.entries.splice(0, this.entries.length - JOURNAL_MAX);
 		this.persist();
 		return true;
+	}
+
+	/**
+	 * Sends the pending writes and journals `fresh` (their entries), each tagged with the cid of the batch that carried
+	 * its cell, so a `deny` of that batch drops exactly those entries.
+	 */
+	private flushJournaled(fresh: JournalEntry[]): void {
+		this.sentCids.clear();
+		this.core!.flushWrites();
+		for (const e of fresh) {
+			const cid = this.sentCids.get(`${e.x},${e.y},${e.z}`);
+			if (cid !== undefined) e.cid = cid;
+			this.entries.push(e);
+		}
+		this.sentCids.clear();
 	}
 
 	private persist(): void {
 		const path = this.opts.statePath;
 		if (!path) return;
 		try {
-			writeFileSync(path + '.tmp', JSON.stringify({ bid: this.bid, world: this.journalWorld, journal: this.entries }));
+			writeFileSync(path + '.tmp', JSON.stringify({ bid: this.bid, world: this.journalWorld, journal: this.entries.map(withoutCid) }));
 			renameSync(path + '.tmp', path);
 		} catch (err) {
 			console.error(`minicraft-bot: could not save ${path}`, err);

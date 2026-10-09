@@ -3,4 +3,7 @@
 package proto
 
 // CatalogMax is the highest block id in src/data/blocks.data.ts BLOCKS.
-const CatalogMax = 1008
+const CatalogMax = 1009
+
+// TreasureID is the treasure_block row's id: the block whose placement makes a kingdom.
+const TreasureID = 1009

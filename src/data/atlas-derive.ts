@@ -2,7 +2,7 @@
  * Build-time texture derivations for scripts/build-atlas.ts (pure: no fs, no sharp,
  * so vitest can check them). Two kinds of tile are not files in src/assets/blocks:
  *   - DERIVED_TEXTURES: a block tile turned to greyscale, then tinted to a target luminance (Big/Mega TNT, the toys,
- *     launch_pad; texture spec §5.6);
+ *     launch_pad; texture spec §5.6), the treasure block with a crown drawn over it;
  *   - pickaxe icons: original 16×16 pixel art drawn from the templates below (spec §5).
  */
 
@@ -63,7 +63,24 @@ export const TOY_ICONS: Record<string, string[]> = {
 	],
 };
 
-export const DERIVED_TEXTURES: Record<string, { source: string; tint: Rgb; targetLum?: number; icon?: string[] }> = {
+/** Kingdoms spec §3 (R2): the treasure block's crown, 7 rows × 8 cells like TOY_ICONS, '#' = the crown colour. Original art. */
+export const CROWN_ICON: string[] = [
+	'#..##..#',
+	'##.##.##',
+	'########',
+	'########',
+	'#.#..#.#',   // the gaps are jewels: the gold shows through
+	'########',
+	'........',
+];
+
+/**
+ * A derived tile. `icon` is drawn on the TNT side's plate before the tint (toySide); `over` is drawn, centred, over the
+ * whole tile after the tint (iconOver), in its own colour.
+ */
+export type DerivedTexture = { source: string; tint: Rgb; targetLum?: number; icon?: string[]; over?: { icon: string[]; colour: Rgb } };
+
+export const DERIVED_TEXTURES: Record<string, DerivedTexture> = {
 	big_tnt_top: { source: 'tnt_top', tint: [0xff, 0x8c, 0x1a] },
 	big_tnt_bottom: { source: 'tnt_bottom', tint: [0xff, 0x8c, 0x1a] },
 	big_tnt_side: { source: 'tnt_side', tint: [0xff, 0x8c, 0x1a] },
@@ -72,11 +89,13 @@ export const DERIVED_TEXTURES: Record<string, { source: string; tint: Rgb; targe
 	mega_tnt_side: { source: 'tnt_side', tint: [0xa8, 0x3c, 0xff] },
 	// Toys spec §2: the Launch Pad is the Slime Pad's texture turned red.
 	launch_pad: { source: 'slime_block', tint: [0xff, 0x38, 0x28] },
+	// Kingdoms spec §3 (R2): gold, with a red crown on every face, so it reads as the kid's treasure.
+	treasure_block: { source: 'gold_block', tint: [0xff, 0xd0, 0x40], over: { icon: CROWN_ICON, colour: [0xd0, 0x20, 0x30] } },
 	...toyTints(),
 };
 
 /** Toys spec §2: each blast toy is TNT, greyed, then tinted. Block Bomb is white (achromatic), the rest ≥ 20° of hue apart. */
-function toyTints(): Record<string, { source: string; tint: Rgb; targetLum?: number; icon?: string[] }> {
+function toyTints(): Record<string, DerivedTexture> {
 	const tints: Record<string, Rgb> = {
 		tunnel_tnt: [0x3c, 0xdc, 0x3c],   // green
 		flatten_tnt: [0x28, 0xdc, 0xe6],  // cyan
@@ -84,7 +103,7 @@ function toyTints(): Record<string, { source: string; tint: Rgb; targetLum?: num
 		block_bomb: [0xff, 0xff, 0xff],   // white
 		fireworks: [0xff, 0x3c, 0xc8],    // magenta
 	};
-	const out: Record<string, { source: string; tint: Rgb; targetLum?: number; icon?: string[] }> = {};
+	const out: Record<string, DerivedTexture> = {};
 	for (const [name, tint] of Object.entries(tints)) for (const face of ['top', 'bottom', 'side'])
 		out[`${name}_${face}`] = face === 'side' ? { source: 'tnt_side', tint, icon: TOY_ICONS[name] } : { source: `tnt_${face}`, tint };
 	return out;
@@ -104,6 +123,16 @@ export function toySide(raw: Uint8Array, icon: string[]): Uint8Array {
 	for (const [row, [x0, x1]] of Object.entries(PLATE)) {
 		const y = Number(row);
 		for (let x = x0; x <= x1; x++) out.set(icon[y - 5][x - 4] === '#' ? bright : plate, px(x, y));
+	}
+	return out;
+}
+
+/** A 16×16 tile with an 8 × 7 icon centred on it (cells 4..11, rows 4..10): '#' cells become `colour`, opaque; the rest keep the tile. */
+export function iconOver(raw: Uint8Array, icon: string[], colour: Rgb): Uint8Array {
+	const out = new Uint8Array(raw);
+	for (let r = 0; r < icon.length; r++) for (let c = 0; c < icon[r].length; c++) {
+		if (icon[r][c] !== '#') continue;
+		out.set([colour[0], colour[1], colour[2], 255], ((r + 4) * 16 + c + 4) * 4);
 	}
 	return out;
 }

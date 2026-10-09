@@ -669,3 +669,261 @@ describe('world edge and arrival seeding (perf gate-1 follow-up)', () => {
 		expect(c.liquidFrontier.size).toBe(2);
 	});
 });
+
+// ---------------------------------------------------------------------------------------------
+// Kingdoms spec §4.3 (R5) and §6.2.5. The local player is "b"; "a" owns the foreign kingdom. The boxes
+// are hand-made (the store only reads `k.box`) so that a face sits inside one cleared chunk.
+
+import { KingdomStore } from '../net/kingdoms';
+import { boxContains } from '../net/kingdom-box';
+import type { GeoBox } from '../net/geotag-box';
+import type { Kingdom } from '../net/protocol';
+
+/** x 264..271 over the whole of chunk (16,16)'s z range, y 25..40: its west face is x = 264. */
+const A_BOX: GeoBox = [264, 25, 256, 271, 40, 271];
+
+function kingdomOf(owner: string, box: GeoBox): Kingdom {
+	return { owner, name: owner, skin: '', x: box[0], y: box[1], z: box[2], box, created: 0 };
+}
+
+function storeFor(you: string, kingdoms: Kingdom[]): KingdomStore {
+	const st = new KingdomStore(64);
+	st.reset(kingdoms, you);
+	return st;
+}
+
+/** A floored chunk (16,16), a scheduler with `store`, and every write the tick makes (both hooks, so none hides). */
+function kingdomRig(store: KingdomStore | null) {
+	const w = freshWorld();
+	floor(w, 256, 271, 256, 271);
+	const writes: Array<[number, number, number]> = [];
+	const s = new LiquidScheduler(w, () => {}, (x, y, z) => writes.push([x, y, z]));
+	s.kingdoms = store;
+	w.onLocalWrite = (x, y, z) => writes.push([x, y, z]);
+	const run = (n: number) => { for (let i = 0; i < n; i++) s.tick(0.6); };
+	return { w, s, writes, run };
+}
+
+const liquidAt = (w: World, x: number, y: number, z: number) => w.getBlock(x, y, z) === water || w.getBlock(x, y, z) === LAVA;
+
+/** Every liquid cell of chunk (16,16) inside `box`. */
+function liquidInside(w: World, box: GeoBox): Array<[number, number, number]> {
+	const out: Array<[number, number, number]> = [];
+	for (let x = 256; x <= 271; x++) for (let y = 0; y < 64; y++) for (let z = 256; z <= 271; z++) {
+		if (boxContains(box, x, y, z) && liquidAt(w, x, y, z)) out.push([x, y, z]);
+	}
+	return out;
+}
+
+/** Frontier cells of chunk (16,16) inside `box`. */
+function frontierInside(w: World, box: GeoBox): number {
+	const c = w.getChunk(16, 16)!;
+	let n = 0;
+	for (const idx of c.liquidFrontier) {
+		const y = Math.floor(idx / 256), lz = Math.floor((idx % 256) / 16), lx = idx % 16;
+		if (boxContains(box, 256 + lx, y, 256 + lz)) n++;
+	}
+	return n;
+}
+
+describe('LiquidScheduler — kingdoms (R5)', () => {
+	it('water 2 cells outside a foreign kingdom never enters it (control: it does with no kingdom)', () => {
+		const control = kingdomRig(null);
+		control.w.setBlock(262, 30, 264, water);
+		control.run(20);
+		expect(control.w.getBlock(264, 30, 264)).toBe(water);
+
+		const { w, writes, run } = kingdomRig(storeFor('b', [kingdomOf('a', A_BOX)]));
+		w.setBlock(262, 30, 264, water);
+		run(20);
+		expect(liquidInside(w, A_BOX)).toEqual([]);
+		expect(writes.filter(([x, y, z]) => boxContains(A_BOX, x, y, z))).toEqual([]);
+		expect(w.getBlock(263, 30, 264)).toBe(water);   // it did spread, up to the face
+	});
+
+	it('the owner gets no inflow either: the rule is K(to) ≠ K(from) for everyone', () => {
+		const { w, writes, run } = kingdomRig(storeFor('a', [kingdomOf('a', A_BOX)]));
+		w.setBlock(262, 30, 264, water);
+		run(20);
+		expect(liquidInside(w, A_BOX)).toEqual([]);
+		// Not even for a tick: without the inflow check the drain removes it again, and the face flickers.
+		expect(writes.filter(([x, y, z]) => boxContains(A_BOX, x, y, z))).toEqual([]);
+	});
+
+	it('water falling onto a foreign kingdom stops on its top face and spreads there (control: it falls in with no kingdom)', () => {
+		const control = kingdomRig(null);
+		control.w.setBlock(267, 42, 264, water);
+		control.run(5);
+		expect(control.w.getBlock(267, 40, 264)).toBe(water);
+
+		const { w, writes, run } = kingdomRig(storeFor('b', [kingdomOf('a', A_BOX)]));
+		w.setBlock(267, 42, 264, water);   // A_BOX's top is y = 40
+		run(10);
+		expect(w.getBlock(267, 41, 264)).toBe(water);
+		expect(w.getBlock(268, 41, 264)).toBe(water);   // a floor: it spreads sideways
+		expect(writes.filter(([x, y, z]) => boxContains(A_BOX, x, y, z))).toEqual([]);
+	});
+
+	it('water inside my own kingdom flows out through the face', () => {
+		const { w, run } = kingdomRig(storeFor('a', [kingdomOf('a', A_BOX)]));
+		w.setBlock(266, 30, 264, water);
+		run(20);
+		expect(w.getBlock(264, 30, 264)).toBe(water);
+		expect(w.getBlock(263, 30, 264)).toBe(water);   // distance 3: outside the box
+		expect(w.getBlock(262, 30, 264)).toBe(water);   // distance 4
+	});
+
+	/** A puddle from a source at 261 reaches into the box (x 264, 265) before the kingdom exists. */
+	function drainStallSetup() {
+		const store = new KingdomStore(64);
+		store.reset([], 'b');
+		const rig = kingdomRig(store);
+		rig.w.setBlock(261, 30, 264, water);
+		rig.run(10);
+		const inside: Array<[number, number, number]> = [[264, 30, 264], [265, 30, 264], [264, 30, 263], [264, 30, 265]];
+		for (const [x, y, z] of inside) expect(rig.w.getBlock(x, y, z)).toBe(water);
+		store.upsert(kingdomOf('a', A_BOX));
+		rig.writes.length = 0;
+		rig.w.setBlock(261, 30, 264, AIR);   // the outside source goes
+		rig.run(10);
+		return { ...rig, store, inside };
+	}
+
+	it('drain stall: outside flow still drains when part of the puddle is in a foreign kingdom, and the inside is never written', () => {
+		const { w, writes, inside } = drainStallSetup();
+		for (let x = 256; x < 264; x++) for (let z = 256; z <= 271; z++) expect(w.getBlock(x, 30, z), `${x},30,${z}`).toBe(AIR);
+		for (const [x, y, z] of inside) expect(w.getBlock(x, y, z)).toBe(water);
+		expect(writes.filter(([x, y, z]) => boxContains(A_BOX, x, y, z))).toEqual([]);
+	});
+
+	it('wake: when the kingdom ends, reseedBox lets the frozen water inside drain', () => {
+		const { w, s, store, inside, run } = drainStallSetup();
+		store.remove('a');
+		run(5);
+		// Nothing woke it: the inside cells were dropped from the frontier while the kingdom stood.
+		for (const [x, y, z] of inside) expect(w.getBlock(x, y, z)).toBe(water);
+		s.reseedBox(A_BOX);
+		run(10);
+		for (const [x, y, z] of inside) expect(w.getBlock(x, y, z)).toBe(AIR);
+	});
+
+	it("outside water does not feed a kingdom: the owner's inside flow fed only from outside drains, the outside puddle stays", () => {
+		const store = new KingdomStore(64);
+		store.reset([], 'a');
+		const { w, s, run } = kingdomRig(store);
+		w.setBlock(261, 30, 264, water);
+		run(10);
+		expect(w.getBlock(265, 30, 264)).toBe(water);
+		store.upsert(kingdomOf('a', A_BOX));
+		s.reseedBox(A_BOX);   // what GameLoop's listener does on a kingdom change
+		// The settled source decayed out of the frontier; put it back so the drain's search from sources runs too.
+		w.markLiquidFrontier(261, 30, 264);
+		run(1);
+		// First tick: the inside ring at distance 4 is already orphan, the search from the source stops at the face.
+		for (const [x, z] of [[265, 264], [264, 263], [264, 265]]) expect(w.getBlock(x, 30, z), `${x},${z}`).toBe(AIR);
+		run(9);
+		for (const [x, z] of [[264, 264], [265, 264], [264, 263], [264, 265]]) expect(w.getBlock(x, 30, z), `${x},${z}`).toBe(AIR);
+		expect(w.getBlock(261, 30, 264)).toBe(water);
+		expect(w.getBlock(263, 30, 264)).toBe(water);
+		expect(w.getBlock(257, 30, 264)).toBe(water);
+	});
+
+	it('active set: a settled puddle against a foreign face keeps as many frontier cells as against a stone wall', () => {
+		const k = kingdomRig(storeFor('b', [kingdomOf('a', A_BOX)]));
+		k.w.setBlock(261, 30, 264, water);
+		k.run(30);
+
+		const wall = kingdomRig(null);
+		for (let x = 264; x <= 271; x++) for (let z = 256; z <= 271; z++) for (let y = 30; y <= 31; y++) wall.w.setBlock(x, y, z, stone);
+		wall.w.setBlock(261, 30, 264, water);
+		wall.run(30);
+
+		expect(k.s.activeCount).toBe(wall.s.activeCount);
+		expect(frontierInside(k.w, A_BOX)).toBe(0);
+	});
+
+	/** Stone at y 30 over x 258..270 × z 260..268, except water at 263 and lava at 264 (inside A_BOX). */
+	function sealedPair(store: KingdomStore | null) {
+		const rig = kingdomRig(store);
+		for (let x = 258; x <= 270; x++) for (let z = 260; z <= 268; z++) rig.w.setBlock(x, 30, z, stone);
+		rig.w.setBlock(263, 30, 264, water);
+		rig.w.setBlock(264, 30, 264, LAVA);
+		rig.writes.length = 0;
+		rig.run(10);
+		return rig;
+	}
+
+	it('lava inside a foreign kingdom next to water outside: the reaction writes nothing at all (control: it reacts with no kingdom)', () => {
+		const control = sealedPair(null);
+		expect(control.w.getBlock(264, 30, 264)).toBe(OBSIDIAN);
+		expect(control.w.getBlock(263, 30, 264)).toBe(AIR);
+
+		const { w, writes } = sealedPair(storeFor('b', [kingdomOf('a', A_BOX)]));
+		expect(w.getBlock(264, 30, 264)).toBe(LAVA);
+		expect(w.getBlock(263, 30, 264)).toBe(water);
+		expect(writes).toEqual([]);
+	});
+
+	/** A one-wide channel at z 264 from x 260 to 268, full of sources, with a dry sponge at its west end (x 259). */
+	function spongeChannel(store: KingdomStore | null, ticks: number) {
+		const rig = kingdomRig(store);
+		for (let x = 259; x <= 269; x++) { rig.w.setBlock(x, 30, 263, stone); rig.w.setBlock(x, 30, 265, stone); }
+		rig.w.setBlock(269, 30, 264, stone);
+		for (let x = 260; x <= 268; x++) rig.w.setBlock(x, 30, 264, water);
+		rig.w.setBlock(259, 30, 264, sponge);
+		rig.run(ticks);
+		return rig;
+	}
+
+	it('a sponge next to the boundary does not drain the liquid inside a foreign kingdom (control: it does with no kingdom)', () => {
+		// One tick: the sponge takes 7 hops (260..266), then the same tick's spread refills 266 from the source at 267.
+		const control = spongeChannel(null, 1);
+		expect(control.w.getBlock(259, 30, 264)).toBe(wetSponge);
+		for (let x = 260; x <= 265; x++) expect(control.w.getBlock(x, 30, 264), `x=${x}`).toBe(AIR);
+
+		const { w } = spongeChannel(storeFor('b', [kingdomOf('a', A_BOX)]), 3);
+		expect(w.getBlock(259, 30, 264)).toBe(wetSponge);
+		for (let x = 260; x <= 263; x++) expect(w.getBlock(x, 30, 264)).toBe(AIR);
+		for (let x = 264; x <= 268; x++) expect(w.getBlock(x, 30, 264)).toBe(water);
+	});
+
+	it('a non-owner never simulates liquid already inside a foreign kingdom (control: the owner does)', () => {
+		const owner = kingdomRig(storeFor('a', [kingdomOf('a', A_BOX)]));
+		owner.w.setBlock(267, 30, 264, water);
+		owner.run(10);
+		expect(owner.w.getBlock(268, 30, 264)).toBe(water);
+
+		const { w, writes, run } = kingdomRig(storeFor('b', [kingdomOf('a', A_BOX)]));
+		w.setBlock(267, 30, 264, water);
+		writes.length = 0;
+		run(10);
+		expect(writes).toEqual([]);
+		expect(w.getBlock(268, 30, 264)).toBe(AIR);
+		expect(frontierInside(w, A_BOX)).toBe(0);
+	});
+
+	it('across the east-west seam: water at x = 10 stops at a kingdom spanning 500..8', () => {
+		const seamBox: GeoBox = [500, 20, 256, 8, 40, 271];
+		const build = (store: KingdomStore | null) => {
+			const w = new World(1, { height: 256, genVersion: 3, saveVersion: 3 });
+			for (const cx of [31, 0]) {
+				const c = w.ensureChunk(cx, 16);
+				c.blocks.fill(AIR); c.fluidMeta.clear(); c.liquidFrontier.clear(); c.hasLiquid = false;
+				for (let lx = 0; lx < 16; lx++) for (let lz = 0; lz < 16; lz++) c.blocks[indexOf(lx, 29, lz)] = stone;
+			}
+			const s = new LiquidScheduler(w, () => {});
+			s.kingdoms = store;
+			w.setBlock(10, 30, 264, water);
+			for (let i = 0; i < 20; i++) s.tick(0.6);
+			return w;
+		};
+		const control = build(null);
+		expect(control.getBlock(8, 30, 264)).toBe(water);
+		expect(control.getBlock(6, 30, 264)).toBe(water);
+
+		const w = build(storeFor('b', [kingdomOf('a', seamBox)]));
+		expect(w.getBlock(9, 30, 264)).toBe(water);
+		expect(w.getBlock(8, 30, 264)).toBe(AIR);
+		expect(w.getBlock(6, 30, 264)).toBe(AIR);
+	});
+});

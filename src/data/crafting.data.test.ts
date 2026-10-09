@@ -4,6 +4,7 @@ import { NAMES } from '../engine/world/v3/blocks';
 import { Chunk } from '../engine/world/chunk';
 import { generateChunkV3 } from '../engine/world/v3/generate';
 import { BLOCKS, BLOCK_BY_NAME } from './blocks.data';
+import { RECIPES } from './recipes.data';
 
 describe('WORLDGEN_BLOCKS (spec §3)', () => {
 	it('every entry is a v3 NAMES entry and a real block (catches a typo, which would leave the real block free to farm)', () => {
@@ -41,12 +42,24 @@ describe('WORLDGEN_BLOCKS (spec §3)', () => {
 });
 
 describe('CRAFTED_ONLY', () => {
-	it('is the TNT tiers, the 5 blast toys and the 2 pads; plain tnt is not crafted-only', () => {
-		// Catches plain TNT becoming unplaceable in unlimited worlds, and a pad left out (it would be
-		// free to place in every world, so crafting one would mean nothing).
+	it('is the TNT tiers, the 5 blast toys, the 2 pads and the treasure block; plain tnt is not crafted-only', () => {
+		// Catches plain TNT becoming unplaceable in unlimited worlds, a pad left out (it would be
+		// free to place in every world, so crafting one would mean nothing), and the treasure block left
+		// out (kingdoms spec §3: uncounted, every kid could place as many kingdoms as he liked).
 		expect([...CRAFTED_ONLY].sort()).toEqual([
-			'big_tnt', 'block_bomb', 'fireworks', 'flatten_tnt', 'lake_tnt', 'launch_pad', 'mega_tnt', 'slime_pad', 'tunnel_tnt',
+			'big_tnt', 'block_bomb', 'fireworks', 'flatten_tnt', 'lake_tnt', 'launch_pad', 'mega_tnt', 'slime_pad', 'treasure_block', 'tunnel_tnt',
 		]);
+	});
+});
+
+describe('the treasure block is never crafted (kingdoms spec §3)', () => {
+	it('no recipe makes it and no recipe needs it', () => {
+		// Catches a recipe row that turns the one-per-player treasure into a craftable (many kingdoms
+		// each) and one that would spend it as an ingredient (the kid would lose his kingdom key).
+		for (const r of RECIPES) {
+			if (r.output.kind === 'block') expect(r.output.name, r.id).not.toBe('treasure_block');
+			for (const n of r.needs) expect(n.anyOf, r.id).not.toContain('treasure_block');
+		}
 	});
 });
 

@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import sharp from 'sharp';
 import { existsSync, readFileSync } from 'node:fs';
 import {
-	DERIVED_TEXTURES, ICON_SIZE, TOY_ICONS, toySide, PICKAXE_HEAD, PICKAXE_TIERS, averageRgb, greyTint, pickaxeIcon, pickaxeIconName,
+	CROWN_ICON, DERIVED_TEXTURES, ICON_SIZE, TOY_ICONS, toySide, PICKAXE_HEAD, PICKAXE_TIERS, averageRgb, greyTint, iconOver, pickaxeIcon,
+	pickaxeIconName,
 	type Rgb,
 } from './atlas-derive';
 import { BLOCKS } from './blocks.data';
@@ -203,3 +204,50 @@ describe('toy TNT sides show what the toy does (user review 2026-09-26)', () => 
 	});
 });
 
+
+describe('treasure block texture (kingdoms spec §3, R2)', () => {
+	/** The (x, y) tile cells the centred 8 × 7 crown covers with '#'. */
+	const crownCells = () => {
+		const cells = new Set<number>();
+		for (let r = 0; r < 7; r++) for (let c = 0; c < 8; c++) if (CROWN_ICON[r][c] === '#') cells.add((r + 4) * 16 + (c + 4));
+		return cells;
+	};
+
+	it('the crown is 7 rows of 8 cells in "#" and "." with a real shape (catches an empty or malformed icon)', () => {
+		expect(CROWN_ICON).toHaveLength(7);
+		for (const row of CROWN_ICON) expect(row).toMatch(/^[#.]{8}$/);
+		expect(crownCells().size).toBeGreaterThan(20);
+	});
+
+	it('iconOver: crown cells are the crown colour, every other pixel equals the tinted source, and the input is not changed', () => {
+		// Catches an icon drawn off-centre or flipped (the cell sets differ), a crown that leaks onto the
+		// tile around it, an icon that is not drawn at all, and a helper that paints into its input.
+		const src = new Uint8Array(16 * 16 * 4).map((_, i) => (i % 4 === 3 ? 255 : (i * 37) % 251));
+		const before = new Uint8Array(src);
+		const colour: Rgb = [0xd0, 0x20, 0x30];
+		const out = iconOver(src, CROWN_ICON, colour);
+		expect(src).toEqual(before);
+		expect(out.length).toBe(src.length);
+		const crown = crownCells();
+		for (let p = 0; p < 256; p++) {
+			const px = [...out.slice(p * 4, p * 4 + 4)];
+			if (crown.has(p)) expect(px, `crown pixel ${p}`).toEqual([...colour, 255]);
+			else expect(px, `tile pixel ${p}`).toEqual([...src.slice(p * 4, p * 4 + 4)]);
+		}
+	});
+
+	it('treasure_block is gold_block tinted gold with the crown over it, and the crown stands out (catches a plain gold block the kid cannot tell apart)', async () => {
+		const d = DERIVED_TEXTURES['treasure_block'];
+		expect(d?.source).toBe('gold_block');
+		expect(d.over?.icon).toBe(CROWN_ICON);
+		expect(d.icon).toBeUndefined();
+		const base = greyTint(await tile('gold_block'), d.tint, d.targetLum);
+		const gold = averageRgb(base);
+		// Gold: red ≥ green > blue, and bright.
+		expect(gold[0]).toBeGreaterThanOrEqual(gold[1]);
+		expect(gold[1]).toBeGreaterThan(gold[2]);
+		expect(gold[0] + gold[1] + gold[2]).toBeGreaterThan(300);
+		const crown = d.over!.colour;
+		expect(hueGap(hue(crown), hue(gold))).toBeGreaterThanOrEqual(30);
+	});
+});

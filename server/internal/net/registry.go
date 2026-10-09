@@ -137,6 +137,12 @@ func (r *Registry) getLocked(uuid string) (*entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Kingdoms spec §5: WithKingdoms drops (and logs, and queues for deletion) a kingdom whose
+	// treasure cell is no longer TreasureID; it needs the cells, which the world holds.
+	kingdoms, err := r.st.LoadKingdoms(row.WID)
+	if err != nil {
+		return nil, err
+	}
 	if !r.idsSeeded {
 		seed, err := r.st.TagIDSeed()
 		if err != nil {
@@ -148,6 +154,7 @@ func (r *Registry) getLocked(uuid string) (*entry, error) {
 	e := &entry{}
 	e.w = hub.NewWorld(row, cells, r.st, r.flushCh,
 		hub.WithTags(tags, &r.tagIDs),
+		hub.WithKingdoms(kingdoms),
 		hub.WithOnIdle(unloadDelay, func() { r.tryUnload(uuid, e) }))
 	r.loaded[uuid] = e
 	r.loads.Add(1)

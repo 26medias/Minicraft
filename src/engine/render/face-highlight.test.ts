@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { faceTransform, HIGHLIGHT_EPS, FaceHighlight, HIGHLIGHT_AREA, HIGHLIGHT_WHITE } from './face-highlight';
+import { faceTransform, HIGHLIGHT_EPS, FaceHighlight, HIGHLIGHT_AREA, HIGHLIGHT_DENIED, HIGHLIGHT_WHITE } from './face-highlight';
 import type { Face } from '../../data/blocks.data';
 
 const NORMALS: Record<Face, [number, number, number]> = {
@@ -64,6 +64,20 @@ describe('FaceHighlight.setCells: a faint glow on exactly the blocks that will b
 			p.setFromMatrixPosition(m);
 			expect(p.toArray()).toEqual([cells[i].x + 0.5, cells[i].y + 0.5, cells[i].z + 0.5]);
 		}
+	});
+
+	it('setDenied turns the border red whatever setCells chose, and false gives that colour back (kingdoms spec §6.4)', () => {
+		const { h, border } = parts();
+		h.show(10, 20, 30, 'px');
+		h.setCells(cells, true);
+		h.setDenied(true);
+		expect(border.color.getHex()).toBe(HIGHLIGHT_DENIED);
+		h.setCells([], false); // the next frame's setCells keeps it red
+		expect(border.color.getHex()).toBe(HIGHLIGHT_DENIED);
+		h.setDenied(false);
+		expect(border.color.getHex()).toBe(HIGHLIGHT_WHITE);
+		h.setCells(cells, true);
+		expect(border.color.getHex()).toBe(HIGHLIGHT_AREA);
 	});
 
 	it('the glow is a self-lit translucent tint, depth-tested (catches a lit material that goes black in caves, additive blending that washes out to white on snow, and one drawn through walls)', () => {

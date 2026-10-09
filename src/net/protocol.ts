@@ -15,7 +15,7 @@ export const PROTO = 1;
  * clamped to 0. Bump this and the server's `MC_MIN_CLIENT` together to force stale clients to
  * update (spec §4, §8).
  */
-export const CLIENT_VERSION = 2;
+export const CLIENT_VERSION = 3;
 
 /** Ops per `edit` message. */
 export const MAX_OPS_PER_EDIT = 2000;
@@ -234,6 +234,10 @@ export type Welcome = {
 	catalogMax: number;
 	/** The geotag limits: present only when the hello had `tags: true` and the server supports tags. */
 	tags?: TagLimits;
+	/** Every kingdom of the world (kingdoms spec §5). Absent from an old server: then there is no treasure and no kingdom UI. */
+	kingdoms?: Kingdom[];
+	/** The receiver's own NameKey, which matches its kingdom's `owner`. Absent from an old server. */
+	youKey?: string;
 };
 
 /** `welcome.tags`: the server's geotag limits (spec §3.3). */
@@ -272,6 +276,22 @@ export type TagMsg = { t: 'tag'; tag: GeoTag };
 /** A tag removed (or no longer visible to this client). */
 export type TagGoneMsg = { t: 'tag-gone'; id: number };
 
+/**
+ * One kingdom (kingdoms spec §4.2): the 31³ box a treasure block claims. `owner` is the owner's NameKey; `name` and
+ * `skin` are the owner's display name and skin when it was placed. x, y, z is the treasure cell; `box` is
+ * `kingdomBox` of it (x0 > x1 across the seam). `created` is unix ms.
+ */
+export type Kingdom = { owner: string; name: string; skin: string; x: number; y: number; z: number; box: GeoBox; created: number };
+
+/** A kingdom made (or moved), sent to everyone before the `edit` that placed its treasure. */
+export type KingdomMsg = { t: 'kingdom'; kingdom: Kingdom };
+
+/** A kingdom ended (its treasure cell changed), sent to everyone before the `edit` that changed it. */
+export type KingdomGoneMsg = { t: 'kingdom-gone'; owner: string };
+
+/** The cells of a batch's denied ops, to its sender only (`cid` is the batch's). Never closes the connection. */
+export type DenyMsg = { t: 'deny'; cid: number; cells: Array<[number, number, number]> };
+
 export type ClientMsg = Hello | Pos | Ping | EditMsg | FxMsg | ExtrasMsg | LeavingMsg | VoiceMsg | VstateMsg | TagSetMsg | TagRmMsg;
 export type ServerMsg =
 	| Welcome
@@ -288,7 +308,10 @@ export type ServerMsg =
 	| TagAckMsg
 	| TagsMsg
 	| TagMsg
-	| TagGoneMsg;
+	| TagGoneMsg
+	| KingdomMsg
+	| KingdomGoneMsg
+	| DenyMsg;
 
 /** `true` only when A and B are the same union. */
 type SameUnion<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -312,6 +335,9 @@ export const SERVER_MSG_TYPES = [
 	'tags',
 	'tag',
 	'tag-gone',
+	'kingdom',
+	'kingdom-gone',
+	'deny',
 ] as const;
 
 /** Compile-time proof that the two lists above name exactly the `t` of each union. */

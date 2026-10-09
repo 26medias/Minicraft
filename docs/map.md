@@ -25,6 +25,9 @@ the mouse back.
 - **Geotags** (multiplayer): the visible tags bots have set, as rectangles of the box's footprint in a colour per
   type, labelled once you zoom in; a box across the east–west seam is drawn as two rectangles. See
   [`geotags.md`](geotags.md). The site draws them only if the server sent `welcome.tags` and `mc.hideGeotags` is not `1`.
+- **Kingdoms** (multiplayer): each kingdom's footprint in its owner's colour (two rectangles across the east–west seam),
+  labelled "Kingdom of {name}" at every zoom, under the player markers; a label that would overlap one already drawn
+  is skipped. The minimap draws them too, with the label upright at the centre. See [`kingdoms.md`](kingdoms.md).
 - **Top left:** the world's name, and the coordinates under the mouse (`X 123 · Z 456`).
 - **Top right:** a compass. **Right side:** zoom in, zoom out, ◎ back to me, ✕ close.
 - **Bottom:** "Drag to move · Scroll to zoom · M to close".

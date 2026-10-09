@@ -9,12 +9,15 @@
  */
 import { World } from '../../../src/engine/world/world';
 import { ChunkOverlay } from '../../../src/engine/world/overlay';
-import { applyRemoteOps } from '../../../src/engine/world/apply-remote';
-import { CHUNK_SIZE_X, CHUNK_SIZE_Z, chunkIndex, chunkIndexOrNeg, worldToChunk, wrapCx, type WorldHeight } from '../../../src/engine/world/coords';
+import { applyRemoteOp, applyRemoteOps } from '../../../src/engine/world/apply-remote';
+import { Chunk } from '../../../src/engine/world/chunk';
+import { generateChunk } from '../../../src/engine/world/generation';
+import { CHUNK_SIZE_X, CHUNK_SIZE_Z, chunkIndex, chunkIndexOrNeg, indexOf, worldToChunk, wrapCx, type WorldHeight } from '../../../src/engine/world/coords';
 import { AIR, BLOCKS, BLOCK_BY_NAME, isLiquid as isLiquidId, isSolid as isSolidId } from '../../../src/data/blocks.data';
 import { MpSync, type StorageLike } from '../../../src/net/mp-sync';
+import { planDenyRestore } from '../../../src/net/deny';
 import { decodeSnapshot } from '../../../src/net/snapshot';
-import { colorToInt, intToColor, type EditOut, type Op, type Welcome } from '../../../src/net/protocol';
+import { colorToInt, intToColor, type DenyMsg, type EditOut, type Op, type Welcome } from '../../../src/net/protocol';
 import { raycastVoxel as gameRaycast, type VoxelHit } from '../../../src/engine/input/raycast';
 import { resolveMpSpawn } from '../../../src/game/mp-spawn';
 import type { Spawn } from '../../../src/net/protocol';
@@ -88,6 +91,8 @@ export class WorldCore {
 
 	/** The geotag list; lives as long as the core (a reconnect's `reset` re-syncs it in place, never replaces it). */
 	readonly geotags = new GeotagStore();
+	/** Called with the cid and cells of every edit batch sent on the current connection (the journal ties entries to a `deny`). */
+	onSent: ((cid: number, cells: Array<[number, number, number]>) => void) | null = null;
 
 	constructor(private readonly send: (msg: object) => void) {}
 
@@ -112,6 +117,7 @@ export class WorldCore {
 		const lights = { getColor: (x: number, y: number, z: number) => this.colors.get(`${x},${y},${z}`) ?? null };
 		const sync = new MpSync(world, lights, this.send, () => ({}), this.storage, (ops) => this.applyRemote(ops));
 		world.onLocalWrite = sync.record;
+		sync.onSent = (cid, cells) => this.onSent?.(cid, cells);
 		this.world = world;
 		this.overlay = overlay;
 		this.sync = sync;
@@ -296,6 +302,57 @@ export class WorldCore {
 	onServerEdit(msg: EditOut): void {
 		this.applyingBy = msg.by;
 		this.sync.onEdit(msg, this.you);
+	}
+
+	/**
+	 * Kingdoms spec §6.3, the bot's copy: puts the server's truth back into the denied cells (`planDenyRestore`: the
+	 * overlay's value, else the generated one; a cell written again since, or in a chunk not generated yet, is left).
+	 * The remote-apply path without the overlay write, so the generated value never reaches the overlay. A restored
+	 * cell fires onBlockChange with `by = you` (it undoes the bot's own refused write) and is no longer this bot's local
+	 * edit. Returns the cells restored.
+	 */
+	restoreDenied(deny: DenyMsg): Array<[number, number, number]> {
+		const scratch = new Map<number, Chunk>();
+		const generated = (x: number, y: number, z: number): Op => {
+			const { cx, cz, lx, lz } = worldToChunk(x, z);
+			const ci = chunkIndex(cx, cz);
+			let c = scratch.get(ci);
+			if (!c) {
+				// One scratch chunk per chunk per deny, never ensureChunk (that is the live chunk the bot already has).
+				c = new Chunk(cx, cz, this.world.height);
+				generateChunk(c, this.world.seed, this.world.genVersion);
+				scratch.set(ci, c);
+			}
+			return [x, y, z, c.get(lx, y, lz), c.fluidMeta.get(indexOf(lx, y, lz)) ?? 0, 0];
+		};
+		const ops = planDenyRestore(
+			deny,
+			this.sync,
+			(x, y, z) => {
+				const v = this.overlay.get(x, y, z);
+				return v ? [x, y, z, v[0], v[1], v[2]] : null;
+			},
+			(x, z) => {
+				const { cx, cz } = worldToChunk(this.canonX(x), z);
+				return this.world.getChunk(cx, cz) !== undefined;
+			},
+			generated,
+		);
+		const out: Array<[number, number, number]> = [];
+		for (const op of ops) {
+			const [x, y, z, id, , color] = op;
+			if (!this.world.inBounds(x, y, z)) continue;
+			const key = `${x},${y},${z}`;
+			const hex = intToColor(color);
+			if (hex && id === LAMP_ID) this.colors.set(key, hex);
+			else this.colors.delete(key);
+			const { cx, cz } = worldToChunk(x, z);
+			this.localEdited.get(chunkIndex(cx, cz))?.delete(key);
+			const r = applyRemoteOp(this.world, op);
+			if (r.applied) this.emit(x, y, z, r.oldId, id, this.you);
+			out.push([x, y, z]);
+		}
+		return out;
 	}
 
 	/** Casts a ray through this world (the game's raycast): the first solid cell within `maxDistance`, or null. */

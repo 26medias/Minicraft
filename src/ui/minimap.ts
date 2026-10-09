@@ -1,7 +1,7 @@
 // The round, rotating multiplayer minimap (spec §7.6). Geometry and colouring live in minimap-model.ts.
 import { skinColor } from '../data/skins.data';
 import { nearImageX } from '../engine/world/coords';
-import type { GeoTag } from '../net/protocol';
+import type { GeoTag, Kingdom } from '../net/protocol';
 import { tagColor } from './geotag-style';
 import {
 	ColumnCache,
@@ -10,7 +10,9 @@ import {
 	MAX_REBUILDS_PER_FRAME,
 	fillMap,
 	heightArrow,
+	kingdomLabel,
 	mapRotation,
+	minimapKingdom,
 	minimapTagRect,
 	toMap,
 	type MapWorld,
@@ -26,6 +28,7 @@ const REDRAW_MS = 100;
 
 export type MinimapPlayer = { position: readonly [number, number, number] };
 export type MinimapOther = { x: number; y: number; z: number; skin: string };
+type Placed = ReturnType<typeof minimapKingdom>;
 
 export class Minimap {
 	readonly canvas: HTMLCanvasElement;
@@ -60,6 +63,7 @@ export class Minimap {
 		yaw: number,
 		others: readonly MinimapOther[],
 		tags: readonly GeoTag[] = [],
+		kingdoms: readonly Kingdom[] = [],
 	): void {
 		if (now - this.lastDraw < REDRAW_MS) return;
 		this.lastDraw = now;
@@ -77,6 +81,7 @@ export class Minimap {
 		ctx.arc(RADIUS, RADIUS, RADIUS, 0, Math.PI * 2);
 		ctx.clip();
 		ctx.translate(RADIUS, RADIUS);
+		ctx.save();
 		ctx.rotate(mapRotation(yaw));
 		ctx.imageSmoothingEnabled = false;
 		// The player's point inside the image: its centre cell plus the fraction within the block.
@@ -92,6 +97,12 @@ export class Minimap {
 		);
 		// Geotags: inside the same clipped, rotated frame as the terrain, so they turn with it and the circle clips them.
 		this.drawTags(ctx, px, pz, tags);
+		// Kingdoms above the geotags and below the players (kingdoms spec §6.6): the footprints turn with the
+		// terrain; the labels are drawn after the rotation is undone, so they stay upright, still clipped.
+		const placed = kingdoms.map((k) => minimapKingdom(k.box, px, pz, yaw, this.wraps, RADIUS / MAP_RADIUS_BLOCKS));
+		this.drawKingdoms(ctx, kingdoms, placed);
+		ctx.restore();
+		this.drawKingdomLabels(ctx, kingdoms, placed);
 		ctx.restore();
 
 		ctx.save();
@@ -115,6 +126,39 @@ export class Minimap {
 			ctx.lineWidth = 1;
 			ctx.strokeStyle = r.large ? color : 'rgba(0, 0, 0, 0.6)';
 			ctx.strokeRect(r.x + 0.5, r.y + 0.5, Math.max(0, r.w - 1), Math.max(0, r.h - 1));
+		}
+	}
+
+	/** Kingdom footprints in the rotated frame: an outline in the owner's colour plus a faint fill. */
+	private drawKingdoms(ctx: CanvasRenderingContext2D, kingdoms: readonly Kingdom[], placed: readonly Placed[]): void {
+		for (let i = 0; i < kingdoms.length; i++) {
+			const r = placed[i]?.rect;
+			if (!r) continue;
+			const color = skinColor(kingdoms[i].skin);
+			ctx.fillStyle = color;
+			ctx.globalAlpha = 0.2;
+			ctx.fillRect(r.x, r.y, r.w, r.h);
+			ctx.globalAlpha = 1;
+			ctx.lineWidth = 1.5;
+			ctx.strokeStyle = color;
+			ctx.strokeRect(r.x + 0.75, r.y + 0.75, Math.max(0, r.w - 1.5), Math.max(0, r.h - 1.5));
+		}
+	}
+
+	/** "Kingdom of {name}", small and upright at each kingdom's centre (the frame is translated, not rotated). */
+	private drawKingdomLabels(ctx: CanvasRenderingContext2D, kingdoms: readonly Kingdom[], placed: readonly Placed[]): void {
+		ctx.font = 'bold 9px sans-serif';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		for (let i = 0; i < kingdoms.length; i++) {
+			const at = placed[i]?.label;
+			if (!at) continue;
+			const text = kingdomLabel(kingdoms[i].name);
+			ctx.lineWidth = 3;
+			ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+			ctx.strokeText(text, at.x, at.y);
+			ctx.fillStyle = '#FFFFFF';
+			ctx.fillText(text, at.x, at.y);
 		}
 	}
 

@@ -1,15 +1,19 @@
 /**
  * Writes server/internal/proto/catalog_gen.go: the highest block id the client knows, which the
- * server uses to reject ops (spec §5, G12). Run after any catalog change:
- * `npm run gen-server-catalog`.
+ * server uses to reject ops (spec §5, G12), and the treasure block's id, which the server's kingdom
+ * rules key on (kingdoms spec §3). Run after any catalog change: `npm run gen-server-catalog`.
  */
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BLOCKS } from '../src/data/blocks.data.js';
+import { BLOCKS, BLOCK_BY_NAME } from '../src/data/blocks.data.js';
 
 // The max id, not BLOCKS.length - 1: the two agree only while BLOCKS stays dense.
 const catalogMax = BLOCKS.reduce((m, b) => Math.max(m, b.id), 0);
+// Read from the row, never hard-coded, so the Go constant cannot drift from the catalog.
+const treasure = BLOCK_BY_NAME['treasure_block'];
+if (!treasure) throw new Error('gen-server-catalog: no treasure_block row');
+const treasureID = treasure.id;
 
 const out = join(dirname(fileURLToPath(import.meta.url)), '../server/internal/proto/catalog_gen.go');
 writeFileSync(
@@ -20,6 +24,9 @@ package proto
 
 // CatalogMax is the highest block id in src/data/blocks.data.ts BLOCKS.
 const CatalogMax = ${catalogMax}
+
+// TreasureID is the treasure_block row's id: the block whose placement makes a kingdom.
+const TreasureID = ${treasureID}
 `,
 );
-console.log(`wrote ${out}: CatalogMax = ${catalogMax}`);
+console.log(`wrote ${out}: CatalogMax = ${catalogMax}, TreasureID = ${treasureID}`);

@@ -25,6 +25,13 @@
 // (so fully-enclosed pool interiors cost zero per-tick work), except cells with a dry
 // sponge on any side, which stay active so a trench reaching a sponge still triggers it.
 //
+// Kingdoms (kingdoms spec §4.3 R5, §6.2.5): with `kingdoms` set, liquid never flows from a cell into one whose
+// kingdom differs from its own (or into one this client may not write), so a kingdom is a wall to liquid coming from
+// outside and liquid may still flow out. Cells in a kingdom this client may not write are never simulated: they are
+// dropped from the frontier when it is read, never written, the drain peels its farthest ring among writable cells
+// only, the lava/water reaction is all-or-nothing and sponges skip them. `reseedBox` wakes them when the kingdom
+// ends or moves.
+//
 // Every write site reports dirty chunks through markDirty/flushDirty, which also dirties
 // the neighbouring chunk when the cell sits on a chunk edge.
 //
@@ -35,6 +42,8 @@ import type { World } from '../engine/world/world';
 import type { Chunk } from '../engine/world/chunk';
 import { AIR, OBSIDIAN, WATER, LAVA, SPONGE, WET_SPONGE, isLiquid, BLOCK_BY_NAME } from '../data/blocks.data';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z, worldToChunk, wrapCx } from '../engine/world/coords';
+import type { KingdomStore } from '../net/kingdoms';
+import { boxSpanX, type GeoBox } from '../net/geotag-box';
 
 /**
  * What a read returns for a voxel in a chunk that is outside the data ring AND not loaded (spec §3.E):
@@ -63,6 +72,8 @@ export class LiquidScheduler {
 	private accumulator = 0;
 	private changed = false;
 	private orphansThisTick = new Set<string>();
+	/** The world's kingdoms in multiplayer (set through `GameLoop.kingdoms`); null in solo: liquids ignore kingdoms. */
+	kingdoms: KingdomStore | null = null;
 
 	constructor(
 		private world: World,
@@ -92,6 +103,49 @@ export class LiquidScheduler {
 
 	/** DEV counter: reads that landed on a dropped chunk outside the ring (answered UNKNOWN_BLOCK, never regenerated). */
 	outsideRingMisses = 0;
+
+	/** The store when it holds any kingdom, else null: the fast path for solo and for a world without kingdoms. */
+	private get ks(): KingdomStore | null {
+		const k = this.kingdoms;
+		return k !== null && k.all().length > 0 ? k : null;
+	}
+
+	/** May this client write the cell: no kingdom there, or its own (kingdoms spec §4.3). */
+	private writable(x: number, y: number, z: number): boolean {
+		const ks = this.ks;
+		return ks === null || ks.mayEdit(x, y, z);
+	}
+
+	/** R5: liquid never flows from `from` into `to` when `to` is in a kingdom other than `from`'s, or one this client may not write. */
+	private blocked(fx: number, fy: number, fz: number, tx: number, ty: number, tz: number): boolean {
+		const ks = this.ks;
+		if (ks === null) return false;
+		const kt = ks.at(tx, ty, tz);
+		if (kt === null) return false;
+		return kt.owner !== ks.at(fx, fy, fz)?.owner || !ks.mayEdit(tx, ty, tz);
+	}
+
+	/** Liquid cells in every loaded chunk's frontier (tests compare a kingdom face with a stone wall by it). */
+	get activeCount(): number {
+		let n = 0;
+		for (const c of this.world.allChunks()) n += c.liquidFrontier.size;
+		return n;
+	}
+
+	/**
+	 * A kingdom ended, moved or arrived: put the liquid cells of loaded chunks in `box` and one cell around it back in
+	 * the frontier. Liquid a kingdom froze (dropped from the frontier while it was foreign) wakes this way; cells that
+	 * are still foreign are dropped again at the next tick.
+	 */
+	reseedBox(box: GeoBox): void {
+		const span = boxSpanX(box);
+		for (let i = -1; i <= span; i++) {
+			const x = box[0] + i;
+			for (let y = box[1] - 1; y <= box[4] + 1; y++) {
+				for (let z = box[2] - 1; z <= box[5] + 1; z++) this.world.markLiquidFrontier(x, y, z);
+			}
+		}
+	}
 
 	/**
 	 * Seed a newly arrived (generated or loaded) chunk's liquid into the frontier. Only cells that can
@@ -183,6 +237,7 @@ export class LiquidScheduler {
 				if (visited.has(k)) continue;
 				visited.add(k);
 				if (this.read(x, y, z) !== SPONGE) continue;
+				if (!this.writable(x, y, z)) continue;
 				this.absorbFrom(x, y, z);
 			}
 		}
@@ -206,6 +261,7 @@ export class LiquidScheduler {
 				if (seen.has(k)) continue;
 				seen.add(k);
 				if (!isLiquid(this.read(nx, ny, nz))) continue;
+				if (!this.writable(nx, ny, nz)) continue;   // never absorbed, never searched through
 				absorbed.push({ x: nx, y: ny, z: nz });
 				queue.push({ x: nx, y: ny, z: nz, hops: n.hops + 1 });
 			}
@@ -242,7 +298,9 @@ export class LiquidScheduler {
 
 			// Fall rule: if the cell directly below is air, propagate downward.
 			if (y > 0) {
-				const below = this.read(x, y - 1, z);
+				let below = this.read(x, y - 1, z);
+				// A blocked cell below (a kingdom's top face) is a floor: the liquid spreads sideways instead.
+				if (below === AIR && this.blocked(x, y, z, x, y - 1, z)) below = UNKNOWN_BLOCK;
 				if (below === AIR && !drainedThisTick.has(`${x},${y - 1},${z}`)) {
 					const above = this.read(x, y + 1, z);
 					const sameTypeAbove = above === here;
@@ -265,6 +323,8 @@ export class LiquidScheduler {
 					const nx = this.world.canonX(x + dx), nz = z + dz;
 					if (this.read(nx, y, nz) !== AIR) continue;
 					if (drainedThisTick.has(`${nx},${y},${nz}`)) continue;  // don't refill what we just drained
+					// R5, per source and before commit merges duplicate writes (commit no longer knows the source).
+					if (this.blocked(x, y, z, nx, y, nz)) continue;
 					pending.push({ x: nx, y, z: nz, id: here, flowDistance: distance + 1 });
 				}
 			}
@@ -308,6 +368,8 @@ export class LiquidScheduler {
 					}
 				}
 				if (lavaWaterPairs.length === 0) continue;
+				// All or nothing: a reaction that would write any cell this client may not write writes none.
+				if (!this.writable(x, y, z) || lavaWaterPairs.some((p) => !this.writable(p.x, p.y, p.z))) continue;
 
 				reactionWrites.push({ x, y, z, id: OBSIDIAN });
 				for (const wp of lavaWaterPairs) reactionWrites.push({ x: wp.x, y: wp.y, z: wp.z, id: AIR });
@@ -350,6 +412,7 @@ export class LiquidScheduler {
 				const here = c.get(lx, y, lz);
 				if (!isLiquid(here)) continue;
 				const x = baseX + lx, z = baseZ + lz;
+				if (!this.writable(x, y, z)) continue;
 				if (c.isFlow(lx, y, lz)) {
 					candidates.push({ x, y, z, id: here, distance: c.getFlowDistance(lx, y, lz), chunk: c, idx });
 					flowSet.add(`${x},${y},${z}`);
@@ -381,6 +444,7 @@ export class LiquidScheduler {
 				const k = `${nx},${ny},${nz}`;
 				if (reachable.has(k)) continue;
 				if (this.read(nx, ny, nz) !== n.id) continue;
+				if (this.blocked(n.x, n.y, n.z, nx, ny, nz)) continue;   // a source outside never feeds a kingdom
 				reachable.add(k);
 				queue.push({ x: nx, y: ny, z: nz, id: n.id });
 			}
@@ -402,6 +466,10 @@ export class LiquidScheduler {
 			localSeen.add(rootK);
 			localFlowCells.push({ x: cand.x, y: cand.y, z: cand.z, id: cand.id });
 			let foundSource = false;
+			// This walk goes upstream (towards what could feed the candidate), so it steps n → nb only where liquid
+			// may flow nb → n. Once it crossed a kingdom face, a found source feeds the candidate but not
+			// necessarily every cell it saw (outside water does not feed a kingdom it touches).
+			let crossed = false;
 			for (let h = 0; h < localQueue.length; h++) {
 				const n = localQueue[h];
 				for (const [dx, dy, dz] of bfsDirs) {
@@ -409,6 +477,8 @@ export class LiquidScheduler {
 					const k = `${nx},${ny},${nz}`;
 					if (localSeen.has(k)) continue;
 					if (this.read(nx, ny, nz) !== cand.id) continue;
+					if (this.blocked(nx, ny, nz, n.x, n.y, n.z)) continue;
+					if (this.ks !== null && this.ks.at(nx, ny, nz)?.owner !== this.ks.at(n.x, n.y, n.z)?.owner) crossed = true;
 					localSeen.add(k);
 					if (!this.isFlowAt(nx, ny, nz)) {
 						foundSource = true;
@@ -420,7 +490,8 @@ export class LiquidScheduler {
 				}
 			}
 			if (foundSource) {
-				for (const k of localSeen) reachable.add(k);
+				if (crossed) reachable.add(rootK);
+				else for (const k of localSeen) reachable.add(k);
 			} else {
 				// Entire component is orphan. Collect every flow cell including non-frontier ones.
 				for (const fc of localFlowCells) {
@@ -442,14 +513,18 @@ export class LiquidScheduler {
 
 		// 4. Partition candidates + extra-orphans into orphan buckets by liquid id.
 		const orphansByType = new Map<number, Candidate[]>();
+		// The farthest ring is chosen among the cells this client may write: an orphan in a foreign kingdom is never
+		// drained here, and counting its distance would stall the outside puddle behind it for ever.
 		for (const cand of candidates) {
 			const k = `${cand.x},${cand.y},${cand.z}`;
 			if (reachable.has(k)) continue;
+			if (!this.writable(cand.x, cand.y, cand.z)) continue;
 			let arr = orphansByType.get(cand.id);
 			if (!arr) { arr = []; orphansByType.set(cand.id, arr); }
 			arr.push(cand);
 		}
 		for (const eo of extraOrphans) {
+			if (!this.writable(eo.x, eo.y, eo.z)) continue;
 			let arr = orphansByType.get(eo.id);
 			if (!arr) { arr = []; orphansByType.set(eo.id, arr); }
 			arr.push(eo);
@@ -467,6 +542,7 @@ export class LiquidScheduler {
 			for (const o of arr) if (o.distance > maxDist) maxDist = o.distance;
 			for (const o of arr) {
 				if (o.distance !== maxDist) continue;
+				if (!this.writable(o.x, o.y, o.z)) continue;
 				this.world.setBlock(o.x, o.y, o.z, AIR);
 				this.changed = true;
 				this.onBlockChanged(o.x, o.y, o.z);
@@ -488,27 +564,34 @@ export class LiquidScheduler {
 			for (const idx of c.liquidFrontier) {
 				const { lx, y, lz } = unpackIndex(idx);
 				const x = baseX + lx, z = baseZ + lz;
-				if (!isLiquid(this.read(x, y, z))) {
+				if (!isLiquid(this.read(x, y, z)) || !this.writable(x, y, z)) {
 					toRemove.push(idx);
 					continue;
 				}
+				const xp = this.world.canonX(x + 1), xm = this.world.canonX(x - 1);
 				const neighbours = [
-					this.read(this.world.canonX(x + 1), y, z),
-					this.read(this.world.canonX(x - 1), y, z),
+					this.read(xp, y, z),
+					this.read(xm, y, z),
 					this.read(x, y - 1, z),
 					this.read(x, y, z + 1),
 					this.read(x, y, z - 1),
 				];
+				// The cell of neighbours[i] (read only when a kingdom could matter, so solo pays nothing).
+				const nx = (i: number) => (i === 0 ? xp : i === 1 ? xm : x);
+				const ny = (i: number) => (i === 2 ? y - 1 : y);
+				const nz = (i: number) => (i === 3 ? z + 1 : i === 4 ? z - 1 : z);
 				// An UNKNOWN neighbour (dropped chunk beyond the ring) may be air once re-entered: keep the cell.
-				const hasAir = neighbours.some((n) => n === AIR || n === UNKNOWN_BLOCK);
+				// Air the liquid may not flow into (a kingdom's face) is a wall: the cell must not stay awake for it.
+				const hasAir = neighbours.some((n, i) =>
+					n === UNKNOWN_BLOCK || (n === AIR && !this.blocked(x, y, z, nx(i), ny(i), nz(i))));
 				if (hasAir) continue;
 				// A liquid cell touching a dry sponge must stay in the frontier so the
 				// sponge phase can see it next tick. Five sides are already in
 				// `neighbours`; only the cell above needs an extra read (a sponge
-				// resting on water is a legitimate trigger).
+				// resting on water is a legitimate trigger). A sponge this client may not write never fires.
 				const touchesSponge =
-					neighbours.some((n) => n === SPONGE) ||
-					this.read(x, y + 1, z) === SPONGE;
+					neighbours.some((n, i) => n === SPONGE && this.writable(nx(i), ny(i), nz(i))) ||
+					(this.read(x, y + 1, z) === SPONGE && this.writable(x, y + 1, z));
 				if (!touchesSponge) toRemove.push(idx);
 			}
 			for (const i of toRemove) c.liquidFrontier.delete(i);
@@ -576,12 +659,19 @@ export class LiquidScheduler {
 		}
 	}
 
+	/** Reads the frontier, dropping the cells this client may not write (World keeps marking them; reseedBox wakes them). */
 	private collectFrontier(c: Chunk, out: Coord[]): void {
 		const baseX = c.cx * CHUNK_SIZE_X;
 		const baseZ = c.cz * CHUNK_SIZE_Z;
+		const ks = this.ks;
 		for (const idx of c.liquidFrontier) {
 			const { lx, y, lz } = unpackIndex(idx);
-			out.push({ x: baseX + lx, y, z: baseZ + lz });
+			const x = baseX + lx, z = baseZ + lz;
+			if (ks !== null && !ks.mayEdit(x, y, z)) {
+				c.liquidFrontier.delete(idx);   // deleting the current entry is safe while iterating a Set
+				continue;
+			}
+			out.push({ x, y, z });
 		}
 	}
 

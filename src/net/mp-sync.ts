@@ -28,6 +28,8 @@ export class MpSync {
 	private pending = new Map<string, number>();
 	private cid = 0;
 	private timer: ReturnType<typeof setTimeout> | null = null;
+	/** Called with the cid and cells of every edit batch sent (the bot journal ties its entries to a `deny`). */
+	onSent: ((cid: number, cells: Array<[number, number, number]>) => void) | null = null;
 
 	/**
 	 * @param world the world whose `onLocalWrite` is set to {@link record} by the caller.
@@ -93,6 +95,33 @@ export class MpSync {
 		const cid = ++this.cid;
 		for (const k of keys) this.pending.set(k, cid);
 		this.send({ t: 'edit', cid, ops });
+		this.onSent?.(cid, ops.map((op) => [op[0], op[1], op[2]]));
+	}
+
+	/**
+	 * Kingdoms spec §6.3: true when this client wrote the cell after batch `cid`, so a `deny` of `cid` must not restore
+	 * it. A later sent write (a greater cid pending) counts, and so does a write not sent yet (still in `touched`).
+	 */
+	hasNewerWrite(x: number, y: number, z: number, cid: number): boolean {
+		const k = `${this.world.canonX(x)},${y},${z}`;
+		if (this.touched.has(k)) return true;
+		const p = this.pending.get(k);
+		return p !== undefined && p > cid;
+	}
+
+	/** A `deny` of batch `cid` settles the cell: no echo will come. A newer pending write to it is kept. */
+	clearPending(x: number, y: number, z: number, cid: number): void {
+		const k = `${this.world.canonX(x)},${y},${z}`;
+		if (this.pending.get(k) === cid) this.pending.delete(k);
+	}
+
+	/**
+	 * Every cell with a write in flight, once each: sent and neither echoed nor denied, or not sent yet. The
+	 * treasure invariant counts a 1009 among them as owning a kingdom (kingdoms spec §3.1, gate 2 U-a).
+	 */
+	*pendingCells(): Iterable<[number, number, number]> {
+		for (const k of this.pending.keys()) yield k.split(',').map(Number) as [number, number, number];
+		for (const k of this.touched.keys()) if (!this.pending.has(k)) yield k.split(',').map(Number) as [number, number, number];
 	}
 
 	/** A server-sequenced edit. Own echoes go through the echo rule; everything kept goes to `apply`. */

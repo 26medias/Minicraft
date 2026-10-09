@@ -24,6 +24,13 @@ export class World {
 	overlay: ChunkOverlay | null = null;
 	/** Multiplayer sets this false: a modified chunk is evictable (generation + overlay rebuild it, spec §6). */
 	modifiedPins = true;
+	/**
+	 * Kingdoms spec §6.2.6, the backstop: false refuses a local write (setBlock, setBlockFlow) to the canonical cell, which
+	 * then changes nothing and is not sent. Set only in multiplayer; writeRemote never consults it. Every write path checks
+	 * kingdoms explicitly first, so a refusal here is a missed check: logged once per path in dev.
+	 */
+	editGuard: ((x: number, y: number, z: number) => boolean) | null = null;
+	private static guardWarned = new Set<string>();
 
 	constructor(seed: number, opts: WorldOptions = {}) {
 		this.seed = seed;
@@ -132,6 +139,7 @@ export class World {
 	setBlock(x: number, y: number, z: number, id: BlockId): void {
 		x = this.canonX(x);
 		if (!this.inBounds(x, y, z)) return;
+		if (this.editGuard && !this.editGuard(x, y, z)) return this.guardRefused('setBlock');
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
 		const c = this.ensureChunk(cx, cz);
 		c.set(lx, y, lz, id);
@@ -158,6 +166,7 @@ export class World {
 	setBlockFlow(x: number, y: number, z: number, id: BlockId, distance: number): void {
 		x = this.canonX(x);
 		if (!this.inBounds(x, y, z)) return;
+		if (this.editGuard && !this.editGuard(x, y, z)) return this.guardRefused('setBlockFlow');
 		const { cx, cz, lx, lz } = worldToChunk(x, z);
 		const c = this.ensureChunk(cx, cz);
 		c.set(lx, y, lz, id);
@@ -173,6 +182,12 @@ export class World {
 		this.markLiquidFrontier(x, y, z + 1);
 		this.markLiquidFrontier(x, y, z - 1);
 		this.onLocalWrite?.(x, y, z);
+	}
+
+	private guardRefused(path: string): void {
+		if (!import.meta.env?.DEV || World.guardWarned.has(path)) return;
+		World.guardWarned.add(path);
+		console.warn(`World.${path}: editGuard refused a local write (a kingdom check is missing upstream)`);
 	}
 
 	/**

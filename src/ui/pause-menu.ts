@@ -17,6 +17,13 @@ export class PauseMenu {
 	/** Multiplayer only: the "Talk to friends" switch's label and state (docs/voice.md). null in solo. */
 	voiceItem: (() => { label: string; disabled: boolean }) | null = null;
 	onVoiceToggle: (() => void) | null = null;
+	/**
+	 * Multiplayer only: true while the player stands inside a kingdom that is not theirs (kingdoms spec R10), which
+	 * shows "Leave this kingdom". Checked when the card renders (on open). null in solo.
+	 */
+	leaveKingdomItem: (() => boolean) | null = null;
+	/** "Leave this kingdom": main.ts puts the player just outside the box and closes the menu. */
+	onLeaveKingdom: (() => void) | null = null;
 
 	constructor(container: HTMLElement, private rows: () => ControlLine[]) {
 		this.root = document.createElement('div');
@@ -122,6 +129,7 @@ export class PauseMenu {
 		} else {
 			h.textContent = this.title;
 			this.button(card, 'pause-resume', 'Return to Game', () => this.onResume?.(), 'home-button');
+			if (this.leaveKingdomItem?.()) this.button(card, 'pause-leave-kingdom', 'Leave this kingdom', () => this.onLeaveKingdom?.());
 			this.button(card, 'pause-controls', 'Controls', () => this.showControls());
 			this.button(card, 'pause-audio', 'Audio', () => this.showAudio());
 			this.button(card, 'pause-graphics', 'Graphics', () => this.showGraphics());

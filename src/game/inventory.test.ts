@@ -72,6 +72,12 @@ describe('onRemoved / onPlaced / onReplaced (spec §2)', () => {
 		expect(onReplaced({}, cobble, stone, true)).toEqual({ stone: 1 });
 	});
 
+	it('the treasure block caps at 1 (kingdoms spec §5; catches an uncapped +1 from mining an orphan treasure)', () => {
+		expect(onRemoved({ treasure_block: 1 }, [1009]).inv.treasure_block).toBe(1);
+		expect(onRemoved({}, [1009, 1009]).inv.treasure_block).toBe(1);
+		expect(onRemoved({ stone: 1 }, [stone]).inv.stone).toBe(2);
+	});
+
 	it('startingCount injected as 5 is used for untouched keys everywhere (catches a hard-coded 0)', () => {
 		expect(countOf({}, 'stone', 5)).toBe(5);
 		expect(onRemoved({}, [stone], 5).inv.stone).toBe(6);

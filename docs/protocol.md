@@ -73,7 +73,7 @@ skins, the minimap, server internals, the running setup) see
 
 | `t` | fields | notes |
 |---|---|---|
-| `welcome` | `you, world{uuid,name,seed,gen,height,mustMine}, spawn{mode,x,y,z,yaw,pitch,target?}, extras, players[{id,name,skin,x,y,z,yaw,pitch,hasPos,bot?,voice?,voiceReady?}], seq, catalogMax, tags{maxPerWorld,maxPerTagger,maxData,maxBytesWorld,maxBytesTagger}?` | then one binary snapshot frame as of `seq` (§5); blocks with ids above `catalogMax` are hidden from the inventory; `spawn.target` is the near-spawn player's id (`near` mode only); a `players[]` entry with `hasPos: false` has meaningless `x`..`pitch` — it hasn't sent `pos` yet; `voice: true` marks a player streaming their microphone, `voiceReady: true` one with voice turned on; `tags` (the geotag limits, §10) is present only when the hello had `tags: true` and the server supports tags |
+| `welcome` | `you, world{uuid,name,seed,gen,height,mustMine}, spawn{mode,x,y,z,yaw,pitch,target?}, extras, players[{id,name,skin,x,y,z,yaw,pitch,hasPos,bot?,voice?,voiceReady?}], seq, catalogMax, tags{maxPerWorld,maxPerTagger,maxData,maxBytesWorld,maxBytesTagger}?, kingdoms[{owner,name,skin,x,y,z,box,created}], youKey` | then one binary snapshot frame as of `seq` (§5); blocks with ids above `catalogMax` are hidden from the inventory; `kingdoms` is every [kingdom](kingdoms.md) of the world, always an array (an old server sends none, and the client then gives no treasure block and shows no kingdom); `youKey` is the receiver's own name key, which a kingdom's `owner` matches; `spawn.target` is the near-spawn player's id (`near` mode only); a `players[]` entry with `hasPos: false` has meaningless `x`..`pitch` — it hasn't sent `pos` yet; `voice: true` marks a player streaming their microphone, `voiceReady: true` one with voice turned on; `tags` (the geotag limits, §10) is present only when the hello had `tags: true` and the server supports tags |
 | `edit` | `seq, by, cid?, ops` | server order; sent to everyone, author included; `cid` (present only for the author's own echo) lets a client suppress it per the echo rule |
 | `tick` | `poses` | `poses: [[id, x, y, z, yaw, pitch], …]`, one entry per player with a pose; every 100 ms while 2 or more players are online; excludes the recipient's own pose |
 | `join` | `id, name, skin, bot?` | a new player (a same-browser takeover sends none) |
@@ -86,6 +86,9 @@ skins, the minimap, server internals, the running setup) see
 | `tags` | `tags[{id,type,key,box,visible,label,tagger,by,rev,created,updated,data}], last` | the full list this client may see, as pages of at most 128 KiB sent inside the join (§10); `last: true` on the final page, which may be empty (`tags: []`, never null) |
 | `tag` | `tag{id,type,key,box,visible,label,tagger,by,rev,created,updated,data}` | an upsert of one tag, to every opted-in client entitled to its new state |
 | `tag-gone` | `id` | a tag was removed, or is no longer visible to this client |
+| `kingdom` | `kingdom{owner,name,skin,x,y,z,box,created}` | a [kingdom](kingdoms.md) was made (or moved) by placing a treasure block (id 1009); sent to everyone **before** the `edit` that placed it. `owner` is the owner's name key, `name`/`skin` the owner's when placed, `x,y,z` the treasure cell, `box` its 31³ box (`[x0,y0,z0,x1,y1,z1]`, `x0 > x1` across the seam), `created` unix ms |
+| `kingdom-gone` | `owner` | that owner's kingdom ended (its treasure cell changed); sent to everyone before the `edit` that changed it |
+| `deny` | `cid, cells` | to the sender only: the cells (`[[x,y,z], …]`) of the ops of its batch `cid` that a kingdom refused. The rest of the batch is applied and echoed as usual; a fully denied batch is not broadcast and does not move `seq`. Never closes the connection |
 | `ping` |  | every 2 s while fewer than 2 players are online |
 | `error` | `code, message, min?` | followed by a close with the same code; `min` (the server's minimum client build) is present only on the "outdated" refusal (§5, §6) |
 
@@ -177,7 +180,8 @@ world.
   `-min-client` flag; the flag wins only when explicitly passed; default `0` admits everything). A
   client below the minimum gets the "outdated" `error` (with `min`) then a 4004 close — see the
   runbook in `server/README.md` for forcing an update. `CLIENT_VERSION` 2 (planet worlds): see
-  `server/README.md`, *Planet worlds rollout*.
+  `server/README.md`, *Planet worlds rollout*. `CLIENT_VERSION` 3 (kingdoms): a client that does not
+  know `deny` would drift, so the kingdoms rollout raises `MC_MIN_CLIENT` to 3.
 - **All wire changes are additive**: a new field is optional (or has a safe default when omitted,
   like `ver: 0`) so that `proto` never has to bump for it. `ver`, `bot` and `min` were all added
   this way.
@@ -271,3 +275,16 @@ box, label, data. The bot SDK adds three codes of its own that never appear on t
 
 **Frames are encoded with HTML escaping off** (`proto.Marshal`; the hub's `enc` uses it), so `<`, `>` and `&` in
 `data` and `label` travel as themselves, not as six-byte `\u00xx` escapes. It is the same JSON value to any reader.
+
+## 11. Kingdoms
+
+A treasure block (id 1009, `proto.TreasureID`, generated from the catalog) claims a kingdom: the inclusive 31³ box
+of radius 15 around its cell, clamped on y to `0…height−1` and on z to `0…511`, wrapping on x (a seam box has
+`x0 > x1`; `src/net/kingdom-box.ts` and `server/internal/proto/kingdom.go` share `kingdom-box.vectors.json`). The
+server filters each op of an `edit` in order (the kingdoms as they stand after the earlier ops of the batch): an op
+inside someone else's kingdom, or from a bot inside any kingdom, is denied; 1009 onto your own treasure cell is an
+accepted no-op; 1009 elsewhere creates your kingdom when you are a player who owns none and its box overlaps none
+(touching is allowed), and is denied otherwise; changing your own treasure cell ends your kingdom. The `kingdom` /
+`kingdom-gone` frames go out in op order, before the batch's `edit`; the kept ops are sequenced and echoed as one
+batch; the denied cells go back to the sender in one `deny`. No message goes up: a kingdom is made by placing the
+block. Player rules and the rollout: [`kingdoms.md`](kingdoms.md).

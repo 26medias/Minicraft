@@ -18,6 +18,9 @@ const CRAFTED: ReadonlySet<string> = new Set(CRAFTED_ONLY);
 
 const nameOf = (id: BlockId): string | undefined => BLOCKS[id]?.name;
 
+/** Kingdoms spec §5: a player never holds more than one treasure block, whatever they mine. */
+const MAX_COUNT: Readonly<Record<string, number>> = { treasure_block: 1 };
+
 export function countOf(inv: Inventory, name: string, start: number = STARTING_COUNT): number {
 	return inv[name] ?? start;
 }
@@ -48,7 +51,7 @@ export function canPlace(inv: Inventory, blockId: BlockId, mustMine: boolean, st
 }
 
 /**
- * +1 per removed block (spec §2), whatever the block. `rose` lists each id (once, in first-seen
+ * +1 per removed block (spec §2), whatever the block, capped by MAX_COUNT. `rose` lists each id (once, in first-seen
  * order) whose count went from 0 to more than 0 in this call: the auto-hotbar trigger.
  */
 export function onRemoved(inv: Inventory, blockIds: BlockId[], start: number = STARTING_COUNT): { inv: Inventory; rose: BlockId[] } {
@@ -59,7 +62,7 @@ export function onRemoved(inv: Inventory, blockIds: BlockId[], start: number = S
 		if (name === undefined || id === AIR) continue;
 		const c = countOf(next, name, start);
 		if (!before.has(id)) before.set(id, c);
-		next[name] = c + 1;
+		next[name] = Math.min(c + 1, MAX_COUNT[name] ?? Infinity);
 	}
 	const rose: BlockId[] = [];
 	for (const [id, c] of before) if (c === 0) rose.push(id);

@@ -39,10 +39,11 @@ export function tntSpec(name: string): TntSpec | null {
 export function blastCells(world: BlastWorld, toy: BlastToy, center: Cell, dir: TunnelDir = 'px'): { destroyed: Cell[]; primed: Cell[] } {
 	const spec = tntSpec(toy)!;
 	const shape = toy === 'tunnel_tnt' ? 'tunnel' : 'flatten';
-	// detonate reads only inBounds/resolve/getBlock for the removing shapes (dome and lake would read more; not offered).
-	// `resolve` is the game World's (planet spec §A1): the cell, canonical, or null outside the world.
+	// detonate reads only inBounds/resolve/canonX/getBlock for the removing shapes (dome and lake would read more; not
+	// offered). `resolve` and `canonX` are the game World's (planet spec §A1): the cell / x, canonical when the world wraps.
 	const view = {
 		inBounds: (x: number, y: number, z: number) => world.inBounds(x, y, z),
+		canonX: (x: number) => (world.wraps ? wrapX(x) : x),
 		getBlock: (x: number, y: number, z: number) => world.getBlock(x, y, z),
 		resolve: (x: number, y: number, z: number) => (world.inBounds(x, y, z) ? { x: world.wraps ? wrapX(x) : x, y, z } : null),
 	};

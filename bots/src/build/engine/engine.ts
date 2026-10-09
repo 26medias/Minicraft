@@ -7,7 +7,7 @@
  */
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { blockId } from 'minicraft-bot';
+import { blockId, boxContains, type GeoBox } from 'minicraft-bot';
 import { inBodyBox } from '../../body/guard.js';
 import { StopSignal } from '../../body/stop-signal.js';
 import type { Body, WorldView } from '../../port.js';
@@ -122,6 +122,11 @@ export interface TownOpts {
 	 * speed, instead of block by block.
 	 */
 	placeMany?: (cells: ReadonlyArray<{ x: number; y: number; z: number; name: string; expect?: number }>) => Promise<Array<{ x: number; y: number; z: number; name: string }>>;
+	/**
+	 * The world's kingdoms (BotClient.kingdoms, injected by the CLI; docs/kingdoms.md): protected like Noah's builds.
+	 * Nothing is planned within KID_BUILD_GAP of a kingdom's box, and an op inside one is skipped. Absent: no kingdoms.
+	 */
+	kingdoms?: () => ReadonlyArray<{ box: GeoBox }>;
 	/** A style by name instead of the drawn one (tests). */
 	style?: string;
 }
@@ -164,6 +169,8 @@ export function runBuildBot(o: TownOpts): TownHandle {
 	const own: Ownership = lenient ?? new Ownership(o.world, () => file.owned, o.shared ? () => o.shared!.cells() : undefined);
 	const kidDist = lenient ? KID_BUILD_GAP : LIMITS.SITE_KID_DIST;
 	const what = o.def.what;
+	/** A cell inside a kingdom: no bot may edit it (the server would deny it, and the SDK already refuses it). */
+	const inKingdom = (x: number, y: number, z: number) => (o.kingdoms?.() ?? []).some((k) => boxContains(k.box, x, y, z));
 	let kidBuilds: KidBuild[] = [];
 	let builtAt = -Infinity;
 	/** Finds Noah's builds again (at most every REFRESH_MS unless forced), around `centre`. */
@@ -258,7 +265,23 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			...file.past.map((b) => box(b, gap)),
 			...otherTowns().map((b) => box(b, gap)),
 			...siblingBots().map((b) => box(b, gap)),
+			...kingdomAvoid(),
 		];
+	}
+
+	/**
+	 * Each kingdom's box widened by KID_BUILD_GAP, as plain min/max boxes: a seam box (x0 > x1) is unrolled past 511,
+	 * and every box is also given at x ± 512, so a canonical column on either side of the seam is caught.
+	 */
+	function kingdomAvoid(): Array<{ min: Vec3; max: Vec3 }> {
+		const out: Array<{ min: Vec3; max: Vec3 }> = [];
+		for (const { box: b } of o.kingdoms?.() ?? []) {
+			const x1 = b[3] < b[0] ? b[3] + 512 : b[3];
+			for (const s of [-512, 0, 512]) {
+				out.push({ min: { x: b[0] - KID_BUILD_GAP + s, y: b[1] - KID_BUILD_GAP, z: b[2] - KID_BUILD_GAP }, max: { x: x1 + KID_BUILD_GAP + s, y: b[4] + KID_BUILD_GAP, z: b[5] + KID_BUILD_GAP } });
+			}
+		}
+		return out;
 	}
 
 	/** The towns other town bots in this world have planned or built (their state files sit beside this one). */
@@ -536,6 +559,10 @@ export function runBuildBot(o: TownOpts): TownHandle {
 					helpBuild: false, planOwns: () => true, allowFree: true,
 				}))
 			: checkPlace(cell, op.b, { world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose(), over: wet ? 'water' : undefined });
+		if (inKingdom(op.x, op.y, op.z)) {
+			o.log({ k: 'refused', t: clock(), cell, b: op.b, reason: 'kingdom' });
+			return 'skip';
+		}
 		// A city keeps KID_BUILD_GAP from Noah's builds while it builds, not only when it plans.
 		if (lenient && nearKidOf(e) !== 'allow' && nearBuild(kidBuilds, op.x, op.y, op.z)) return 'skip';
 		if (op.b === null) {
@@ -662,7 +689,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			const later: Op[] = [];
 			for (const q of batch) {
 				const v = o.world.getBlock(q.x, q.y, q.z);
-				if (v === 0 || o.world.isLiquid(v) || own.classify(q.x, q.y, q.z) !== 'natural' || nearBuild(kidBuilds, q.x, q.y, q.z)) continue;
+				if (v === 0 || o.world.isLiquid(v) || inKingdom(q.x, q.y, q.z) || own.classify(q.x, q.y, q.z) !== 'natural' || nearBuild(kidBuilds, q.x, q.y, q.z)) continue;
 				const verdict = judgeSafety({ kind: 'break', cell: { x: q.x, y: q.y, z: q.z } } as Action, {
 					world: o.world, own, kids: kidsNow(), stop, now: clock(), lastEditT: null, noEdits: o.noEdits, inventory: {}, halted: trip.halted,
 					helpBuild: false, planOwns: () => true, allowFree: true,
@@ -694,7 +721,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 				}
 				// His builds as they are now (one may have just reached its 25th block): never in a blast.
 				refreshAround(t, e, cityR, true);
-				const sure = ok.filter((q) => own.classify(q.x, q.y, q.z) === 'natural' && !nearBuild(kidBuilds, q.x, q.y, q.z));
+				const sure = ok.filter((q) => own.classify(q.x, q.y, q.z) === 'natural' && !nearBuild(kidBuilds, q.x, q.y, q.z) && !inKingdom(q.x, q.y, q.z));
 				const removed = sure.length ? await o.breakMany!(sure) : [];
 				const now = clock();
 				lastEditT = now;
@@ -764,7 +791,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 			for (const op of batch) {
 				const cur = o.world.getBlock(op.x, op.y, op.z);
 				if (!o.world.isLiquid(cur) || o.world.blockName(cur) !== 'water') continue;
-				if (lenient && nearBuild(kidBuilds, op.x, op.y, op.z)) continue;
+				if ((lenient && nearBuild(kidBuilds, op.x, op.y, op.z)) || inKingdom(op.x, op.y, op.z)) continue;
 				const cell = { x: op.x, y: op.y, z: op.z };
 				const v = checkPlace(cell, op.b!, { world: asAir(o.world, cell), own, kids: kidsNow(), stop, now: clock(), lastEditT: null, noEdits: o.noEdits, halted: trip.halted, self: o.body.pose() });
 				if (!v.ok) {
@@ -829,7 +856,7 @@ export function runBuildBot(o: TownOpts): TownHandle {
 					defer.push(i);
 					continue;
 				}
-				if (lenient && nearKidOf(e) !== 'allow' && nearBuild(kidBuilds, op.x, op.y, op.z)) {
+				if (inKingdom(op.x, op.y, op.z) || (lenient && nearKidOf(e) !== 'allow' && nearBuild(kidBuilds, op.x, op.y, op.z))) {
 					skipped++;
 					continue;
 				}

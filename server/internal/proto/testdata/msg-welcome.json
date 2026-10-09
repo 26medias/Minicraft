@@ -36,12 +36,32 @@
 		}
 	],
 	"seq": 4242,
-	"catalogMax": 1008,
+	"catalogMax": 1009,
 	"tags": {
 		"maxPerWorld": 4000,
 		"maxPerTagger": 2000,
 		"maxData": 4096,
 		"maxBytesWorld": 2097152,
 		"maxBytesTagger": 1048576
-	}
+	},
+	"kingdoms": [
+		{
+			"owner": "noah",
+			"name": "Noah",
+			"skin": "sky",
+			"x": 505,
+			"y": 64,
+			"z": 100,
+			"box": [
+				490,
+				49,
+				85,
+				8,
+				79,
+				115
+			],
+			"created": 1790000000000
+		}
+	],
+	"youKey": "emma"
 }

@@ -10,6 +10,7 @@ import (
 // client (Task C1 parses each file with its own types).
 func sampleMessages() map[string]any {
 	tag := sampleTag()
+	kingdom := sampleKingdom()
 	return map[string]any{
 		"hello": Hello{T: THello, World: "7f3c2a1e-0000-4000-8000-000000000001", Name: "Noah",
 			Skin: "sky", Bid: "b-123", Proto: Proto, Gen: 3, Resume: true, Ver: 1, Bot: true, Tags: true},
@@ -30,7 +31,8 @@ func sampleMessages() map[string]any {
 			Players: []PlayerInfo{{ID: 1, Name: "Emma", Skin: "rose", X: 11, Y: 70, Z: 21, Yaw: 3.14, Pitch: 0.1, HasPos: true, Bot: true, Voice: true, VoiceReady: true}},
 			Seq:     4242, CatalogMax: CatalogMax, Tags: &TagLimits{MaxPerWorld: MaxTagsPerWorld,
 				MaxPerTagger: MaxTagsPerTagger, MaxData: MaxTagData, MaxBytesWorld: MaxTagBytesWorld,
-				MaxBytesTagger: MaxTagBytesTagger}},
+				MaxBytesTagger: MaxTagBytesTagger},
+			Kingdoms: []Kingdom{kingdom}, YouKey: "emma"},
 		"edit-out": EditOut{T: TEdit, Seq: 4243, By: 2, Cid: 17,
 			Ops: []Op{{1, 2, 3, 13, 0x8F, 0}, {4, 5, 6, 1000, 0, 0x1000000}}},
 		"tick":  Tick{T: TTick, Poses: [][6]float64{{1, 11.25, 70, 21.5, 3.142, -0.1}}},
@@ -43,12 +45,21 @@ func sampleMessages() map[string]any {
 		"tag-set": TagSet{T: TTagSet, Rid: 9, ID: 42, Type: "road", Key: "city-1/seg-3/road",
 			Box: json.RawMessage(`[505,60,100,6,70,110]`), Visible: true, Label: "Main St",
 			Data: json.RawMessage(`{"segment":"s3","dir":"e","half":2}`), ExpectRev: 2},
-		"tag-rm":   TagRm{T: TTagRm, Rid: 10, ID: 42},
-		"tag-ack":  TagAck{T: TTagAck, Rid: 9, Ok: false, Tag: &tag, Err: TagErrStale},
-		"tags":     Tags{T: TTags, Tags: []Tag{tag}, Last: true},
-		"tag":      TagMsg{T: TTag, Tag: tag},
-		"tag-gone": TagGone{T: TTagGone, ID: 42},
+		"tag-rm":       TagRm{T: TTagRm, Rid: 10, ID: 42},
+		"tag-ack":      TagAck{T: TTagAck, Rid: 9, Ok: false, Tag: &tag, Err: TagErrStale},
+		"tags":         Tags{T: TTags, Tags: []Tag{tag}, Last: true},
+		"tag":          TagMsg{T: TTag, Tag: tag},
+		"tag-gone":     TagGone{T: TTagGone, ID: 42},
+		"kingdom":      KingdomMsg{T: TKingdom, Kingdom: kingdom},
+		"kingdom-gone": KingdomGone{T: TKingdomGone, Owner: "noah"},
+		"deny":         Deny{T: TDeny, Cid: 17, Cells: [][3]int{{1, 2, 3}, {505, 64, 100}}},
 	}
+}
+
+// sampleKingdom has every field set; its treasure is at x=505, so its box crosses the seam (490 → 8).
+func sampleKingdom() Kingdom {
+	return Kingdom{Owner: "noah", Name: "Noah", Skin: "sky", X: 505, Y: 64, Z: 100,
+		Box: [6]int32{490, 49, 85, 8, 79, 115}, Created: 1790000000000}
 }
 
 // sampleTag has every field set; its box crosses the seam (505 → 6).
@@ -87,36 +98,40 @@ func normalizeRaw(v any) string {
 // Field names are lowercase and exact: a Go field without a tag would marshal as "X", "Yaw", ….
 func TestMessageFieldNames(t *testing.T) {
 	want := map[string][]string{
-		"hello":      {"t", "world", "name", "skin", "bid", "proto", "gen", "resume", "ver", "bot", "tags"},
-		"pos":        {"t", "x", "y", "z", "yaw", "pitch"},
-		"ping":       {"t"},
-		"edit":       {"t", "cid", "ops"},
-		"fx":         {"t", "kind", "x", "y", "z", "tier", "dur", "by", "tool", "face"},
-		"extras":     {"t", "data"},
-		"leaving":    {"t", "secondsLeft", "by"},
-		"voice":      {"t", "to", "by", "kind", "data"},
-		"vstate":     {"t", "on", "ready", "by"},
-		"welcome":    {"t", "you", "world", "spawn", "extras", "players", "seq", "catalogMax", "tags"},
-		"edit-out":   {"t", "seq", "by", "cid", "ops"},
-		"tick":       {"t", "poses"},
-		"join":       {"t", "id", "name", "skin", "bot"},
-		"left":       {"t", "id"},
-		"error":      {"t", "code", "message", "min"},
-		"worlds-row": {"uuid", "name", "mustMine", "createdAt", "online"},
-		"tag-set":    {"t", "rid", "id", "type", "key", "box", "visible", "label", "data", "expectRev"},
-		"tag-rm":     {"t", "rid", "id"},
-		"tag-ack":    {"t", "rid", "ok", "tag", "err"},
-		"tags":       {"t", "tags", "last"},
-		"tag":        {"t", "tag"},
-		"tag-gone":   {"t", "id"},
+		"hello":        {"t", "world", "name", "skin", "bid", "proto", "gen", "resume", "ver", "bot", "tags"},
+		"pos":          {"t", "x", "y", "z", "yaw", "pitch"},
+		"ping":         {"t"},
+		"edit":         {"t", "cid", "ops"},
+		"fx":           {"t", "kind", "x", "y", "z", "tier", "dur", "by", "tool", "face"},
+		"extras":       {"t", "data"},
+		"leaving":      {"t", "secondsLeft", "by"},
+		"voice":        {"t", "to", "by", "kind", "data"},
+		"vstate":       {"t", "on", "ready", "by"},
+		"welcome":      {"t", "you", "world", "spawn", "extras", "players", "seq", "catalogMax", "tags", "kingdoms", "youKey"},
+		"edit-out":     {"t", "seq", "by", "cid", "ops"},
+		"tick":         {"t", "poses"},
+		"join":         {"t", "id", "name", "skin", "bot"},
+		"left":         {"t", "id"},
+		"error":        {"t", "code", "message", "min"},
+		"worlds-row":   {"uuid", "name", "mustMine", "createdAt", "online"},
+		"tag-set":      {"t", "rid", "id", "type", "key", "box", "visible", "label", "data", "expectRev"},
+		"tag-rm":       {"t", "rid", "id"},
+		"tag-ack":      {"t", "rid", "ok", "tag", "err"},
+		"tags":         {"t", "tags", "last"},
+		"tag":          {"t", "tag"},
+		"tag-gone":     {"t", "id"},
+		"kingdom":      {"t", "kingdom"},
+		"kingdom-gone": {"t", "owner"},
+		"deny":         {"t", "cid", "cells"},
 	}
 	nested := map[string][]string{
-		"world":  {"uuid", "name", "seed", "gen", "height", "mustMine"},
-		"spawn":  {"mode", "x", "y", "z", "yaw", "pitch", "target"},
-		"player": {"id", "name", "skin", "x", "y", "z", "yaw", "pitch", "hasPos", "bot", "voice", "voiceReady"},
-		"online": {"name", "skin"},
-		"tag":    {"id", "type", "key", "box", "visible", "label", "tagger", "by", "rev", "created", "updated", "data"},
-		"limits": {"maxPerWorld", "maxPerTagger", "maxData", "maxBytesWorld", "maxBytesTagger"},
+		"world":   {"uuid", "name", "seed", "gen", "height", "mustMine"},
+		"spawn":   {"mode", "x", "y", "z", "yaw", "pitch", "target"},
+		"player":  {"id", "name", "skin", "x", "y", "z", "yaw", "pitch", "hasPos", "bot", "voice", "voiceReady"},
+		"online":  {"name", "skin"},
+		"tag":     {"id", "type", "key", "box", "visible", "label", "tagger", "by", "rev", "created", "updated", "data"},
+		"limits":  {"maxPerWorld", "maxPerTagger", "maxData", "maxBytesWorld", "maxBytesTagger"},
+		"kingdom": {"owner", "name", "skin", "x", "y", "z", "box", "created"},
 	}
 	msgs := sampleMessages()
 	for name, keys := range want {
@@ -131,6 +146,21 @@ func TestMessageFieldNames(t *testing.T) {
 	assertKeys(t, "tag-ack.tag", *msgs["tag-ack"].(TagAck).Tag, nested["tag"])
 	assertKeys(t, "tags.tags[0]", msgs["tags"].(Tags).Tags[0], nested["tag"])
 	assertKeys(t, "tag.tag", msgs["tag"].(TagMsg).Tag, nested["tag"])
+	assertKeys(t, "welcome.kingdoms[0]", w.Kingdoms[0], nested["kingdom"])
+	assertKeys(t, "kingdom.kingdom", msgs["kingdom"].(KingdomMsg).Kingdom, nested["kingdom"])
+}
+
+// Kingdoms spec §5: welcome.kingdoms is always an array. A nil slice would marshal as null, which the
+// client reads as "an old server" (no grant, no kingdom UI), so the hub always fills it.
+func TestWelcomeKingdomsIsAnArray(t *testing.T) {
+	b, _ := json.Marshal(Welcome{T: TWelcome, Kingdoms: []Kingdom{}, YouKey: "noah"})
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if string(m["kingdoms"]) != "[]" || string(m["youKey"]) != `"noah"` {
+		t.Fatalf("welcome kingdoms = %s, youKey = %s", m["kingdoms"], m["youKey"])
+	}
 }
 
 func assertKeys(t *testing.T, name string, v any, keys []string) {

@@ -2,6 +2,7 @@ import type { World } from '../engine/world/world';
 import { AIR, BLOCKS, BLOCK_BY_NAME, isSolid, type BlockId } from '../data/blocks.data';
 import type { DetonationResult, TunnelDir } from './tnt';
 import { wrapDeltaX, nearImageX } from '../engine/world/coords';
+import { TREASURE_ID } from '../net/kingdom-box';
 
 /**
  * Toys spec §4: pure blast shapes and the dispatch that applies the shared rules (§2). Nothing here mutates the world:
@@ -11,7 +12,11 @@ import { wrapDeltaX, nearImageX } from '../engine/world/coords';
 export type Cell = { x: number; y: number; z: number };
 export type BlastShape = 'sphere' | 'tunnel' | 'flatten' | 'lake' | 'dome' | 'firework';
 export type PlayerBox = { min: [number, number, number]; max: [number, number, number] };
-export type BlastOpts = { shape?: BlastShape; dir?: TunnelDir; player?: PlayerBox };
+/**
+ * `mayEdit` (kingdoms spec §6.2.4): false for a cell this client may not change (a foreign kingdom). Such a cell is
+ * never destroyed, primed or built on, and the lake and dome passes see the filtered crater. Called with canonical x.
+ */
+export type BlastOpts = { shape?: BlastShape; dir?: TunnelDir; player?: PlayerBox; mayEdit?: (x: number, y: number, z: number) => boolean };
 export type BlastResult = DetonationResult & { build?: { cells: Cell[]; blockId: BlockId }; water?: Cell[]; effect?: 'firework' };
 
 /** Spec §3.4: 3 wide, 3 tall, 24 long. */
@@ -89,7 +94,7 @@ export function flattenCells(ox: number, oy: number, oz: number, radius: number)
  * Spec §3.5: the AIR cells of the shell (radius − 0.5)² < d² ≤ (radius + 0.5)², minus any cell the player's box overlaps.
  * Never a solid block or a liquid, and never the origin.
  */
-export function domeCells(world: World, ox: number, oy: number, oz: number, radius: number, player?: PlayerBox): Cell[] {
+export function domeCells(world: World, ox: number, oy: number, oz: number, radius: number, player?: PlayerBox, mayEdit?: BlastOpts['mayEdit']): Cell[] {
 	const lo = (radius - 0.5) ** 2, hi = (radius + 0.5) ** 2, r = Math.ceil(radius + 0.5);
 	const out: Cell[] = [];
 	for (let dy = -r; dy <= r; dy++) {
@@ -99,7 +104,7 @@ export function domeCells(world: World, ox: number, oy: number, oz: number, radi
 				if (d2 <= lo || d2 > hi) continue;
 				const rx = ox + dx, y = oy + dy, z = oz + dz;
 				const r = world.resolve(rx, y, z);
-				if (!r || world.getBlock(r.x, y, z) !== AIR) continue;
+				if (!r || world.getBlock(r.x, y, z) !== AIR || (mayEdit && !mayEdit(r.x, y, z))) continue;
 				// Planet spec §A2: compare with the player box in the player's frame (nearest image).
 				if (player && cellInBox(nearImageX(r.x, (player.min[0] + player.max[0]) / 2, world.wraps), y, z, player)) continue;
 				out.push({ x: r.x, y, z });
@@ -190,6 +195,8 @@ export function yawDir(yaw: number): TunnelDir {
  * - chain: a TNT-kind cell in a removing shape (sphere, tunnel, flatten, lake) is primed (unless already primed) with its own radius, never removed.
  *   A chained Tunnel also gets `dir` from chainDir(TNT − origin).
  * Everything else solid with hardness > 0 is removed, in the shape's cell order.
+ * Kingdoms spec §6.2.4: a treasure block is never removed, and a cell `opts.mayEdit` refuses (the origin included) is
+ * left out of every list before the lake and dome passes run.
  */
 export function detonate(
 	world: World,
@@ -201,12 +208,14 @@ export function detonate(
 	opts: BlastOpts = {},
 ): BlastResult {
 	const shape = opts.shape ?? 'sphere';
+	const mayEdit = opts.mayEdit ?? (() => true);
 	const destroyed: BlastResult['destroyed'] = [];
 	const primed: BlastResult['primed'] = [];
-	if (world.inBounds(ox, oy, oz) && isSolid(world.getBlock(ox, oy, oz))) destroyed.push({ x: ox, y: oy, z: oz });
+	const originId = world.inBounds(ox, oy, oz) ? world.getBlock(ox, oy, oz) : AIR;
+	if (isSolid(originId) && originId !== TREASURE_ID && mayEdit(world.canonX(ox), oy, oz)) destroyed.push({ x: ox, y: oy, z: oz });
 	// Dome and firework remove nothing but their own cell and prime nothing (spec §2).
 	if (shape === 'firework') return { destroyed, primed, effect: 'firework' };
-	if (shape === 'dome') return { destroyed, primed, build: { cells: domeCells(world, ox, oy, oz, radius, opts.player), blockId: GLASS } };
+	if (shape === 'dome') return { destroyed, primed, build: { cells: domeCells(world, ox, oy, oz, radius, opts.player, opts.mayEdit), blockId: GLASS } };
 
 	const cells = shape === 'tunnel' ? tunnelCells(ox, oy, oz, opts.dir ?? 'px')
 		: shape === 'flatten' ? flattenCells(ox, oy, oz, radius)
@@ -217,7 +226,9 @@ export function detonate(
 		const r = world.resolve(rx, y, z);
 		if (!r) continue;
 		const x = r.x;
+		if (!mayEdit(x, y, z)) continue;
 		const id = world.getBlock(x, y, z);
+		if (id === TREASURE_ID) continue;
 		const spec = BLOCKS[id]?.tnt;
 		if (spec) {
 			if (alreadyPrimed(x, y, z)) continue;

@@ -2,7 +2,7 @@
 // close. North is up. The picture is WorldMapImage (what this session has seen); the maths is in
 // world-map-model.ts.
 import { skinColor } from '../data/skins.data';
-import type { GeoTag } from '../net/protocol';
+import type { GeoTag, Kingdom } from '../net/protocol';
 import { tagColor } from './geotag-style';
 import { WORLD_CHUNKS_X, WORLD_CHUNKS_Z } from '../engine/world/coords';
 import { paintPreview } from './skin-preview';
@@ -12,6 +12,8 @@ import {
 	type MapView,
 	WorldMapImage,
 	headingOnMap,
+	kingdomLabels,
+	kingdomOnScreen,
 	openingView,
 	panBy,
 	screenToWorld,
@@ -127,8 +129,8 @@ export class WorldMap {
 		return { ...this.view };
 	}
 
-	/** Every frame while open: the terrain if it changed, then the geotags, then the markers. */
-	draw(me: MapMe, others: readonly MapMarker[], tags: readonly GeoTag[] = []): void {
+	/** Every frame while open: the terrain if it changed, then the geotags, the kingdoms, then the markers. */
+	draw(me: MapMe, others: readonly MapMarker[], tags: readonly GeoTag[] = [], kingdoms: readonly Kingdom[] = []): void {
 		if (!this.open_ || !this.ctx) return;
 		this.me = me;
 		this.resize();
@@ -168,6 +170,7 @@ export class WorldMap {
 		ctx.strokeRect(o.x, o.y, MAP_W * s, MAP_H * s);
 
 		for (const t of tags) this.drawTag(ctx, t);
+		this.drawKingdoms(ctx, kingdoms);
 		for (const m of others) this.drawFriend(ctx, m);
 		this.drawMe(ctx);
 		const done = this.image.generatedCount;
@@ -275,6 +278,38 @@ export class WorldMap {
 		ctx.fillRect(s.anchor.x - tw / 2 - 4, s.anchor.y - 18, tw + 8, 16);
 		ctx.fillStyle = '#FFFFFF';
 		ctx.fillText(t.label, s.anchor.x, s.anchor.y - 3);
+	}
+
+	/**
+	 * Kingdoms (kingdoms spec §6.6): each footprint (both halves of a seam box) in the owner's colour, then the
+	 * "Kingdom of {name}" labels at every zoom, a label that would overlap one already drawn skipped. Under the markers.
+	 */
+	private drawKingdoms(ctx: CanvasRenderingContext2D, kingdoms: readonly Kingdom[]): void {
+		if (kingdoms.length === 0) return;
+		const w = this.w(), h = this.h();
+		for (const k of kingdoms) {
+			const s = kingdomOnScreen(this.view, w, h, k.box);
+			if (!s) continue;
+			const color = skinColor(k.skin);
+			for (const r of s.rects) {
+				ctx.fillStyle = color;
+				ctx.globalAlpha = 0.25;
+				ctx.fillRect(r.x, r.y, r.w, r.h);
+				ctx.globalAlpha = 1;
+				ctx.lineWidth = 2;
+				ctx.strokeStyle = color;
+				ctx.strokeRect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2));
+			}
+		}
+		ctx.font = '600 12px sans-serif';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		for (const l of kingdomLabels(this.view, w, h, kingdoms, (t) => ctx.measureText(t).width)) {
+			ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+			ctx.fillRect(l.rect.x, l.rect.y, l.rect.w, l.rect.h);
+			ctx.fillStyle = '#FFFFFF';
+			ctx.fillText(l.text, l.x, l.y + 1);
+		}
 	}
 
 	private drawMe(ctx: CanvasRenderingContext2D): void {

@@ -10,7 +10,9 @@
 // map: full screen, explored world, friends' markers, zoom, drag, Esc). E16 (planet worlds: a friend crossing
 // the east–west seam glides on the other screen, and a block placed and mined across the seam is canonical and
 // accepted, with no resync). E17 (geotags: a bot sets a visible and an invisible tag; a player sees only the visible one; only
-// the tagger updates it; a SIGTERM restart keeps both).
+// the tagger updates it; a SIGTERM restart keeps both). E18 (kingdoms: A's treasure block claims a kingdom; B can
+// neither mine nor place in it, a raw write is denied and restored, B's overlapping treasure is refused, A's reload
+// keeps its count at 0, and A mines its treasure back with an iron pickaxe, which frees the kingdom).
 //
 //   MP_E2E_SCRATCH=<your scratch dir> npx tsx scripts/mp-e2e.ts [--only E2,E6]
 //
@@ -255,6 +257,19 @@ async function newPage(ctx: BrowserContext, who: Who | null, label: string): Pro
 				return native.call(this, text, ...rest);
 			};
 		}
+	});
+	// E18's toast oracle: the text of every toast shown since the document loaded (they fade after 6 s).
+	await page.addInitScript(() => {
+		const w = window as any;
+		w.__toasts = [] as string[];
+		new MutationObserver((recs) => {
+			for (const r of recs) {
+				for (const n of r.addedNodes) {
+					if (!(n instanceof HTMLElement)) continue;
+					for (const t of [n, ...n.querySelectorAll('.mp-toast-text')]) if (t.classList.contains('mp-toast-text')) w.__toasts.push(t.textContent ?? '');
+				}
+			}
+		}).observe(document, { childList: true, subtree: true });
 	});
 	if (who) {
 		await page.addInitScript(([n, s]) => {
@@ -588,7 +603,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 	const ctxB = await browser.newContext({ viewport: { width: 960, height: 600 } });
 	let A: Page | null = null;
 	let B: Page | null = null;
-	const needMp = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E9', 'E10', 'E11', 'E13', 'E14', 'E15', 'E16', '4009'].some(want);
+	const needMp = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E9', 'E10', 'E11', 'E13', 'E14', 'E15', 'E16', 'E18', '4009'].some(want);
 	try {
 		// ------------------------------------------------------------------ E7 (part 1)
 		if (want('E7')) {
@@ -999,6 +1014,283 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				await b.keyboard.press('KeyM');
 				await sleep(200);
 				check(opened && !(await mapOpen(b)), 'M opens the map and M closes it');
+			});
+		}
+
+		// ------------------------------------------------------------------ E18 (kingdoms)
+		// After E15 and before E10: A's kingdom ends inside the scenario (A mines its treasure back) and both players are
+		// put back where they stood, so no later scenario meets a kingdom. A rejoins in the middle (Review Focus 4).
+		if (want('E18') && A && B) {
+			const b = B;
+			await scenario('E18', "kingdoms: A's treasure claims a kingdom; B cannot mine, place or write in it (a raw write is denied and restored); B's overlapping treasure is refused; a quick rejoin keeps A at 0; A mines it back with an iron pickaxe and the kingdom ends", async () => {
+				const a = A!;
+				const T = 1009;
+				const RED = 0xff3030;
+				const CANVAS = '#app > canvas[data-engine]';
+				const DOWN = -Math.PI / 2 + 0.01;
+				const HOLD = 5_000;
+				const wrapX = (x: number) => ((x % 512) + 512) % 512;
+				/** Pointer lock on the game canvas: the right-click needs it, and the Esc menu a lost lock opens pauses the loop. */
+				const lock = async (pg: Page): Promise<boolean> => {
+					const locked = () => pg.evaluate((sel) => document.pointerLockElement === document.querySelector(sel), CANVAS);
+					if (await locked()) return true;
+					await sleep(300); // a lost lock opens the Esc menu 150 ms later
+					if (await pg.locator('#pause-resume').isVisible()) await pg.click('#pause-resume');
+					else await pg.locator(CANVAS).click();
+					return pg.waitForFunction((sel) => document.pointerLockElement === document.querySelector(sel), CANVAS, { timeout: 5_000 }).then(() => true, () => false);
+				};
+				const rightClick = async (pg: Page) => {
+					await pg.mouse.down({ button: 'right' });
+					await pg.mouse.up({ button: 'right' });
+				};
+				const blockAt = (pg: Page, c: number[]) => pg.evaluate((c) => (window as any).__mc.world.getBlock(c[0], c[1], c[2]) as number, c);
+				const waitBlock = (pg: Page, c: number[], id: number, ms = 5_000) =>
+					pg.waitForFunction(([x, y, z, id]) => (window as any).__mc.world.getBlock(x, y, z) === id, [c[0], c[1], c[2], id] as const, { timeout: ms }).then(() => true, () => false);
+				const treasures = (pg: Page) => pg.evaluate(() => ((window as any).__mc.player.inventory.treasure_block ?? 0) as number);
+				const kingdomsOf = (pg: Page) => pg.evaluate(() => ((window as any).__mc.mp.kingdoms.all() as any[]).map((k) => ({ owner: k.owner as string, name: k.name as string, x: k.x as number, y: k.y as number, z: k.z as number, box: [...k.box] as number[] })));
+				const isRed = (pg: Page) => pg.evaluate(() => (window as any).__mc.highlight.borderMaterial.color.getHex() as number).then((h) => h === RED);
+				const select = (pg: Page, id: number) => pg.evaluate((id) => {
+					const mc = (window as any).__mc;
+					let s = mc.player.hotbar.indexOf(id);
+					if (s < 0) {
+						// A slot that is not the treasure's, which then holds `id`.
+						s = mc.player.hotbar.findIndex((b: number) => b !== 1009);
+						mc.player.hotbar[s] = id;
+					}
+					mc.player.selected = s;
+					mc.syncHotbar();
+				}, id);
+				/** The top block of column (x, z) when it is solid, mineable and not a liquid; else null. */
+				const surface = (pg: Page, x: number, z: number) => pg.evaluate(([x, z]) => {
+					const w = window as any;
+					const { world } = w.__mc;
+					const B = w.__blocks;
+					let y = world.height - 2;
+					while (y > 1 && world.getBlock(x, y, z) === 0) y--;
+					const id = world.getBlock(x, y, z);
+					return B.isSolid(id) && !B.isLiquid(id) && (B.BLOCKS[id]?.hardness ?? 0) > 0 ? [x, y, z] : null;
+				}, [x, z] as const);
+				const surfaceNear = async (pg: Page, x: number, z: number, ok: (c: number[]) => boolean = () => true): Promise<number[]> => {
+					for (const dz of [0, 1, -1, 2, -2, 3, -3]) {
+						const c = await surface(pg, x, z + dz);
+						if (c && ok(c)) return c;
+					}
+					throw new Error(`no mineable surface near (${x}, ${z})`);
+				};
+				/** Flying 2 blocks above `c`, looking straight down at its top face; then a moment for the loop to aim. */
+				const above = async (pg: Page, c: number[]) => {
+					await place(pg, [c[0] + 0.5, c[1] + 2, c[2] + 0.5], 0, DOWN);
+					await sleep(300);
+				};
+				/** Holds the left button (the loop's own input, as E9) for `ms` or until `c` is air; true if a mine (a crack) ever started. */
+				const holdMine = (pg: Page, c: number[], ms: number) => pg.evaluate(async ([x, y, z, ms]) => {
+					const mc = (window as any).__mc;
+					let started = false;
+					mc.loop.setLeftMouseDown(true);
+					const t = performance.now();
+					while (performance.now() - t < ms && mc.world.getBlock(x, y, z) !== 0) {
+						if (mc.loop.miningInfo()) started = true;
+						await new Promise((r) => setTimeout(r, 30));
+					}
+					mc.loop.setLeftMouseDown(false);
+					return started;
+				}, [c[0], c[1], c[2], ms] as const);
+				const saved = async (p: Page) => p.evaluate(() => {
+					const mc = (window as any).__mc;
+					return { at: [...mc.player.position] as number[], yaw: mc.cam.yaw as number, pitch: mc.cam.pitch as number, flying: !!mc.player.flying };
+				});
+				const restore = (p: Page, o: Awaited<ReturnType<typeof saved>>) => p.evaluate((o) => {
+					const mc = (window as any).__mc;
+					mc.player.position = o.at;
+					mc.player.vy = 0;
+					mc.player.flying = o.flying;
+					mc.cam.yaw = o.yaw;
+					mc.cam.pitch = o.pitch;
+				}, o);
+				await loadBlocks(a);
+				await loadBlocks(b);
+				const [a0, b0] = [await saved(a), await saved(b)];
+				const cleanup: Array<() => Promise<unknown>> = [];
+				try {
+					// 1. The grant: one treasure block each, on the hotbar, with the first-time hint.
+					for (const [who, pg] of [['A', a], ['B', b]] as const) {
+						const on = await pg.waitForFunction(() => (window as any).__mc.mp.kingdoms?.enabled === true, null, { timeout: 5_000 }).then(() => true, () => false);
+						check(on, `${who}'s kingdom store is on (the server sent welcome.kingdoms)`);
+						if (!on) return;
+						const g = await pg.evaluate(() => {
+							const mc = (window as any).__mc;
+							return { n: (mc.player.inventory.treasure_block ?? 0) as number, bar: mc.player.hotbar.includes(1009) as boolean, toasts: (window as any).__toasts as string[] };
+						});
+						check(g.n === 1 && g.bar, `${who} was given one Treasure Block, on the hotbar (count ${g.n}, on the bar: ${g.bar})`);
+						check(g.toasts.includes('You have a Treasure Block! Place it to make your kingdom.'), `${who} saw the first-time hint (${JSON.stringify(g.toasts)})`);
+					}
+
+					// 2. A gets an iron pickaxe (tier 4, a 3×3 area) through the cheat path, then idles > 5 s: its extras are sent.
+					check(await lock(a), 'A has pointer lock');
+					await a.keyboard.press('KeyI');
+					await a.keyboard.type('I am Mole Man');
+					await a.keyboard.press('Enter');
+					await a.keyboard.press('Escape');
+					const tools0 = await a.evaluate(() => ({ ...(window as any).__mc.player.tools }));
+					check(tools0.equipped === 4, `the cheat equips A's iron pickaxe (${JSON.stringify(tools0)})`);
+					await sleep(6_000);
+
+					// 3. A places its treasure with a real right-click, looking down at the ground 4 blocks away.
+					const feet = await pos(a);
+					const ground = await standAt(a, Math.floor(feet[0]) + 4, Math.floor(feet[2]) + 4);
+					const K = [Math.floor(ground[0]), Math.floor(ground[1]), Math.floor(ground[2])];
+					await select(a, T);
+					await place(a, [ground[0], ground[1] + 1, ground[2]], 0, DOWN);
+					check(await blockAt(a, K) === 0, `the treasure's cell ${K} is air before placing`);
+					check(await lock(a), 'A has pointer lock on the game canvas');
+					await sleep(300);
+					await rightClick(a);
+					const tPlace = Date.now();
+					check(await waitBlock(a, K, T, 2_000), `A's treasure block is at ${K}`);
+					check(await waitBlock(b, K, T), 'B sees the treasure block');
+					await b.waitForFunction((name) => ((window as any).__mc.mp.kingdoms.all() as any[]).some((k) => k.name === name), A_WHO.name, { timeout: 5_000 }).catch(() => undefined);
+					const kb = (await kingdomsOf(b)).find((k) => k.name === A_WHO.name);
+					check(!!kb && kb.x === K[0] && kb.y === K[1] && kb.z === K[2], `B's page reports the Kingdom of Ana, centred on the treasure (${JSON.stringify(kb)})`);
+					const aNow = await a.evaluate(() => ({ n: ((window as any).__mc.player.inventory.treasure_block ?? 0) as number, toasts: (window as any).__toasts as string[] }));
+					check(aNow.n === 0, `placing spent A's treasure (count ${aNow.n})`);
+					check(aNow.toasts.includes('You made the Kingdom of Ana!'), `A is told "You made the Kingdom of Ana!" (${JSON.stringify(aNow.toasts)})`);
+					if (!kb) return;
+					const box = kb.box;
+					const inBox = (c: number[]) => {
+						const x = wrapX(c[0]);
+						const inX = box[0] <= box[3] ? x >= box[0] && x <= box[3] : x >= box[0] || x <= box[3];
+						return inX && c[1] >= box[1] && c[1] <= box[4] && c[2] >= box[2] && c[2] <= box[5];
+					};
+
+					// 4. Review Focus 4: A leaves before its 5 s extras send (the stash dropped, so only the server's stale count
+					// of 1 comes back) and rejoins: the kingdom wins, the count is 0.
+					const sinceMs = Date.now() - tPlace;
+					await a.evaluate(() => sessionStorage.removeItem('mp:extras'));
+					check(sinceMs < 4_000, `A leaves ${sinceMs} ms after placing, before its extras are sent (5 s)`);
+					await joinWorld(a, BASE, WORLD, '10 min');
+					await loadBlocks(a);
+					const back = await a.evaluate(() => {
+						const mc = (window as any).__mc;
+						return { n: (mc.player.inventory.treasure_block ?? 0) as number, mine: (mc.mp.kingdoms.mine()?.name ?? null) as string | null, tools: { ...mc.player.tools } };
+					});
+					check(back.n === 0, `after the quick rejoin A holds no treasure block (count ${back.n})`);
+					check(back.mine === A_WHO.name, `and A's kingdom is still there (${back.mine})`);
+					check(back.tools.equipped === 4, `and A still has the iron pickaxe equipped (${JSON.stringify(back.tools)})`);
+
+					// 5. The force field and the map label, on B (screenshots).
+					check(await lock(b), 'B has pointer lock');
+					await select(b, await b.evaluate(() => (window as any).__blocks.BLOCK_BY_NAME.stone.id as number));
+					// South of the box and above its top, looking down at it (yaw 0 faces −z), clear of the trees.
+					await place(b, [K[0] + 0.5, box[4] + 10, box[5] + 18.5], 0, -0.6);
+					await sleep(1_000);
+					check(await b.evaluate((o) => !!(window as any).__mc.mp.fields.meshOf(o), kb.owner), "B draws Ana's force field");
+					await b.screenshot({ path: join(SCRATCH, 'e18-field.png') });
+					await b.evaluate(() => (window as any).__fillTexts.clear());
+					await b.keyboard.press('KeyM');
+					await sleep(800);
+					check(await b.evaluate(() => (window as any).__mc.map.isOpen() as boolean), 'B opens the map');
+					await b.screenshot({ path: join(SCRATCH, 'e18-map.png') });
+					check(await b.evaluate(() => (window as any).__fillTexts.has('Kingdom of Ana') as boolean), 'the label "Kingdom of Ana" is drawn');
+					await b.keyboard.press('KeyM');
+					await sleep(300);
+
+					// 6. B cannot mine inside: the target is red, no crack starts, the block stays on both screens and B gains
+					// nothing. Positive control: the same hold, one cell outside the box, mines the block.
+					const inside = await surfaceNear(b, wrapX(K[0] + 6), K[2], inBox);
+					const outside = await surfaceNear(b, wrapX(box[3] + 1), K[2], (c) => !inBox(c));
+					const insideId = await blockAt(b, inside);
+					check(await lock(b), 'B has pointer lock');
+					const invB0 = await b.evaluate(() => JSON.stringify((window as any).__mc.player.inventory));
+					await above(b, inside);
+					check(await isRed(b), `B's target is red on a block inside the kingdom (${inside})`);
+					const startedIn = await holdMine(b, inside, HOLD);
+					check(!startedIn, `holding the button ${HOLD} ms on it starts no mine (no crack)`);
+					check(await blockAt(b, inside) === insideId && await blockAt(a, inside) === insideId, `the block inside stays on B and A (${insideId})`);
+					check(await b.evaluate(() => JSON.stringify((window as any).__mc.player.inventory)) === invB0, "B's inventory is unchanged");
+					await above(b, outside);
+					check(!(await isRed(b)), 'one cell outside the box the target is not red');
+					await holdMine(b, outside, HOLD);
+					check(await blockAt(b, outside) === 0, `positive control: the same hold one cell outside the box mines it (${outside})`);
+					check(await waitBlock(a, outside, 0), 'and A sees it go');
+
+					// 7. B cannot place inside (a real right-click with stone). Positive control: it can just outside.
+					await above(b, inside);
+					check(await lock(b), 'B has pointer lock');
+					await rightClick(b);
+					await sleep(800);
+					const insideAbove = [inside[0], inside[1] + 1, inside[2]];
+					check(await blockAt(b, insideAbove) === 0 && await blockAt(a, insideAbove) === 0, `B's place inside the kingdom is refused (${insideAbove} stays air)`);
+					const outside2 = await surfaceNear(b, outside[0], outside[2], (c) => !inBox(c));
+					const outsideAbove = [outside2[0], outside2[1] + 1, outside2[2]];
+					await above(b, outside2);
+					await rightClick(b);
+					check(await waitBlock(b, outsideAbove, await b.evaluate(() => (window as any).__blocks.BLOCK_BY_NAME.stone.id as number)), `positive control: B places stone just outside (${outsideAbove})`);
+					cleanup.push(() => b.evaluate((c) => (window as any).__mc.world.setBlock(c[0], c[1], c[2], 0), outsideAbove));
+
+					// 8. The server's filter: B's editGuard refuses a raw write; with the guard off it lands locally and MpSync
+					// sends it with a real cid; the server denies it, and B restores the cell (not into its overlay).
+					const logFrom = await b.evaluate(() => (window as any).__mc.mp.log.length as number);
+					const raw = await b.evaluate((c) => {
+						const mc = (window as any).__mc;
+						const guard = mc.world.editGuard;
+						mc.world.setBlock(c[0], c[1], c[2], 0);
+						const guarded = mc.world.getBlock(c[0], c[1], c[2]);
+						mc.world.editGuard = null;
+						mc.world.setBlock(c[0], c[1], c[2], 0);
+						const unguarded = mc.world.getBlock(c[0], c[1], c[2]);
+						mc.world.editGuard = guard;
+						return { hasGuard: guard !== null, guarded, unguarded };
+					}, inside);
+					check(raw.hasGuard && raw.guarded === insideId, `B's editGuard refuses a raw world.setBlock inside (${JSON.stringify(raw)})`);
+					check(raw.unguarded === 0, 'with the guard off the raw write lands locally');
+					const denied = await b.waitForFunction(([from, c]) => ((window as any).__mc.mp.log as any[]).slice(from).some((m) => m.t === 'deny' && m.cells.some((d: number[]) => d[0] === c[0] && d[1] === c[1] && d[2] === c[2])), [logFrom, inside] as const, { timeout: 5_000 }).then(() => true, () => false);
+					check(denied, 'the server answers with a `deny` naming the cell');
+					check(await waitBlock(b, inside, insideId), `B's cell is restored to ${insideId}`);
+					check(await b.evaluate((c) => (window as any).__mc.mp.overlay.get(c[0], c[1], c[2]) === undefined, inside), "the restored (generated) value is not written into B's overlay");
+					check(await blockAt(a, inside) === insideId, "A's cell never changed");
+
+					// 9. B's own treasure where its kingdom would overlap A's: red, refused, and B keeps it.
+					const over = await surfaceNear(b, wrapX(K[0] + 20), K[2], (c) => !inBox([c[0], c[1] + 1, c[2]]));
+					const overAbove = [over[0], over[1] + 1, over[2]];
+					await select(b, T);
+					await above(b, over);
+					check(await isRed(b), `holding its treasure where the kingdoms would overlap, B's target is red (${overAbove})`);
+					check(await lock(b), 'B has pointer lock');
+					await rightClick(b);
+					await sleep(800);
+					check(await blockAt(b, overAbove) === 0 && await blockAt(a, overAbove) === 0, 'B cannot place its treasure there');
+					check(await treasures(b) === 1, `B keeps its treasure (count ${await treasures(b)})`);
+					check(await b.evaluate(() => (window as any).__mc.mp.kingdoms.mine() === null), 'B has no kingdom');
+
+					// 10. A mines its treasure back with the iron pickaxe: only the treasure goes (a stone beside it, inside the
+					// 3×3 area, stays), A's count is 1 again, and B is told the kingdom is gone.
+					const side = [K[0] + 1, K[1], K[2]];
+					await a.evaluate((c) => (window as any).__mc.world.setBlock(c[0], c[1], c[2], 1), side);
+					cleanup.push(() => a.evaluate((c) => (window as any).__mc.world.setBlock(c[0], c[1], c[2], 0), side));
+					check(await waitBlock(b, side, 1), 'A (the owner) builds inside its kingdom, and B sees it');
+					const goneFrom = await b.evaluate(() => (window as any).__mc.mp.log.length as number);
+					check(await lock(a), 'A has pointer lock');
+					await above(a, K);
+					await holdMine(a, K, 10_000);
+					check(await blockAt(a, K) === 0, 'A mined its treasure block');
+					check(await blockAt(a, side) === 1 && await blockAt(b, side) === 1, 'the iron pickaxe took the treasure alone: the stone beside it stays');
+					check(await treasures(a) === 1, `A has its treasure back (count ${await treasures(a)})`);
+					const gone = await b.waitForFunction(([from, owner]) => ((window as any).__mc.mp.log as any[]).slice(from).some((m) => m.t === 'kingdom-gone' && m.owner === owner), [goneFrom, kb.owner] as const, { timeout: 5_000 }).then(() => true, () => false);
+					check(gone, 'B receives kingdom-gone');
+					check((await kingdomsOf(b)).length === 0 && await a.evaluate(() => (window as any).__mc.mp.kingdoms.mine() === null), 'neither page has a kingdom left');
+
+					// 11. The kingdom is gone: B mines the same block inside.
+					check(await lock(b), 'B has pointer lock');
+					await select(b, await b.evaluate(() => (window as any).__blocks.BLOCK_BY_NAME.stone.id as number));
+					await above(b, inside);
+					check(!(await isRed(b)), "B's target inside the old box is no longer red");
+					await holdMine(b, inside, HOLD);
+					check(await blockAt(b, inside) === 0 && await waitBlock(a, inside, 0), 'with the kingdom gone, B mines the block inside');
+				} finally {
+					for (const f of cleanup) await f().catch(() => undefined);
+					await restore(a, a0).catch(() => undefined);
+					await restore(b, b0).catch(() => undefined);
+				}
 			});
 		}
 

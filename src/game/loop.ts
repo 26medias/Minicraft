@@ -636,6 +636,7 @@ export class GameLoop {
 		const batch = this.newBatch();
 		const r = this.writeModCell(batch, x, y, z, id);
 		if (r === 'written') {
+			this.dropUnloaded(batch);
 			this.routeBatch(batch, { x, y, z }, 'bulk');
 			this.onWorldMutated?.();
 		}
@@ -659,6 +660,7 @@ export class GameLoop {
 			if (r === 'written') anchor ??= { x: c.x, y: c.y, z: c.z };
 		}
 		if (anchor) {
+			this.dropUnloaded(batch);
 			this.routeBatch(batch, anchor, 'bulk');
 			this.onWorldMutated?.();
 		}
@@ -668,6 +670,11 @@ export class GameLoop {
 	/** The host calls this at the start of each mod tick: the 2048-cells-per-tick budget starts again. */
 	beginModTick(): void {
 		this.modWrites = 0;
+	}
+
+	/** A bulk-lane entry for a chunk that is not loaded would make the next mount generate it: a mod write never does (batchCell adds a border neighbour's index whether it exists or not). */
+	private dropUnloaded(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }): void {
+		for (const i of batch.dirty) if (!this.world.getChunkByIndex(i)) batch.dirty.delete(i);
 	}
 
 	private writeModCell(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }, x: number, y: number, z: number, id: number): 'written' | 'same' | 'refused' {

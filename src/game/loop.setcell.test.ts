@@ -97,6 +97,21 @@ describe('setCell: refusals (A11)', () => {
 		expect(h.loop.setCell(80, 40, 88, stone)).toBe(true); // lx = 0: the neighbour chunk (4,5) is not loaded
 		expect(h.world.chunkCount).toBe(before);
 		expect(h.world.getChunk(4, 5)).toBeUndefined();
+		expect(lanes(h.loop).bulkLane.has(idx(4, 5))).toBe(false); // a queued index would generate it at the next mount
+		expect([...lanes(h.loop).bulkLane]).toEqual([idx(5, 5)]);
+		for (let i = 0; i < 20; i++) h.tick(0.05);
+		expect(h.world.getChunk(4, 5)).toBeUndefined();
+	});
+
+	it('setCells does not queue an unloaded neighbour either', () => {
+		const h = rig();
+		const lone = h.world.ensureChunk(5, 5);
+		lone.blocks.fill(AIR);
+		h.clear();
+		expect(h.loop.setCells([{ x: 80, y: 40, z: 88, id: stone }, { x: 95, y: 41, z: 88, id: stone }])).toBe(2);
+		expect([...lanes(h.loop).bulkLane]).toEqual([idx(5, 5)]);
+		expect(h.world.getChunk(4, 5)).toBeUndefined();
+		expect(h.world.getChunk(6, 5)).toBeUndefined();
 	});
 
 	it('refuses outside the world: below 0, above the height, beyond z', () => {

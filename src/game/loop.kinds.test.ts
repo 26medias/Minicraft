@@ -3,6 +3,7 @@
 // liquid nor air.
 import { describe, it, expect } from 'vitest';
 import { makeLoop } from './test-loop';
+import { EditQueue, EDIT_QUEUE_MAX, feedFromWorld } from '../mods/edit-queue';
 import { AIR, BLOCK_BY_NAME, LAVA, OBSIDIAN, WATER } from '../data/blocks.data';
 import type { EditKind } from '../engine/world/world';
 import type { PickaxeTier } from '../data/crafting.data';
@@ -133,5 +134,33 @@ describe('liquid scheduler labels (spec §7.3): world only for a new id that is 
 		for (let i = 0; i < 12; i++) h.loop.simulate(0.6);
 		expect(h.world.getBlock(263, 30, 262)).toBe(AIR);   // it did drain
 		expect(h.events).toEqual([]);
+	});
+});
+
+describe('a thousands-of-cells blast with a pack on (Review Focus 4)', () => {
+	it('a 5000-cell blast through GameLoop.removeBlocks queues 4096 blast edits and one overflow', () => {
+		const h = makeLoop();
+		const cells: Array<{ x: number; y: number; z: number }> = [];
+		for (let y = 1; y <= 20; y++) for (let x = 256; x <= 271; x++) for (let z = 256; z <= 271; z++) cells.push({ x, y, z });
+		for (const c of cells) h.world.setBlock(c.x, c.y, c.z, stone);
+		const q = new EditQueue();
+		feedFromWorld(h.world, q);
+		const { removed } = h.loop.removeBlocks(cells.slice(0, 5000), { x: 256, y: 1, z: 256 });
+		expect(removed).toHaveLength(5000);
+		const out = q.drain();
+		expect(out).toHaveLength(EDIT_QUEUE_MAX + 1);
+		expect(out[EDIT_QUEUE_MAX]).toEqual({ kind: 'overflow' });
+		expect(out.slice(0, EDIT_QUEUE_MAX).every((e) => e.kind === 'blast')).toBe(true);
+	}, 60_000);
+
+	it('with no listener the same blast queues nothing and builds no event', () => {
+		const h = makeLoop();
+		const cells = [{ x: 260, y: 5, z: 260 }, { x: 261, y: 5, z: 260 }];
+		for (const c of cells) h.world.setBlock(c.x, c.y, c.z, stone);
+		const q = new EditQueue();
+		const off = feedFromWorld(h.world, q);
+		off();
+		h.loop.removeBlocks(cells, cells[0]);
+		expect(q.drain()).toEqual([]);
 	});
 });

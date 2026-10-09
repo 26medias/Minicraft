@@ -31,6 +31,12 @@ import type { KingdomStore } from '../net/kingdoms';
 import { TREASURE_ID } from '../net/kingdom-box';
 
 const LAMP_ID = BLOCK_BY_NAME['lamp'].id;
+const BEDROCK_ID = BLOCK_BY_NAME['bedrock'].id;
+/** Mod system spec §7.3: a mod writes at most this many cells per call and per tick (the host resets the tick counter with beginModTick). */
+export const MOD_WRITE_CALL_MAX = 512;
+export const MOD_WRITE_TICK_MAX = 2048;
+/** A lamp a mod places has no colour of its own: the warm white of the default light setting. */
+const MOD_LAMP_COLOR = '#FFF5E0';
 const FACE_OFFSET: Readonly<Record<Face, [number, number, number]>> = {
 	px: [1, 0, 0], nx: [-1, 0, 0], py: [0, 1, 0], ny: [0, -1, 0], pz: [0, 0, 1], nz: [0, 0, -1],
 };
@@ -118,6 +124,8 @@ export class GameLoop {
 	private moving = false;
 	private editStartedAt = 0;
 	private mining: MiningState | null = null;
+	/** Cells written by setCell/setCells since the last beginModTick (cap MOD_WRITE_TICK_MAX). */
+	private modWrites = 0;
 	private aim: VoxelHit | null = null;
 	private leftMouseDown = false;
 	/**
@@ -596,13 +604,14 @@ export class GameLoop {
 	}
 
 	/** A batch's lanes: the anchor's chunk to the edit lane, every other dirty chunk to the bulk lane, SE shadow neighbours shadow-only. */
-	private routeBatch(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }, anchor: { x: number; y: number; z: number }): void {
+	private routeBatch(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }, anchor: { x: number; y: number; z: number }, anchorLane: 'edit' | 'bulk' = 'edit'): void {
 		const { dirty, shadow } = batch;
 		const a = this.world.chunkIndexOf(Math.floor(this.world.canonX(anchor.x) / 16), Math.floor(anchor.z / 16));
 		for (const i of dirty) {
 			// It must re-mesh whatever its sunlit does: a shadowOnly flag would let the sunlitHash skip drop it.
 			this.shadowOnly.delete(i);
-			if (i === a) {
+			// `anchorLane` 'bulk' (a mod write, spec §7.3): the anchor's chunk is not under the crosshair, so it spreads too.
+			if (i === a && anchorLane === 'edit') {
 				this.editLane.add(i);
 				if (!this.editStartedAt) this.editStartedAt = performance.now();
 			} else {
@@ -611,6 +620,78 @@ export class GameLoop {
 			}
 		}
 		for (const [i, n] of shadow) if (!dirty.has(i)) this.markChunkDirty(n.cx, n.cz, { shadowOnly: true });
+	}
+
+	/**
+	 * The mod write path (mod system spec §7.3, §7.2): one cell. True when the cell now holds `id` (including when it
+	 * already did); false for a refusal. Refused: a non-integer or unknown id, a cell outside the world, in a chunk that is
+	 * not loaded (never generated), any cell whose old or new id is the treasure (1009) or bedrock, a cell the editGuard
+	 * refuses, a solid block inside the player (nearest image on a wrap world), and any write past the per-tick budget.
+	 * Per written cell: the old block's effects end (a primed TNT, a lamp's light; no particles), a mine on this cell is
+	 * cancelled (no dupe), the write is labelled `mod` and goes through World (so editGuard applies), a new lamp registers
+	 * its light, and the light update runs. Never applyRemoved/onPlaced: a mod write gives no count and takes none.
+	 * Chunks re-mesh through the BULK lane, the anchor's chunk too: a mod write is never under the crosshair.
+	 */
+	setCell(x: number, y: number, z: number, id: number): boolean {
+		const batch = this.newBatch();
+		const r = this.writeModCell(batch, x, y, z, id);
+		if (r === 'written') {
+			this.routeBatch(batch, { x, y, z }, 'bulk');
+			this.onWorldMutated?.();
+		}
+		return r !== 'refused';
+	}
+
+	/**
+	 * setCell for a list: the first MOD_WRITE_CALL_MAX entries only, and no more than MOD_WRITE_TICK_MAX written cells per
+	 * tick. Returns how many cells now hold the requested id (a refused or over-budget cell is not counted). One routing
+	 * pass and one onWorldMutated for the whole call.
+	 */
+	setCells(cells: ReadonlyArray<{ x: number; y: number; z: number; id: number }>): number {
+		const batch = this.newBatch();
+		const n = Math.min(cells.length, MOD_WRITE_CALL_MAX);
+		let ok = 0, anchor: { x: number; y: number; z: number } | null = null;
+		for (let i = 0; i < n; i++) {
+			const c = cells[i];
+			const r = this.writeModCell(batch, c.x, c.y, c.z, c.id);
+			if (r === 'refused') continue;
+			ok++;
+			if (r === 'written') anchor ??= { x: c.x, y: c.y, z: c.z };
+		}
+		if (anchor) {
+			this.routeBatch(batch, anchor, 'bulk');
+			this.onWorldMutated?.();
+		}
+		return ok;
+	}
+
+	/** The host calls this at the start of each mod tick: the 2048-cells-per-tick budget starts again. */
+	beginModTick(): void {
+		this.modWrites = 0;
+	}
+
+	private writeModCell(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }, x: number, y: number, z: number, id: number): 'written' | 'same' | 'refused' {
+		if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || !Number.isInteger(id) || BLOCKS[id] === undefined) return 'refused';
+		const r = this.world.resolve(x, y, z);
+		if (!r) return 'refused';
+		const cx = Math.floor(r.x / 16), cz = Math.floor(r.z / 16);
+		const chunk = this.world.getChunk(cx, cz);
+		if (!chunk) return 'refused'; // never generate a chunk for a mod
+		const oldId = chunk.get(r.x - cx * 16, r.y, r.z - cz * 16);
+		if (id === TREASURE_ID || oldId === TREASURE_ID || id === BEDROCK_ID || oldId === BEDROCK_ID) return 'refused';
+		if (this.world.editGuard && !this.world.editGuard(r.x, r.y, r.z)) return 'refused';
+		if (isSolid(id) && cellInBox(nearImageX(r.x, this.player.position[0], this.world.wraps), r.y, r.z, playerBox(this.player.position))) return 'refused';
+		if (oldId === id) return 'same';
+		if (this.modWrites >= MOD_WRITE_TICK_MAX) return 'refused';
+		this.modWrites++;
+		const m = this.mining;
+		if (m && m.target.x === r.x && m.target.y === r.y && m.target.z === r.z) this.mining = null;
+		this.clearBlockEffects(r.x, r.y, r.z, oldId, false);
+		this.world.withKind('mod', () => this.world.setBlock(r.x, r.y, r.z, id));
+		// lights.add must precede the light update, which reads the colour back.
+		if (id === LAMP_ID) this.lights?.add(r.x, r.y, r.z, MOD_LAMP_COLOR);
+		this.batchCell(batch, r.x, r.y, r.z);
+		return 'written';
 	}
 
 	/**

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { AIR, BLOCK_BY_NAME, BLOCKS, DEFAULT_HOTBAR } from '../data/blocks.data';
 import type { Inventory, PlayerTools } from '../data/crafting.data';
 import { RECIPES, type Recipe } from '../data/recipes.data';
-import { ACTIVE_PACKS, packRecipes } from '../mods/registry';
+import { ACTIVE_PACKS, packByName, packRecipes } from '../mods/registry';
 import {
 	badgeText, blockTileView, craftCards, hotbarBadges, keycapLabel, pickaxeRow,
 	CRAFT_TABS, CRAFT_TAB_DEFS, CORE_TAB_DEFS, NO_DOTS, craftTabViews, readyRecipeIds, resolveCraftTab, stepDots, tabRecipes, visibleCraftTabs, worldCraftTabs, type CraftDots,
@@ -20,6 +20,11 @@ function enough(r: Recipe, minus = 0): Inventory {
 	if (minus) inv[r.needs[0].anyOf[0]] -= minus;
 	return inv;
 }
+
+
+// Two packs are compiled in (the test pack and the pending siege): tabs come from the packs by name, in compiled order, never by index.
+const PROBE = packByName('probe');
+const COMPILED_TABS = ACTIVE_PACKS.flatMap((p) => p.craftTabs.map((t) => ({ id: `${p.name}:${t.id}`, title: t.title, iconBlock: t.iconBlock })));
 
 describe('Blocks tab tiles (spec §3, §9)', () => {
 	it('crafted-only blocks are hidden from the Blocks tab at count 0, in every world', () => {
@@ -141,8 +146,9 @@ describe('Craft icon tabs (toys spec §5)', () => {
 
 	it('the core tabs in order — Pickaxes (iron pickaxe), Boom (TNT), Toys (slime) — each with 10 cards or fewer, then the compiled packs\' tabs', () => {
 		// Catches a missing tab, a core tab over the 10 cards that fit 1280×720 without scrolling, a recipe on no tab, and a pack tab ahead of the core ones.
-		// (This project has the test pack compiled: its two tabs follow the core three. The nopack project pins the bare three.)
-		expect(CRAFT_TABS.map((t) => t.tab)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
+		// (This project has the test pack and the pending siege compiled: their tabs follow the core three. The nopack project pins the bare three.)
+		expect(CRAFT_TABS.map((t) => t.tab)).toEqual(['pickaxes', 'boom', 'toys', ...COMPILED_TABS.map((t) => t.id)]);
+		expect(COMPILED_TABS.map((t) => t.id)).toEqual(expect.arrayContaining(['probe:research', 'probe:defence', 'siege:research', 'siege:defence']));
 		const core = CRAFT_TABS.slice(0, 3);
 		expect(core.map((t) => t.picture)).toEqual([
 			{ kind: 'icon', name: 'pickaxe_4' }, { kind: 'block', id: id('tnt') }, { kind: 'block', id: id('slime_pad') },
@@ -283,19 +289,23 @@ describe('pack cards: research, locked and block (spec §5)', () => {
 });
 
 describe('Craft tabs with packs (spec §5)', () => {
-	const packs = packRecipes(ACTIVE_PACKS);
+	// The test pack's recipes only: the siege's tabs have no card here, so they must stay hidden (an empty pack tab is hidden).
+	const packs = packRecipes([PROBE]);
 	const all = [...RECIPES, ...packs];
 
 	it('worldCraftTabs is the core three then each pack\'s tabs as <pack>:<id>; no pack gives the three', () => {
 		expect(worldCraftTabs([]).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys']);
-		expect(worldCraftTabs(ACTIVE_PACKS).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
-		expect(worldCraftTabs(ACTIVE_PACKS).slice(3).map((t) => t.title)).toEqual(['Research', 'Defence']);
+		expect(worldCraftTabs([PROBE]).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
+		expect(worldCraftTabs([PROBE]).slice(3).map((t) => t.title)).toEqual(['Research', 'Defence']);
+		expect(worldCraftTabs(ACTIVE_PACKS).slice(3)).toEqual(COMPILED_TABS);
 		expect(CORE_TAB_DEFS.map((t) => t.title)).toEqual(['Pickaxes', 'Boom', 'Toys']);
 		expect(CRAFT_TAB_DEFS).toEqual(worldCraftTabs(ACTIVE_PACKS));
 	});
 
 	it('a pack tab\'s picture is its iconBlock', () => {
-		expect(CRAFT_TABS.slice(3).map((t) => t.picture)).toEqual([{ kind: 'block', id: id('probe_ingredient') }, { kind: 'block', id: id('probe_shooter') }]);
+		expect(CRAFT_TABS.slice(3).map((t) => t.picture)).toEqual(COMPILED_TABS.map((t) => ({ kind: 'block', id: id(t.iconBlock) })));
+		expect(COMPILED_TABS.find((t) => t.id === 'probe:research')!.iconBlock).toBe('probe_ingredient');
+		expect(COMPILED_TABS.find((t) => t.id === 'probe:defence')!.iconBlock).toBe('probe_shooter');
 	});
 
 	it('an empty pack tab is hidden, a core tab never is', () => {

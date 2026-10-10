@@ -6,14 +6,26 @@
 import type { BlockDef, BlockFaceTextures } from '../data/blocks.base.data';
 import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import { DEVPACK } from './devpack';
+import { PENDING_PACKS } from './pending';
 import { SHIPPED_PACKS } from './shipped';
 import testPack from '../../mods/_test/pack';
 import type { EmptyOnlyTiles, FacingTiles, PackBlock, PackDef } from './types';
 
-/** Shipped packs, plus the test pack when the dev flag is on. Rollup folds the flag and drops the test pack from a production build. */
-export const ACTIVE_PACKS: readonly PackDef[] = DEVPACK ? [...SHIPPED_PACKS, testPack] : SHIPPED_PACKS;
+/**
+ * Shipped packs, plus the test pack and the pending packs when the dev flag is on (spec B §10.2). Rollup folds the flag and drops
+ * both from a production build. Order: shipped, then the test pack, then pending. It differs once a pack ships (`[siege, probe]`
+ * instead of `[probe, siege]`), so a test picks a pack by NAME (`packByName`), never by index.
+ */
+export const ACTIVE_PACKS: readonly PackDef[] = DEVPACK ? [...SHIPPED_PACKS, testPack, ...PENDING_PACKS] : SHIPPED_PACKS;
 
-/** True for a pack that is not shipped (the test pack): its tiles may be missing from the atlas on disk. */
+/** The compiled pack with this name. Throws when none is compiled in (a test asking for a pack its project does not have). */
+export function packByName(name: string): PackDef {
+	const p = ACTIVE_PACKS.find((x) => x.name === name);
+	if (p === undefined) throw new Error(`no compiled pack named ${name} (compiled: ${ACTIVE_PACKS.map((x) => x.name).join(', ') || 'none'})`);
+	return p;
+}
+
+/** True for a pack that is not shipped (the test pack and the pending packs): its tiles may be missing from the atlas on disk. */
 export function isDevPack(pack: PackDef): boolean {
 	return !SHIPPED_PACKS.includes(pack);
 }

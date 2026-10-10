@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { BLOCKS, GROUP_ORDER } from '../data/blocks.data';
 import { inventoryRows } from './craft-model';
-import { ACTIVE_PACKS, packOf } from '../mods/registry';
+import { ACTIVE_PACKS, packByName, packOf } from '../mods/registry';
 
 const names = (group: string) => inventoryRows(BLOCKS, group).map((b) => b.name);
 
@@ -48,14 +48,22 @@ describe('inventoryRows with packs (mod system spec §4)', () => {
 		expect(names).not.toContain('probe_ingredient');
 	});
 
-	it('hides the blocks of a pack that is off in this world, and only those', () => {
-		// Catches an `isPackOn` that is never asked, and one that hides the core blocks too.
-		const asked: string[] = [];
-		const off = other((p) => { asked.push(p); return p !== 'probe'; });
-		expect(off.filter((n) => n.startsWith('probe_'))).toEqual([]);
-		expect(asked.every((p) => p === 'probe')).toBe(true);
-		expect(off.length).toBe(other().length - 2);
+	it('hides the blocks of a pack that is off in this world, and only those (each compiled pack on its own)', () => {
+		// Catches an `isPackOn` that is never asked, one that hides the core blocks too, and one that hides another pack's blocks.
+		const compiled = new Set(ACTIVE_PACKS.map((p) => p.name));
+		expect(compiled.size).toBeGreaterThanOrEqual(2);
+		for (const pack of ACTIVE_PACKS) {
+			const listed = pack.blocks.filter((b) => !b.itemOnly).map((b) => b.name);
+			const asked: string[] = [];
+			const off = other((p) => { asked.push(p); return p !== pack.name; });
+			expect(off.filter((n) => listed.includes(n)), pack.name).toEqual([]);
+			expect(asked.length, pack.name).toBeGreaterThan(0);
+			expect(asked.every((p) => compiled.has(p)), pack.name).toBe(true);
+			expect(off.length, pack.name).toBe(other().length - listed.length);
+			for (const n of ACTIVE_PACKS.filter((q) => q !== pack).flatMap((q) => q.blocks.filter((b) => !b.itemOnly).map((b) => b.name))) expect(off, n).toContain(n);
+		}
 		expect(inventoryRows(BLOCKS, 'basics', () => false).length).toBe(inventoryRows(BLOCKS, 'basics').length);
 		expect(packOf(65003)?.name).toBe('probe');
+		expect(packOf(packByName('siege').idRange[0])?.name).toBe('siege');
 	});
 });

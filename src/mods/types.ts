@@ -23,10 +23,35 @@ export type PackBlock = {
 	tiles: PlainTiles | EmptyOnlyTiles | FacingTiles;
 };
 
-export type ResearchDef = { id: string; label: string; tier: number; needs: Ingredient[]; requires?: string[]; iconBlock?: string };
+/** `learnedText` is the toast shown when the research is learned (kid words, e.g. "New: Pebble Shooter!"). */
+export type ResearchDef = { id: string; label: string; tier: number; needs: Ingredient[]; requires?: string[]; iconBlock?: string; learnedText?: string };
 /** A pack's recipe: a Recipe whose `tab` is a LOCAL tab id; the engine names the tab `<pack>:<id>`. */
 export type PackRecipe = Omit<Recipe, 'tab'> & { tab: string };
 export type PackCraftTab = { id: string; title: string; iconBlock: string };
+
+// ---- Mod API v2 rows (spec B §4): drawn mobs, projectiles, synthesized sounds. Pure data; the engine draws and plays them. ----
+
+/** The role of a box says how the engine animates it from the mob's movement (`static` never moves). */
+export type MobBoxRole = 'body' | 'head' | 'armL' | 'armR' | 'legL' | 'legR' | 'leg0' | 'leg1' | 'leg2' | 'leg3' | 'leg4' | 'leg5' | 'static';
+export const MOB_BOX_ROLES: readonly MobBoxRole[] = ['body', 'head', 'armL', 'armR', 'legL', 'legR', 'leg0', 'leg1', 'leg2', 'leg3', 'leg4', 'leg5', 'static'];
+export type MobFace = 'front' | 'top' | 'side';
+/** `size`, `pos` and `pivot` are whole units of 1/16 block. `color` and `accent` are 0xRRGGBB. */
+export type MobBox = {
+	role: MobBoxRole;
+	size: [number, number, number]; pos: [number, number, number]; pivot?: [number, number, number];
+	color: number; accent?: number;
+	marks?: readonly { face: MobFace; rect: [number, number, number, number]; color: number }[];
+};
+/** `fog: false` keeps the model visible through the scene fog (the gate beam). */
+export type MobModelDef = { name: string; scale: number; boxes: readonly MobBox[]; fog?: false };
+export type ProjectileDef = { name: string; size: number; color: number; glow?: boolean };
+export type SoundWave = 'sine' | 'square' | 'sawtooth' | 'noise';
+export type SoundSegment = { wave: SoundWave; f0: number; f1?: number; dur: number; gain: number; delay?: number };
+export type SoundDef = { name: string; segments: readonly SoundSegment[] };
+/** A square and a label on the M map (the type `MapMarker` is taken by friend dots). */
+export type ModMarker = { x: number; z: number; label: string; color: string };
+/** A point in the world (fractions allowed), for effects and mob poses. */
+export type Vec3 = { x: number; y: number; z: number };
 
 export type PackDef = {
 	name: string;                                          // ^[a-z0-9_-]{1,32}$
@@ -41,8 +66,13 @@ export type PackDef = {
 	recipes: readonly PackRecipe[];
 	craftTabs: readonly PackCraftTab[];                    // local ids; engine names them `<pack>:<id>`
 	trackedBlocks?: readonly string[];                     // base names of rows the engine indexes (must exist)
+	mobModels: readonly MobModelDef[];                     // Mod API v2 rows; `definePack` defaults them to []
+	projectiles: readonly ProjectileDef[];
+	sounds: readonly SoundDef[];
 	rules?: () => ModRules;
 };
+/** What a pack file passes to `definePack`: the v2 rows may be left out. */
+export type PackInput = Omit<PackDef, 'mobModels' | 'projectiles' | 'sounds'> & Partial<Pick<PackDef, 'mobModels' | 'projectiles' | 'sounds'>>;
 
 export const PACK_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/;
 
@@ -64,7 +94,7 @@ function must(ok: boolean, pack: string, what: string): void {
  * value (so a module whose top level calls it can be dropped by the bundler when unused: every call site is
  * marked as a pure call with an @__PURE__ comment). Rules that need the game's data (ranges, names, tiles) are `src/mods/check.ts`.
  */
-export function definePack(def: PackDef): PackDef {
+export function definePack(def: PackInput): PackDef {
 	const n = typeof def?.name === 'string' ? def.name : '?';
 	must(typeof def === 'object' && def !== null, n, 'not an object');
 	must(typeof def.name === 'string' && PACK_NAME_PATTERN.test(def.name), n, 'name must match ^[a-z0-9_-]{1,32}$');
@@ -85,7 +115,11 @@ export function definePack(def: PackDef): PackDef {
 		}
 	}
 	const blocks = def.blocks.map((b) => ({ ...b, craftedOnly: b.craftedOnly ?? true, itemOnly: b.itemOnly ?? false }));
-	return deepFreeze({ ...def, usesTreasure: def.usesTreasure ?? false, blocks, trackedBlocks: def.trackedBlocks ?? [] });
+	for (const k of ['mobModels', 'projectiles', 'sounds'] as const) must(def[k] === undefined || Array.isArray(def[k]), n, `${k} must be an array`);
+	return deepFreeze({
+		...def, usesTreasure: def.usesTreasure ?? false, blocks, trackedBlocks: def.trackedBlocks ?? [],
+		mobModels: def.mobModels ?? [], projectiles: def.projectiles ?? [], sounds: def.sounds ?? [],
+	});
 }
 
 // ---- Rules and the Mod API (spec §7.1, §7.2). The hosts (S6) implement ModApi; a pack's rules() only calls it. ----
@@ -109,6 +143,8 @@ export type ModInstance = {
 export type ModRules = { init(api: ModApi): ModInstance };
 
 export type Cell = { x: number; y: number; z: number };
+export type HudRowOpts = { row?: string; color?: string; big?: boolean };
+export type HudBarOpts = { row?: string; color?: string };
 export interface ModApi {
 	// Reads. A cell in an unloaded chunk reads -1 and is never generated.
 	block(x: number, y: number, z: number): number;
@@ -138,15 +174,49 @@ export interface ModApi {
 	researchLevel(playerId: number): number;
 	hasResearch(playerId: number, id: string): boolean;
 	treasure(playerId: number): Cell | null;
-	loseTreasure(playerId: number, cells: readonly Cell[]): boolean;
+	/** `note` is added to the engine's one lost-treasure toast (cut at 120 characters). */
+	loseTreasure(playerId: number, cells: readonly Cell[], opts?: { note?: string }): boolean;
 	// Items
 	give(playerId: number, name: string, count: number, opts?: { hotbar?: boolean }): boolean;
-	// HUD (one line and one bar per mod)
-	hud: { line(playerId: number, text: string | null): void; bar(playerId: number, fraction: number | null): void };
+	// HUD: rows keyed by `row` (default 'main': the one line and one bar of API v1), stacked per mod. `big` = large centre-top text.
+	hud: {
+		line(playerId: number, text: string | null, opts?: HudRowOpts): void;
+		bar(playerId: number, fraction: number | null, opts?: HudBarOpts): void;
+	};
 	toast(playerId: number, text: string, opts?: { merge?: string }): void;
 	// Storage (64 KiB per mod per world)
 	storage: { get(key: string): unknown; set(key: string, json: unknown): boolean; keys(): string[]; bytes(): number };
 	// Time, random
 	now(): number;
 	random(): number;
+	// ---- Mod API v2 (spec B §4). Without the matching port in the host these do nothing (spawn gives -1). ----
+	/** Drawn mobs. The engine keeps only a pose to draw; the rules move them. Yaw 0 looks at -z: yaw = atan2(-dx, -dz). */
+	mobs: {
+		/** A new mob of a model of this pack; its id, or -1 over the box cap, for an unknown model or in a host without mobs. x is canonicalised. */
+		spawn(model: string, x: number, y: number, z: number, opts?: { yaw?: number }): number;
+		/** The pose at the end of this tick; the renderer interpolates over 100 ms. A jump over 8 blocks snaps. */
+		move(id: number, x: number, y: number, z: number, yaw: number): void;
+		hurt(id: number): void;
+		remove(id: number, how: 'puff' | 'silent'): void;
+		clear(): void;
+	};
+	/** Effects: visual (and sound) only. Damage is rules code. */
+	fx: {
+		shot(from: Vec3, to: Vec3, opts: { speed: number; look: string; arc?: number }): void;
+		puff(x: number, y: number, z: number, opts?: { color?: number; n?: number }): void;
+		blast(x: number, y: number, z: number, opts?: { radius?: number }): void;
+		/** Crack overlay (stage 0..9) under `mod:<pack>:<key>`; null clears it. */
+		cracks(key: string, cells: readonly Cell[] | null, stage: number): void;
+	};
+	sound: {
+		/** A `SoundDef` of this pack, or `tnt`. With x, y, z: positional (range 32, wrap-aware). At most 8 a second per name. */
+		play(name: string, x?: number, y?: number, z?: number, opts?: { gain?: number }): void;
+	};
+	markers: {
+		/** A square and a label on the M map under `<pack>:<key>`; null removes it. */
+		set(key: string, marker: ModMarker | null): void;
+	};
 }
+
+/** What a rule that only reads the world needs (the navigator, spec B §7). `FakeHost.reader()` and the real API both fit it. */
+export type Reader = Pick<ModApi, 'block' | 'isSolid' | 'blockInfo' | 'canonX' | 'dx' | 'height'>;

@@ -20,6 +20,22 @@ describe('definePack (spec §3.1)', () => {
 		expect(free.blocks.every((b) => b.craftedOnly === false)).toBe(true);
 	});
 
+	it('defaults the v2 rows (mobModels, projectiles, sounds) to empty lists, keeps given ones, and freezes them', () => {
+		// Catches a pack that omits the rows reaching the engine with `undefined` (the renderer would loop over it).
+		const bare = definePack({ ...base(), mobModels: undefined, projectiles: undefined, sounds: undefined });
+		expect([bare.mobModels, bare.projectiles, bare.sounds]).toEqual([[], [], []]);
+		const rich = fixturePack({
+			mobModels: [{ name: 'zed', scale: 1, boxes: [{ role: 'body', size: [8, 12, 4], pos: [0, 12, 0], color: 0x40a040 }] }],
+			projectiles: [{ name: 'pebble', size: 0.12, color: 0x888888 }],
+			sounds: [{ name: 'pop', segments: [{ wave: 'noise', f0: 400, dur: 0.1, gain: 0.5 }] }],
+		});
+		expect(rich.mobModels[0].boxes[0].size).toEqual([8, 12, 4]);
+		expect(Object.isFrozen(rich.mobModels[0].boxes[0])).toBe(true);
+		expect(Object.isFrozen(rich.sounds[0].segments)).toBe(true);
+		expect(() => definePack({ ...base(), mobModels: 'zed' as never })).toThrow(/mobModels must be an array/);
+		expect(() => definePack({ ...base(), sounds: {} as never })).toThrow(/sounds must be an array/);
+	});
+
 	it('freezes the pack all the way down, and keeps rules() callable', () => {
 		const p = fixturePack({ rules: () => ({ init: () => ({}) }) });
 		expect(Object.isFrozen(p)).toBe(true);

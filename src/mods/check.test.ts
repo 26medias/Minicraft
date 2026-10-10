@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { atlasMargin, checkPack, checkPacks, defaultContext, type CheckContext } from './check';
-import { ACTIVE_PACKS, isDevPack } from './registry';
-import { SHIPPED_PACKS } from './shipped';
+import { atlasMargin, checkCompiled, checkPack, checkPacks, defaultContext, type CheckContext } from './check';
+import { ACTIVE_PACKS, packByName } from './registry';
+import { PENDING_PACKS } from './pending';
 import { fixturePack } from './pack-fixture';
 import { facingTiles, plainTile } from './tiles';
-import { definePack, type PackDef } from './types';
+import { definePack, type MobBox, type MobModelDef, type PackDef, type SoundDef } from './types';
 import { one } from '../data/recipes.data';
 
 /** A context where the fixture's inputs are known: the real core data, plus 'dirt' counted and an atlas with room. */
@@ -20,12 +20,12 @@ describe('checkPack: the valid fixture', () => {
 
 describe('checkPack: ids and ranges (spec §3.4)', () => {
 	it('an id outside the pack range is refused (ids.json edited by hand or the range shrunk)', () => {
-		expect(problems(fixturePack({ ids: { fix_gun: 1300, fix_mine: 1108, fix_plain: 1110, fix_item: 1111 } }))).toMatch(/fix_gun__.* id 130\d is outside the range 1100-1199/);
-		expect(problems(fixturePack({ idRange: [1100, 1105] }))).toMatch(/is outside the range 1100-1105/);
+		expect(problems(fixturePack({ ids: { fix_gun: 5300, fix_mine: 5008, fix_plain: 5010, fix_item: 5011 } }))).toMatch(/fix_gun__.* id 530\d is outside the range 5000-5099/);
+		expect(problems(fixturePack({ idRange: [5000, 5005] }))).toMatch(/is outside the range 5000-5005/);
 	});
 
 	it('a facing row that runs into the next row is refused (dense() would crash the site at load)', () => {
-		expect(problems(fixturePack({ ids: { fix_gun: 1100, fix_mine: 1104, fix_plain: 1110, fix_item: 1111 } }))).toMatch(/id 1104 is used by both/);
+		expect(problems(fixturePack({ ids: { fix_gun: 5000, fix_mine: 5004, fix_plain: 5010, fix_item: 5011 } }))).toMatch(/id 5004 is used by both/);
 	});
 
 	it('a shipped range must sit inside 1100-64999, a dev range inside 65000-65099', () => {
@@ -35,7 +35,7 @@ describe('checkPack: ids and ranges (spec §3.4)', () => {
 	});
 
 	it('a row with no id in ids.json is named', () => {
-		expect(problems(fixturePack({ ids: { fix_gun: 1100 } }))).toMatch(/fix_mine has no id in ids.json/);
+		expect(problems(fixturePack({ ids: { fix_gun: 5000 } }))).toMatch(/fix_mine has no id in ids.json/);
 	});
 
 	it('two packs may not share ids (ranges disjoint)', () => {
@@ -46,14 +46,14 @@ describe('checkPack: ids and ranges (spec §3.4)', () => {
 
 describe('checkPack: names (spec §3.4)', () => {
 	it('a block named like a core block is refused', () => {
-		const p = fixturePack({ blocks: [{ ...fixturePack().blocks[2], name: 'dirt' }], ids: { dirt: 1110 }, trackedBlocks: [], recipes: [], research: [], craftTabs: [] });
+		const p = fixturePack({ blocks: [{ ...fixturePack().blocks[2], name: 'dirt' }], ids: { dirt: 5010 }, trackedBlocks: [], recipes: [], research: [], craftTabs: [] });
 		expect(problems(p)).toMatch(/block name dirt is already a core block/);
 	});
 
 	it('a generated variant name that another row already owns is refused', () => {
 		const rows = fixturePack().blocks;
 		const clash = { ...rows[2], name: 'fix_gun__e' };
-		expect(problems(fixturePack({ blocks: [rows[0], clash], ids: { fix_gun: 1100, fix_gun__e: 1110 }, recipes: [], research: [], trackedBlocks: [], craftTabs: [] }))).toMatch(/block name fix_gun__e is used twice/);
+		expect(problems(fixturePack({ blocks: [rows[0], clash], ids: { fix_gun: 5000, fix_gun__e: 5010 }, recipes: [], research: [], trackedBlocks: [], craftTabs: [] }))).toMatch(/block name fix_gun__e is used twice/);
 	});
 
 	it('a pack name that cannot be a storage key is refused', () => {
@@ -68,7 +68,7 @@ describe('checkPack: names (spec §3.4)', () => {
 	it('a pack tile must start with <pack>_', () => {
 		const rows = fixturePack();
 		const bad = facingTiles('gun', 'iron_block', [1, 2, 3], ['#']);
-		const p = fixturePack({ blocks: [{ ...rows.blocks[0], tiles: bad.tiles }], ids: { fix_gun: 1100 }, derivedTextures: bad.rows, recipes: [], research: [], trackedBlocks: [], craftTabs: [] });
+		const p = fixturePack({ blocks: [{ ...rows.blocks[0], tiles: bad.tiles }], ids: { fix_gun: 5000 }, derivedTextures: bad.rows, recipes: [], research: [], trackedBlocks: [], craftTabs: [] });
 		expect(problems(p)).toMatch(/tile gun_front must start with fix_/);
 	});
 
@@ -196,17 +196,145 @@ describe('checkPack: tiles and the atlas budget (spec §3.3, §3.4)', () => {
 });
 
 describe('the compiled packs pass the check', () => {
-	it('ACTIVE_PACKS (the test pack under the dev flag) have no problem', () => {
+	it('ACTIVE_PACKS (the test pack and the pending packs under the dev flag) have no problem', () => {
 		// Catches a bad row in a real pack: the same function that runs the fixtures runs over what the game compiles.
-		const shipped = ACTIVE_PACKS.filter((p) => !isDevPack(p)), dev = ACTIVE_PACKS.filter(isDevPack);
-		expect(shipped).toEqual([...SHIPPED_PACKS]);
-		expect(dev.map((p) => p.name)).toEqual(['probe']);
-		expect(checkPacks(shipped, dev, real)).toEqual([]);
+		expect(ACTIVE_PACKS.map((p) => p.name)).toContain('probe');
+		for (const p of PENDING_PACKS) expect(ACTIVE_PACKS).toContain(p);
+		expect(checkCompiled(ACTIVE_PACKS, real)).toEqual([]);
+	});
+
+	it('the dev range 65000-65099 belongs to the test pack alone: a pending (or shipped) pack there is refused, the test pack outside it is refused', () => {
+		// Catches pending packs being checked as dev packs (their ids would pass in the dev range and then break at release).
+		const siege = packByName('siege'), probe = packByName('probe');
+		expect(checkCompiled([probe, siege], real)).toEqual([]);
+		const inDevRange = definePack({ ...siege, idRange: [65010, 65099], ids: { siege_stub_shooter: 65010, siege_stub_mine: 65018, siege_stub_bone: 65020 } });
+		expect(checkCompiled([inDevRange], real).join('\n')).toMatch(/shipped range 65010-65099 must be inside 1100-64999/);
+		const probeLow = definePack({ ...probe, idRange: [1200, 1299], ids: { probe_shooter: 1200, probe_mine: 1208, probe_ingredient: 1210 } });
+		expect(checkCompiled([probeLow], real).join('\n')).toMatch(/dev range 1200-1299 must be inside 65000-65099/);
+	});
+
+	it('a pending pack is checked as a shipped pack, and the fixture sits clear of its range', () => {
+		const siege = packByName('siege');
+		expect(checkPack(siege, real, { dev: false })).toEqual([]);
+		expect(checkPack(siege, real, { dev: true }).join('\n')).toMatch(/dev range/);
+		const fix = fixturePack();
+		expect(fix.idRange[0] > siege.idRange[1] || fix.idRange[1] < siege.idRange[0]).toBe(true);
 	});
 
 	it('the atlas has room: the margin is positive and printed', () => {
 		const margin = atlasMargin([...ACTIVE_PACKS], real);
 		expect(margin).toBeGreaterThan(0);
 		console.log(`atlas margin with the compiled packs: ${margin} tiles of 1024`);
+	});
+});
+
+describe('checkPack: the Mod API v2 rows (spec B §4)', () => {
+	const box = (over: Partial<MobBox> = {}): MobBox => ({ role: 'body', size: [8, 12, 4], pos: [0, 12, 0], color: 0x40a040, ...over });
+	const model = (name: string, n = 4, over: Partial<MobModelDef> = {}): MobModelDef => ({ name, scale: 1, boxes: Array.from({ length: n }, () => box()), ...over });
+	const sound = (over: Partial<SoundDef['segments'][number]> = {}, name = 'pop'): SoundDef => ({ name, segments: [{ wave: 'sine', f0: 200, dur: 0.2, gain: 0.5, ...over }] });
+	const good = (over: Partial<PackDef> = {}): PackDef => fixturePack({
+		mobModels: [model('zed', 6), model('gate', 4, { fog: false })],
+		projectiles: [{ name: 'pebble', size: 0.12, color: 0x888888 }],
+		sounds: [sound(), sound({ wave: 'noise' }, 'hiss')],
+		...over,
+	});
+	const refs = { models: ['zed', 'gate'], looks: ['pebble'], sounds: ['pop', 'hiss', 'tnt'] };
+	const errs = (pack: PackDef, r?: typeof refs): string => checkPack(pack, ctx, { dev: false, refs: r }).join('\n');
+
+	it('a valid set of rows passes, with and without the references from the rules data', () => {
+		expect(checkPack(good(), ctx, { dev: false })).toEqual([]);
+		expect(checkPack(good(), ctx, { dev: false, refs })).toEqual([]);
+	});
+
+	it('names are unique per kind and well formed', () => {
+		expect(errs(good({ mobModels: [model('zed'), model('zed')] }))).toMatch(/mob model name zed is used twice/);
+		expect(errs(good({ projectiles: [{ name: 'a', size: 0.1, color: 1 }, { name: 'a', size: 0.1, color: 1 }] }))).toMatch(/projectile name a is used twice/);
+		expect(errs(good({ sounds: [sound({}, 'pop'), sound({}, 'pop')] }))).toMatch(/sound name pop is used twice/);
+		expect(errs(good({ mobModels: [model('Big Zed')] }))).toMatch(/mob model name Big Zed must match/);
+		expect(errs(good({ sounds: [sound({}, 'tnt')] }))).toMatch(/sound tnt is an engine sound/);
+	});
+
+	it('a box has a valid role, whole-number sizes in 1..512, whole positions, and colours inside 0..0xffffff', () => {
+		const one = (b: Partial<MobBox>) => errs(good({ mobModels: [{ name: 'zed', scale: 1, boxes: [box(b)] }] }));
+		expect(one({ role: 'tail' as never })).toMatch(/box 0: role tail is not one of/);
+		expect(one({ size: [8.5, 12, 4] })).toMatch(/box 0: size must be three whole numbers/);
+		expect(one({ size: [0, 12, 4] })).toMatch(/box 0: size must be three whole numbers/);
+		expect(one({ size: [8, 600, 4] })).toMatch(/box 0: size must be three whole numbers/);
+		expect(one({ pos: [0, 1.5, 0] })).toMatch(/box 0: pos must be three whole numbers/);
+		expect(one({ pivot: [0, 0] as never })).toMatch(/box 0: pivot must be three whole numbers/);
+		expect(one({ color: -1 })).toMatch(/box 0: color must be a whole number/);
+		expect(one({ accent: 0x1000000 })).toMatch(/box 0: accent must be a whole number/);
+		expect(one({ marks: [{ face: 'back' as never, rect: [0, 0, 1, 1], color: 1 }] })).toMatch(/mark face back/);
+		expect(one({ marks: [{ face: 'front', rect: [0, 0, 1] as never, color: 1 }] })).toMatch(/mark rect must be four whole numbers/);
+		expect(one({ marks: [{ face: 'top', rect: [0, 0, 1, 1], color: 1.5 }] })).toMatch(/mark color must be a whole number/);
+		expect(one({})).toBe('');
+	});
+
+	it('a model needs a sane scale and at least one box', () => {
+		expect(errs(good({ mobModels: [model('zed', 0)] }))).toMatch(/needs at least one box/);
+		expect(errs(good({ mobModels: [model('zed', 2, { scale: 0 })] }))).toMatch(/scale 0 must be between/);
+		expect(errs(good({ mobModels: [model('zed', 2, { scale: 9 })] }))).toMatch(/scale 9 must be between/);
+	});
+
+	it('a projectile has a size and a colour in range', () => {
+		expect(errs(good({ projectiles: [{ name: 'pebble', size: 3, color: 1 }] }))).toMatch(/projectile pebble: size 3 must be between/);
+		expect(errs(good({ projectiles: [{ name: 'pebble', size: 0.1, color: 0x1000000 }] }))).toMatch(/projectile pebble: color/);
+	});
+
+	it('sound parameters are in range: wave, frequencies, duration, gain, delay, total length, segment count', () => {
+		const one = (s: Partial<SoundDef['segments'][number]>) => errs(good({ sounds: [sound(s)] }));
+		expect(one({ wave: 'triangle' as never })).toMatch(/wave triangle must be/);
+		expect(one({ f0: 5 })).toMatch(/f0 5 must be between 20 and 8000/);
+		expect(one({ f0: 9000 })).toMatch(/f0 9000/);
+		expect(one({ f1: 10 })).toMatch(/f1 10 must be between/);
+		expect(one({ dur: 0 })).toMatch(/dur 0 must be between/);
+		expect(one({ dur: 5 })).toMatch(/dur 5 must be between/);
+		expect(one({ gain: 1.5 })).toMatch(/gain 1.5 must be between 0 and 1/);
+		expect(one({ gain: -0.1 })).toMatch(/gain -0.1/);
+		expect(one({ delay: 3 })).toMatch(/delay 3 must be between 0 and 2/);
+		expect(one({ delay: 2, dur: 2 })).toMatch(/delay \+ dur is over 3 seconds/);
+		expect(one({ f1: 100, delay: 0.5 })).toBe('');
+		expect(errs(good({ sounds: [{ name: 'pop', segments: [] }] }))).toMatch(/needs 1 to 8 segments/);
+		expect(errs(good({ sounds: [{ name: 'pop', segments: Array.from({ length: 9 }, () => sound().segments[0]) }] }))).toMatch(/needs 1 to 8 segments/);
+	});
+
+	it('the draw budget: 20 x the biggest mob model + 3 x the gate model must fit in 260 boxes; the gate has 10 boxes at most', () => {
+		// 20 x 12 + 3 x 6 = 258: fits. 20 x 13 = 260 + 3 x 1 = 263: does not.
+		expect(errs(good({ mobModels: [model('zed', 12), model('gate', 6)] }))).toBe('');
+		expect(errs(good({ mobModels: [model('zed', 12), model('gate', 7)] }))).toMatch(/box budget: 20 x 12 \+ 3 x 7 = 261 is over the cap of 260/);
+		expect(errs(good({ mobModels: [model('zed', 13), model('gate', 1)] }))).toMatch(/box budget: 20 x 13 \+ 3 x 1 = 263/);
+		expect(errs(good({ mobModels: [model('zed', 4), model('gate', 11)] }))).toMatch(/mob model gate: 11 boxes; the limit is 10/);
+		// The gate does not count as a mob in the maximum, and a pack with no gate budgets the mobs alone.
+		expect(errs(good({ mobModels: [model('zed', 13)] }))).toBe('');
+		expect(errs(good({ mobModels: [model('zed', 14)] }))).toMatch(/20 x 14 \+ 3 x 0 = 280/);
+	});
+
+	it('a single model is capped at 260 boxes', () => {
+		expect(errs(good({ mobModels: [model('gate', 261)] }))).toMatch(/gate: 261 boxes is over the cap of 260/);
+	});
+
+	it('what the rules data points at must exist: models, projectile looks and sounds (tnt is the engine\'s)', () => {
+		expect(errs(good(), { ...refs, models: ['zed', 'gate', 'ghost'] })).toMatch(/rules data uses mob model ghost, which is not a row of this pack/);
+		expect(errs(good(), { ...refs, looks: ['pebble', 'cannonball'] })).toMatch(/rules data uses projectile look cannonball/);
+		expect(errs(good(), { ...refs, sounds: ['pop', 'roar'] })).toMatch(/rules data plays sound roar/);
+		expect(errs(good(), { ...refs, sounds: ['tnt'] })).toBe('');
+	});
+
+	it('a model that no rules data uses is named (only when the references are given)', () => {
+		expect(errs(good(), { ...refs, models: ['zed'] })).toMatch(/mob model gate is not used by any rules data/);
+		expect(errs(good())).toBe('');
+	});
+
+	it('checkPacks hands each pack its own references by name', () => {
+		const p = good();
+		expect(checkPacks([p], [], ctx, { fix: { ...refs, models: ['zed'] } }).join('\n')).toMatch(/mob model gate is not used/);
+		expect(checkPacks([p], [], ctx, { other: { ...refs, models: [] } }).join('\n')).toBe('');
+	});
+
+	it('research learnedText is a short text', () => {
+		const r = (learnedText: string) => errs(fixturePack({ research: [{ ...fixturePack().research[0], learnedText }] }));
+		expect(r('New: Pebble Shooter!')).toBe('');
+		expect(r('')).toMatch(/learnedText must be 1 to 120 characters/);
+		expect(r('x'.repeat(121))).toMatch(/learnedText must be 1 to 120 characters/);
 	});
 });

@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import sharp from 'sharp';
-import pack from '../../mods/_test/pack';
+import { ACTIVE_PACKS, isDevPack, packByName } from './registry';
 import golden from './nopack.golden.json';
 
 const made: string[] = [];
@@ -21,7 +21,11 @@ function buildAtlas(...flags: string[]): { dir: string; atlas: Atlas } {
 	return { dir, atlas: JSON.parse(readFileSync(join(dir, 'atlas.json'), 'utf8')) as Atlas };
 }
 const sha = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+// Selected by name: the order of ACTIVE_PACKS differs between the pending and the shipped state.
+const pack = packByName('probe');
 const probeTiles = Object.keys(pack.derivedTextures);
+/** The tiles of every compiled pack that is not shipped (the test pack and the pending packs): --devpack adds them, a normal build does not. */
+const devTiles = ACTIVE_PACKS.filter(isDevPack).flatMap((p) => Object.keys(p.derivedTextures));
 
 describe('scripts/build-atlas.ts --devpack (spec §3.1)', () => {
 	it('holds every probe tile, each at a distinct cell', () => {
@@ -29,6 +33,9 @@ describe('scripts/build-atlas.ts --devpack (spec §3.1)', () => {
 		const { atlas } = buildAtlas('--devpack');
 		expect(probeTiles).toHaveLength(19);
 		for (const t of probeTiles) expect(atlas.tiles[t], t).toBeDefined();
+		// ...and the pending packs' tiles (the siege stub), so a dev run can draw them.
+		expect(devTiles).toEqual(expect.arrayContaining(probeTiles));
+		for (const t of devTiles) expect(atlas.tiles[t], t).toBeDefined();
 		const cells = new Set(Object.values(atlas.tiles).map((r) => `${r.u},${r.v}`));
 		expect(cells.size).toBe(Object.keys(atlas.tiles).length);
 	}, 120_000);
@@ -52,6 +59,7 @@ describe('scripts/build-atlas.ts --devpack (spec §3.1)', () => {
 		// The production build never passes --devpack: its atlas must not move by one byte (atlas hashes in nopack.golden.json).
 		const { dir, atlas } = buildAtlas();
 		for (const t of probeTiles) expect(atlas.tiles[t], t).toBeUndefined();
+		for (const t of devTiles) expect(atlas.tiles[t], t).toBeUndefined();
 		expect(sha(join(dir, 'atlas.json'))).toBe(golden.atlas.jsonSha256);
 		expect(sha(join(dir, 'atlas.png'))).toBe(golden.atlas.pngSha256);
 	}, 120_000);

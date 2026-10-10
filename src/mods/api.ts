@@ -18,7 +18,7 @@ import { MOD_STORAGE_MAX_BYTES, storageBytes, validStorageKey } from './storage-
 import { researchLevel } from '../game/research';
 import type { World } from '../engine/world/world';
 import { WORLD_SIZE_X, WORLD_SIZE_Z, worldToChunk, wrapDeltaX } from '../engine/world/coords';
-import type { Cell, ModApi, ModPlayer, PackDef } from './types';
+import type { Cell, HudBarOpts, HudRowOpts, ModApi, ModMarker, ModPlayer, PackDef, Reader, Vec3 } from './types';
 
 // ---- The fixed step (spec §7.4) --------------------------------------------------------------------------------------
 
@@ -178,7 +178,28 @@ export interface ApiPort {
 	give(item: string, count: number, hotbar: boolean): boolean;
 	/** Spec §7.2 treasure(playerId) / loseTreasure(playerId, cells): S7 fills them; until then null and false. */
 	treasure(playerId: number): Cell | null;
-	loseTreasure(playerId: number, cells: readonly Cell[]): boolean;
+	/** `note` (already cut) is added to the engine's lost-treasure toast. */
+	loseTreasure(playerId: number, cells: readonly Cell[], note?: string): boolean;
+	// ---- Mod API v2 ports (spec B §4). Each is optional: a host without it answers the harmless default (-1, false, nothing). ----
+	/** Drawn mobs. `spawn` gives the id, or -1 over the box cap. `model` is a model of the calling pack; x is canonical. */
+	mobs?: {
+		spawn(pack: string, model: string, x: number, y: number, z: number, yaw: number): number;
+		move(id: number, x: number, y: number, z: number, yaw: number): void;
+		hurt(id: number): void;
+		remove(id: number, how: 'puff' | 'silent'): void;
+		clear(): void;
+	};
+	fx?: {
+		shot(pack: string, from: Vec3, to: Vec3, opts: { speed: number; look: string; arc?: number }): void;
+		puff(x: number, y: number, z: number, opts: { color?: number; n?: number }): void;
+		blast(x: number, y: number, z: number, radius: number | undefined): void;
+		/** `key` is already `mod:<pack>:<key>`. */
+		cracks(key: string, cells: readonly Cell[] | null, stage: number): void;
+	};
+	/** `pack` resolves the name against that pack's `SoundDef` rows (and `tnt`). */
+	sound?: { play(pack: string, name: string, at: Vec3 | null, gain: number | undefined): void };
+	/** `key` is already `<pack>:<key>`. */
+	markers?: { set(key: string, marker: ModMarker | null): void };
 }
 
 /** What the host core owns for one pack. */
@@ -189,7 +210,7 @@ export interface ApiCtx {
 	tracked(): Iterable<Cell & { id: number }>;
 	now(): number;
 	random(): number;
-	hud: { line(text: string | null): void; bar(fraction: number | null): void; toast(text: string, merge?: string): void };
+	hud: { line(text: string | null, opts?: HudRowOpts): void; bar(fraction: number | null, opts?: HudBarOpts): void; toast(text: string, merge?: string): void };
 	storage: ModApi['storage'];
 }
 
@@ -222,41 +243,55 @@ export function worldReads(world: World): Pick<ApiPort, 'height' | 'canonX' | 'd
 	};
 }
 
+/** The one sound the engine owns that a pack may play without a row (the blast). */
+const ENGINE_SOUND = 'tnt';
 const NOBODY = 0;
 
-export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
-	const me = (): ModPlayer => {
-		const p = port.player();
-		return { id: NOBODY, key: p.name, name: p.name, x: port.canonX(p.x), y: p.y, z: p.z };
-	};
+const solidId = (id: number) => id >= 0 && BLOCKS[id]?.solid === true;
+
+/**
+ * The read-only part of the API (what the navigator needs, spec B §7): `block` floors and canonicalises x and reads -1 for an
+ * unloaded cell. `createModApi` uses it, and `FakeHost.reader()` hands it to tests, so both read the same way.
+ */
+export function createReader(port: Pick<ApiPort, 'height' | 'canonX' | 'dx' | 'read'>): Reader {
 	const block = (x: number, y: number, z: number): number => {
 		const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
 		if (!Number.isFinite(ix + iy + iz)) return -1;
 		return port.read(port.canonX(ix), iy, iz);
 	};
-	const solid = (id: number) => id >= 0 && BLOCKS[id]?.solid === true;
 	return {
 		block,
-		isLoaded: (x, z) => {
-			const ix = Math.floor(x), iz = Math.floor(z);
-			return Number.isFinite(ix + iz) && port.isLoaded(port.canonX(ix), iz);
-		},
-		isSolid: (x, y, z) => solid(block(x, y, z)),
-		surfaceY: (x, z) => {
-			const ix = Math.floor(x), iz = Math.floor(z);
-			return Number.isFinite(ix + iz) ? port.surfaceY(port.canonX(ix), iz) : -1;
-		},
+		isSolid: (x, y, z) => solidId(block(x, y, z)),
 		blockInfo: (id) => {
 			const b = BLOCKS[id];
 			return b === undefined
 				? { name: '', hardness: 0, solid: false, liquid: 'none', transparent: false }
 				: { name: b.name, hardness: b.hardness, solid: b.solid, liquid: b.liquid, transparent: b.transparent };
 		},
-		name: (id) => BLOCKS[id]?.name ?? '',
-		idOf: (name) => (typeof name === 'string' && Object.prototype.hasOwnProperty.call(BLOCK_BY_NAME, name) ? BLOCK_BY_NAME[name].id : -1),
 		height: port.height,
 		dx: (ax, bx) => port.dx(ax, bx),
 		canonX: (x) => port.canonX(x),
+	};
+}
+
+export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
+	const me = (): ModPlayer => {
+		const p = port.player();
+		return { id: NOBODY, key: p.name, name: p.name, x: port.canonX(p.x), y: p.y, z: p.z };
+	};
+	const reader = createReader(port);
+	return {
+		...reader,
+		isLoaded: (x, z) => {
+			const ix = Math.floor(x), iz = Math.floor(z);
+			return Number.isFinite(ix + iz) && port.isLoaded(port.canonX(ix), iz);
+		},
+		surfaceY: (x, z) => {
+			const ix = Math.floor(x), iz = Math.floor(z);
+			return Number.isFinite(ix + iz) ? port.surfaceY(port.canonX(ix), iz) : -1;
+		},
+		name: (id) => BLOCKS[id]?.name ?? '',
+		idOf: (name) => (typeof name === 'string' && Object.prototype.hasOwnProperty.call(BLOCK_BY_NAME, name) ? BLOCK_BY_NAME[name].id : -1),
 		variant: (id) => variantInfo(id),
 		withVariant: (id, v) => {
 			const info = variantInfo(id);
@@ -278,15 +313,19 @@ export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
 		researchLevel: (playerId) => (playerId === NOBODY ? researchLevel(port.research(), ctx.pack.research) : 0),
 		hasResearch: (playerId, id) => playerId === NOBODY && port.research().has(id),
 		treasure: (playerId) => (playerId === NOBODY ? port.treasure(playerId) : null),
-		loseTreasure: (playerId, cells) => playerId === NOBODY && port.loseTreasure(playerId, cells),
+		loseTreasure: (playerId, cells, opts) => {
+			if (playerId !== NOBODY) return false;
+			const note = typeof opts?.note === 'string' && opts.note !== '' ? opts.note.slice(0, 120) : undefined;
+			return note === undefined ? port.loseTreasure(playerId, cells) : port.loseTreasure(playerId, cells, note);
+		},
 		give: (playerId, name, count, opts) => {
 			if (playerId !== NOBODY) return false;
 			const g = resolveGive(name, count, opts?.hotbar, { isPackOn: ctx.isPackOn });
 			return g !== null && port.give(g.item, count, g.hotbar);
 		},
 		hud: {
-			line: (_playerId, text) => ctx.hud.line(typeof text === 'string' && text !== '' ? text : null),
-			bar: (_playerId, fraction) => ctx.hud.bar(typeof fraction === 'number' && fraction === fraction ? Math.min(1, Math.max(0, fraction)) : null),
+			line: (_playerId, text, opts) => ctx.hud.line(typeof text === 'string' && text !== '' ? text : null, rowOpts(opts)),
+			bar: (_playerId, fraction, opts) => ctx.hud.bar(typeof fraction === 'number' && fraction === fraction ? Math.min(1, Math.max(0, fraction)) : null, barOpts(opts)),
 		},
 		toast: (_playerId, text, opts) => {
 			if (typeof text === 'string' && text !== '') ctx.hud.toast(text.slice(0, 120), typeof opts?.merge === 'string' && opts.merge !== '' ? opts.merge : undefined);
@@ -294,5 +333,61 @@ export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
 		storage: ctx.storage,
 		now: () => ctx.now(),
 		random: () => ctx.random(),
+		mobs: {
+			spawn: (model, x, y, z, opts) => {
+				if (port.mobs === undefined || typeof model !== 'string' || !ctx.pack.mobModels.some((m) => m.name === model) || !finite(x, y, z)) return -1;
+				return port.mobs.spawn(ctx.pack.name, model, port.canonX(x), y, z, finite(opts?.yaw) ? opts!.yaw! : 0);
+			},
+			move: (id, x, y, z, yaw) => { if (finite(x, y, z, yaw)) port.mobs?.move(id, port.canonX(x), y, z, yaw); },
+			hurt: (id) => port.mobs?.hurt(id),
+			remove: (id, how) => port.mobs?.remove(id, how === 'silent' ? 'silent' : 'puff'),
+			clear: () => port.mobs?.clear(),
+		},
+		fx: {
+			shot: (from, to, opts) => {
+				if (port.fx === undefined || !finite(from?.x, from?.y, from?.z, to?.x, to?.y, to?.z, opts?.speed) || !ctx.pack.projectiles.some((p) => p.name === opts.look)) return;
+				port.fx.shot(ctx.pack.name, { x: port.canonX(from.x), y: from.y, z: from.z }, { x: port.canonX(to.x), y: to.y, z: to.z }, opts.arc === undefined || !finite(opts.arc) ? { speed: opts.speed, look: opts.look } : { speed: opts.speed, look: opts.look, arc: opts.arc });
+			},
+			puff: (x, y, z, opts) => { if (finite(x, y, z)) port.fx?.puff(port.canonX(x), y, z, { ...(finite(opts?.color) ? { color: opts!.color } : {}), ...(finite(opts?.n) ? { n: opts!.n } : {}) }); },
+			blast: (x, y, z, opts) => { if (finite(x, y, z)) port.fx?.blast(port.canonX(x), y, z, finite(opts?.radius) ? opts!.radius : undefined); },
+			cracks: (key, cells, stage) => {
+				if (port.fx === undefined || typeof key !== 'string' || !validStorageKey(key) || !finite(stage)) return;
+				port.fx.cracks(`mod:${ctx.pack.name}:${key}`, cells === null ? null : cells.map((c) => ({ x: port.canonX(c.x), y: c.y, z: c.z })), Math.min(9, Math.max(0, Math.floor(stage))));
+			},
+		},
+		sound: {
+			play: (name, x, y, z, opts) => {
+				if (port.sound === undefined || typeof name !== 'string' || !(name === ENGINE_SOUND || ctx.pack.sounds.some((s) => s.name === name))) return;
+				const at = finite(x, y, z) ? { x: port.canonX(x!), y: y!, z: z! } : null;
+				port.sound.play(ctx.pack.name, name, at, finite(opts?.gain) ? Math.min(1, Math.max(0, opts!.gain!)) : undefined);
+			},
+		},
+		markers: {
+			set: (key, marker) => {
+				if (port.markers === undefined || typeof key !== 'string' || !validStorageKey(key)) return;
+				if (marker === null) { port.markers.set(`${ctx.pack.name}:${key}`, null); return; }
+				if (!finite(marker.x, marker.z) || typeof marker.label !== 'string' || typeof marker.color !== 'string') return;
+				port.markers.set(`${ctx.pack.name}:${key}`, { x: port.canonX(marker.x), z: marker.z, label: marker.label.slice(0, 24), color: COLOR_PATTERN.test(marker.color) ? marker.color : '#ffffff' });
+			},
+		},
 	};
+}
+
+/** True when every argument is a finite number. */
+function finite(...ns: unknown[]): boolean {
+	return ns.every((n) => typeof n === 'number' && Number.isFinite(n));
+}
+
+const ROW_PATTERN = /^[A-Za-z0-9_-]{1,24}$/;
+const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+/** A HUD row key: 'main' by default; a bad key reads as 'main'. */
+function rowOf(row: unknown): string {
+	return typeof row === 'string' && ROW_PATTERN.test(row) ? row : 'main';
+}
+function rowOpts(o: HudRowOpts | undefined): HudRowOpts {
+	return { row: rowOf(o?.row), ...(typeof o?.color === 'string' && COLOR_PATTERN.test(o.color) ? { color: o.color } : {}), ...(o?.big === true ? { big: true } : {}) };
+}
+function barOpts(o: HudBarOpts | undefined): HudBarOpts {
+	return { row: rowOf(o?.row), ...(typeof o?.color === 'string' && COLOR_PATTERN.test(o.color) ? { color: o.color } : {}) };
 }

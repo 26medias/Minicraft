@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import pack from './pack';
 import { probeCalls, resetProbeCalls } from './rules';
@@ -93,6 +93,7 @@ describe('every pack file keeps the bundler rules (spec §3.1)', () => {
 		// Catches the call losing its mark: Rollup keeps a module whose top level calls a function, so the test pack would ship.
 		const packs = packSources().filter((p) => p.endsWith('/pack.ts'));
 		expect(packs).toContain('mods/_test/pack.ts');
+		expect(packs).toContain('mods/siege/pack.ts');
 		for (const p of packs) {
 			const src = readFileSync(p, 'utf8');
 			const calls = src.match(/definePack\(/g) ?? [];
@@ -132,8 +133,12 @@ describe('every pack file keeps the bundler rules (spec §3.1)', () => {
 		}
 	});
 
-	it('only the test pack module imports its ids.json', () => {
+	it('only a pack\'s own module imports its ids.json (every folder under mods/)', () => {
+		// Catches a rules file or another pack reading a pack's ids: ids are the engine's, and a second reader would drift from gen-mod-ids.
+		const folders = readdirSync('mods', { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+		expect(folders).toEqual(expect.arrayContaining(['_test', 'siege']));
 		const importers = packSources().filter((p) => /ids\.json'/.test(readFileSync(p, 'utf8')));
-		expect(importers).toEqual(['mods/_test/pack.ts']);
+		expect(importers.sort()).toEqual(folders.map((f) => `mods/${f}/pack.ts`).sort());
+		for (const f of folders) expect(existsSync(`mods/${f}/ids.json`), f).toBe(true);
 	});
 });

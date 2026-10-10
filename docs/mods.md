@@ -5,14 +5,16 @@ This is the one place that explains the mod system. The design and the rulings (
 file itself (blocks, tiles, recipes) is in `mods/README.md`.
 
 The mod system is built for the siege (spec B). It is also a small, general part of the engine. No real pack ships yet.
-The only pack today is the test pack, `mods/_test/`, and it exists only when the dev flag is on.
+The test pack, `mods/_test/`, exists only when the dev flag is on. So does every **pending** pack (see "Pending packs").
+The Treasure Siege pack, `mods/siege/`, is pending. Today it is a stub with one row of each kind (slice B0 of spec B).
 
 ## What a pack is
 
 A pack is a folder `mods/<folder>/`. It adds these things to the game:
 
 - blocks (plain, empty-only and facing blocks), each with code-drawn tiles;
-- recipes, research and craft tabs;
+- recipes, research and craft tabs. A research may have a `learnedText` (the toast when it is learned);
+- mob models, projectile looks and sounds (Mod API v2: pure data, drawn and played by the engine);
 - rules code. This is a small TypeScript module that runs at a fixed step and talks to the world only through the Mod API.
 
 A pack is **compiled in**. There is no loading at run time. The engine always knows the blocks of every compiled pack
@@ -33,7 +35,8 @@ mods/<folder>/
   ids.lock.json    the same entries, written by the generator only; a unit test compares the two
   rules/           TypeScript on the Mod API only (src/mods/types)
 src/mods/shipped.ts   the hand-edited list of compiled packs (SHIPPED_PACKS); empty today
-src/mods/registry.ts  ACTIVE_PACKS = SHIPPED_PACKS, plus the test pack when the dev flag is on
+src/mods/pending.ts   packs that exist but do not ship yet (PENDING_PACKS); the siege, until slice B5 moves it to shipped.ts
+src/mods/registry.ts  ACTIVE_PACKS = SHIPPED_PACKS, plus (when the dev flag is on) the test pack and the pending packs
 ```
 
 The folder name is only where the files live. The key is `PackDef.name`. It is the key for saves (`mods.enabled`), for the
@@ -74,6 +77,24 @@ To add a **real** pack:
 5. Rebuild the atlas (`npm run build-atlas`, also run by `prebuild`). Re-upload it at deploy (see below).
 
 Full rules for the pack file are in `mods/README.md`.
+
+## Pending packs (spec B §10.2)
+
+A **pending** pack is compiled in, but it does not ship. `src/mods/pending.ts` lists them. The point: the root test project (dev flag on)
+has the pack's blocks, recipes and tracked rows, so rules code is tested against the real data, while a production build has none of it.
+
+- `ACTIVE_PACKS = SHIPPED_PACKS` plus, when `DEVPACK`, `[testPack, ...PENDING_PACKS]`. The order is **shipped, test pack, pending**. It changes when
+  a pack ships (`[probe, siege]` becomes `[siege, probe]`), so **a test picks a pack by name** (`packByName('siege')`), never by index.
+- `isDevPack(pack)` means "not shipped". It is true for the test pack and for pending packs, so a missing tile on the normal atlas is tolerated for them
+  (`buildUvTable`, `atlas-derive.test`) and `build-atlas --devpack` adds their tiles.
+- The **dev id range** 65000-65099 is the test pack's alone. `checkCompiled(packs, ctx)` in `src/mods/check.ts` checks the test pack (name `probe`) as a dev pack and
+  every other compiled pack, pending ones too, as a **shipped** pack (ids 1100-64999). A pending pack never uses the dev range.
+- `src/mods/pack-fixture.ts` (the fixture the unit tests use) sits at ids 5000-5099, clear of every real pack.
+- A pending pack keeps the one-pure-function shape of the test pack (`buildPack()` and `export default /* @__PURE__ */ buildPack()`), so Rollup drops it from a
+  production build. **Do not write the test pack's path (`_test/pack...`) in a comment of a pack file or of `pending.ts`**: a source map quotes the source, and
+  `scripts/check-dist.ts` flags the path as if the test pack had shipped.
+- A "what is off in the world" test means **every compiled pack off** (`!compiled.has(pack)`), not only the test pack.
+- Two dry runs prove the tests (the wave log, "B0 two-pack dry runs"): with the siege pending, and in a rehearsal where it is shipped.
 
 ## Ids and `gen-mod-ids`
 
@@ -203,6 +224,34 @@ variant of the same row keeps the position: no event. `onCraft({ playerId, recip
 after `applyCraft` (`notifyCraft`), for every pack that is on. `onJoin` runs once at init for `me()`; `onLeave` and `dispose`
 run when the pack is switched off and when the world is left.
 
+### Mod API v2 (spec B §4)
+
+The siege needs to draw mobs, show shots, play sounds, mark the map and show more HUD rows. These are new `ModApi` members. A host that does not
+fill a port answers a harmless default: `mobs.spawn` gives -1, every other verb does nothing. So the browser host compiles and behaves as before until
+slice B2h wires the ports (`HostDeps.mobs`, `.fx`, `.sound`, `.markers`; all optional).
+
+| Group | Members |
+|---|---|
+| Mobs | `mobs.spawn(model, x, y, z, { yaw? })`: an id, or **-1** (over the box cap of 260, an unknown model of this pack, a bad position, or a host with no mob port). x is canonicalised. `mobs.move(id, x, y, z, yaw)`: the pose at the end of this tick (the renderer interpolates over 100 ms; yaw 0 looks at -z, `yaw = atan2(-dx, -dz)`). `mobs.hurt(id)`, `mobs.remove(id, 'puff' \| 'silent')`, `mobs.clear()` |
+| Effects | `fx.shot(from, to, { speed, look, arc? })` (`look` is a `ProjectileDef` of this pack, else dropped), `fx.puff(x, y, z, { color?, n? })`, `fx.blast(x, y, z, { radius? })`, `fx.cracks(key, cells \| null, stage)` (the overlay key is `mod:<pack>:<key>`; stage clamped to 0..9) |
+| Sound | `sound.play(name, x?, y?, z?, { gain? })`: a `SoundDef` of this pack, or `tnt`; any other name is dropped. A position makes it positional. Gain is clamped to 0..1 |
+| Map | `markers.set(key, { x, z, label, color } \| null)`: the key is `<pack>:<key>`; `color` is `#rrggbb` (else white); the label is cut at 24 characters |
+| HUD rows | `hud.line(playerId, text \| null, { row?, color?, big? })` and `hud.bar(playerId, fraction \| null, { row?, color? })`. `row` defaults to `main` (the v1 line and bar); a bad row key reads as `main`. A row is stacked per mod; `big` is large centre-top text; `color` is `#rrggbb`. A row with no text and no bar is removed |
+| Treasure | `loseTreasure(playerId, cells, { note? })`: the optional `note` (cut at 120 characters) is added to the engine's one lost-treasure toast |
+
+Cleanup: when a pack is switched off or stops, the host drops **every** HUD row of the pack before it sets the "stopped" line
+(`CoreEnv.hud.clearRows`). B2h adds the rest of the order (rules `onLeave` first, then mobs, markers, `mod:<pack>:` cracks).
+
+The pack rows for it (`PackDef`, all defaulted to `[]` by `definePack`): `mobModels` (`MobModelDef`: boxes in 1/16 block with a `role` for the animation, optional
+`marks`, `fog: false` for the gate beam), `projectiles` (`ProjectileDef`: `name`, `size`, `color`, `glow?`) and `sounds` (`SoundDef`: up to 8 segments of
+`sine | square | sawtooth | noise` with `f0`, `f1?`, `dur`, `gain`, `delay?`). `check.ts` checks them: unique well-formed names, whole-number box sizes 1..512,
+valid roles, colours, sound ranges (20-8000 Hz, 0.01-2 s, gain 0-1), the gate model (`gate`, at most 10 boxes) and the draw budget
+**`20 x (boxes of the biggest mob model) + 3 x (gate boxes) <= 260`**. With `refs` (the names the rules data uses: models, looks, sounds) it also checks that each one exists
+and that every model is used.
+
+`Reader` (`types.ts`) is `Pick<ModApi, 'block' | 'isSolid' | 'blockInfo' | 'canonX' | 'dx' | 'height'>`: what a rule that only reads the world needs (the navigator of B4a).
+`createReader(port)` (`api.ts`) builds it for the real API and for `FakeHost.reader()`.
+
 ### Time and errors (spec §7.4)
 
 `step(dtSeconds)` is called by `GameLoop.simulate()` after the liquids and TNT. It does `acc += dt * 1000; while (acc >= 100 - 1e-6) { acc -= 100; tick }`
@@ -230,6 +279,15 @@ stays in `enabled` and starts nothing.
 `createFakeHost(opts)` (tests) builds the same host over an in-memory `World`: `fake.loadFlat(cx, cz)` declares a chunk loaded (bedrock, stone to y 19, air above),
 `fake.edit(x,y,z,id,kind)` is an engine write with a kind, `fake.step(0.1)` ticks, and `fake.out` records `given`, `toasts`, `lines`, `bars`, `saves`, `dirty`
 and `enabled`. A chunk never declared reads -1. `fake.clock.advance(ms)` moves the clock that times a tick.
+
+The fake host also **records** the Mod API v2 calls (`fake.rec`) and has what the siege simulation needs:
+
+- `fake.rec.mobs` (`spawn`, `move`, `hurt`, `remove`, `clear`, in order), `fake.liveMobs` (the mobs alive now, by id), `fake.rec.fx` (`shot`, `puff`, `blast`, `cracks`), `fake.rec.sounds`,
+  `fake.rec.markers` (a `Map` by `<pack>:<key>`) and `fake.rec.hud` (a `Map` by `<mod>:<row>`, `main` too; an empty row is removed).
+- `FakeOpts.boxCap` (default 260): `mobs.spawn` gives -1 past it, counted in the boxes of the models. `FakeOpts.mods` preloads the mods record (`{ enabled, storage }`).
+- `fake.reader()`: a `Reader` over the world, the same reads a mod gets.
+- `fake.player.tools` (`{ owned: [0], equipped: 0 }`): the real `applyCraft` works on `fake.player`, so a simulation crafts through the game's own code.
+- `fake.step(dt)` is the **only** thing that advances mod time (`api.now()` is ticks x 100). `fake.clock.advance` moves only the clock that times a tick.
 
 ## How to add a verb
 

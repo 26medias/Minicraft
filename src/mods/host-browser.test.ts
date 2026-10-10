@@ -406,3 +406,49 @@ describe('ModsStore', () => {
 		expect(s.get()).toEqual({ enabled: ['probe'], storage: { probe: { k: 1 } } });
 	});
 });
+
+describe('Mod API v2 before the ports are wired (slice B0; the shared suite gets its cases in B2h)', () => {
+	const v2Pack = (grab: (a: ModApi) => void): PackDef => ({
+		...probe,
+		mobModels: [{ name: 'zed', scale: 1, boxes: [{ role: 'body', size: [8, 12, 4], pos: [0, 12, 0], color: 0x40a040 }] }],
+		rules: () => ({ init: (a) => { grab(a); return {}; } }),
+	});
+
+	it('with no v2 port in the deps the verbs answer the defaults, and a HUD row other than main never touches the main line', () => {
+		// Catches a row call falling through to setLine: the siege's "wave" row would overwrite the pack's own main line in the browser.
+		let api: ModApi | undefined;
+		const h = makeLoop();
+		const { deps, out } = depsFor(h);
+		const host = createBrowserHost(deps, ['probe'], [v2Pack((a) => { api = a; })]);
+		api!.hud.line(0, 'main text');
+		api!.hud.line(0, 'Wave 1', { row: 'wave', big: true });
+		api!.hud.bar(0, 0.4, { row: 'attack' });
+		expect(out.lines.get('probe')).toBe('main text');
+		expect(out.bars.has('probe')).toBe(false);
+		expect(api!.mobs.spawn('zed', 1, 2, 3)).toBe(-1);
+		expect(() => { api!.fx.puff(1, 2, 3); api!.sound.play('tnt'); api!.markers.set('g', { x: 1, z: 2, label: 'Gate', color: '#ffffff' }); api!.mobs.clear(); }).not.toThrow();
+		host.dispose();
+	});
+
+	it('ports given in the deps are used: spawn gives the port\'s id, the pack name is the caller\'s, x is canonical, and loseTreasure forwards the note', () => {
+		let api: ModApi | undefined;
+		const h = makeLoop();
+		const { deps } = depsFor(h);
+		const calls: unknown[][] = [];
+		deps.mobs = { spawn: (...a) => { calls.push(['spawn', ...a]); return 41; }, move: () => undefined, hurt: () => undefined, remove: () => undefined, clear: () => undefined };
+		deps.markers = { set: (...a) => { calls.push(['marker', ...a]); } };
+		deps.loseTreasure = (_p, cells, note) => { calls.push(['lose', cells.length, note]); return true; };
+		const host = createBrowserHost(deps, ['probe'], [v2Pack((a) => { api = a; })]);
+		expect(api!.mobs.spawn('zed', 260.5, 21, 260.5, { yaw: 2 })).toBe(41);
+		api!.markers.set('g', { x: 5, z: 6, label: 'Gate', color: '#9040d0' });
+		expect(api!.loseTreasure(0, [{ x: 1, y: 2, z: 3 }], { note: 'Careful.' })).toBe(true);
+		expect(api!.loseTreasure(0, [{ x: 1, y: 2, z: 3 }])).toBe(true);
+		expect(calls).toEqual([
+			['spawn', 'probe', 'zed', 260.5, 21, 260.5, 2],
+			['marker', 'probe:g', { x: 5, z: 6, label: 'Gate', color: '#9040d0' }],
+			['lose', 1, 'Careful.'],
+			['lose', 1, undefined],
+		]);
+		host.dispose();
+	});
+});

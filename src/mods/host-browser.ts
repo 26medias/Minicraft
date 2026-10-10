@@ -62,7 +62,14 @@ export type HostDeps = {
 	 * cell or null; `loseTreasure` is GameLoop.loseTreasure plus the block coming back. Absent: the API answers null and false.
 	 */
 	treasure?(playerId: number): Cell | null;
-	loseTreasure?(playerId: number, cells: readonly Cell[]): boolean;
+	loseTreasure?(playerId: number, cells: readonly Cell[], note?: string): boolean;
+	/**
+	 * Mod API v2 ports (spec B §4), filled by main.ts in B2h; absent: the verbs answer -1 / nothing. They are the `ApiPort` members of the same names.
+	 */
+	mobs?: ApiPort['mobs'];
+	fx?: ApiPort['fx'];
+	sound?: ApiPort['sound'];
+	markers?: ApiPort['markers'];
 };
 
 /** The ApiPort over the real World, GameLoop and Player. */
@@ -78,7 +85,8 @@ function browserPort(deps: HostDeps): ApiPort {
 		research: () => player.research,
 		give: (item, count, hotbar) => deps.give(item, count, { hotbar }),
 		treasure: (playerId) => deps.treasure?.(playerId) ?? null,
-		loseTreasure: (playerId, cells) => deps.loseTreasure?.(playerId, cells) ?? false,
+		loseTreasure: (playerId, cells, note) => deps.loseTreasure?.(playerId, cells, note) ?? false,
+		mobs: deps.mobs, fx: deps.fx, sound: deps.sound, markers: deps.markers,
 	};
 }
 

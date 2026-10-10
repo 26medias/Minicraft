@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { AIR, BLOCK_BY_NAME } from '../data/blocks.data';
 import type { Inventory, PlayerTools } from '../data/crafting.data';
 import type { Recipe } from '../data/recipes.data';
-import { ACTIVE_PACKS, packRecipes } from '../mods/registry';
+import { ACTIVE_PACKS, packByName, packRecipes } from '../mods/registry';
 import { fixturePack } from '../mods/pack-fixture';
 import { canCraft, craft, craftState, missingResearch } from './crafting';
 import { applyCraft } from './craft-apply';
@@ -28,7 +28,7 @@ function enough(r: Recipe, extra = 0): Inventory {
 describe('the test pack\'s recipes (what the rest of this file leans on)', () => {
 	it('probe_research is a research recipe on probe:research; the shooter and the mine need it', () => {
 		expect(research.output).toEqual({ kind: 'research', id: 'probe_research' });
-		expect(research.tab).toBe(researchTab(ACTIVE_PACKS[0]));
+		expect(research.tab).toBe(researchTab(packByName('probe')));
 		expect(shooter.requires).toEqual(['probe_research']);
 		expect(mine.requires).toEqual(['probe_research']);
 	});

@@ -8,7 +8,7 @@ import {
 } from './atlas-derive';
 import { BLOCKS } from './blocks.data';
 import { textureNames } from './catalog-rules';
-import { isDevPackBlock } from '../mods/registry';
+import { ACTIVE_PACKS, isDevPackBlock } from '../mods/registry';
 import { fixturePack } from '../mods/pack-fixture';
 
 async function tile(name: string): Promise<Uint8Array> {
@@ -185,6 +185,7 @@ describe('pack rows in DERIVED_TEXTURES (mod system spec §3.3)', () => {
 	it('the compiled packs\' rows are merged in, and a pack row named like a core tile cannot shadow it', async () => {
 		// Catches the merge order flipped: a pack that named a tile `big_tnt_top` would repaint the core block in every world.
 		expect(DERIVED_TEXTURES['probe_shooter_front']).toBeDefined();
+		for (const p of ACTIVE_PACKS) for (const t of Object.keys(p.derivedTextures)) expect(DERIVED_TEXTURES[t], `${p.name}: ${t}`).toBeDefined();
 		vi.resetModules();
 		const base = fixturePack();
 		vi.doMock('../mods/shipped', () => ({ SHIPPED_PACKS: [fixturePack({ derivedTextures: { ...base.derivedTextures, big_tnt_top: { source: 'dirt', tint: [1, 2, 3] } } })] }));

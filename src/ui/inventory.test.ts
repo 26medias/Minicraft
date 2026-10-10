@@ -2,14 +2,18 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { BLOCKS } from '../data/blocks.data';
 import { RECIPES, type Recipe } from '../data/recipes.data';
 import type { LoadedAtlas } from '../engine/render/atlas';
-import { ACTIVE_PACKS, packRecipes } from '../mods/registry';
+import { ACTIVE_PACKS, packByName, packRecipes } from '../mods/registry';
 import { Inventory } from './inventory';
 import { CRAFT_TAB_DEFS, worldCraftTabs } from './craft-model';
 import { FakeEl, installFakeDom } from './fake-dom.test-utils';
 
 // Mod system spec §5: the Craft screen's tabs, locked cards and Inventory.setPacks, driven through a fake DOM.
-const PACK_RECIPES = packRecipes(ACTIVE_PACKS);
+// Two packs are compiled in (the test pack and the pending siege). The world these tests draw has the test pack's recipes only, so the siege's
+// two tabs have no card and stay hidden; a world with "the packs off" switches EVERY compiled pack off.
+const PACK_RECIPES = packRecipes([packByName('probe')]);
 const ALL = [...RECIPES, ...PACK_RECIPES];
+const compiled = new Set(ACTIVE_PACKS.map((p) => p.name));
+const allOff = (p: string): boolean => !compiled.has(p);
 const atlas = {
 	pngUrl: 'atlas.png', size: 1024, tileSize: 16,
 	tileRect: () => ({ u: 0, v: 0, w: 16, h: 16 }), tileRectByName: () => ({ u: 0, v: 0, w: 16, h: 16 }),
@@ -49,7 +53,7 @@ describe('Inventory: Blocks tab rows with packs (spec §4)', () => {
 
 	it('setPacks with the pack off drops its tiles; on again brings them back', () => {
 		const h = build();
-		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), (p) => p !== 'probe');
+		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), allOff);
 		expect(h.tiles().filter((n) => n!.startsWith('probe_'))).toEqual([]);
 		expect(h.tiles()).toContain('stone');
 		h.inv.setPacks(BLOCKS, ALL, worldCraftTabs(ACTIVE_PACKS));
@@ -84,7 +88,7 @@ describe('Inventory: Craft tabs (spec §5)', () => {
 		h.inv.setTab('craft');
 		h.inv.setCraftTab('probe:defence');
 		expect(h.inv.activeCraftTab).toBe('probe:defence');
-		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), (p) => p !== 'probe');
+		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), allOff);
 		expect(h.inv.activeCraftTab).toBe('pickaxes');
 		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys']);
 		expect(h.cards().map((c) => c.dataset.output)).toEqual(RECIPES.filter((r) => r.tab === 'pickaxes').map((r) => `pickaxe:${(r.output as { tier: number }).tier}`));
@@ -108,7 +112,7 @@ describe('Inventory: Craft tabs (spec §5)', () => {
 		h.inv.setCraftTab('probe:defence');
 		h.inv.setState(state({ oak_log: 8 })); // the wood pickaxe becomes craftable while he looks at another tab
 		expect(h.tabButtons().find((b) => b.dataset.craftTab === 'pickaxes')!.has('dot')).toBe(true);
-		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), (p) => p !== 'probe');
+		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), allOff);
 		expect(h.inv.activeCraftTab).toBe('pickaxes');
 		expect(h.tabButtons().find((b) => b.dataset.craftTab === 'pickaxes')!.has('dot')).toBe(false);
 	});
@@ -130,7 +134,7 @@ describe('Inventory: Craft tabs (spec §5)', () => {
 		const dotOf = (tab: string) => h.tabButtons().find((b) => b.dataset.craftTab === tab)!.has('dot');
 		h.inv.setTab('craft'); // opens on pickaxes, so probe:research is not being viewed
 		expect(dotOf('probe:research')).toBe(true);
-		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), (p) => p !== 'probe');
+		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), allOff);
 		expect(h.tabButtons().find((b) => b.dataset.craftTab === 'probe:research')?.has('dot') ?? false).toBe(false);
 	});
 });

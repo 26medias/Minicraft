@@ -12,31 +12,31 @@ const temp = (tag: string): string => { const d = mkdtempSync(join(tmpdir(), `mc
 afterAll(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 const rows = fixturePack().blocks;
-const def = { blocks: rows, idRange: [1100, 1199] as const };
+const def = { blocks: rows, idRange: [5000, 5099] as const };
 
 describe('allocateIds (spec §3.2: append-only)', () => {
 	it('gives 8 ids to a facing row, 2 to empty-only, 1 to plain and item, from the start of the range', () => {
 		// Catches a wrong row size: the next row would overlap a facing row's variants.
-		expect(allocateIds(def, {})).toEqual({ fix_gun: 1100, fix_mine: 1108, fix_plain: 1110, fix_item: 1111 });
+		expect(allocateIds(def, {})).toEqual({ fix_gun: 5000, fix_mine: 5008, fix_plain: 5010, fix_item: 5011 });
 	});
 
 	it('never edits an entry; a new row is appended after the highest reserved id', () => {
-		const out = allocateIds(def, { fix_gun: 1100, fix_mine: 1108 });
-		expect(out).toEqual({ fix_gun: 1100, fix_mine: 1108, fix_plain: 1110, fix_item: 1111 });
+		const out = allocateIds(def, { fix_gun: 5000, fix_mine: 5008 });
+		expect(out).toEqual({ fix_gun: 5000, fix_mine: 5008, fix_plain: 5010, fix_item: 5011 });
 		// Existing ids stay even when they are out of order or sparse.
-		expect(allocateIds(def, { fix_plain: 1150 })).toEqual({ fix_plain: 1150, fix_gun: 1151, fix_mine: 1159, fix_item: 1161 });
+		expect(allocateIds(def, { fix_plain: 5050 })).toEqual({ fix_plain: 5050, fix_gun: 5051, fix_mine: 5059, fix_item: 5061 });
 	});
 
 	it('a row removed from pack.ts keeps its ids reserved (as 8, since its form is unknown)', () => {
 		// Catches reusing a removed row's ids: an old save would load that row's blocks as a different block.
-		const out = allocateIds({ ...def, blocks: rows.filter((b) => b.name !== 'fix_gun') }, { fix_gun: 1100 });
-		expect(out.fix_gun).toBe(1100);
-		expect(out.fix_mine).toBe(1108);
+		const out = allocateIds({ ...def, blocks: rows.filter((b) => b.name !== 'fix_gun') }, { fix_gun: 5000 });
+		expect(out.fix_gun).toBe(5000);
+		expect(out.fix_mine).toBe(5008);
 		expect(Object.keys(out)).toEqual(['fix_gun', 'fix_mine', 'fix_plain', 'fix_item']);
 	});
 
 	it('throws when the range is full', () => {
-		expect(() => allocateIds({ ...def, idRange: [1100, 1105] }, {})).toThrow(/range/);
+		expect(() => allocateIds({ ...def, idRange: [5000, 5005] }, {})).toThrow(/range/);
 	});
 });
 
@@ -47,7 +47,7 @@ describe('genModIdsForPack (writes ids.json and ids.lock.json)', () => {
 		const dir = temp('gen');
 		genModIdsForPack(fixturePack(), dir);
 		const first = readFileSync(join(dir, 'ids.json'), 'utf8');
-		expect(read(dir, 'ids.json')).toEqual({ fix_gun: 1100, fix_mine: 1108, fix_plain: 1110, fix_item: 1111 });
+		expect(read(dir, 'ids.json')).toEqual({ fix_gun: 5000, fix_mine: 5008, fix_plain: 5010, fix_item: 5011 });
 		expect(readFileSync(join(dir, 'ids.lock.json'), 'utf8')).toBe(first);
 		genModIdsForPack(fixturePack(), dir);
 		expect(readFileSync(join(dir, 'ids.json'), 'utf8')).toBe(first);
@@ -56,10 +56,10 @@ describe('genModIdsForPack (writes ids.json and ids.lock.json)', () => {
 	it('refuses to run when ids.json differs from the lock (a hand edit) and writes nothing', () => {
 		const dir = temp('hand');
 		genModIdsForPack(fixturePack(), dir);
-		const edited = { ...read(dir, 'ids.json'), fix_gun: 1200 };
+		const edited = { ...read(dir, 'ids.json'), fix_gun: 5200 };
 		writeFileSync(join(dir, 'ids.json'), JSON.stringify(edited));
 		expect(() => genModIdsForPack(fixturePack(), dir)).toThrow(/lock/);
-		expect(read(dir, 'ids.lock.json').fix_gun).toBe(1100);
+		expect(read(dir, 'ids.lock.json').fix_gun).toBe(5000);
 	});
 });
 
@@ -77,8 +77,9 @@ describe('lockErrors (a hand edit goes red)', () => {
 
 describe('every pack in mods/ keeps ids.json equal to ids.lock.json', () => {
 	const packs = readdirSync('mods', { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
-	it('lists the test pack', () => {
+	it('lists the test pack and the pending siege', () => {
 		expect(packs).toContain('_test');
+		expect(packs).toContain('siege');
 	});
 	for (const name of packs) {
 		it(`${name}: ids.json equals ids.lock.json`, () => {

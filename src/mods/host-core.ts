@@ -10,7 +10,7 @@
  */
 import { EditQueue, type QueueItem } from './edit-queue';
 import { Stepper, STEP_MS, createModStorage, seededRandom, type ApiCtx } from './api';
-import type { Cell, ModApi, ModInstance, ModPlayer, PackDef } from './types';
+import type { Cell, HudBarOpts, HudRowOpts, ModApi, ModInstance, ModPlayer, PackDef } from './types';
 import type { ModHost } from './host-browser';
 
 /** How a host listens to its world. */
@@ -32,7 +32,15 @@ export interface CoreEnv {
 	markDirty(): void;
 	/** The one live store of the mods record (read by autosave through getMods). */
 	store: { load(pack: string): Record<string, unknown>; save(pack: string, rec: Record<string, unknown>): void; setEnabled(pack: string, on: boolean): void };
-	hud: { setLine(mod: string, text: string | null): void; setBar(mod: string, f: number | null): void };
+	hud: {
+		setLine(mod: string, text: string | null): void; setBar(mod: string, f: number | null): void;
+		/**
+		 * Mod API v2 rows (spec B §4); optional until the browser host fills them (B2h). Every `hud.line`/`hud.bar` call reaches
+		 * here with its row ('main' included, which setLine/setBar also get); `clearRows` drops every row of the mod.
+		 */
+		row?: { line(mod: string, row: string, text: string | null, opts: HudRowOpts): void; bar(mod: string, row: string, f: number | null, opts: HudBarOpts): void };
+		clearRows?(mod: string): void;
+	};
 	toast(text: string, opts?: { merge?: string }): void;
 	/** Drop the merge toasts whose key starts with `<mod>:`. */
 	clearToasts(mod: string): void;
@@ -161,8 +169,18 @@ export class HostCore implements ModHost {
 			now: () => this.ticks * STEP_MS,
 			random: seededRandom(env.seed, pack.name),
 			hud: {
-				line: (text) => { if (!run.stopped) env.hud.setLine(pack.name, text); },
-				bar: (f) => { if (!run.stopped) env.hud.setBar(pack.name, f); },
+				line: (text, opts) => {
+					if (run.stopped) return;
+					const row = opts?.row ?? 'main';
+					if (row === 'main') env.hud.setLine(pack.name, text);
+					env.hud.row?.line(pack.name, row, text, { ...opts, row });
+				},
+				bar: (f, opts) => {
+					if (run.stopped) return;
+					const row = opts?.row ?? 'main';
+					if (row === 'main') env.hud.setBar(pack.name, f);
+					env.hud.row?.bar(pack.name, row, f, { ...opts, row });
+				},
 				toast: (text, merge) => { if (!run.stopped) env.toast(text, merge === undefined ? undefined : { merge: `${pack.name}:${merge}` }); },
 			},
 			storage: createModStorage({ get: () => rec, set: (next) => { rec = next; env.store.save(pack.name, next); } }, () => env.markDirty()),
@@ -181,6 +199,7 @@ export class HostCore implements ModHost {
 		const me = this.env.me();
 		run.guard.run('onLeave', () => run.instance.onLeave?.(me));
 		run.guard.run('dispose', () => run.instance.dispose?.());
+		this.env.hud.clearRows?.(name);
 		this.env.hud.setLine(name, null);
 		this.env.hud.setBar(name, null);
 		this.env.clearToasts(name);
@@ -195,6 +214,7 @@ export class HostCore implements ModHost {
 	private markStopped(run: Running): void {
 		run.stopped = true;
 		run.guard.disableAll(); // no half-stopped pack: the other hooks must not run under a "stopped" line
+		this.env.hud.clearRows?.(run.pack.name);
 		this.env.hud.setBar(run.pack.name, null);
 		this.env.hud.setLine(run.pack.name, `${run.pack.label} stopped. Switch it off and on.`);
 	}

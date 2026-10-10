@@ -1,6 +1,6 @@
 /**
  * A small valid pack for tests (registry, check, ids tooling). NOT a real pack and never imported by game code:
- * its ids sit in the shipped range 1100.. only so the range rules can be exercised. Overrides replace whole fields.
+ * its ids sit in the shipped range (5000-5099, clear of every real pack's range) only so the range rules can be exercised. Overrides replace whole fields.
  */
 import { one } from '../data/recipes.data';
 import { emptyOnlyTiles, facingTiles, plainTile } from './tiles';
@@ -14,8 +14,8 @@ const item = plainTile('fix_item', 'dirt', [0xc0, 0xc0, 0xc0]);
 export function fixturePack(over: Partial<PackDef> = {}): PackDef {
 	return definePack({
 		name: 'fix', label: 'Fixture', blurb: 'A pack for tests.',
-		idRange: [1100, 1199],
-		ids: { fix_gun: 1100, fix_mine: 1108, fix_plain: 1110, fix_item: 1111 },
+		idRange: [5000, 5099],
+		ids: { fix_gun: 5000, fix_mine: 5008, fix_plain: 5010, fix_item: 5011 },
 		blocks: [
 			{ name: 'fix_gun', label: 'Fix Gun', form: 'facing', tiles: gun.tiles, hardness: 2, lightLevel: 3, sound: 'wood' },
 			{ name: 'fix_mine', label: 'Fix Mine', form: 'empty-only', tiles: mine.tiles },

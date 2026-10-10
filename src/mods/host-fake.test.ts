@@ -2,7 +2,9 @@
 import { describe, it, expect } from 'vitest';
 import { createFakeHost, type FakeHost } from './host-fake';
 import { runApiSuite, type RigOpts, type SuiteRig } from './api-suite';
-import { ACTIVE_PACKS } from './registry';
+import { ACTIVE_PACKS, packByName, packRecipes } from './registry';
+import { applyCraft } from '../game/craft-apply';
+import { RECIPES } from '../data/recipes.data';
 import type { ModApi, ModInstance, PackDef } from './types';
 import { BLOCK_BY_NAME } from '../data/blocks.data';
 
@@ -101,5 +103,78 @@ describe('fake host: its own promises', () => {
 		fake.loadFlat(16, 16);
 		expect(fake.cell(264, 5, 264)).toBe(BLOCK_BY_NAME['stone'].id);
 		expect(fake.cell(264, 20, 264)).toBe(0);
+	});
+});
+
+describe('fake host: what slice B (the siege simulation) leans on', () => {
+	it('the real applyCraft works on fake.player: a research, a gated block, a core pickaxe, and the host sees them', () => {
+		// Catches a fake player without `tools` (applyCraft would throw), or one whose research set the API cannot see after a craft.
+		const siege = packByName('siege');
+		const fake = createFakeHost({ packs: [siege], active: ['siege'] });
+		const recipes = [...RECIPES, ...packRecipes([siege])];
+		const R = (id: string) => recipes.find((r) => r.id === id)!;
+		let dirty = 0;
+		const mark = () => { dirty++; };
+		expect(fake.player.tools).toEqual({ owned: [0], equipped: 0 });
+		fake.player.inventory = { dirt: 10, siege_stub_bone: 2, oak_log: 8 };
+		// A gated recipe is refused until the research is owned.
+		expect(applyCraft(fake.player, R('siege_stub_shooter'), false, mark)).toEqual({ ok: false });
+		const learned = applyCraft(fake.player, R('siege_stub_research'), false, mark);
+		expect(learned).toMatchObject({ ok: true, kind: 'research', id: 'siege_stub_research' });
+		fake.notifyCraft(0, 'siege_stub_research', 'research');
+		expect(fake.player.inventory.dirt).toBe(6);
+		expect(fake.core.enabledPacks()).toEqual(['siege']);
+		const made = applyCraft(fake.player, R('siege_stub_shooter'), false, mark);
+		expect(made).toMatchObject({ ok: true, kind: 'block' });
+		expect(fake.player.hotbar).toContain(BLOCK_BY_NAME['siege_stub_shooter'].id);
+		expect(fake.player.inventory.siege_stub_bone).toBe(0);
+		const pick = applyCraft(fake.player, R('wood_pickaxe'), false, mark);
+		expect(pick).toEqual({ ok: true, kind: 'pickaxe', tier: 1 });
+		expect(fake.player.tools).toEqual({ owned: [0, 1], equipped: 1 });
+		expect(dirty).toBe(3);
+	});
+
+	it('the mod sees the research the craft added, through the API (the player\'s research set is replaced, not mutated)', () => {
+		let api: ModApi | undefined;
+		const siege = { ...packByName('siege'), rules: () => ({ init: (a: ModApi) => { api = a; return {}; } }) } as PackDef;
+		const fake = createFakeHost({ packs: [siege], active: ['siege'] });
+		fake.player.inventory = { dirt: 4 };
+		expect(api!.hasResearch(0, 'siege_stub_research')).toBe(false);
+		expect(api!.researchLevel(0)).toBe(0);
+		applyCraft(fake.player, packRecipes([siege]).find((r) => r.id === 'siege_stub_research')!, false, () => undefined);
+		expect(api!.hasResearch(0, 'siege_stub_research')).toBe(true);
+		expect(api!.researchLevel(0)).toBe(1);
+	});
+
+	it('FakeOpts.mods preloads the world\'s mods record: enabled packs start, storage is readable, and a save writes back to it', () => {
+		let api: ModApi | undefined;
+		const pack: PackDef = { ...probe, rules: () => ({ init: (a) => { api = a; return {}; } }) };
+		const fake = createFakeHost({ packs: [pack], active: ['probe'], mods: { enabled: ['probe'], storage: { probe: { director: { v: 1, wave: 4 } } } } });
+		expect(api!.storage.get('director')).toEqual({ v: 1, wave: 4 });
+		expect(fake.mods.enabled()).toEqual(['probe']);
+		expect(api!.storage.set('director', { v: 1, wave: 5 })).toBe(true);
+		expect(fake.mods.get()!.storage.probe.director).toEqual({ v: 1, wave: 5 });
+		// The record the opts held is not shared (the fake clones it).
+		const opts = { enabled: ['probe'], storage: { probe: { a: 1 } } };
+		const f2 = createFakeHost({ packs: [pack], mods: opts });
+		f2.mods.save('probe', { a: 2 });
+		expect(opts.storage.probe.a).toBe(1);
+	});
+
+	it('mod time moves only with fake.step: clock.advance does not move api.now()', () => {
+		let api: ModApi | undefined;
+		const pack: PackDef = { ...probe, rules: () => ({ init: (a) => { api = a; return {}; } }) };
+		const fake = createFakeHost({ packs: [pack], active: ['probe'] });
+		expect(api!.now()).toBe(0);
+		fake.clock.advance(60_000);
+		expect(api!.now()).toBe(0);
+		fake.step(0.1);
+		expect(api!.now()).toBe(100);
+		fake.step(0.1);
+		expect(api!.now()).toBe(200);
+		fake.step(0.05);
+		expect(api!.now()).toBe(200);   // half a tick: not yet
+		fake.step(1);
+		expect(api!.now()).toBe(700);   // five ticks at most per call
 	});
 });

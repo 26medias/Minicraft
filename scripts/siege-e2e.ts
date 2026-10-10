@@ -267,6 +267,51 @@ async function closeCraft(page: Page): Promise<void> {
 	await page.waitForFunction(() => document.querySelector('.inventory-tab[data-tab="craft"]') === null || (document.querySelector('.inventory-tab[data-tab="craft"]') as HTMLElement).offsetParent === null, null, { timeout: 5_000 });
 }
 
+/**
+ * The pack-OFF checks, on the new world before anything is switched on (final review 2, N8). The siege ships, so a world that never
+ * switched it on must look exactly like the game before: no `mods` key in its save, no research or treasure in the player, no pack item on
+ * the bar or in the bag, three Craft tabs (pickaxes, boom, toys), no page error. No vitest test can see a missing `refreshPacks()` at
+ * load (M27); this does: it makes the pack tiles and the two pack tabs show up here, before the first click of the run.
+ */
+async function packOffChecks(page: Page, name: string): Promise<void> {
+	await loadBlocks(page);
+	await mcEval(page, (m) => m.saveNow());
+	const save = await page.evaluate(() => {
+		for (let i = 0; i < localStorage.length; i++) {
+			const k = localStorage.key(i)!;
+			if (/^minicraft:v3:world:[^:]+:meta$/.test(k)) return JSON.parse(localStorage.getItem(k)!) as Record<string, any>;
+		}
+		return null;
+	});
+	check(save !== null, `${name}: pack off: the world's save record is there`);
+	check(save !== null && !('mods' in save), `${name}: pack off: no \`mods\` key in the save record (keys: ${save === null ? '-' : Object.keys(save).join(',')})`);
+	check(save !== null && !('research' in (save.player ?? {})) && !('treasure' in (save.player ?? {})), `${name}: pack off: no research and no treasure in the saved player (${save === null ? '-' : Object.keys(save.player ?? {}).join(',')})`);
+	const packItems = await page.evaluate(() => {
+		const w = window as any;
+		const { player } = w.__mc;
+		const B = w.__blocks;
+		const isPack = (name: string) => (B.BLOCK_BY_NAME[name]?.id ?? 0) >= 1100;
+		return {
+			bar: (player.hotbar as number[]).filter((id) => id >= 1100 || id === 1009),
+			bag: Object.keys(player.inventory).filter((k) => isPack(k) || k === 'treasure_block'),
+		};
+	});
+	check(packItems.bar.length === 0 && packItems.bag.length === 0, `${name}: pack off: no pack item on the bar or in the bag (bar ${packItems.bar.join(',')}; bag ${packItems.bag.join(',')})`);
+	await openCraft(page);
+	// Every tab button in the DOM, shown or hidden: a pack tab that is merely hidden still means the screen was not narrowed to this world.
+	const tabs = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.craft-tab')].map((b) => b.dataset.craftTab));
+	check(JSON.stringify(tabs) === JSON.stringify(['pickaxes', 'boom', 'toys']), `${name}: pack off: the Craft tabs are exactly pickaxes, boom, toys (got ${tabs.join(', ')})`);
+	await closeCraft(page);
+	await page.keyboard.press('KeyI');
+	const tiles = await page.evaluate(() => {
+		const B = (window as any).__blocks;
+		return [...document.querySelectorAll<HTMLElement>('.inventory-tile')].map((t) => t.dataset.block as string).filter((n) => (B.BLOCK_BY_NAME[n]?.id ?? 0) >= 1100);
+	});
+	check(tiles.length === 0, `${name}: pack off: the inventory shows no pack block tile (${tiles.join(', ')})`);
+	await closeCraft(page);
+	check(seen.pageErrors.length === 0, `${name}: pack off: no page error so far (${seen.pageErrors.length})`);
+}
+
 type Spot = { cell: number[]; feet: number[] };
 /** Flies the player 4 blocks above the ground of a column (dx, dz from where it is), looking straight down, and returns the ground cell. */
 async function hoverAbove(page: Page, dx: number, dz: number, yaw: number): Promise<Spot> {
@@ -375,6 +420,7 @@ async function startRun(browser: Browser, base: string, name: string, t: unknown
 	await newWorld(page, base);
 	check(await mcEval(page, (m) => m.mustMine), `${name}: the world is a must-mine world`);
 	check(await mcEval(page, (m) => !m.modDrawing.built() && m.modHost.markers().length === 0), `${name}: the pack is off by default: no mob renderer, no marker`);
+	await packOffChecks(page, name);
 
 	// The Esc entry is named after the one shipped pack; the id stays pause-mods.
 	await page.keyboard.press('Escape');

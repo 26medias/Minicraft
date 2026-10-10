@@ -19,6 +19,7 @@ import { planDenyRestore } from '../../../src/net/deny';
 import { decodeSnapshot } from '../../../src/net/snapshot';
 import { colorToInt, intToColor, type DenyMsg, type EditOut, type Op, type Welcome } from '../../../src/net/protocol';
 import { raycastVoxel as gameRaycast, type VoxelHit } from '../../../src/engine/input/raycast';
+import { isItemOnly } from '../../../src/mods/variants';
 import { resolveMpSpawn } from '../../../src/game/mp-spawn';
 import type { Spawn } from '../../../src/net/protocol';
 import { GeotagStore, type GeotagView } from './geotags';
@@ -65,9 +66,16 @@ export function blockId(name: string): number | null {
 	return BLOCK_BY_NAME[name]?.id ?? null;
 }
 
-/** Every catalog block name, except retired ids. */
-export function blockNames(): string[] {
-	return BLOCKS.filter((b) => !b.retired).map((b) => b.name);
+/** The highest core block id (the treasure block). A server whose catalog stops here knows no pack block (mod system spec §5). */
+export const CORE_CATALOG_MAX = 1009;
+
+/**
+ * Every catalog block name a bot may use, except retired ids. `catalogMax` is the server's `welcome.catalogMax`
+ * (default: the core max, so a server with no pack lists no pack block): no id above it is listed. A pack row is
+ * listed once, by its base item: its facing and empty variants and its item-only drops are hidden.
+ */
+export function blockNames(catalogMax: number = CORE_CATALOG_MAX): string[] {
+	return BLOCKS.filter((b) => !b.retired && b.id <= catalogMax && b.variantOf === undefined && !isItemOnly(b.id)).map((b) => b.name);
 }
 
 /**

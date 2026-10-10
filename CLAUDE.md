@@ -12,7 +12,7 @@ Minicraft is a **deliberately minimal** Minecraft-style voxel sandbox for a 7-ye
 - Player combat, health, hunger, damage to players
 - Accounts, public servers, matchmaking, text chat (voice between the players of a private world exists: `docs/voice.md`)
 - Survival mechanics (day/night gameplay, weather effects, hunger)
-- Redstone, command blocks, automation, farming
+- Redstone, command blocks, automation, farming, except mod defence blocks (blocks that a pack's rules run, such as a shooter)
 - Mod loading by players, custom resource packs
 - Achievements, quests
 
@@ -43,7 +43,7 @@ architect, foreman, landscaper; overview: `docs/bots.md`; runbook:
 `docs/bot-builders-guide.md` first; a bot that builds whole places starts at `bots/src/build/README.md`.
 
 Per-subsystem docs live in `docs/`: `lighting.md`, `liquids.md`, `movement.md`, `worldgen.md`, `worldgen-from-seed.md` (rebuild reference), `performance.md`,
-`persistence.md`, `inventory.md`, `crafting.md`, `playtime.md`, `play-log.md`, `multiplayer.md`, `protocol.md`, `bots.md`, `bot-builders-guide.md`, `voice.md`, `map.md`, `geotags.md`, `kingdoms.md`. `docs/specs.md` is the source of truth for the tech stack.
+`persistence.md`, `inventory.md`, `crafting.md`, `playtime.md`, `play-log.md`, `multiplayer.md`, `protocol.md`, `bots.md`, `bot-builders-guide.md`, `voice.md`, `map.md`, `geotags.md`, `kingdoms.md`, `mods.md` (the mod system: packs, the Mod API, the hosts; the pack how-to is `mods/README.md`). `docs/specs.md` is the source of truth for the tech stack.
 
 ⚠ **The kid's real worlds live in the localStorage of
 `https://noah.leap-forward.ca` and in `gs://minicraft-worlds`. Never point tests
@@ -77,6 +77,7 @@ The README commits to "easy to extend." In practice this means new work should:
 - Keep crafting recipes as data too (crafting is a tab in the inventory screen; recipes are data in `src/data/recipes.data.ts`).
 - Keep persistence behind a narrow interface so the Phase 1 (`localStorage`) → Phase 2 (remote API) swap is local.
 - The block catalog is a hand-written base (`blocks.base.data.ts`, ids 0–19 frozen) plus a generated, committed catalog (`npm run gen-catalog`) with frozen ids; never renumber.
+- Mod packs (`mods/<folder>/`, see `docs/mods.md`) add blocks as data too. Id ranges: core 0–1099, shipped packs 1100–64999, dev packs (the test pack, dev flag only) 65000–65099. Pack ids are written by `npm run gen-mod-ids`, append-only, never renumbered. The catalog max for the multiplayer server stays the highest core id (1009).
 
 ## Deployment Target
 

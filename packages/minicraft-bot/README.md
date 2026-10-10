@@ -336,14 +336,17 @@ write that landed on the same cell in between: the echo then puts the bot's bloc
 once more. That is correct, since the cell really changed. `oldId` is `null` when the chunk wasn't
 generated yet.
 
-`blockNames()` lists every block name. Other exports: `generateChunkBlocks(seed, gen, cx, cz)` (a
+`blockNames(catalogMax?)` lists every block name a bot may use. `catalogMax` is the server's `welcome.catalogMax`; it defaults to
+`CORE_CATALOG_MAX` (1009, the core catalog), so a bot lists no pack block unless it passes a bigger max. It lists no id above
+`catalogMax`, and it hides the variants of a pack block (the facing and empty ids) and the item-only blocks. Other exports: `generateChunkBlocks(seed, gen, cx, cz)` (a
 chunk's generated ids), `isSolidId(id)` and `isLiquidId(id)` (the catalog's rules as pure functions, the
 same ones `world.isSolid`/`isLiquid` use), `CLIENT_VERSION`, `EYE_HEIGHT`, `WALK_SPEED`, `FLY_SPEED` and
 `POS_EVERY_MS`. For planet worlds: `wrapX(x)` (any x into canonical [0, 512)), `wrapDeltaX(dx)` (an x
 difference the short way round the seam), `worldWraps(gen)` (true for `gen` ≥ 3), `isKnownGen(gen)` (a
 generator this SDK can build) and `NEWEST_GEN_VERSION` (the generator new worlds use). `worldSpawn(seed, gen)` is the world's generated spawn column (the point a `'first'` join
 spawns at). `WORLDGEN_BLOCKS` is every block name the world generator places (a bot can mine only these);
-`CRAFTED_ONLY` is every block name only crafting makes (never mined, never held by a bot).
+`CRAFTED_ONLY` is every block name only crafting makes (never mined, never held by a bot): the core list plus the crafted-only
+blocks of the packs compiled into the SDK (none today).
 
 ## Costs
 

@@ -4,10 +4,12 @@
  */
 import { Chunk } from '../../../src/engine/world/chunk';
 import { generateChunk, worldProfile } from '../../../src/engine/world/generation';
+import { craftedOnlySet } from '../../../src/game/inventory';
+import { ACTIVE_PACKS } from '../../../src/mods/registry';
 
 export { BotClient } from './bot-client';
 export type { BotClientOptions, BotEvents, BotPlayer, ConnectOptions, ConnectResult, JournalEntry, PoseInput, WalkResult, WebSocketCtor } from './bot-client';
-export { BotWorld, blockId, blockName, blockNames, raycastVoxel } from './bot-world';
+export { BotWorld, CORE_CATALOG_MAX, blockId, blockName, blockNames, raycastVoxel } from './bot-world';
 export type { BlockChangeListener, Pose, Vec3 } from './bot-world';
 export { BlockedError, NotConnectedError, OutdatedClientError, ReplacedError, ServerRefusedError, TagError } from './errors';
 export type { TagFailCode } from './errors';
@@ -28,8 +30,10 @@ export { EYE_HEIGHT, FLY_SPEED, WALK_SPEED } from '../../../src/game/player-cons
 /** The catalog's solidity rules, as pure functions of a block id (the same ones `BotWorld.isSolid` / `isLiquid` use). */
 export { isLiquid as isLiquidId, isSolid as isSolidId } from '../../../src/data/blocks.data';
 export type { VoxelHit } from '../../../src/engine/input/raycast';
-/** Blocks the world generator places (a bot can mine only these) and blocks only crafting makes (never mined, never held by a bot). */
-export { WORLDGEN_BLOCKS, CRAFTED_ONLY } from '../../../src/data/crafting.data';
+/** Blocks the world generator places (a bot can mine only these). */
+export { WORLDGEN_BLOCKS } from '../../../src/data/crafting.data';
+/** Blocks only crafting makes (never mined, never held by a bot): the core list plus the compiled packs' crafted-only blocks (mod system spec §5). */
+export const CRAFTED_ONLY: readonly string[] = Object.freeze([...craftedOnlySet(ACTIVE_PACKS)]);
 /** Toy TNT: the game's blast cells for flatten/tunnel TNT, TNT specs (radius, fuse) and the crafting recipes. Read-only. */
 /** Pickaxes (read-only): the game's tiers, mining time and area-break cells (a w × h × d box on the hit face). */
 export { PICKAXES, AREA_FLOOR_ARMED, AREA_FLOOR_HELD } from '../../../src/data/crafting.data';

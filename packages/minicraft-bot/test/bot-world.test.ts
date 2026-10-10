@@ -1,6 +1,6 @@
 // Plan Task 5 step 4: BotWorld, the SDK's World + ChunkOverlay pair (spec §6, §12a).
 import { describe, expect, it } from 'vitest';
-import { BotWorld, blockNames, createWorld } from '../src/bot-world';
+import { BotWorld, CORE_CATALOG_MAX, blockNames, createWorld } from '../src/bot-world';
 import { worldSpawn } from '../src/index';
 import { World } from '../../../src/engine/world/world';
 import { ChunkOverlay } from '../../../src/engine/world/overlay';
@@ -244,7 +244,21 @@ describe('blockNames', () => {
 		expect(names).toContain('stone');
 		expect(names).toContain('lamp');
 		expect(names.some((n) => n.startsWith('retired_'))).toBe(false);
+		// The SDK suites run with no pack, so no block is a variant or item-only here: the count is the non-retired count.
+		// With a pack compiled in the count is smaller; that case is src/mods/sdk-names.test.ts (root project).
+		expect(names.length).toBe(BLOCKS.filter((b) => !b.retired && b.id <= CORE_CATALOG_MAX && b.variantOf === undefined).length);
 		expect(names.length).toBe(BLOCKS.filter((b) => !b.retired).length);
+	});
+
+	it('takes an optional catalog max and lists no id above it', () => {
+		expect(CORE_CATALOG_MAX).toBe(1009);
+		expect(blockNames(CORE_CATALOG_MAX)).toEqual(blockNames());
+		const low = blockNames(5);
+		expect(low).toContain('stone');
+		expect(low).not.toContain('lamp');
+		expect(low.length).toBeLessThan(blockNames().length);
+		for (const n of low) expect(BLOCK_BY_NAME[n].id, n).toBeLessThanOrEqual(5);
+		expect(blockNames(-1)).toEqual([]);
 	});
 });
 

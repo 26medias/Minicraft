@@ -18,6 +18,10 @@ mods/<folder>/
   rules/           TypeScript on the Mod API only (src/mods/types)
 ```
 
+`PackDef` has two more optional members. `trackedBlocks` lists base names of rows the engine indexes, so `api.tracked()` can
+list every placed block of them. `usesTreasure: true` says the pack uses the treasure block: in single player the engine
+gives the player one treasure block when the pack is on (spec section 8).
+
 Which name is the key? `PackDef.name`. It is the key for saves (`mods.enabled`), for the pack's storage, and the
 prefix of every tile (`probe_...`). The folder name is only where the files live (`_test` holds the pack named `probe`).
 
@@ -98,9 +102,18 @@ this pack. Recipe and research ids are unique across the whole game.
 ### Rules
 
 `rules: () => ModRules` returns `{ init(api) { return { tick, onBlockEdit, onTracked, onCraft, onJoin, onLeave, dispose } } }`.
-The Mod API is typed in `src/mods/types.ts`; the hosts (spec section 7) are built in a later slice. The test pack's rules
+The Mod API is typed in `src/mods/types.ts`. Its members, the events and the hosts are in `docs/mods.md`. The test pack's rules
 record every call they get (`probeCalls`) and give 8 `probe_ingredient` when `probe_research` is learned, so an end-to-end
 run can then craft the shooter.
+
+## Adding a shipped pack
+
+1. Make `mods/<folder>/pack.ts` (and `rules/`) like the test pack. Use an `idRange` inside 1100-64999. Never use the dev range.
+2. `npm run gen-mod-ids` writes `ids.json` and `ids.lock.json`. Commit both. Never edit them by hand.
+3. Import the pack in `src/mods/shipped.ts` and add it to `SHIPPED_PACKS`.
+4. `npm test` must pass: the pack check runs over the new pack, and the nopack tests show what changed (the "Mods" entry, the
+   R row when the pack has a facing block).
+5. Build the atlas and re-upload it at deploy: a pack adds tiles, and adding tiles moves every tile. See `docs/mods.md`.
 
 ## Commands
 
@@ -110,6 +123,7 @@ npx tsx scripts/check-mod-ids.ts --base staging
                                         ids.json and the lock against the merge base; fails closed
 npm run dev:devpack                     build the atlas with the test pack's tiles, then start Vite with the flag on
 npx tsx scripts/check-dist.ts           a production build (and packages/minicraft-bot/dist) must hold no test-pack name
+npm test                                root vitest (test pack on) and the nopack project (no pack)
 ```
 
 The pack check (`src/mods/check.ts`) runs in the unit tests over every compiled pack: ranges, ids, names, tiles, recipes,

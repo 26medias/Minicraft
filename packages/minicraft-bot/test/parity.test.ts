@@ -71,6 +71,16 @@ describe('worldgen parity through dist/index.js', () => {
 		expect(sdk.blockNames()).toContain('stone');
 	});
 
+	it('the bundle (no pack) lists the core names and the 10 core crafted-only names, and takes a catalog max', async () => {
+		// Catches CRAFTED_ONLY or blockNames losing the registry in the bundle, or the define letting the test pack in.
+		const sdk = await loadDist();
+		expect(sdk.CRAFTED_ONLY).toHaveLength(10);
+		expect(sdk.CRAFTED_ONLY).toContain('big_tnt');
+		expect(sdk.blockNames(sdk.CORE_CATALOG_MAX)).toEqual(sdk.blockNames());
+		expect(sdk.blockNames(5)).not.toContain('lamp');
+		expect(sdk.blockNames(65099).some((n) => n.startsWith('probe_'))).toBe(false);
+	});
+
 	it('dist/index.d.ts is one file with no relative imports, no three, and no internals', () => {
 		if (!existsSync(DTS)) throw new Error(`${DTS} is missing: run npm run build:bot`);
 		const dts = readFileSync(DTS, 'utf8');

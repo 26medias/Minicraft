@@ -166,6 +166,29 @@ crafting never triggers the must-mine auto-hotbar. The button's logic is
 `src/ui/craft-model.ts`, both pure and unit-tested; `npm run smoke:crafting`
 checks the real screen (always pass `--port` with a free port, never 5173).
 
+## Pack tabs and research cards
+
+A pack (see `docs/mods.md`) can add craft tabs, recipes and research. They show in the same Craft screen, and only
+in a world where the pack is on.
+
+- **Pack tabs.** The tab list is the three core tabs above, then the tabs of the packs that are on. A pack declares a tab
+  with a local id (`defence`) and a title. The engine names it `<pack>:<id>`, so `probe:defence`. A core tab id never
+  holds a `:`. A tab with no cards is hidden. A tab with many cards scrolls like the core tabs. If the open tab disappears
+  (the pack goes off), the screen falls back to the first tab. `Inventory.setPacks` does this.
+- **The Research tab.** A pack that has research declares a tab with the local id `research`. Each research is one card on
+  that tab. Its button spends the ingredients and adds the research id to `player.research`. It gives no block and
+  does not touch the hotbar. It plays the same chime and shows the toast "You learned <label>!". An owned research shows
+  a check, like an owned pickaxe.
+- **Locked cards.** A recipe (or research) can say `requires: [research ids]`. Until the player owns all of them, the card
+  is **locked**. It shows a lock and the picture of the first research that is missing. It shows no ingredient bars.
+  Tapping it opens the Research tab and highlights the card that is needed. When the research is learned, the card
+  becomes a normal card, and the tab gets the green dot as for any recipe that became craftable.
+- **Counts.** A pack block with `craftedOnly` (the default) needs a count to place, in every world, like the TNT blocks.
+  The crafted-only and counted sets are built from the packs that are compiled in, not from the switches of the world:
+  switching a pack off never makes its block free. An `itemOnly` block (a mob drop) is counted and never placed.
+- **Tests.** The core tab titles above are pinned by `crafting-docs.test.ts`. The test pack's tabs (Research, Defence) are
+  pinned in `src/ui/craft-model.test.ts` and `src/ui/inventory.test.ts`.
+
 ## Adding a recipe
 
 1. Add a row to `RECIPES` in `src/data/recipes.data.ts`:
@@ -184,3 +207,5 @@ checks the real screen (always pass `--port` with a free port, never 5173).
 5. Each icon tab is laid out for 10 cards in a 5-column grid; an 11th starts a
    third row. Boom has 8, so 2 more fit. Re-run the smoke's per-tab 1280×720
    no-scroll check.
+6. A recipe that belongs to a pack goes in the pack's `pack.ts`, not in `RECIPES`: its `tab` is the pack's local tab id.
+   See `mods/README.md`.

@@ -13,7 +13,8 @@
 // than localhost/127.0.0.1 is aborted and stops the run (exit 2). The server is stopped by port only.
 // Without --port the script keeps the pauseMenuItems value that is already in the JSON (null if there is none).
 //
-// Not captured here: the bot SDK's blockNames() (a later slice captures it in the SDK's own suite).
+// The Options rows, ACTIONS and the key bindings are captured WITHOUT the R action (`visibleActions(false)`, the shape a build
+// with no facing block shows), so a re-run reproduces the committed values although `rotate` is now an action.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -24,10 +25,11 @@ import { BLOCKS } from '../src/data/blocks.data';
 import { GROUP_ORDER } from '../src/data/blocks.base.data';
 import { RECIPES } from '../src/data/recipes.data';
 import { WORLDGEN_BLOCKS, CRAFTED_ONLY } from '../src/data/crafting.data';
-import { ACTIONS, ACTION_LABEL, DEFAULT_KEYBINDINGS } from '../src/data/keybindings.data';
+import { ACTION_LABEL, DEFAULT_KEYBINDINGS, visibleActions } from '../src/data/keybindings.data';
 import { CRAFT_TABS, inventoryRows } from '../src/ui/craft-model';
 import { controlRows } from '../src/ui/controls-model';
 import { isCounted } from '../src/game/inventory';
+import { blockNames } from '../packages/minicraft-bot/src/bot-world';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(ROOT, 'src/mods/nopack.golden.json');
@@ -147,6 +149,10 @@ async function main() {
 	]);
 	const counted = [...names].filter((n) => isCounted(n)).sort();
 
+	// With no facing block compiled in (this script runs with the dev flag off) the R action is hidden everywhere.
+	const actions = visibleActions(false);
+	const defaultKeybindings = Object.fromEntries(Object.entries(DEFAULT_KEYBINDINGS).filter(([a]) => a !== 'rotate'));
+
 	const port = arg('--port');
 	let pauseMenuItems: PauseMenuItems | null = null;
 	if (port !== null) {
@@ -160,12 +166,13 @@ async function main() {
 		recipes: RECIPES.map((r) => ({ id: r.id, tab: r.tab })),
 		craftTabs: CRAFT_TABS.map((t) => ({ tab: t.tab, title: t.title })),
 		craftedOnly: [...CRAFTED_ONLY],
+		blockNames: blockNames(),
 		counted,
 		inventoryRows: Object.fromEntries(GROUP_ORDER.map((g) => [g, inventoryRows(BLOCKS, g).map((b) => b.id)])),
 		controlRows: controlRows(DEFAULT_KEYBINDINGS),
-		optionsActionRows: ACTIONS.map((a) => ({ action: a, label: ACTION_LABEL[a], button: bindingLabel(DEFAULT_KEYBINDINGS[a]) })),
-		actions: [...ACTIONS],
-		defaultKeybindings: DEFAULT_KEYBINDINGS,
+		optionsActionRows: actions.map((a) => ({ action: a, label: ACTION_LABEL[a], button: bindingLabel(DEFAULT_KEYBINDINGS[a]) })),
+		actions: [...actions],
+		defaultKeybindings,
 		atlas: {
 			jsonSha256: sha256(readFileSync(resolve(ROOT, 'public/atlas.json'))),
 			pngSha256: sha256(readFileSync(resolve(ROOT, 'public/atlas.png'))),

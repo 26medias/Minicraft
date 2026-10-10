@@ -522,7 +522,8 @@ bedrock or a cell inside a kid's body.
   holds one. The landscaper holds a `flatten_tnt` only by crafting it through `craft.ts` with the game's `RECIPES`.
 - Builder-family palettes (`builder/palettes.data.ts`, `decorator/decor.ts`, `village/themes.data.ts`) use real
   catalog names only: never a liquid, a `CRAFTED_ONLY` block, TNT or anything that falls. Validate names against
-  `new Set(blockNames())` at startup (the CLI passes it as `known`) and in a unit test.
+  `new Set(blockNames())` at startup (the CLI passes it as `known`) and in a unit test. `blockNames(catalogMax?)` lists no pack
+  block by default, hides pack variants and item-only blocks, and lists no id above `catalogMax`.
 - `blockId(name)` returns null for an unknown name: check it before recording ownership.
 
 ## How do I ask Laya or Jev a question?

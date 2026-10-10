@@ -86,6 +86,38 @@ describe('check-dist (spec §3.1)', () => {
 		expect(checkShipped([pack], site, sdk).join('\n')).toMatch(/SDK bundle does not hold the label/);
 	});
 
+	it('with an index.html, the label must be in the entry bundle that the page loads: a comment, a lazy chunk or an unlisted file does not count', () => {
+		// Catches "any non-worker file holds the label": a label left in an index.html comment, or only in a lazy chunk, passed the gate.
+		const pack = { name: 'siege', label: 'Treasure Siege', derivedTextures: { siege_a: {} } } as unknown as PackDef;
+		const page = (scripts: string): string => `<!doctype html><html><head><!-- Treasure Siege (a comment) <script type="module" src="./assets/old.js"></script> -->${scripts}</head><body></body></html>`;
+		const site = temp('label-entry');
+		mkdirSync(join(site, 'assets'));
+		writeFileSync(join(site, 'atlas.json'), '{"tiles":{"siege_a":{}}}');
+		writeFileSync(join(site, 'index.html'), page('<script type="module" crossorigin src="./assets/index-A.js"></script>'));
+		writeFileSync(join(site, 'assets', 'index-A.js'), 'import("./lazy-L.js");const x="Mods";');
+		// 1. the label is only in an index.html comment (and in a file that the comment names)
+		writeFileSync(join(site, 'assets', 'old.js'), 'o="Treasure Siege"');
+		expect(checkShipped([pack], site, null).join('\n')).toMatch(/site bundle does not hold the label "Treasure Siege"/);
+		// 2. the label is only in a different chunk: lazy (a dynamic import) is not loaded at start
+		writeFileSync(join(site, 'assets', 'lazy-L.js'), 'l="Treasure Siege"');
+		expect(checkShipped([pack], site, null).join('\n')).toMatch(/site bundle does not hold the label/);
+		// 3. a static import of that chunk makes it part of the entry bundle (minified and spaced forms, and a re-export)
+		writeFileSync(join(site, 'assets', 'index-A.js'), 'import{a as b}from"./lazy-L.js";const x="Mods";');
+		expect(checkShipped([pack], site, null)).toEqual([]);
+		writeFileSync(join(site, 'assets', 'index-A.js'), 'import "./mid-M.js"; const x = "Mods";');
+		writeFileSync(join(site, 'assets', 'mid-M.js'), 'export { q } from "./lazy-L.js";');
+		expect(checkShipped([pack], site, null)).toEqual([]);
+		// 4. the label in the entry file itself; a worker import is never followed; a remote script is not our bundle
+		writeFileSync(join(site, 'assets', 'index-A.js'), 'import "./w.worker-X.js"; const x = "Mods";');
+		writeFileSync(join(site, 'assets', 'w.worker-X.js'), 'w="Treasure Siege"');
+		expect(checkShipped([pack], site, null).join('\n')).toMatch(/does not hold the label/);
+		writeFileSync(join(site, 'assets', 'index-A.js'), 'const x = "Treasure Siege";');
+		expect(checkShipped([pack], site, null)).toEqual([]);
+		// 5. an index.html with no script at all holds nothing
+		writeFileSync(join(site, 'index.html'), page('<script src="https://cdn.example/x.js"></script>'));
+		expect(checkShipped([pack], site, null).join('\n')).toMatch(/does not hold the label/);
+	});
+
 	it('the quoted labels of the test pack are needles too: "Probe" and "Probe Shooter" (D2); a library word such as numLightProbes, and the identifier probe, are not', () => {
 		for (const bad of ['x="Probe"', 'x="Probe Shooter"']) {
 			const d = temp('bare');

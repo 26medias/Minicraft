@@ -75,7 +75,7 @@ The siege's own steps:
    **Do not skip this step.** The old API schema refuses a save that has `mods` ("Unrecognized key(s)"), so the cloud saves of any world that has the siege on would fail.
 3. Site: build in a clean worktree as in `server/README.md` "Kingdoms rollout" step 1. The build runs `check-dist --site-only` by itself (the postbuild step).
    For the full check run `npm run build:bot` first, then `./node_modules/.bin/tsx scripts/check-dist.ts` (without `npm run build:bot` it fails closed: "packages/minicraft-bot/dist: does not exist").
-   It checks that the siege tiles are in `atlas.json` and that the label "Treasure Siege" is in the main bundle (a worker or a source map does not count).
+   It checks that the siege tiles are in `atlas.json` and that the label "Treasure Siege" is in the entry bundle (the script that `index.html` loads and its static imports; a worker, a lazy chunk, an HTML comment or a source map does not count).
 4. Upload the assets, **then `atlas.png` and `atlas.json`** (no-cache), **then `index.html`**; **purge `/minicraft/` at once after `index.html`**.
    **The new bundle needs the new atlas even in a world with the siege off**: `buildUvTable` throws "Atlas missing tile siege_..." for the tile of every shipped pack, and the atlas files have fixed names.
    An old bundle with the new atlas works: tiles are looked up by name.

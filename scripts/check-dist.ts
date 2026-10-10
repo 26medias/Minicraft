@@ -57,11 +57,44 @@ export function checkDist(dirs: readonly string[], absent: readonly string[] = p
 	return errs;
 }
 
+/** Reads a file, or '' when it does not exist. */
+const readOrEmpty = (f: string): string => (existsSync(f) && statSync(f).isFile() ? readFileSync(f, 'utf8') : '');
+
 /**
- * True when a CODE file under `dir` holds `needle`. A worker does not count (the three workers also carry the whole siege pack, so a label
- * lost from the main bundle would still be found there) and a source map does not count (it quotes the sources).
+ * The files of the entry bundle of a site folder: the module scripts that `index.html` loads (`<script src>`; a script that sits in an HTML
+ * comment does not count) plus every file they import STATICALLY (`import ... from "./x.js"`, `import "./x.js"`, `export ... from "./x.js"`).
+ * A dynamic `import("./x.js")` is a lazy chunk and does not count, and neither does a worker. Returns null when the folder has no `index.html`
+ * (the SDK folder), and the list may be empty when `index.html` has no usable script (the caller then reports the label as missing).
+ */
+export function entryBundle(dir: string): string[] | null {
+	const html = join(dir, 'index.html');
+	if (!existsSync(html)) return null;
+	const page = readFileSync(html, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+	const seen = new Set<string>();
+	const queue: string[] = [];
+	for (const m of page.matchAll(/<script\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)) {
+		if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(m[1]!)) continue; // a remote script is not our bundle
+		queue.push(resolve(dir, m[1]!.replace(/^\/+/, '').split(/[?#]/)[0]!));
+	}
+	while (queue.length) {
+		const f = queue.pop()!;
+		if (seen.has(f) || !/\.(js|mjs|cjs)$/.test(f) || /\.worker[-.]/.test(f)) continue;
+		seen.add(f);
+		const text = readOrEmpty(f);
+		for (const m of text.matchAll(/\b(?:from|import)\s*["'](\.{1,2}\/[^"']+)["']/g)) queue.push(resolve(f, '..', m[1]!));
+	}
+	return [...seen];
+}
+
+/**
+ * True when the MAIN bundle under `dir` holds `needle`. With an `index.html` (the site) the main bundle is the entry bundle (`entryBundle`):
+ * the scripts that page loads and their static imports. The three workers also carry the whole siege pack, a source map quotes the sources, and
+ * a lazy chunk is not loaded at start, so none of them counts: a label lost from the entry bundle must not be found there.
+ * A folder without `index.html` (the SDK) falls back to any code file that is not a worker and not a source map.
  */
 function anyFileHolds(dir: string, needle: string): boolean {
+	const entry = entryBundle(dir);
+	if (entry !== null) return entry.some((f) => readOrEmpty(f).includes(needle));
 	return files(dir).some((f) => {
 		const name = f.slice(f.lastIndexOf('/') + 1);
 		return /\.(js|mjs|cjs|html)$/.test(name) && !/\.worker[-.]/.test(name) && readFileSync(f, 'utf8').includes(needle);
@@ -70,7 +103,7 @@ function anyFileHolds(dir: string, needle: string): boolean {
 
 /**
  * The positive checks for shipped packs: the site's atlas holds every tile (as a quoted key), and the site bundle and the SDK bundle (when
- * given) hold each label (in a code file that is not a worker and not a source map: the main bundle). A dir that does not exist is reported by `checkDist`, not here.
+ * given) hold each label (the site: in the entry bundle that `index.html` loads; the SDK: in a code file that is not a worker and not a source map). A dir that does not exist is reported by `checkDist`, not here.
  */
 export function checkShipped(packs: readonly PackDef[], site: string, sdk: string | null): string[] {
 	const errs: string[] = [];

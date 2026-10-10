@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DEFAULT_TUNING, resolveTuning, TUNING_RANGES, type Tuning } from './tuning';
 
 type Obj = Record<string, unknown>;
@@ -30,10 +32,10 @@ describe('DEFAULT_TUNING holds every number of the spec', () => {
 		});
 	});
 
-	it('ai, nav and combat: stuck rules, the pool of 800, the cap of 20000, the costs', () => {
+	it('ai, nav and combat: stuck rules, the pool of 800, the cap of 20000', () => {
 		expect(DEFAULT_TUNING.ai).toEqual({ stuckMs: 75_000, stuckProgress: 0.5, noEdgeMs: 5_000, fallPerTick: 3, lookAhead: 3 });
-		expect(DEFAULT_TUNING.nav).toEqual({ pool: 800, cap: 20_000, unreachableMs: 6_000, backoffMs: 6_000, windowMargin: 24, heuristicWeight: 1.5, climbCost: 1.5, waterCost: 3, maxDrop: 3 });
-		expect(DEFAULT_TUNING.combat).toEqual({ losStep: 0.5, aimHeight: 0.9 });
+		expect(DEFAULT_TUNING.nav).toEqual({ pool: 800, cap: 20_000, unreachableMs: 6_000, backoffMs: 6_000 });
+		expect(DEFAULT_TUNING.combat).toEqual({ losStep: 0.5 });
 	});
 
 	it('mobs and defences: the tables of 5.3 and 5.2', () => {
@@ -185,5 +187,17 @@ describe('resolveTuning clamps every class of value', () => {
 		const t: Tuning = resolveTuning(evil);
 		expect(t.director.warnMs).toBe(90_000);
 		expect(({} as Obj).polluted).toBeUndefined();
+	});
+});
+
+describe('no dead key (final review 1, finding 2)', () => {
+	// Six keys once sat in the table and did nothing: an override such as maxDrop 1 changed nothing and said nothing. Every leaf of the
+	// defaults must be read by the rules code (mods/siege/**, no tests, not tuning.ts itself) as `.key` or as a destructured `key`.
+	const root = new URL('.', import.meta.url).pathname;
+	const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
+	const code = files(root).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.endsWith('tuning.ts')).map((f) => readFileSync(f, 'utf8')).join('\n');
+	// mob and defence rows are keyed by name; their own fields are leaves too.
+	it.each([...new Set(leaves(DEFAULT_TUNING as unknown as Obj).map(([, k]) => k))])('the key %s is read by the rules', (key) => {
+		expect(new RegExp(`\\.${key}\\b|[{,]\\s*${key}\\s*[,}:]|\\['${key}'\\]`).test(code)).toBe(true);
 	});
 });

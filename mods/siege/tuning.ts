@@ -83,20 +83,11 @@ export type NavTuning = {
 	unreachableMs: number;
 	/** After a failed or best-node result a mob waits this long. */
 	backoffMs: number;
-	/** The search window is the start and goal box plus this many cells. */
-	windowMargin: number;
-	heuristicWeight: number;
-	climbCost: number;
-	waterCost: number;
-	/** The biggest drop a walker takes (a step up is always 1: the jump apex is 1.33). */
-	maxDrop: number;
 };
 
 export type CombatTuning = {
 	/** Line of sight steps along the segment this far. */
 	losStep: number;
-	/** The aim point is this high above the target's feet. */
-	aimHeight: number;
 };
 
 export type MobTuning = {
@@ -171,15 +162,9 @@ export const DEFAULT_TUNING: Tuning = {
 		cap: 20_000,
 		unreachableMs: 6_000,
 		backoffMs: 6_000,
-		windowMargin: 24,
-		heuristicWeight: 1.5,
-		climbCost: 1.5,
-		waterCost: 3,
-		maxDrop: 3,
 	},
 	combat: {
 		losStep: 0.5,
-		aimHeight: 0.9,
 	},
 	mobs: {
 		zombie: { hp: 10, speed: 1.4, fromLevel: 1, weight: 10, height: 2 },
@@ -241,14 +226,8 @@ export const TUNING_RANGES: Readonly<Record<string, Range>> = {
 	cap: [1_000, 100_000, true],
 	unreachableMs: [1_000, 60_000, true],
 	backoffMs: [1_000, 60_000, true],
-	windowMargin: [8, 64, true],
-	heuristicWeight: [1, 3, false],
-	climbCost: [1, 4, false],
-	waterCost: [1, 10, false],
-	maxDrop: [1, 6, true],
 	// combat
 	losStep: [0.1, 1, false],
-	aimHeight: [0.1, 1.8, false],
 	// mobs (speeds 0.2-6 blocks/s, hit points 1-100)
 	hp: [1, 100, true],
 	speed: [0.2, 6, false],

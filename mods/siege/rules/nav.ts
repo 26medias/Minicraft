@@ -43,6 +43,7 @@ export type NavOpts = {
 const FREE = 0, WATER = 1, SOLID = 2, LAVA = 3, UNKNOWN = 4;
 const UNSET = -1;
 
+// Fixed on purpose: these costs and limits are NOT tuning keys (a key nobody read once sat in the table; see the "no dead key" test).
 const MARGIN = 24;
 const WEIGHT = 1.5;
 const SQRT2 = Math.SQRT2, SQRT3 = Math.sqrt(3);

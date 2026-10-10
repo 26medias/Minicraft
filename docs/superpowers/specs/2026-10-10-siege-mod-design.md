@@ -148,11 +148,11 @@ type DefenceDef = { block: string; label: string;
 
 | Defence | trigger | aim | payload | rate | ammo |
 |---|---|---|---|---|---|
-| Pebble Shooter | sight, range 12, **cone 110°** each side of the facing (yaw; ±2 blocks vertical; a child who puts it down any way still hits what comes at its front and sides, only the 140° right behind it is blind) | fixed (R turns it) | projectile 3 dmg, speed 18, `pebble` | 60 | 120 |
-| Berry Turret | distance 10, **no line needed** (a lobbed berry: it flew blind behind ridges) | auto | projectile 2, speed 22, `berry` | 50 | 100 |
+| Pebble Shooter | sight, range 12, **cone 130°** each side of the facing (yaw; ±2 blocks vertical; a child who puts it down any way still hits what comes at its front and sides, only the 100° right behind it is blind; with a half angle over 135° no lane would lose more than one facing, 130° wins at least 3 of 4 facings in the sim) | fixed (R turns it; it only limits the cone, the shot is drawn toward the mob) | projectile 3 dmg, speed 13.5, `pebble` | 60 | 120 |
+| Berry Turret | distance 10, **no line needed** (a lobbed berry: it flew blind behind ridges) | auto | projectile 2, speed 16.5, `berry` | 50 | 100 |
 | Pop Mine | touch (a ground mob on top of it or orthogonally next to it) | none | blast radius 2.5, dmg 20, selfDestruct | 0 | 1 |
-| Arc Cannon | distance 16, **no line needed** (lobbed) | auto | projectile 6, splash 2, arc 4, `ball` | 15 | 40 |
-| Big Berry Turret | distance 12, line | auto | projectile 4, speed 24, `berry` | 90 | 200 |
+| Arc Cannon | distance 16, **no line needed** (lobbed) | auto | projectile 6, speed 10.5, splash 2, arc 4, `ball` | 15 | 40 |
+| Big Berry Turret | distance 12, line | auto | projectile 4, speed 18, `berry` | 90 | 200 |
 
 Recipes (`ore(x,n)` = plain or deepslate): Pebble Shooter ×2: `moss_block` 4, `iron_ore` 2 (Shooters). Berry Turret: `moss_block` 6,
 `iron_ore` 4 (Shooters). Pop Mine ×3: `sand` 4, `coal_ore` 2, `bone` 1 (Shooters). Arc Cannon: `stone` 16, `copper_ore` 6,
@@ -173,7 +173,7 @@ Body height 2 cells for humanoids, 1 cell for the Crawler; their standable test 
 
 Sounds: `siege_horn` (two low `sawtooth` notes, 0.6 s), `siege_fanfare` (four rising notes), `shot` (short noise + falling
 sine), `mob_hit` (quiet noise tick), `mob_pop` (rising chirp + noise), `treasure_lost` (falling sine; plus the `tnt` blast).
-Projectiles: `pebble` (grey 0.12), `berry` (red 0.14), `ball` (dark 0.22), none else.
+Projectiles: `pebble` (sand, size 0.2), `berry` (red, 0.22), `ball` (pale blue, 0.3), none else; all three glow.
 
 ## 6. The director (`director.ts`)
 
@@ -249,10 +249,10 @@ more of 60 at 5–6× the cost); weight 1.5 on the heuristic cuts the median to 
   (`60 000 / rate` ms of mod time; `rate 0` has none) has not passed, ammo is 0, or no target is valid. Valid = a live
   mob of a kind in `targets`.
 - **Line of sight** steps `block()`/`isSolid` along the segment at 0.5 blocks, **skipping the defence's own cell and the
-  target's cell**, aimed at the target body centre (y + 0.9); unloaded = blocked. `distance` with `needLine: false` (the Arc
+  target's cell, and seeing through the Treasure Block and every defence block of the pack** (a shooter behind the treasure still fires; walls and ground block), aimed at the target body centre (y + 0.9); unloaded = blocked. `distance` with `needLine: false` (the Arc
   Cannon) does not test it. `sight`: horizontal angle between the facing and the target within `coneDeg`, vertical ±2 blocks.
   `touch`: a ground mob whose feet cell is an orthogonal neighbour of the mine's cell or on top of it. `auto` aims at the
-  target; `fixed` shoots along the facing.
+  target; `fixed` (the Pebble Shooter) only limits the cone to the facing, and its shot is drawn toward the target too.
 - **Shot:** damage applies after `distance / speed` seconds to the target if alive; `splash` damages every mob within the
   radius of the target's position at fire time; `fx.shot`, `sound.play('shot')`; hit: `mobs.hurt`, `mob_hit`.
 - **Mine:** every ground mob within `radius` takes `damage`; `fx.blast` and **no block change**; `selfDestruct` swaps to

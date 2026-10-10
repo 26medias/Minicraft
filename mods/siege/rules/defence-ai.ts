@@ -21,9 +21,11 @@
  *       blocks above or below the defence centre;
  *     - `touch` (the Pop Mine): a ground mob whose feet cell is on top of the mine or orthogonally next to it (same level);
  *     - the line of sight steps `block()` along the segment (`LineOfSight`), skipping the defence's cell and the target's cell;
+ *       the Treasure Block and the pack's own defence blocks are see-through, walls and ground block;
  *     - the nearest valid mob is the target. Aim is the BODY CENTRE of the mob (feet y + height / 2).
  *  4. A shot: `fx.shot`, `sound.play('shot')`, one ammo, a cooldown of `60 000 / rate` ms (`rate 0`: none), and the damage is
- *     queued for later. `auto` aims at the target, `fixed` draws the shot along the facing. A mine blast hurts every ground
+ *     queued for later. `auto` and `fixed` both draw the shot toward the target (`fixed`, the Pebble Shooter, only limits the cone
+ *     to the way the block faces). A mine blast hurts every ground
  *     mob within `radius` of the mine at once (`fx.blast`) and changes no block but its own.
  *  5. A mob at 0 hit points is removed by the book (puff) and its drop goes to player 0 with a merged "+1 Bone" toast.
  *  6. A defence with 0 ammo left is swapped to its gray (`empty`) variant, facing kept. The first one in a world also says how
@@ -119,7 +121,12 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 		}
 	}
 
-	const los = new LineOfSight(api, tuning.combat.losStep);
+	// The Treasure Block and every defence block of the pack are see-through for the line of sight (a shooter behind the treasure still
+	// fires); walls and ground still block. `rows` holds every id of every defence row (all facings, full and gray).
+	const seeThrough = new Set<number>(rows.keys());
+	const treasureId = api.idOf('treasure_block');
+	if (treasureId >= 0) seeThrough.add(treasureId);
+	const los = new LineOfSight(api, tuning.combat.losStep, seeThrough);
 	const slots = new Map<number, Slot>();
 	/** Keys that lost an ammo entry since the last write: putting a defence down there again is a refill that must be written. */
 	const forgotten = new Set<number>();
@@ -315,14 +322,7 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 		const mx = cx + 0.5, my = cy + 0.5, mz = cz + 0.5;
 		const tx = mx + api.dx(mx, m.x), ty = m.y + m.def.height * 0.5, tz = m.z;
 		const dist = Math.sqrt((tx - mx) * (tx - mx) + (ty - my) * (ty - my) + (tz - mz) * (tz - mz));
-		let ex = tx, ez = tz;
-		if (row.def.aim.kind === 'fixed') {
-			// The shot is drawn along the facing, as far as the mob is along it.
-			const along = Math.max(0.5, (tx - mx) * row.fx + (tz - mz) * row.fz);
-			ex = mx + row.fx * along;
-			ez = mz + row.fz * along;
-		}
-		api.fx.shot({ x: mx, y: my, z: mz }, { x: ex, y: ty, z: ez }, p.arc === undefined ? { speed: p.speed, look: p.look } : { speed: p.speed, look: p.look, arc: p.arc });
+		api.fx.shot({ x: mx, y: my, z: mz }, { x: tx, y: ty, z: tz }, p.arc === undefined ? { speed: p.speed, look: p.look } : { speed: p.speed, look: p.look, arc: p.arc });
 		api.sound.play(SOUND.shot, mx, my, mz);
 		pending.push({ at: now + (dist / p.speed) * 1000, id: m.id, def: row.def, x: m.x, y: ty, z: tz });
 		coolDown(row, slot, now);

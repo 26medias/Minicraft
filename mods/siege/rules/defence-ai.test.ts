@@ -215,8 +215,8 @@ describe('the cone of the Pebble Shooter (yaw, +-vertical)', () => {
 		expect(fires(f, -160)).toBe(false);
 	});
 
-	it('the cone is wide: 110 degrees each side of the facing', () => {
-		expect(cone).toBe(110);
+	it('the cone is wide: 130 degrees each side of the facing', () => {
+		expect(cone).toBe(130);
 	});
 
 	it('the cone comes from the tuning: 10 degrees leaves a mob at 20 degrees alone, 35 shoots it', () => {
@@ -225,19 +225,40 @@ describe('the cone of the Pebble Shooter (yaw, +-vertical)', () => {
 		expect(fires(0, 90, { tuning: tuned({ pebble_shooter: { coneDeg: 35 } }) })).toBe(false);
 	});
 
-	it('the shot is drawn along the facing, not toward the mob', () => {
+	it('the shot is drawn toward the mob, even one at the side of the facing (damage rules are the same)', () => {
 		const r = rig();
 		r.place('pebble_shooter', 270, G, 270, 1);   // east
 		r.step();
-		r.book.add(TANK, 276.5, G, 272.5, 0, 1, 0);   // ahead and a little to the south
+		const z = r.book.add(TANK, 272.5, G, 275.5, 0, 1, 0)!;   // 90 degrees to the south of the facing, 5 blocks out
 		r.step(2);
 		const s = r.fake.rec.fx.find((f) => f.op === 'shot')!;
 		expect(s).toMatchObject({ op: 'shot', look: 'pebble' });
 		if (s.op !== 'shot') throw new Error('not a shot');
-		expect(s.to.z).toBeCloseTo(270.5, 6);   // stays on the z of the shooter
-		expect(s.to.x).toBeGreaterThan(274);
 		expect(s.from).toEqual({ x: 270.5, y: G + 0.5, z: 270.5 });
+		expect(s.to.x).toBeCloseTo(272.5, 6);
+		expect(s.to.z).toBeCloseTo(275.5, 6);   // the mob's place, not 0.5 ahead along the facing
+		expect(s.to.y).toBeCloseTo(G + TANK.height * 0.5, 6);
+		r.step(25);
+		expect(z.hp).toBeLessThan(TANK.hp);   // and it hurts it like before
 	});
+
+	it('the Pebble Shooter sees through the treasure block and through its own pack blocks, but not through stone', () => {
+		const TREASURE = BLOCK_BY_NAME['treasure_block'].id;
+		const shotsWith = (blocker: number): number => {
+			const r = rig();
+			r.place('pebble_shooter', 270, G, 270, 1);
+			r.step();
+			r.mob(TANK, 276, 270);
+			for (let y = G; y < G + 2; y++) r.fake.world.setBlock(273, y, 270, blocker);
+			r.step(3);
+			return r.shots();
+		};
+		expect(shotsWith(TREASURE)).toBe(1);
+		expect(shotsWith(full('berry_turret'))).toBe(1);
+		expect(shotsWith(gray('pop_mine'))).toBe(1);
+		expect(shotsWith(STONE)).toBe(0);
+	});
+
 
 	it('vertical: a mob 2 blocks above the shooter is shot, 3 above (a ledge) is not', () => {
 		const ledge = (up: number): boolean => fires(0, 0, { setup: (fake) => { fake.world.setBlock(270, G + up - 1, 264, STONE); } }, G + up, 6);

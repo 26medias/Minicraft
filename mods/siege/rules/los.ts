@@ -7,6 +7,9 @@
  * (the target), plus one extra cell (the target's feet), are skipped: the shooter is a solid block, and a mob that stands
  * in a doorway must not block its own shot.
  *
+ * `seeThrough` names block ids that never block (the Treasure Block and the pack's own defences): a shooter on the far side of the
+ * treasure still sees the mobs. Walls and ground still block.
+ *
  * One instance is reused for every test of a tick: it holds a per-id solid table and does not allocate while it runs.
  */
 import type { ModApi } from '../../../src/mods/types';
@@ -20,7 +23,7 @@ const UNSET = 0, OPEN = 1, SOLID = 2;
 export class LineOfSight {
 	private readonly kind = new Uint8Array(ID_RANGE);
 
-	constructor(private readonly reader: LosReader, private readonly step: number) {}
+	constructor(private readonly reader: LosReader, private readonly step: number, private readonly seeThrough: ReadonlySet<number> = new Set()) {}
 
 	/** Nothing solid (and nothing unloaded) between a and b, apart from the skipped cells. (ex, ey, ez) is the extra skipped cell, as a point inside it. */
 	clear(ax: number, ay: number, az: number, bx: number, by: number, bz: number, ex: number, ey: number, ez: number): boolean {
@@ -49,7 +52,7 @@ export class LineOfSight {
 	private solid(id: number): boolean {
 		let k = this.kind[id];
 		if (k === UNSET) {
-			k = this.reader.blockInfo(id).solid ? SOLID : OPEN;
+			k = this.reader.blockInfo(id).solid && !this.seeThrough.has(id) ? SOLID : OPEN;
 			this.kind[id] = k;
 		}
 		return k === SOLID;

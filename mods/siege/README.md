@@ -20,3 +20,12 @@ file the rules reach, so a production build can drop the pack.
 
 A model box is written by the bottom-centre of the box (`pos`), in whole units of 1/16 block, from the middle of the mob's feet;
 the front looks toward -z. A `pivot` is a point in the same frame.
+
+## Rules a child (and a reader) can trip on
+
+- **A won wave fills every defence again**, with no menu and no toast: gray ones are swapped back to their loaded block (facing kept),
+  half-used ones are full. This includes the **Pop Mine**: a spent mine is armed again for free after a win. That is on purpose.
+  A lost wave refills nothing. See `Defences.refill()` in `rules/defence-ai.ts`.
+- **The blast is a hemisphere** (the treasure's level and above) and never breaks a defence block of the pack.
+- **Line of sight** sees through the Treasure Block and the pack's own defence blocks. Walls and ground block it.
+- The **Pebble Shooter** fires inside a 130 degree cone each side of its facing, and its shot is drawn toward the mob.

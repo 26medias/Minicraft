@@ -361,11 +361,22 @@ describe('a naive child (two Pebble Shooters, 6 blocks out toward the gate, turn
 
 // ---- (b2) a lone Pebble Shooter beside the treasure ----
 
-describe('a lone Pebble Shooter two blocks from the treasure on the gate side, put down any of the four ways', () => {
-	// The playtest: a child puts it down as it comes and it did nothing (cone 35). With the wide cone (110 degrees each side) the
+/**
+ * A Pebble Shooter at the treasure's own level on the ground of (x, z): a child builds on a flat spot, and a shooter one block lower than
+ * the treasure would look along the ground beside it (the terrain, not the treasure, then blocks the line). Stone fills up to the treasure's level.
+ */
+function levelShooter(s: Sim, x: number, z: number, facing: Facing): void {
+	const g = ground(s.fake, x, z)!, y = Math.max(g.y, s.treasure.y);
+	for (let h = g.y; h < y; h++) s.fake.edit(x, h, z, BLOCK_BY_NAME['stone'].id, 'place');
+	s.fake.edit(x, y, z, defence('pebble_shooter', facing), 'place');
+}
+
+describe('a lone Pebble Shooter two blocks from the treasure, put down any of the four ways', () => {
+	// The playtest: a child puts it down as it comes and it did nothing (cone 35). With the wide cone (130 degrees each side) the
 	// four ways are lost only when the lane is right behind the way it points, so at least 3 of the 4 facings win. The lane is the
-	// gate's bearing; each of the four worlds (sessions 0 to 3) has another one.
-	const wins = (cone: number | undefined, session: number): Facing[] => {
+	// gate's bearing; each of the four worlds (sessions 0 to 3) has another one. `side` 1: on the gate side of the treasure; -1: on
+	// the far side, with the treasure block between the shooter and the mobs (the line of sight sees through it).
+	const wins = (cone: number | undefined, session: number, side: 1 | -1): Facing[] => {
 		const won: Facing[] = [];
 		for (const f of [0, 1, 2, 3] as Facing[]) {
 			const s = makeSim({ tuning: fast(cone === undefined ? {} : { defences: { pebble_shooter: { coneDeg: cone } } }), director: record({ sessions: session }) });
@@ -375,20 +386,28 @@ describe('a lone Pebble Shooter two blocks from the treasure on the gate side, p
 			s.until(() => s.dir().state === 'warn', 2000, 'the warning');
 			s.run(30);
 			const T = s.treasure, { ux, uz } = lane(s);
-			s.place('pebble_shooter', Math.round(T.x + ux * 2), Math.round(T.z + uz * 2), f);
+			const x = Math.round(T.x + ux * 2 * side), z = Math.round(T.z + uz * 2 * side);
+			if (side === 1) s.place('pebble_shooter', x, z, f);
+			else levelShooter(s, x, z, f);
 			if (playWave(s)) won.push(f);
 		}
 		return won;
 	};
 
-	it('wins at least 3 of the 4 facings, in each of four worlds', () => {
-		const per = [0, 1, 2, 3].map((k) => wins(undefined, k));
-		console.log(`sim (b2): lone Pebble Shooter, cone 110: facings won per world ${JSON.stringify(per)}`);
+	it('on the gate side: wins at least 3 of the 4 facings, in each of four worlds', () => {
+		const per = [0, 1, 2, 3].map((k) => wins(undefined, k, 1));
+		console.log(`sim (b2): lone Pebble Shooter, gate side: facings won per world ${JSON.stringify(per)}`);
 		for (const w of per) expect(w.length).toBeGreaterThanOrEqual(3);
 	});
 
-	it('with the old cone (35 degrees) the same placements win fewer than 3 of 4 facings in at least one world (the instrument can go red)', () => {
-		const per = [0, 1, 2, 3].map((k) => wins(35, k));
+	it('on the side AWAY from the gate (the treasure between it and the mobs): wins at least 3 of the 4 facings, in each of four worlds', () => {
+		const per = [0, 1, 2, 3].map((k) => wins(undefined, k, -1));
+		console.log(`sim (b2): lone Pebble Shooter, far side: facings won per world ${JSON.stringify(per)}`);
+		for (const w of per) expect(w.length).toBeGreaterThanOrEqual(3);
+	});
+
+	it('with the old cone (35 degrees) the same placements win fewer than 3 of 4 facings in every world (the instrument can go red)', () => {
+		const per = [0, 1, 2, 3].map((k) => wins(35, k, 1));
 		console.log(`sim (b2): lone Pebble Shooter, cone 35: facings won per world ${JSON.stringify(per)}`);
 		expect(per.filter((w) => w.length >= 3)).toHaveLength(0);
 	});
@@ -792,3 +811,4 @@ describe('the pack switched off in the middle of a wave', () => {
 		expect(ammo()).toMatchObject({ v: 1, e: [[turret.x, turret.y, turret.z, expect.any(Number)]] });
 	});
 });
+

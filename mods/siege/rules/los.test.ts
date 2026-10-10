@@ -19,6 +19,23 @@ function see(w: { los: LineOfSight }, a: [number, number, number], b: [number, n
 	return w.los.clear(a[0] + 0.5, a[1] + 0.5, a[2] + 0.5, b[0] + 0.5, b[1] + 0.5, b[2] + 0.5, b[0] + 0.5, b[1] + 0.5, b[2] + 0.5);
 }
 
+describe('LineOfSight: see-through ids', () => {
+	const TREASURE = BLOCK_BY_NAME['treasure_block'].id;
+	it('a block id named see-through does not block, any other solid block still does, and the ground still does', () => {
+		const w = world();
+		const clear = new LineOfSight(w.fake.reader(), 0.5, new Set([TREASURE]));
+		const a: [number, number, number] = [260, G, 260], b: [number, number, number] = [268, G, 260];
+		const look = (l: LineOfSight): boolean => l.clear(a[0] + 0.5, a[1] + 0.5, a[2] + 0.5, b[0] + 0.5, b[1] + 0.5, b[2] + 0.5, b[0] + 0.5, b[1] + 0.5, b[2] + 0.5);
+		w.fake.world.setBlock(264, G, 260, TREASURE);
+		expect(look(w.los)).toBe(false);      // by default the treasure is a block
+		expect(look(clear)).toBe(true);       // named: it is seen through
+		w.fake.world.setBlock(265, G, 260, STONE);
+		expect(look(clear)).toBe(false);      // a wall behind it still blocks
+		w.fake.world.setBlock(265, G, 260, 0);
+		expect(clear.clear(260.5, G - 2.5, 260.5, 268.5, G - 2.5, 260.5, 268.5, G - 2.5, 260.5)).toBe(false);   // and so does the ground
+	});
+});
+
 describe('LineOfSight', () => {
 	it('open air is clear in every direction, and a solid block on the line blocks it', () => {
 		const w = world();

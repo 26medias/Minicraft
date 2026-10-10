@@ -3,6 +3,13 @@
 //   npm run perf:bench [-- --reps 6] [--phases still,walk,fly,climb,orbit,dive,load,edit,memory,craft,minimap] [--port 5174] [--gl angle|auto]
 //                      [--baseline bench-out/<json of c4ed8d3>]
 //
+// `--phases wave` (siege spec §10.4): the siege pack is switched on in a seed-3 world and three sections of 8 s run on the same page:
+// A the pack on with no mob (the control, "the same phase without a wave"), B 20 mixed mobs (7 zombies, 7 runners, 6 crawlers) walking in
+// circles plus 3 gates (the box cap is 260), C the same with effects every 100 ms (puffs, shots, a blast every second). Each section
+// samples `render.info.render.calls` on every frame. Gates: the draw calls B adds over A <= 260 (boxes), the extra calls of C over B
+// <= 78 (effects). The p95 frame time of B against A (+10 % is the aim) is printed in the info column: software GL is noisy, so
+// compare only runs taken the same way, alternating with the baseline commit.
+//
 // Starts a Vite dev server on --port with VITE_MINICRAFT_API_URL pointed at a dead local port
 // (never the production save API), drives a headed Chromium through Playwright, creates a new
 // seed-3 world per repetition, runs each phase REPS times (first repetition = warm-up, median of
@@ -29,7 +36,7 @@ function arg(name: string, def: string) {
 
 const PORT = Number(arg('--port', '5174'));
 const REPS = Number(arg('--reps', '6'));
-const PHASES = arg('--phases', 'still,walk,fly,climb,orbit,dive,load,edit,memory,craft,minimap').split(',');
+const PHASES = arg('--phases', 'still,walk,fly,climb,orbit,dive,load,edit,memory,craft,minimap').split(','); // `wave` is opt-in (the siege pack)
 const SEED = 3;
 // `--gl angle` (default) forces ANGLE, as on real hardware. Under `xvfb-run` ANGLE cannot create a WebGL context on this
 // box; `--gl auto` leaves Chromium's own choice (software GL there), which is fine for the script-side minimap timing.
@@ -250,6 +257,73 @@ async function dive(page: Page, dirX: number, dirZ: number): Promise<PhaseResult
 }
 
 async function still(page: Page, seconds: number): Promise<PhaseResult> { return move(page, 'still', 0, 0, 0, seconds); }
+
+type Section = PhaseResult & { callsMed: number; callsMax: number; boxes: number };
+type WaveResult = { a: Section; b: Section; c: Section };
+/** The wave phase (siege spec §10.4): see the header. The three sections run on one page so the control is the same world, camera and GL. */
+async function waveBench(page: Page): Promise<WaveResult> {
+	const r = await page.evaluate(async () => {
+		type Api = { mobs: { spawn(m: string, x: number, y: number, z: number, o?: { yaw?: number }): number; move(id: number, x: number, y: number, z: number, yaw: number): void }; fx: { puff(x: number, y: number, z: number, o?: { n?: number }): void; shot(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }, o: { speed: number; look: string }): void; blast(x: number, y: number, z: number, o?: { radius?: number }): void } };
+		const mc = (window as unknown as { __mc: {
+			world: { getBlock(x: number, y: number, z: number): number };
+			player: { position: number[]; flying: boolean };
+			modDrawing: { prepare(n: string[]): void };
+			modHost: { setPackEnabled(n: string, on: boolean): void; apiOf(n: string): Api };
+			renderer: { gl: { info: { render: { calls: number } } }; scene: { children: { name: string; traverse(f: (o: { isMesh?: boolean }) => void): void }[] } };
+		} }).__mc;
+		const b = (window as unknown as { __bench: { reset(): void; take(): Raw } }).__bench;
+		const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+		const surfaceY = (x: number, z: number) => { for (let y = 255; y > 0; y--) if (mc.world.getBlock(Math.floor(x), y, Math.floor(z)) !== 0) return y + 1; return 1; };
+		const boxCount = () => { let n = 0; for (const c of mc.renderer.scene.children) if (c.name.startsWith('mob-')) c.traverse((o) => { if (o.isMesh) n++; }); return n; };
+		mc.modDrawing.prepare(['siege']);
+		mc.modHost.setPackEnabled('siege', true);
+		for (let i = 0; i < 60; i++) await frame();
+		const api = mc.modHost.apiOf('siege');
+		const [px, , pz] = mc.player.position;
+		const mobs: { id: number; a: number; r: number; w: number; y: number }[] = [];
+		const section = async (seconds: number, each?: (n: number) => void) => {
+			b.reset();
+			const calls: number[] = [];
+			const t0 = performance.now();
+			let lastTick = t0, n = 0;
+			await new Promise<void>((done) => {
+				const step = () => {
+					const now = performance.now();
+					calls.push(mc.renderer.gl.info.render.calls);
+					if (each && now - lastTick >= 100) { lastTick = now; each(n++); }
+					if (now - t0 < seconds * 1000) requestAnimationFrame(step); else done();
+				};
+				requestAnimationFrame(step);
+			});
+			const t1 = performance.now();
+			const sorted = calls.slice(5).sort((x, y) => x - y);
+			return { raw: b.take(), t0, t1, callsMed: sorted[Math.floor(sorted.length / 2)], callsMax: sorted[sorted.length - 1], boxes: boxCount() };
+		};
+		const a = await section(8);
+		const models = ['zombie', 'runner', 'crawler'];
+		for (let i = 0; i < 20; i++) {
+			const ang = (i / 20) * Math.PI * 2, rad = 6 + (i % 5) * 3;
+			const x = px + Math.cos(ang) * rad, z = pz + Math.sin(ang) * rad, y = surfaceY(x, z);
+			const id = api.mobs.spawn(models[i < 7 ? 0 : i < 14 ? 1 : 2], x, y, z, { yaw: ang });
+			if (id >= 0) mobs.push({ id, a: ang, r: rad, w: 0.15 + 0.05 * (i % 3), y });
+		}
+		for (let g = 0; g < 3; g++) { const ang = g * 2.1, x = px + Math.cos(ang) * 28, z = pz + Math.sin(ang) * 28; api.mobs.spawn('gate', x, surfaceY(x, z), z, { yaw: ang }); }
+		const walk = () => { for (const m of mobs) { m.a += m.w * 0.1; const x = px + Math.cos(m.a) * m.r, z = pz + Math.sin(m.a) * m.r; api.mobs.move(m.id, x, surfaceY(x, z), z, -m.a); } };
+		const bb = await section(8, walk);
+		const effects = (n: number) => {
+			walk();
+			const m = mobs[n % mobs.length];
+			api.fx.puff(px + 3, m.y + 1, pz + 3, { n: 24 });
+			api.fx.shot({ x: px, y: m.y + 1, z: pz }, { x: px + Math.cos(m.a) * m.r, y: m.y + 1, z: pz + Math.sin(m.a) * m.r }, { speed: 6, look: 'berry' });
+			if (n % 10 === 0) api.fx.blast(px + 5, m.y + 1, pz + 5, { radius: 3 });
+		};
+		const cc = await section(8, effects);
+		return { a, b: bb, c: cc, spawned: mobs.length };
+	});
+	if (r.spawned < 20) throw new Error(`wave phase: only ${r.spawned} of 20 mobs spawned`);
+	const sec = (x: { raw: Raw; t0: number; t1: number; callsMed: number; callsMax: number; boxes: number }): Section => ({ ...summarise(x.raw, x.t0, x.t1), callsMed: x.callsMed, callsMax: x.callsMax, boxes: x.boxes });
+	return { a: sec(r.a), b: sec(r.b), c: sec(r.c) };
+}
 
 /** Direction with the most land (column top ≥ 121 = above sea level) within 200 blocks of spawn, so walk/fly/memory stay over land. */
 async function landDirection(page: Page): Promise<{ dirX: number; dirZ: number; name: string }> {
@@ -628,6 +702,7 @@ async function memory(page: Page, cdp: CDPSession, dir: { dirX: number; dirZ: nu
 					if (phase === 'memory') runs.push(await memory(page, cdp, dir));
 					if (phase === 'craft') runs.push(await crafting(page));
 					if (phase === 'minimap') runs.push(await minimapBench(page));
+					if (phase === 'wave') runs.push(await waveBench(page) as unknown as Record<string, unknown>);
 				}
 				console.log(`# ${phase} rep ${rep}${rep === 0 ? ' (warm-up)' : ''}: ${JSON.stringify(runs[runs.length - 1], (k, v) => (k === 'edge' || k === 'interior' || k === 'slow' || k === 'events' || k === 'eventMs' ? undefined : typeof v === 'number' ? Math.round(v * 10) / 10 : v))}`);
 				await page.close();
@@ -692,6 +767,17 @@ async function memory(page: Page, cdp: CDPSession, dir: { dirX: number; dirZ: nu
 		rows.push(`| cold map, first 20 redraws | — | ${med('minimap', 'coldMax').toFixed(2)} | info |`);
 		rows.push(`| still, turning | ${med('minimap', 'stillMedian').toFixed(2)} | ${med('minimap', 'stillMax').toFixed(2)} | info |`);
 		rows.push(`| walking 5 b/s | ${walkMed.toFixed(2)} | ${med('minimap', 'walkMax').toFixed(2)} | ${gate(walkMed < GATES.minimapMs)} |`);
+	}
+	if (out.wave) {
+		const W = out.wave as unknown as WaveResult[];
+		const m = (pick: (w: WaveResult) => number) => median(W.map(pick));
+		const callsA = m((w) => w.a.callsMed), callsB = m((w) => w.b.callsMed), callsCmax = Math.max(...W.map((w) => w.c.callsMax)), callsBmax = Math.max(...W.map((w) => w.b.callsMax));
+		const p95A = m((w) => w.a.p95), p95B = m((w) => w.b.p95), p95C = m((w) => w.c.p95);
+		const boxesAdded = callsB - callsA, effectsAdded = callsCmax - callsBmax;
+		rows.push('', '| Wave (siege §10.4) | draw calls (median) | worst calls | p95 ms | frames > 50 ms | boxes | gate |', '|---|---|---|---|---|---|---|');
+		rows.push(`| A pack on, no mob (control) | ${callsA} | ${m((w) => w.a.callsMax)} | ${p95A.toFixed(1)} | ${m((w) => w.a.over50)} | ${m((w) => w.a.boxes)} | info |`);
+		rows.push(`| B 20 mobs + 3 gates | ${callsB} (+${boxesAdded}) | ${callsBmax} | ${p95B.toFixed(1)} (${((p95B / p95A - 1) * 100).toFixed(0)} % vs A) | ${m((w) => w.b.over50)} | ${m((w) => w.b.boxes)} | ${gate(boxesAdded <= 260 && m((w) => w.b.boxes) <= 260)} |`);
+		rows.push(`| C B + effects every 100 ms | ${m((w) => w.c.callsMed)} | ${callsCmax} (+${effectsAdded} over B's worst) | ${p95C.toFixed(1)} (${((p95C / p95A - 1) * 100).toFixed(0)} % vs A) | ${m((w) => w.c.over50)} | ${m((w) => w.c.boxes)} | ${gate(effectsAdded <= 78)} |`);
 	}
 	const baseline = arg('--baseline', '');
 	if (baseline) {

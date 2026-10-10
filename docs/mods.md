@@ -6,7 +6,8 @@ file itself (blocks, tiles, recipes) is in `mods/README.md`.
 
 The mod system is built for the siege (spec B). It is also a small, general part of the engine. No real pack ships yet.
 The test pack, `mods/_test/`, exists only when the dev flag is on. So does every **pending** pack (see "Pending packs").
-The Treasure Siege pack, `mods/siege/`, is pending. Today it is a stub with one row of each kind (slice B0 of spec B).
+The Treasure Siege pack, `mods/siege/`, is pending. It has its content (blocks, tiles, research, recipes, models, sounds) and, until the rules slice
+(B4b of spec B) lands, a rules module that does nothing. The engine side it needs, Mod API v2, is built and wired (see "Mod API v2").
 
 ## What a pack is
 
@@ -190,9 +191,11 @@ No box is made. Mining it back returns it. See `docs/kingdoms.md` for the multip
 | `src/mods/host-core.ts` | `HostCore`: packs on and off, the event queue, error isolation, HUD and toast plumbing, `notifyCraft` |
 | `src/mods/host-browser.ts` | `HostDeps`, `ModHost`, `createBrowserHost`, `createHostFor` (what `main.ts` calls), `ModsStore` (the live `mods` record) |
 | `src/mods/host-fake.ts` | the fake host: the same API over an in-memory `World`, for tests of rules code (specs B and C) |
+| `src/mods/port-recorder.ts` | `createPortRecorder`: the recording ports of Mod API v2 (`rec`, `liveMobs`, `log`); the fake host and the browser rig of the shared suite both plug it in |
+| `src/mods/mod-drawing.ts` | `createModDrawing`: the browser ports of Mod API v2 over the mob renderer, particles, crack overlay and audio (`main.ts` hands it the real ones; the tests, spies) |
 | `src/mods/api-suite.ts` | `runApiSuite(label, makeRig)`: the shared cases, run on both hosts |
 | `src/mods/edit-queue.ts`, `tracked.ts` | the event queue (cap 4096 + one `overflow`) and the tracked index |
-| `src/ui/mod-hud.ts`, `src/ui/toasts.ts` | the HUD line and bar per mod; the `mod` toast kind |
+| `src/ui/mod-hud.ts`, `src/ui/toasts.ts` | the HUD rows (a line and a bar per mod and row) per mod; the `mod` toast kind |
 
 ## The Mod API (spec §7.2)
 
@@ -222,25 +225,56 @@ never delivered. The queue holds 4096 items; past that the rest are dropped and 
 `onTracked({ x, y, z, id, added })` fires when a position enters or leaves a row the pack tracks. A rotate or a replace by another
 variant of the same row keeps the position: no event. `onCraft({ playerId, recipeId, kind })` is called at once by `main.ts`
 after `applyCraft` (`notifyCraft`), for every pack that is on. `onJoin` runs once at init for `me()`; `onLeave` and `dispose`
-run when the pack is switched off and when the world is left.
+run once when the pack is switched off, when it stops after a crash and when the world is left (the order is under "Mod API v2").
 
 ### Mod API v2 (spec B §4)
 
 The siege needs to draw mobs, show shots, play sounds, mark the map and show more HUD rows. These are new `ModApi` members. A host that does not
-fill a port answers a harmless default: `mobs.spawn` gives -1, every other verb does nothing. So the browser host compiles and behaves as before until
-slice B2h wires the ports (`HostDeps.mobs`, `.fx`, `.sound`, `.markers`; all optional).
+fill a port answers a harmless default: `mobs.spawn` gives -1, every other verb does nothing.
+
+In the browser the ports are `HostDeps.mobs`, `.fx` and `.sound`. `main.ts` fills them from `createModDrawing` (`src/mods/mod-drawing.ts`): closures that
+read the mob renderer and the audio **when they are called**, because both are built after the host (the renderer lazily, see below). The markers have no port to
+fill: the host keeps them itself (`ModHost.markers()`, which `main.ts` gives to `WorldMap.draw` as its fifth argument; `HostDeps.markers`, if given, is only told of each change).
+The HUD rows go through `HostDeps.hud.row` and `.clearRows` (`main.ts` maps them to `ModHud`).
 
 | Group | Members |
 |---|---|
-| Mobs | `mobs.spawn(model, x, y, z, { yaw? })`: an id, or **-1** (over the box cap of 260, an unknown model of this pack, a bad position, or a host with no mob port). x is canonicalised. `mobs.move(id, x, y, z, yaw)`: the pose at the end of this tick (the renderer interpolates over 100 ms; yaw 0 looks at -z, `yaw = atan2(-dx, -dz)`). `mobs.hurt(id)`, `mobs.remove(id, 'puff' \| 'silent')`, `mobs.clear()` |
+| Mobs | `mobs.spawn(model, x, y, z, { yaw? })`: an id, or **-1** (over the box cap of 260, an unknown model of this pack, a bad position, or a host with no mob port). x is canonicalised. `mobs.move(id, x, y, z, yaw)`: the pose at the end of this tick (the renderer interpolates over 100 ms; yaw 0 looks at -z, `yaw = atan2(-dx, -dz)`). `mobs.hurt(id)`, `mobs.remove(id, 'puff' \| 'silent')`, `mobs.clear()` (takes down the mobs of **this pack** only) |
 | Effects | `fx.shot(from, to, { speed, look, arc? })` (`look` is a `ProjectileDef` of this pack, else dropped), `fx.puff(x, y, z, { color?, n? })`, `fx.blast(x, y, z, { radius? })`, `fx.cracks(key, cells \| null, stage)` (the overlay key is `mod:<pack>:<key>`; stage clamped to 0..9) |
 | Sound | `sound.play(name, x?, y?, z?, { gain? })`: a `SoundDef` of this pack, or `tnt`; any other name is dropped. A position makes it positional. Gain is clamped to 0..1 |
 | Map | `markers.set(key, { x, z, label, color } \| null)`: the key is `<pack>:<key>`; `color` is `#rrggbb` (else white); the label is cut at 24 characters |
 | HUD rows | `hud.line(playerId, text \| null, { row?, color?, big? })` and `hud.bar(playerId, fraction \| null, { row?, color? })`. `row` defaults to `main` (the v1 line and bar); a bad row key reads as `main`. A row is stacked per mod; `big` is large centre-top text; `color` is `#rrggbb`. A row with no text and no bar is removed |
 | Treasure | `loseTreasure(playerId, cells, { note? })`: the optional `note` (cut at 120 characters) is added to the engine's one lost-treasure toast |
 
-Cleanup: when a pack is switched off or stops, the host drops **every** HUD row of the pack before it sets the "stopped" line
-(`CoreEnv.hud.clearRows`). B2h adds the rest of the order (rules `onLeave` first, then mobs, markers, `mod:<pack>:` cracks).
+**Where a box stands (the bottom-centre rule).** `MobBox.pos` is the **bottom centre** of the box, in 1/16 block, measured from the middle of the mob's feet
+(y up, the front toward -z). So a body 12 high that stands on legs 12 high has `pos[1] = 12`, a head 8 high on top of it `pos[1] = 24`. `pivot` of a limb is in the same
+frame (the default is the top centre of its box). The renderer and the fake host read `pos` the same way. `scale` multiplies every size and position.
+
+**Names are shared, so they are namespaced.** All packs share one list of mob models and one list of sounds. The engine registers a model or a sound as `<pack>:<name>`
+and the pack never sees the prefix: it spawns `zombie` and plays `pop` (`packedName` in `mod-drawing.ts`). Two packs can therefore both have a `pop`. The one engine
+sound a pack may play without a row is `tnt`, which keeps its name. Crack keys are `mod:<pack>:<key>` and marker keys `<pack>:<key>`; both prefixes end with the colon,
+so pack `fix` never touches pack `fixer`.
+
+**`look` is resolved from the calling pack's `ProjectileDef`.** `fx.shot` checks that the look exists in the pack (else the shot is dropped). The browser port then gives
+the particle system the look's `size`, `color` and `glow`, with `arc` (0 when not given) and `speed`. `fx.blast` draws the sparks **and** plays the `tnt` boom through
+a call that the boom gate cannot silence, so a mine cascade cannot swallow the treasure blast.
+
+**The mob renderer is built lazily.** `createModDrawing(...).prepare(enabledNames)` builds it, once, when an enabled pack declares `mobModels`; it registers the models and
+warms the renderer and the effects once (the first-draw cost is paid there, not by the first zombie). `main.ts` calls `prepare` after the world loads and in the Mods
+panel's switch handler **before** the pack starts, so a pack can already spawn in its `init`. With no such pack on, nothing is built: no renderer, no synth, no marker.
+Until it exists `mobs.spawn` gives -1. Switching the pack off keeps the renderer (a switch back on needs no new build). `update` runs from `loop.onFrame` on every frame,
+paused or not (the renderer keeps its own game clock and stops it while paused); the particle effects advance only in the unpaused branch of the loop. When the game is
+quit, `main.ts` calls `modHost.dispose()` and then `drawing.dispose()`, which frees the renderer's geometry, materials and textures.
+
+**Cleanup order.** A pack stops in three ways: it is switched off, it crashes (a hook disabled after 5 throws), or the world ends (`host.dispose()`). In all three the host does the same, in this order:
+
+1. the rules' `onLeave` then `dispose` run (they flush, for example ammo, so they run while the ports still work; a crashed pack runs them at once, and switching it off later does not run them again);
+2. what the pack drew is taken down: its mobs (`ApiPort.mobs.clear(pack)`, silent), its markers, then its cracks (`ApiPort.fx.clearCracks('mod:<pack>:')`);
+3. **every** HUD row of the pack (`CoreEnv.hud.clearRows`) goes;
+4. last, the lines: switched off or disposed clears the `main` line and bar; a crash sets the "`<label> stopped. Switch it off and on.`" line.
+
+`api-suite.ts` pins this order on both hosts by reading `rig.log`, the ordered list of the port calls (`mobs.clear:<pack>`, `markers.remove:<key>`, `cracks.clear:<prefix>`,
+`hud.clearRows:<mod>`, ...).
 
 The pack rows for it (`PackDef`, all defaulted to `[]` by `definePack`): `mobModels` (`MobModelDef`: boxes in 1/16 block with a `role` for the animation, optional
 `marks`, `fog: false` for the gate beam), `projectiles` (`ProjectileDef`: `name`, `size`, `color`, `glow?`) and `sounds` (`SoundDef`: up to 8 segments of
@@ -261,7 +295,7 @@ the inventory, the Esc menu and the map (ruling A12). A tick over 8 ms logs a wa
 `host.stats.lastTickMs` and shows in the F3 overlay (`mods <names>  tick <ms> ms`) only while a pack is active.
 
 A hook that throws is logged once per hook, with the pack name, and the host goes on. After **5 throws in a row** that hook is disabled until the
-pack is switched off and on, and the mod's HUD line reads `<label> stopped. Switch it off and on.` (the mod can no longer change that line). When one hook is disabled **every** hook of the pack is (tick, `onBlockEdit`, `onTracked`, `onCraft`, `onJoin`): a pack is running or it is stopped, never half. `onLeave` and `dispose` still run when the player switches the pack off.
+pack is switched off and on, and the mod's HUD line reads `<label> stopped. Switch it off and on.` (the mod can no longer change that line). When one hook is disabled **every** hook of the pack is (tick, `onBlockEdit`, `onTracked`, `onCraft`, `onJoin`): a pack is running or it is stopped, never half. `onLeave` and `dispose` still run (once) when the pack stops, whether the player switches it off or it crashed.
 
 ### Zero cost with no pack
 
@@ -282,8 +316,9 @@ and `enabled`. A chunk never declared reads -1. `fake.clock.advance(ms)` moves t
 
 The fake host also **records** the Mod API v2 calls (`fake.rec`) and has what the siege simulation needs:
 
-- `fake.rec.mobs` (`spawn`, `move`, `hurt`, `remove`, `clear`, in order), `fake.liveMobs` (the mobs alive now, by id), `fake.rec.fx` (`shot`, `puff`, `blast`, `cracks`), `fake.rec.sounds`,
-  `fake.rec.markers` (a `Map` by `<pack>:<key>`) and `fake.rec.hud` (a `Map` by `<mod>:<row>`, `main` too; an empty row is removed).
+- `fake.rec.mobs` (`spawn`, `move`, `hurt`, `remove`, `clear` with its pack, in order), `fake.liveMobs` (the mobs alive now, by id), `fake.rec.fx` (`shot`, `puff`, `blast`, `cracks`, `clearCracks`), `fake.rec.sounds`,
+  `fake.rec.markers` (a `Map` by `<pack>:<key>`; `fake.markers()` lists them like the browser host) and `fake.rec.hud` (a `Map` by `<mod>:<row>`, `main` too; an empty row is removed).
+  `fake.log` is the ordered list of the calls a stopping pack makes (see "Cleanup order"). The recording is `createPortRecorder` (`port-recorder.ts`), shared with the browser rig of the suite.
 - `FakeOpts.boxCap` (default 260): `mobs.spawn` gives -1 past it, counted in the boxes of the models. `FakeOpts.mods` preloads the mods record (`{ enabled, storage }`).
 - `fake.reader()`: a `Reader` over the world, the same reads a mod gets.
 - `fake.player.tools` (`{ owned: [0], equipped: 0 }`): the real `applyCraft` works on `fake.player`, so a simulation crafts through the game's own code.
@@ -294,10 +329,11 @@ The fake host also **records** the Mod API v2 calls (`fake.rec`) and has what th
 A new Mod API member changes **four places together**. Do all four in one commit; the shared suite is what keeps the two hosts equal.
 
 1. **`HostDeps`** (`src/mods/host-browser.ts`): what the browser host needs from the game for it (a new member; make it optional if the game does not fill it yet), and the
-   matching member of `ApiPort` (`src/mods/api.ts`) with its adapter in `browserPort`.
+   matching member of `ApiPort` (`src/mods/api.ts`) with its adapter in `browserPort`. A verb that draws or plays something also gets its line in `createModDrawing`
+   (`src/mods/mod-drawing.ts`) and a test there.
 2. **`ModApi`** (`src/mods/types.ts`) and its implementation in `createModApi` (`src/mods/api.ts`). Put every rule (what an unloaded cell returns, what a bad
    argument does) here, not in a host.
-3. **The fake host** (`src/mods/host-fake.ts`): the same port member over the in-memory world, recording what it did in `fake.out`.
+3. **The fake host** (`src/mods/host-fake.ts`): the same port member over the in-memory world, recording what it did (`fake.out`, or `fake.rec` through `port-recorder.ts`, which the browser rig of the suite also uses).
 4. **The shared suite** (`src/mods/api-suite.ts`): a case that both rigs (`host-fake.test.ts`, `host-browser.test.ts`) run. A rig method may be needed to set the case up
    (`SuiteRig`); add it to both rigs. Show the new case red on a broken build before you trust it.
 
@@ -308,7 +344,8 @@ The treasure verbs (`treasure`, `loseTreasure`) are a worked example: `HostDeps.
 `npm test` runs the root project (the dev flag on, so the test pack is compiled in) and the nopack project (flag off, production's shape). The API suite runs
 twice in the root project: `host-fake.test.ts` and `host-browser.test.ts` (the browser host over a real `World` and `GameLoop`, which also pins the wiring:
 ticks while unpaused, none paused, the kind of every real write site). Pure parts: `api.test.ts`, `ui/mod-hud.test.ts`, `ui/toasts.mod.test.ts`,
-`ui/perf-overlay.mod.test.ts`.
+`ui/perf-overlay.mod.test.ts`. Mod API v2: `api-v2.test.ts` (the API over the recording ports), a case per verb and the cleanup order in the shared suite,
+`mod-drawing.test.ts` (the browser ports over spies, the lazy build, the zero-cost counter test) and `game/loop.fx-paused.test.ts` (effects and shots stand still while the loop is paused).
 
 ## At deploy: the atlas
 
@@ -321,7 +358,7 @@ order of a release is in `docs/persistence.md` (API first, then the site by hand
 
 ## What is NOT in the mod system (spec A)
 
-- No mobs, paths, shots, blast effects, gates, map markers or sounds. These belong to the siege (spec B).
+- No mobs, paths, shots, blast effects, gates, map markers or sounds in spec A. They belong to the siege (spec B): that is Mod API v2, above.
 - No pack ships. `SHIPPED_PACKS` is empty. With no pack compiled in, "Mods" is hidden in the Esc menu, the R row is hidden,
   and a world plays exactly as before (the nopack tests pin this).
 - No multiplayer. In a multiplayer world every pack is off. Multiplayer packs are spec C.

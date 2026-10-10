@@ -15,7 +15,7 @@ import { TREASURE_ID } from '../net/kingdom-box';
 import type { VoxelHit } from '../engine/input/raycast';
 import { TREASURE_LOSE_MAX } from './loop';
 import {
-	TREASURE_TEXT, bagText, createSoloTreasure, firstEmptyHotbarSlot, grantSoloTreasure, inventoryKeyText, treasurePackOn,
+	TREASURE_TEXT, bagText, createSoloTreasure, firstEmptyHotbarSlot, grantSoloTreasure, inventoryKeyText, lostText, treasurePackOn,
 	type SoloTreasure,
 } from './treasure-grant';
 
@@ -67,6 +67,20 @@ describe('inventoryKeyText: the live binding of the inventory action', () => {
 		expect(bagText('B')).toBe('Your Treasure Block is in your bag. Open it with B and put it on your bar.');
 		expect(bagText('')).not.toContain('with');
 		expect(bagText('')).toContain('in your bag');
+	});
+});
+
+describe('lostText: the one toast when a mod takes the treasure (spec B §4)', () => {
+	it('on the bar it says so; in the bag it names the live key; unbound it still says where', () => {
+		expect(lostText(true, 'I')).toBe('Your treasure fell! It is on your bar. Put it down again.');
+		expect(lostText(false, 'B')).toBe('Your treasure fell! It is in your bag. Open it with B and put it on your bar.');
+		expect(lostText(false, '')).toBe('Your treasure fell! It is in your bag. Open your bag and put it on your bar.');
+	});
+
+	it('the optional note follows the text after one space; an empty note adds nothing', () => {
+		expect(lostText(true, 'I', 'Next time it can break blocks near it.')).toBe('Your treasure fell! It is on your bar. Put it down again. Next time it can break blocks near it.');
+		expect(lostText(false, 'B', 'Careful.')).toBe('Your treasure fell! It is in your bag. Open it with B and put it on your bar. Careful.');
+		expect(lostText(true, 'I', '')).toBe('Your treasure fell! It is on your bar. Put it down again.');
 	});
 });
 
@@ -480,7 +494,7 @@ describe('loop.loseTreasure (spec §7.2): the only way a mod removes the treasur
 		expect(h.player.hotbar).toEqual(bar(stone, TREASURE_ID));
 		expect(h.events).toEqual(['lost']);
 		expect(h.toasts).toHaveLength(1);
-		expect(h.toasts[0]).toContain('lost');
+		expect(h.toasts[0]).toBe('Your treasure fell! It is on your bar. Put it down again.');
 		expect(h.changed()).toBe(1);
 	});
 
@@ -490,8 +504,29 @@ describe('loop.loseTreasure (spec §7.2): the only way a mod removes the treasur
 		expect(h.st.lose([T])).toBe(true);
 		expect(h.player.hotbar).toEqual(FULL);
 		expect(h.player.inventory.treasure_block).toBe(1);
-		expect(h.toasts[0]).toContain('in your bag');
-		expect(h.toasts[0]).toContain('with B');
+		expect(h.toasts[0]).toBe('Your treasure fell! It is in your bag. Open it with B and put it on your bar.');
+	});
+
+	it('the note of lose(cells, note) ends the one toast; the next call without a note has none, and a refused call leaves none behind', () => {
+		const h = placed();
+		expect(h.st.lose([T], 'Next time it can break blocks near it.')).toBe(true);
+		expect(h.toasts).toEqual(['Your treasure fell! It is on your bar. Put it down again. Next time it can break blocks near it.']);
+		// A refused call (no treasure placed any more) toasts nothing and must not leave its note for the next one.
+		expect(h.st.lose([T], 'stale note')).toBe(false);
+		h.world.setBlock(T.x, T.y, T.z, TREASURE_ID);
+		h.player.treasure = { ...T };
+		h.player.hotbar = bar(stone);
+		expect(h.st.lose([T])).toBe(true);
+		expect(h.toasts).toHaveLength(2);
+		expect(h.toasts[1]).toBe('Your treasure fell! It is on your bar. Put it down again.');
+	});
+
+	it('a note of a refused call does not stay behind for a loss that reaches the loop another way', () => {
+		const h = placed();
+		expect(h.st.lose([{ x: 264, y: 40, z: 267 }], 'stale note')).toBe(false); // the treasure is not among the cells
+		expect(h.toasts).toEqual([]);
+		expect(h.loop.loseTreasure([T])).toBe(true); // 'lost' fires with no lose() call in progress
+		expect(h.toasts).toEqual(['Your treasure fell! It is on your bar. Put it down again.']);
 	});
 
 	it('is false and writes nothing when the treasure cell is not among the cells', () => {

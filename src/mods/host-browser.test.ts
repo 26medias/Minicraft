@@ -3,7 +3,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { makeLoop } from '../game/test-loop';
 import { createBrowserHost, createHostFor, ModsStore, type HostDeps } from './host-browser';
-import { runApiSuite, type RigOpts, type SuiteRig } from './api-suite';
+import { runApiSuite, SUITE_V2_ROWS, type RigOpts, type SuiteRig } from './api-suite';
+import { createPortRecorder } from './port-recorder';
 import { ACTIVE_PACKS, activePackNames } from './registry';
 import { probeCalls, resetProbeCalls } from '../../mods/_test/rules';
 import type { BlockEdit, ModApi, ModInstance, PackDef } from './types';
@@ -76,7 +77,19 @@ export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
 		tick: (d) => hooks.tick?.(d), onBlockEdit: (e) => hooks.onBlockEdit?.(e), onTracked: (e) => hooks.onTracked?.(e),
 		onCraft: (e) => hooks.onCraft?.(e), onJoin: (p) => hooks.onJoin?.(p), onLeave: (p) => hooks.onLeave?.(p), dispose: () => hooks.dispose?.(),
 	};
-	const pack: PackDef = extra.pack ?? { ...probe, name: opts.packName ?? 'probe', rules: () => ({ init: (a) => { api = a; inits++; return instance; } }) };
+	const pack: PackDef = extra.pack ?? { ...probe, ...SUITE_V2_ROWS, name: opts.packName ?? 'probe', rules: () => ({ init: (a) => { api = a; inits++; return instance; } }) };
+	// The Mod API v2 ports: the recorder the fake host uses too, so the shared suite reads the same `rec` on both hosts. Its HUD rows and
+	// the lines main.ts would set are logged in order (the cleanup-order cases read `log`).
+	const recorder = createPortRecorder({ packs: [pack], boxCap: opts.boxCap ?? 260 });
+	deps.mobs = recorder.ports.mobs;
+	deps.fx = recorder.ports.fx;
+	deps.sound = recorder.ports.sound;
+	deps.markers = { set: (key, m) => recorder.markers.set(key, m) };
+	deps.hud = {
+		setLine: (m, t) => { recorder.log.push(`hud.setLine:${m}:${t}`); out.lines.set(m, t); },
+		setBar: (m, f) => { recorder.log.push(`hud.setBar:${m}:${f}`); out.bars.set(m, f); },
+		...recorder.hud,
+	};
 	const host = createBrowserHost(deps, opts.on === false ? [] : [pack.name], [pack]);
 	// The solo treasure, wired the way main.ts wires it (S7): the hooks of HostDeps and the loop's events.
 	const treasureToasts: string[] = [];
@@ -86,7 +99,7 @@ export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
 	});
 	h.loop.onTreasure = (ev) => solo.onEvent(ev);
 	deps.treasure = () => solo.treasure();
-	deps.loseTreasure = (_id, cells) => solo.lose(cells);
+	deps.loseTreasure = (_id, cells, note) => solo.lose(cells, note);
 	const rig: SuiteRig & { h: Harness; deps: HostDeps; clock: { ms: number }; mods: ModsStore } = {
 		h, deps, clock, mods,
 		host, core: host,
@@ -111,6 +124,9 @@ export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
 			treasureToasts.length = 0; // the "it is here" toast is setup noise: the suite reads the toasts of what the MOD does
 		},
 		treasureToasts: () => treasureToasts,
+		rec: recorder.rec,
+		liveMobs: recorder.liveMobs,
+		log: recorder.log,
 		staleTreasure: (x, y, z) => { h.player.treasure = { x, y, z }; },
 		hotbar: () => [...h.player.hotbar],
 		setHotbar: (ids, selected = 0) => { h.player.hotbar = [...ids]; h.player.selected = selected; },
@@ -428,6 +444,23 @@ describe('Mod API v2 before the ports are wired (slice B0; the shared suite gets
 		expect(api!.mobs.spawn('zed', 1, 2, 3)).toBe(-1);
 		expect(() => { api!.fx.puff(1, 2, 3); api!.sound.play('tnt'); api!.markers.set('g', { x: 1, z: 2, label: 'Gate', color: '#ffffff' }); api!.mobs.clear(); }).not.toThrow();
 		host.dispose();
+	});
+
+	it('a port that main.ts or a test fills AFTER the host is built still counts (the ports are read at call time)', () => {
+		let api: ModApi | undefined;
+		const h = makeLoop();
+		const { deps } = depsFor(h);
+		const host = createBrowserHost(deps, ['probe'], [v2Pack((a) => { api = a; })]);
+		expect(api!.mobs.spawn('zed', 260.5, 21, 260.5)).toBe(-1);
+		const seen: string[] = [];
+		deps.mobs = { spawn: () => 7, move: () => undefined, hurt: () => undefined, remove: () => undefined, clear: (pack) => { seen.push(`clear:${pack}`); } };
+		deps.fx = { shot: () => undefined, puff: () => { seen.push('puff'); }, blast: () => undefined, cracks: () => undefined, clearCracks: (p) => { seen.push(`cracks:${p}`); } };
+		deps.sound = { play: (pack, name) => { seen.push(`sound:${pack}:${name}`); } };
+		expect(api!.mobs.spawn('zed', 260.5, 21, 260.5)).toBe(7);
+		api!.fx.puff(1, 2, 3);
+		api!.sound.play('tnt');
+		host.setPackEnabled('probe', false);
+		expect(seen).toEqual(['puff', 'sound:probe:tnt', 'clear:probe', 'cracks:mod:probe:']);
 	});
 
 	it('ports given in the deps are used: spawn gives the port\'s id, the pack name is the caller\'s, x is canonical, and loseTreasure forwards the note', () => {

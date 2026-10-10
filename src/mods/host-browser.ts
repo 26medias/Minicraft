@@ -18,10 +18,10 @@ import type { Player } from '../game/player';
 import { countOf } from '../game/inventory';
 import { createTrackedIndex, type TrackedIndex } from './tracked';
 import { feedFromWorld } from './edit-queue';
-import { createModApi, worldReads, type ApiPort } from './api';
-import { HostCore, type WorldBinding } from './host-core';
+import { clearDrawn, createModApi, markerPort, worldReads, type ApiPort } from './api';
+import { HostCore, type CoreEnv, type WorldBinding } from './host-core';
 import { ACTIVE_PACKS, activePackNames } from './registry';
-import type { Cell, PackDef } from './types';
+import type { Cell, ModMarker, PackDef } from './types';
 
 export interface ModHost {
 	/** `acc += dt*1000; while (acc >= 100 - 1e-6) { acc -= 100; tick }`, at most 5 ticks per call. */
@@ -31,6 +31,8 @@ export interface ModHost {
 	dispose(): void;
 	/** The names of the packs running now. The F3 overlay shows a mod line only when this is not empty. */
 	enabledPacks(): string[];
+	/** The map markers the packs on have set (the M map draws them; empty with no pack on). */
+	markers(): readonly ModMarker[];
 	readonly stats: { lastTickMs: number };
 }
 
@@ -45,7 +47,8 @@ export type HostDeps = {
 	toast(text: string, opts?: { merge?: string }): void;
 	/** Drop the merge toasts whose key starts with `<mod>:`. */
 	clearToasts(mod: string): void;
-	hud: { setLine(mod: string, text: string | null): void; setBar(mod: string, f: number | null): void };
+	/** The mods' HUD. `row`/`clearRows` are the rows of Mod API v2 (`CoreEnv.hud`); without them only the `main` row shows. */
+	hud: CoreEnv['hud'];
 	storage: {
 		load(pack: string): Record<string, unknown>;
 		save(pack: string, rec: Record<string, unknown>): void;
@@ -64,16 +67,18 @@ export type HostDeps = {
 	treasure?(playerId: number): Cell | null;
 	loseTreasure?(playerId: number, cells: readonly Cell[], note?: string): boolean;
 	/**
-	 * Mod API v2 ports (spec B §4), filled by main.ts in B2h; absent: the verbs answer -1 / nothing. They are the `ApiPort` members of the same names.
+	 * Mod API v2 ports (spec B §4), filled by main.ts: closures that read what they draw with at call time (the renderer is built
+	 * lazily), so they answer -1 / nothing until it exists. Absent: the same. They are the `ApiPort` members of the same names.
 	 */
 	mobs?: ApiPort['mobs'];
 	fx?: ApiPort['fx'];
 	sound?: ApiPort['sound'];
-	markers?: ApiPort['markers'];
+	/** Told of every marker change; the host keeps the markers itself (`ModHost.markers()`), so this is only for an observer. */
+	markers?: { set(key: string, marker: ModMarker | null): void };
 };
 
-/** The ApiPort over the real World, GameLoop and Player. */
-function browserPort(deps: HostDeps): ApiPort {
+/** The ApiPort over the real World, GameLoop and Player. `markers` is the host's own store (the M map reads it). */
+function browserPort(deps: HostDeps, markers: ReturnType<typeof markerPort>): ApiPort {
 	const { world, loop, player } = deps;
 	return {
 		...worldReads(world),
@@ -86,9 +91,15 @@ function browserPort(deps: HostDeps): ApiPort {
 		give: (item, count, hotbar) => deps.give(item, count, { hotbar }),
 		treasure: (playerId) => deps.treasure?.(playerId) ?? null,
 		loseTreasure: (playerId, cells, note) => deps.loseTreasure?.(playerId, cells, note) ?? false,
-		mobs: deps.mobs, fx: deps.fx, sound: deps.sound, markers: deps.markers,
+		// Read at call time, so ports that main.ts or a test fills after the host is built still count.
+		get mobs() { return deps.mobs; },
+		get fx() { return deps.fx; },
+		get sound() { return deps.sound; },
+		markers,
 	};
 }
+
+const NO_MARKERS: readonly ModMarker[] = [];
 
 /** `packs` is the compiled set (default ACTIVE_PACKS); tests pass their own pack to control its rules. */
 export function createBrowserHost(deps: HostDeps, activeNames: readonly string[], packs: readonly PackDef[] = ACTIVE_PACKS): HostCore {
@@ -108,7 +119,9 @@ export function createBrowserHost(deps: HostDeps, activeNames: readonly string[]
 		setRows: (rows) => index?.setRows(rows),
 		tracked: (rows) => index?.tracked(rows) ?? [],
 	};
-	const port = browserPort(deps);
+	const markerMap = new Map<string, ModMarker>();
+	const markers = markerPort(markerMap, (key, m) => deps.markers?.set(key, m));
+	const port = browserPort(deps, markers);
 	return new HostCore({
 		packs,
 		seed: deps.seed,
@@ -118,6 +131,8 @@ export function createBrowserHost(deps: HostDeps, activeNames: readonly string[]
 		hud: deps.hud,
 		toast: (text, opts) => deps.toast(text, opts),
 		clearToasts: (mod) => deps.clearToasts(mod),
+		clearDrawn: (pack) => clearDrawn(pack, port, markers),
+		markers: () => (markerMap.size === 0 ? NO_MARKERS : [...markerMap.values()]),
 		beginTick: () => deps.loop.beginModTick(),
 		me: () => ({ id: 0, key: deps.playerName, name: deps.playerName, x: deps.world.canonX(deps.player.position[0]), y: deps.player.position[1], z: deps.player.position[2] }),
 		world: binding,

@@ -26,6 +26,7 @@ import { AutoSave } from './persistence/autosave';
 import { ParticleSystem } from './engine/render/particles';
 import { PrimedOverlay } from './engine/render/primed-overlay';
 import { CrackOverlay } from './engine/render/crack-overlay';
+import { MobRenderer } from './engine/render/mob-renderer';
 import { crackStage, RemoteMining } from './game/crack';
 import { FaceHighlight } from './engine/render/face-highlight';
 import { BLOCKS, BLOCK_BY_NAME, type BlockId } from './data/blocks.data';
@@ -54,6 +55,7 @@ import { TICK_MS } from './data/playtime.data';
 import { Inventory } from './ui/inventory';
 import { ModHud } from './ui/mod-hud';
 import { createHostFor, ModsStore } from './mods/host-browser';
+import { createModDrawing } from './mods/mod-drawing';
 import { resolveMods } from './mods/resolve-mods';
 import { countOf } from './game/inventory';
 import { RECIPES } from './data/recipes.data';
@@ -969,6 +971,19 @@ async function main() {
 			},
 			loseCells: (cells) => loop.loseTreasure(cells),
 		});
+		// What the Mod API v2 verbs draw and play (spec B §4). The ports are closures: the mob renderer is built lazily by `prepare`
+		// (below), the audio is built further down, and a world with no pack that needs them builds nothing.
+		const drawing = createModDrawing({
+			packs: ACTIVE_PACKS,
+			makeMobs: () => new MobRenderer(renderer.scene, { puff: (x, y, z, color) => particles.spawnPuff(x, y, z, color), wraps: world.wraps }),
+			warm: (mobs) => {
+				mobs.warm(renderer.gl, renderer.camera);
+				particles.warm();
+			},
+			particles,
+			cracks,
+			audio: () => gameAudio,
+		});
 		const modHost = createHostFor(
 			{
 				world, loop, seed: world.seed, player,
@@ -980,13 +995,21 @@ async function main() {
 				},
 				toast: (text, o) => toasts.showMod(text, o?.merge),
 				clearToasts: (mod) => toasts.clearMod(mod),
-				hud: { setLine: (mod, text) => modHud.setLine(mod, text), setBar: (mod, f) => modHud.setBar(mod, f) },
+				hud: {
+					setLine: (mod, text) => modHud.setLine(mod, text),
+					setBar: (mod, f) => modHud.setBar(mod, f),
+					row: { line: (mod, _row, text, o) => modHud.setLine(mod, text, o), bar: (mod, _row, f, o) => modHud.setBar(mod, f, o) },
+					clearRows: (mod) => modHud.clearMod(mod),
+				},
 				storage: modsStore.io,
 				markDirty: () => autosave.markDirty(),
 				nowMs: () => performance.now(),
 				playerName: loadMpPrefs().name?.trim() || 'Player',
 				treasure: () => soloTreasure?.treasure() ?? null,
-				loseTreasure: (_playerId, cells) => soloTreasure?.lose(cells) ?? false,
+				loseTreasure: (_playerId, cells, note) => soloTreasure?.lose(cells, note) ?? false,
+				mobs: drawing.ports.mobs,
+				fx: drawing.ports.fx,
+				sound: drawing.ports.sound,
 			},
 			{ mods: modsStore.get() },
 			!!mp,
@@ -1007,7 +1030,13 @@ async function main() {
 		if (modHost) {
 			// The Mods panel in the Esc menu (spec §9). Switching on records the pack, starts it, grants the treasure once, and rebuilds
 			// the Craft screen; switching off stops it and removes only its recipes, tabs and rows (blocks, counts and the treasure stay).
-			const setPackOn = (name: string, on: boolean) => switchPack({ setPackEnabled: (n, o) => modHost.setPackEnabled(n, o), grant: soloTreasure ? () => soloTreasure.grant() : null, refresh: refreshPacks }, name, on);
+			const setPackOn = (name: string, on: boolean) => {
+				// Before the pack starts, so its init can already spawn: the sounds of the packs that will be on, and the mob renderer
+				// when one of them has models (built here, never on the first spawn).
+				const enabled = modHost.enabledPacks();
+				drawing.prepare(on ? [...enabled, name] : enabled.filter((n) => n !== name));
+				switchPack({ setPackEnabled: (n, o) => modHost.setPackEnabled(n, o), grant: soloTreasure ? () => soloTreasure.grant() : null, refresh: refreshPacks }, name, on);
+			};
 			pauseMenu.modsPanel = (card) => buildModsPanel(card, {
 				packs: ACTIVE_PACKS,
 				enabled: () => modsStore.enabled(),
@@ -1039,14 +1068,18 @@ async function main() {
 		const audio = new GameAudio(world, player);
 		gameAudio = audio;
 		audio.begin();
+		// The packs that are on at load: their sounds, and the mob renderer when one declares models (spec B §4).
+		drawing.prepare(modHost?.enabledPacks() ?? []);
 		for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => void audioContext(), { passive: true });
 		/** Multiplayer per-frame work (flush, avatars, minimap, pos); null in solo. */
 		let mpFrame: ((now: number) => void) | null = null;
 		/** Multiplayer: told the local mining target every frame, to send `fx mine` / `mine-stop`. null in solo. */
 		let mpMine: ((mi: ReturnType<typeof loop.miningInfo>) => void) | null = null;
 		let lastMapPaint = -Infinity;
-		loop.onFrame = (_dt, tickMs, frameMs) => {
+		const renderX = (x: number) => RENDER_SPACE.renderX(x);
+		loop.onFrame = (dt, tickMs, frameMs) => {
 			const now = performance.now();
+			drawing.update(dt * 1000, loop.paused, renderX); // paused frames too: the camera may still move
 			const mi = loop.miningInfo();
 			if (mi) cracks.setGroup('local', mi.cells, crackStage(mi.elapsedMs, mi.durationMs));
 			else cracks.clearGroup('local');
@@ -1057,7 +1090,7 @@ async function main() {
 				lastMapPaint = now;
 				mapImage.update(world, player.position[0], player.position[2], mapOpen ? 8 : 1);
 			}
-			if (mapOpen) worldMap.draw({ x: player.position[0], z: player.position[2], yaw: cam.yaw }, mpMarkers?.() ?? [], mpTags?.() ?? [], mpKingdoms?.() ?? []);
+			if (mapOpen) worldMap.draw({ x: player.position[0], z: player.position[2], yaw: cam.yaw }, mpMarkers?.() ?? [], mpTags?.() ?? [], mpKingdoms?.() ?? [], modHost?.markers() ?? []);
 			audio.frame(now, mi, loop.paused);
 			perfOverlay.tick(now, { t: now, frameMs, tickMs }, () => {
 				const mem = (performance as { memory?: { usedJSHeapSize: number } }).memory;
@@ -1649,6 +1682,9 @@ async function main() {
 			playLog?.end('quit');
 			gameAudio?.silence();
 			pauseMenu.setQuitting();
+			// The world ends: the packs flush (ammo) and take down what they drew, then the mob renderer frees its memory.
+			modHost?.dispose();
+			drawing.dispose();
 			if (mp) {
 				// Spec §3.6, in order: never rejoin, tell the friend, push the last edits.
 				clearAutojoin(sessionStorage);
@@ -1685,7 +1721,7 @@ async function main() {
 			(window as unknown as { __mc: unknown }).__mc = {
 				world, player, loop, apiUrl, cam, highlight, mustMine, syncHotbar, keys, audio,
 				renderer, planetUniforms: PLANET_UNIFORMS, renderSpace: RENDER_SPACE,
-				playtime, mp: mpDebug, cracks, camera: renderer.camera, cloudUniforms: CLOUD_UNIFORMS,
+				playtime, mp: mpDebug, cracks, modHost, modDrawing: drawing, camera: renderer.camera, cloudUniforms: CLOUD_UNIFORMS,
 				markDirtyCalls: () => markDirtyCalls,
 				planetProbe: (pts: Array<[number, number, number]>) => planetProbe(renderer, pts),
 				saveNow: async () => { autosave.markDirty(); await autosave.flush(); },

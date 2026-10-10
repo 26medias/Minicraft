@@ -47,6 +47,17 @@ export const TREASURE_TEXT = {
 	pickedUpPlain: 'Treasure picked up.',
 } as const;
 
+/**
+ * The one toast when a mod takes the treasure (spec B §4), after the block is back with the player: where it is and what to do, then the
+ * optional `note` of `loseTreasure(..., { note })`. On the bar it says "on your bar"; in the bag it names the live key like `bagText`.
+ */
+export function lostText(onBar: boolean, key: string, note?: string): string {
+	const base = onBar
+		? 'Your treasure fell! It is on your bar. Put it down again.'
+		: `Your treasure fell! It is in your bag. ${key === '' ? 'Open your bag' : `Open it with ${key}`} and put it on your bar.`;
+	return note === undefined || note === '' ? base : `${base} ${note}`;
+}
+
 /** The bag words, built from the live key of the inventory action (`inventoryKeyText`). With no key they still say where it is. */
 export function bagText(key: string): string {
 	return key === '' ? 'Your Treasure Block is in your bag. Open your bag and put it on your bar.' : `Your Treasure Block is in your bag. Open it with ${key} and put it on your bar.`;
@@ -125,6 +136,8 @@ export function createSoloTreasure(env: SoloTreasureEnv) {
 	const packOn = (): boolean => treasurePackOn(env.enabledPacks(), env.packs);
 	/** A mined or replaced treasure: the count is updated by the caller after the loop's hook, so the bar waits for `settle`. */
 	let waiting = false;
+	/** The note of the `lose` call in progress: the loop fires 'lost' inside `loseCells`, and the toast reads it there. */
+	let note: string | undefined;
 	return {
 		/** True when this call granted. */
 		grant(): boolean {
@@ -146,8 +159,7 @@ export function createSoloTreasure(env: SoloTreasureEnv) {
 				env.player.inventory = { ...env.player.inventory, [TREASURE]: 1 };
 				const onBar = toBar(env.player);
 				env.changed();
-				const key = env.inventoryKey();
-				env.toast(onBar ? 'Your treasure was lost. It is back on your hotbar. Put it down to play again.' : `Your treasure was lost. It is back in your bag. ${key === '' ? 'Open your bag' : `Open it with ${key}`} and put it on your bar.`);
+				env.toast(lostText(onBar, env.inventoryKey(), note));
 			}
 		},
 		/** After the count of a mined or replaced treasure is updated: the block goes on the first empty slot. True when the bar changed. */
@@ -164,9 +176,14 @@ export function createSoloTreasure(env: SoloTreasureEnv) {
 			const t = env.player.treasure;
 			return t ? { x: t.x, y: t.y, z: t.z } : null;
 		},
-		/** The Mod API's loseTreasure(): the loop writes the cells; its 'lost' event does the rest. */
-		lose(cells: readonly Cell[]): boolean {
-			return env.loseCells(cells);
+		/** The Mod API's loseTreasure(): the loop writes the cells; its 'lost' event does the rest, and the toast carries `note`. */
+		lose(cells: readonly Cell[], loseNote?: string): boolean {
+			note = loseNote;
+			try {
+				return env.loseCells(cells);
+			} finally {
+				note = undefined;
+			}
 		},
 	};
 }

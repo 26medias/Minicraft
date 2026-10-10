@@ -87,7 +87,7 @@ describe('api.mobs over the fake host', () => {
 		expect(api().mobs.spawn('zed', 263, 21, 260)).toBe(3);
 		api().mobs.clear();
 		expect(fake.liveMobs.size).toBe(0);
-		expect(fake.rec.mobs.at(-1)).toEqual({ op: 'clear' });
+		expect(fake.rec.mobs.at(-1)).toEqual({ op: 'clear', pack: 'fix' });
 		expect(api().mobs.spawn('zed', 263, 21, 260)).toBe(4);
 	});
 
@@ -246,16 +246,16 @@ describe('api.loseTreasure with a note', () => {
 		const { fake, api } = rig();
 		fake.placeTreasure(264, 22, 264);
 		expect(api().loseTreasure(0, [{ x: 264, y: 22, z: 264 }], { note: 'Next time it can break blocks near it.' })).toBe(true);
-		expect(fake.treasureToasts.at(-1)).toBe('Your treasure was lost. It is back with you. Next time it can break blocks near it.');
+		expect(fake.treasureToasts.at(-1)).toBe('Your treasure fell! It is on your bar. Put it down again. Next time it can break blocks near it.');
 		fake.placeTreasure(264, 22, 264);
 		api().loseTreasure(0, [{ x: 264, y: 22, z: 264 }], { note: 'x'.repeat(300) });
-		expect(fake.treasureToasts.at(-1)).toBe(`Your treasure was lost. It is back with you. ${'x'.repeat(120)}`);
+		expect(fake.treasureToasts.at(-1)).toBe(`Your treasure fell! It is on your bar. Put it down again. ${'x'.repeat(120)}`);
 		fake.placeTreasure(264, 22, 264);
 		api().loseTreasure(0, [{ x: 264, y: 22, z: 264 }]);
-		expect(fake.treasureToasts.at(-1)).toBe('Your treasure was lost. It is back with you.');
+		expect(fake.treasureToasts.at(-1)).toBe('Your treasure fell! It is on your bar. Put it down again.');
 		fake.placeTreasure(264, 22, 264);
 		api().loseTreasure(0, [{ x: 264, y: 22, z: 264 }], { note: '' });
-		expect(fake.treasureToasts.at(-1)).toBe('Your treasure was lost. It is back with you.');
+		expect(fake.treasureToasts.at(-1)).toBe('Your treasure fell! It is on your bar. Put it down again.');
 	});
 
 	it('another player id is still refused', () => {

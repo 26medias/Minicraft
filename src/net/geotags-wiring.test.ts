@@ -37,7 +37,7 @@ describe('geotag wiring in main.ts', () => {
 	it('assigns the map tag source only inside wireMultiplayer, and the map draw reads it', () => {
 		expect(count(src, 'mpTags = ')).toBe(1);
 		expect(count(wireMultiplayerBody(), 'mpTags = ')).toBe(1);
-		expect(src).toContain('worldMap.draw({ x: player.position[0], z: player.position[2], yaw: cam.yaw }, mpMarkers?.() ?? [], mpTags?.() ?? [], mpKingdoms?.() ?? [])');
+		expect(src).toContain('worldMap.draw({ x: player.position[0], z: player.position[2], yaw: cam.yaw }, mpMarkers?.() ?? [], mpTags?.() ?? [], mpKingdoms?.() ?? [], modHost?.markers() ?? [])'); // the fifth argument is the siege's map markers (Mod API v2); solo only, modHost is null in multiplayer
 	});
 
 	// Red on: forgetting to feed the minimap, or to clear on a lost connection.

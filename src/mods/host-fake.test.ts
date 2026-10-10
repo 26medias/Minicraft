@@ -1,7 +1,7 @@
 // Mod system S6.5 (spec §7.5, §7.6): the fake host runs the shared API suite, and keeps its own promises.
 import { describe, it, expect } from 'vitest';
 import { createFakeHost, type FakeHost } from './host-fake';
-import { runApiSuite, type RigOpts, type SuiteRig } from './api-suite';
+import { runApiSuite, SUITE_V2_ROWS, type RigOpts, type SuiteRig } from './api-suite';
 import { ACTIVE_PACKS, packByName, packRecipes } from './registry';
 import { applyCraft } from '../game/craft-apply';
 import { RECIPES } from '../data/recipes.data';
@@ -18,8 +18,8 @@ export function fakeRig(opts: RigOpts = {}): SuiteRig & { fake: FakeHost } {
 		tick: (d) => hooks.tick?.(d), onBlockEdit: (e) => hooks.onBlockEdit?.(e), onTracked: (e) => hooks.onTracked?.(e),
 		onCraft: (e) => hooks.onCraft?.(e), onJoin: (p) => hooks.onJoin?.(p), onLeave: (p) => hooks.onLeave?.(p), dispose: () => hooks.dispose?.(),
 	};
-	const pack: PackDef = { ...probe, name: opts.packName ?? 'probe', rules: () => ({ init: (a) => { api = a; inits++; return instance; } }) };
-	const fake = createFakeHost({ packs: [pack], active: opts.on === false ? [] : [pack.name], seed: opts.seed, wraps: opts.wraps });
+	const pack: PackDef = { ...probe, ...SUITE_V2_ROWS, name: opts.packName ?? 'probe', rules: () => ({ init: (a) => { api = a; inits++; return instance; } }) };
+	const fake = createFakeHost({ packs: [pack], active: opts.on === false ? [] : [pack.name], seed: opts.seed, wraps: opts.wraps, boxCap: opts.boxCap });
 	if (!opts.wraps) fake.loadFlat(16, 16);
 	return {
 		fake,
@@ -44,6 +44,9 @@ export function fakeRig(opts: RigOpts = {}): SuiteRig & { fake: FakeHost } {
 		staleTreasure: (x, y, z) => { fake.treasureCell = { x, y, z }; },
 		hotbar: () => [...fake.player.hotbar],
 		setHotbar: (ids, selected = 0) => { fake.player.hotbar = [...ids]; fake.player.selected = selected; },
+		rec: fake.rec,
+		liveMobs: fake.liveMobs,
+		log: fake.log,
 		out: fake.out,
 	};
 }

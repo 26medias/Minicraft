@@ -344,6 +344,7 @@ async function main(): Promise<void> {
 		await newWorld(page, BASE);
 		check(await mcEval(page, (m) => m.mustMine), 'the world is a must-mine world');
 		check(await treasureCount(page) === 0, 'no treasure before a pack is on');
+		check(await mcEval(page, (m) => !m.modDrawing.built() && m.modHost.markers().length === 0), 'no pack on: no mob renderer is built and no map marker exists (Mod API v2 costs nothing)');
 		await page.keyboard.press('Escape');
 		await page.waitForSelector('#pause-mods');
 		const items = await page.locator('#pause-root button').evaluateAll((els) => els.map((e) => e.id));
@@ -373,6 +374,7 @@ async function main(): Promise<void> {
 		await page.click(`#mods-switch-${PACK}`);
 		await page.waitForSelector(`#mods-switch-${PACK}[data-state="on"]`);
 		check(true, 'the probe switch shows ON');
+		check(await mcEval(page, (m) => !m.modDrawing.built()), 'a pack with no mob models switched on builds no mob renderer');
 		const line = await page.locator('#mods-treasure').innerText().catch(() => '');
 		check(line.length > 0, `the treasure line shows (${JSON.stringify(line)})`);
 		const bar = await hotbar(page);
@@ -590,6 +592,69 @@ async function main(): Promise<void> {
 		check(await treasureCount(g) === 1, 'gate: the refused press granted no second treasure (the one from the first ON stays)');
 		await g.screenshot({ path: join(SCRATCH, '8-gate-greyed.png') });
 		await ctx2.close();
+
+		// ---- 7. Mod API v2 on the real renderer: the pending siege pack (its rules do nothing yet; the verbs are called the way a pack would)
+		console.log('\n== 7. Mod API v2 on the real renderer (the pending siege pack)');
+		const ctx3 = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+		const s3 = await openPage(ctx3, [new URL(BASE).origin], null);
+		await s3.addInitScript('window.__soundLog = [];');
+		await newWorld(s3, BASE);
+		const mobGroups = (page: Page) => mcEval(page, (m) => m.renderer.scene.children.filter((c: any) => String(c.name).startsWith('mob-siege:')).length as number);
+		check(await mcEval(s3, (m) => !m.modDrawing.built()), 'siege off: no mob renderer exists');
+		await openMods(s3);
+		await s3.click('#mods-switch-siege');
+		await s3.waitForSelector('#mods-switch-siege[data-state="on"]');
+		check(await mcEval(s3, (m) => m.modDrawing.built()), 'siege switched on: the mob renderer is built by the switch handler');
+		await closeMenu(s3);
+		const drawn = await mcEval(s3, async (m) => {
+			const api = m.modHost.apiOf('siege');
+			const u = '/src/mods/registry.ts';
+			const reg = await import(/* @vite-ignore */ u);
+			const models = reg.ACTIVE_PACKS.find((p: any) => p.name === 'siege').mobModels.map((d: any) => d.name) as string[];
+			const [px, py, pz] = m.player.position;
+			const ids = models.map((name, i) => api.mobs.spawn(name, px + 3 + i, py, pz + 3, { yaw: i }));
+			api.mobs.hurt(ids[0]);
+			api.markers.set('gate', { x: px + 40, z: pz, label: 'Gate', color: '#9040d0' });
+			api.fx.puff(px + 2, py + 1, pz + 2, { n: 6 });
+			api.fx.shot({ x: px, y: py + 1, z: pz }, { x: px + 5, y: py + 1, z: pz + 5 }, { speed: 8, look: 'berry' });
+			api.fx.blast(px + 4, py + 1, pz + 4, { radius: 2 });
+			api.fx.cracks('treasure', [{ x: Math.floor(px) + 2, y: Math.floor(py), z: Math.floor(pz) + 2 }], 4);
+			api.sound.play('siege_horn', px + 5, py, pz);
+			api.hud.line(0, 'A wave is coming!', { row: 'wave', big: true, color: '#ff4040' });
+			api.hud.line(0, 'Wave 1: 3 left', { row: 'count' });
+			return { models, ids };
+		});
+		check(drawn.ids.length >= 3 && drawn.ids.every((i: number) => i > 0), `every siege model spawns on the real renderer (${drawn.models.join(', ')})`);
+		await sleep(600);
+		check(await mobGroups(s3) === drawn.ids.length, `the renderer holds ${drawn.ids.length} mob groups (${await mobGroups(s3)})`);
+		// A move is drawn over 100 ms of the renderer's game clock, which only loop.onFrame's update() advances.
+		const gx = () => mcEval(s3, (m) => m.renderer.scene.children.find((c: any) => String(c.name).startsWith('mob-siege:'))?.position.x as number);
+		const x0 = await gx();
+		await mcEval(s3, (m, id) => { const a = m.modHost.apiOf('siege'); const [px, py, pz] = m.player.position; a.mobs.move(id, px + 7, py, pz + 3, 0); }, drawn.ids[0]);
+		await sleep(600);
+		const dx = (await gx()) - x0;
+		check(Math.abs(dx - 4) < 1, `a moved mob is drawn at its new place by the per-frame update (moved ${dx.toFixed(2)} blocks from the spawn at +3 to +7)`);
+		check(await mcEval(s3, (m) => m.modHost.markers().length === 1 && m.cracks.keys().some((k: string) => k.startsWith('mod:siege:treasure'))), 'one map marker and the crack group are up');
+		check(await s3.locator('#mod-hud-big').innerText().then((t) => t.includes('A wave is coming!'), () => false), 'the big text shows centre-top');
+		check((await s3.locator('#mod-hud .mod-hud-line').allInnerTexts()).some((t) => t.includes('Wave 1: 3 left')), 'the small row shows in the stack');
+		await s3.screenshot({ path: join(SCRATCH, '9-siege-drawn.png') });
+		await s3.keyboard.press('KeyM');
+		await sleep(500);
+		check(await mcEval(s3, (m) => m.map.isOpen()), 'the M map opens with a marker set');
+		await s3.screenshot({ path: join(SCRATCH, '10-siege-map.png') });
+		await s3.keyboard.press('KeyM');
+		await sleep(300);
+		const soundLog = await s3.evaluate(() => (window as any).__soundLog as string[]);
+		check(soundLog.includes('siege:siege_horn'), `the pack sound played under its packed name (${JSON.stringify(soundLog)})`);
+		await openMods(s3);
+		await s3.click('#mods-switch-siege');
+		await s3.waitForSelector('#mods-switch-siege[data-state="off"]');
+		await sleep(300);
+		check(await mobGroups(s3) === 0, 'siege switched off: every mob group is gone');
+		check(await mcEval(s3, (m) => m.modHost.markers().length === 0 && !m.cracks.keys().some((k: string) => k.startsWith('mod:siege:'))), 'siege off: the marker and the cracks are gone');
+		check(await s3.locator('#mod-hud-big').count() === 0 || (await s3.locator('#mod-hud-big').innerText()) === '', 'siege off: the big text is gone');
+		check((await s3.locator('#mod-hud .mod-hud-line').allInnerTexts()).every((t) => t === ''), 'siege off: no HUD row is left');
+		await ctx3.close();
 	} finally {
 		await browser.close().catch(() => {});
 	}

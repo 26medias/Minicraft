@@ -10,7 +10,7 @@
  */
 import { EditQueue, type QueueItem } from './edit-queue';
 import { Stepper, STEP_MS, createModStorage, seededRandom, type ApiCtx } from './api';
-import type { Cell, HudBarOpts, HudRowOpts, ModApi, ModInstance, ModPlayer, PackDef } from './types';
+import type { Cell, HudBarOpts, HudRowOpts, ModApi, ModInstance, ModMarker, ModPlayer, PackDef } from './types';
 import type { ModHost } from './host-browser';
 
 /** How a host listens to its world. */
@@ -44,6 +44,13 @@ export interface CoreEnv {
 	toast(text: string, opts?: { merge?: string }): void;
 	/** Drop the merge toasts whose key starts with `<mod>:`. */
 	clearToasts(mod: string): void;
+	/**
+	 * Takes down what a pack drew (its mobs, markers and `mod:<pack>:` cracks, spec B §4). Called when a pack stops, after the rules'
+	 * `onLeave`/`dispose` and before its HUD rows go. Absent: nothing was drawn.
+	 */
+	clearDrawn?(pack: string): void;
+	/** The live map markers of all packs on (`ModHost.markers()`). Absent: none. */
+	markers?(): readonly ModMarker[];
 	/** The mod write budget starts again (loop.beginModTick). */
 	beginTick(): void;
 	me(): ModPlayer;
@@ -95,7 +102,8 @@ class HookGuard {
 	}
 }
 
-type Running = { pack: PackDef; instance: ModInstance; guard: HookGuard; stopped: boolean };
+/** `stopped`: a hook was disabled (the pack shows its "stopped" line). `ended`: onLeave and dispose have run, once. */
+type Running = { pack: PackDef; instance: ModInstance; guard: HookGuard; stopped: boolean; ended: boolean; api: ModApi | null };
 
 export class HostCore implements ModHost {
 	readonly stats = { lastTickMs: 0 };
@@ -143,6 +151,16 @@ export class HostCore implements ModHost {
 		return this.running.map((r) => r.pack.name);
 	}
 
+	/** For tests and the dev oracle (`window.__mc`): the `ModApi` a running pack received, so a debug session can call a verb the way the pack would. */
+	apiOf(name: string): ModApi | undefined {
+		return this.running.find((r) => r.pack.name === name)?.api ?? undefined;
+	}
+
+	/** The map markers of the packs on right now. */
+	markers(): readonly ModMarker[] {
+		return this.env.markers?.() ?? [];
+	}
+
 	/** For tests: what the host holds right now. */
 	inspect(): { queue: boolean; running: string[] } {
 		return { queue: this.queue !== null, running: this.enabledPacks() };
@@ -157,7 +175,7 @@ export class HostCore implements ModHost {
 			this.queue = new EditQueue();
 			this.env.world.attach(this.queue);
 		}
-		const run: Running = { pack, instance: {}, guard: new HookGuard(pack.name, () => this.markStopped(run)), stopped: false };
+		const run: Running = { pack, instance: {}, guard: new HookGuard(pack.name, () => this.markStopped(run)), stopped: false, ended: false, api: null };
 		this.running.push(run);
 		this.env.world.setRows(this.rows());
 		let rec = this.env.store.load(pack.name);
@@ -186,6 +204,7 @@ export class HostCore implements ModHost {
 			storage: createModStorage({ get: () => rec, set: (next) => { rec = next; env.store.save(pack.name, next); } }, () => env.markDirty()),
 		};
 		const api = env.createApi(ctx);
+		run.api = api;
 		const inst = run.guard.run('init', () => pack.rules?.().init(api));
 		run.instance = inst ?? {};
 		if (inst === undefined && pack.rules !== undefined) this.markStopped(run); // init threw
@@ -196,9 +215,7 @@ export class HostCore implements ModHost {
 	private stop(name: string): void {
 		const run = this.running.find((r) => r.pack.name === name);
 		if (run === undefined) return;
-		const me = this.env.me();
-		run.guard.run('onLeave', () => run.instance.onLeave?.(me));
-		run.guard.run('dispose', () => run.instance.dispose?.());
+		this.end(run);
 		this.env.hud.clearRows?.(name);
 		this.env.hud.setLine(name, null);
 		this.env.hud.setBar(name, null);
@@ -211,9 +228,24 @@ export class HostCore implements ModHost {
 		} else this.env.world.setRows(this.rows());
 	}
 
+	/**
+	 * The first half of every way a pack stops (spec B §4), once per run: the rules' `onLeave` and `dispose` (they flush what they
+	 * hold, so they run while the pack's ports still work), then what the pack drew is taken down. A pack that crashed
+	 * (`markStopped`) has already done this, so switching it off later does it no second time.
+	 */
+	private end(run: Running): void {
+		if (run.ended) return;
+		run.ended = true;
+		const me = this.env.me();
+		run.guard.run('onLeave', () => run.instance.onLeave?.(me));
+		run.guard.run('dispose', () => run.instance.dispose?.());
+		this.env.clearDrawn?.(run.pack.name);
+	}
+
 	private markStopped(run: Running): void {
 		run.stopped = true;
 		run.guard.disableAll(); // no half-stopped pack: the other hooks must not run under a "stopped" line
+		this.end(run); // flush first, then clear mobs, markers and cracks; the HUD rows and the "stopped" line come last
 		this.env.hud.clearRows?.(run.pack.name);
 		this.env.hud.setBar(run.pack.name, null);
 		this.env.hud.setLine(run.pack.name, `${run.pack.label} stopped. Switch it off and on.`);

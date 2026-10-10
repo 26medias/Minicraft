@@ -14,6 +14,7 @@
  *   fake.step(0.1);                               // one tick (or fake.clock.advance + step)
  *   fake.out.toasts, fake.out.lines, fake.out.given, fake.mods.get()   // what the mod did
  *   fake.rec.mobs, fake.rec.fx, fake.rec.sounds, fake.rec.markers, fake.rec.hud   // what it drew, played and showed (Mod API v2)
+ *   fake.log                                       // the ordered calls a stopping pack makes (see port-recorder.ts)
  *
  * `fake.step(dt)` is the ONLY thing that advances mod time (`api.now()` is ticks x 100). `fake.clock.advance` moves only the clock that
  * times a tick (the slow-tick warning), never mod time.
@@ -24,38 +25,24 @@ import { BLOCK_BY_NAME, BLOCKS, isSolid } from '../data/blocks.data';
 import { nearImageX, worldToChunk } from '../engine/world/coords';
 import { cellInBox, playerBox } from '../game/blast-shapes';
 import { applyModGive } from '../game/craft-apply';
+import { lostText } from '../game/treasure-grant';
 import { TREASURE_ID } from '../net/kingdom-box';
 import { MOD_WRITE_CALL_MAX, MOD_WRITE_TICK_MAX, TREASURE_LOSE_MAX } from '../game/loop';
-import { createModApi, createReader, worldReads, type ApiPort } from './api';
+import { clearDrawn, createModApi, createReader, worldReads, type ApiPort } from './api';
+import { createPortRecorder } from './port-recorder';
 import { HostCore, type WorldBinding } from './host-core';
 import { createTrackedIndex, type TrackedIndex } from './tracked';
 import { feedFromWorld } from './edit-queue';
 import { ModsStore, type ModHost, type ModsState } from './host-browser';
 import { ACTIVE_PACKS } from './registry';
-import type { Cell, ModMarker, PackDef, Reader, Vec3 } from './types';
+import type { Cell, ModMarker, PackDef, Reader } from './types';
 
 const BEDROCK = BLOCK_BY_NAME['bedrock'].id, STONE = BLOCK_BY_NAME['stone'].id;
 /** The first y above the flat ground (stone up to GROUND - 1). */
 const GROUND = 20;
 
-/** What a mod asked of the mob port, in order (`fake.rec.mobs`). */
-export type MobCall =
-	| { op: 'spawn'; id: number; pack: string; model: string; x: number; y: number; z: number; yaw: number }
-	| { op: 'move'; id: number; x: number; y: number; z: number; yaw: number }
-	| { op: 'hurt'; id: number }
-	| { op: 'remove'; id: number; how: 'puff' | 'silent' }
-	| { op: 'clear' };
-/** What a mod asked of the effects port (`fake.rec.fx`). `cracks` keys are `mod:<pack>:<key>`. */
-export type FxCall =
-	| { op: 'shot'; pack: string; from: Vec3; to: Vec3; speed: number; look: string; arc?: number }
-	| { op: 'puff'; x: number; y: number; z: number; color?: number; n?: number }
-	| { op: 'blast'; x: number; y: number; z: number; radius?: number }
-	| { op: 'cracks'; key: string; cells: readonly Cell[] | null; stage: number };
-export type SoundCall = { pack: string; name: string; at: Vec3 | null; gain?: number };
-/** One HUD row as the mod left it: the line and the bar of the row `<mod>:<row>`. */
-export type HudRowState = { text: string | null; bar: number | null; color?: string; barColor?: string; big?: boolean };
-/** A mob that is alive in the fake (spawned, not removed, not cleared). */
-export type LiveMob = { id: number; pack: string; model: string; x: number; y: number; z: number; yaw: number; hurts: number };
+// The recorded call types live in port-recorder.ts; they are re-exported here because tests import them from the fake host.
+export type { MobCall, FxCall, SoundCall, HudRowState, LiveMob } from './port-recorder';
 
 export type FakeOpts = {
 	/** Storage and the enabled list a world would load with (the mods record of a save). */
@@ -94,26 +81,18 @@ export class FakeHost implements ModHost {
 		dirty: 0,
 		enabled: [] as [string, boolean][],
 	};
+	private readonly recorder: ReturnType<typeof createPortRecorder>;
 	/** Everything the mod drew, played and showed through the Mod API v2 ports, in call order (tests read it; nothing is drawn or played). */
-	readonly rec = {
-		mobs: [] as MobCall[],
-		fx: [] as FxCall[],
-		sounds: [] as SoundCall[],
-		/** Live markers by key `<pack>:<key>`. */
-		markers: new Map<string, ModMarker>(),
-		/** Live HUD rows by key `<mod>:<row>` ('main' too). A row with no text and no bar is removed. */
-		hud: new Map<string, HudRowState>(),
-	};
+	readonly rec: ReturnType<typeof createPortRecorder>['rec'];
 	/** The mobs alive now, by id. */
-	readonly liveMobs = new Map<number, LiveMob>();
+	readonly liveMobs: ReturnType<typeof createPortRecorder>['liveMobs'];
+	/** The ordered calls a stopping pack makes: the mobs, markers and cracks taken down, the HUD rows and lines (port-recorder.ts). */
+	readonly log: string[];
 	/** The solo treasure (S7), the way GameLoop keeps it: the placed cell (canonical x), null while it is in the bag. */
 	treasureCell: Cell | null = null;
 	/** What the engine told the player about the treasure (main.ts shows these as toasts; they are not the mod's). */
 	readonly treasureToasts: string[] = [];
 	private modWrites = 0;
-	private nextMob = 0;
-	private readonly boxCap: number;
-	private readonly packs: readonly PackDef[];
 	private listeners = 0;
 	private offFeed: (() => void) | null = null;
 	private index: TrackedIndex | null = null;
@@ -122,8 +101,10 @@ export class FakeHost implements ModHost {
 	constructor(opts: FakeOpts = {}) {
 		const { packs = ACTIVE_PACKS, active = [], seed = 1, wraps = false, playerName = 'Player' } = opts;
 		this.name = playerName;
-		this.packs = packs;
-		this.boxCap = opts.boxCap ?? 260;
+		this.recorder = createPortRecorder({ packs, boxCap: opts.boxCap ?? 260 });
+		this.rec = this.recorder.rec;
+		this.liveMobs = this.recorder.liveMobs;
+		this.log = this.recorder.log;
 		this.world = wraps ? new World(seed, { height: 256, genVersion: 3, saveVersion: 3 }) : new World(seed);
 		// Count the live edit listeners (the zero-cost rule: none while no pack is on).
 		const add = this.world.addEditListener.bind(this.world);
@@ -161,16 +142,14 @@ export class FakeHost implements ModHost {
 				setEnabled: (p, on) => { this.out.enabled.push([p, on]); store.setEnabled(p, on); },
 			},
 			hud: {
-				setLine: (m, t) => { this.out.lines.set(m, t); },
-				setBar: (m, f) => { this.out.bars.set(m, f); },
-				row: {
-					line: (m, row, text, o) => this.hudRow(m, row, (r) => ({ ...r, text, color: o.color, big: o.big })),
-					bar: (m, row, f, o) => this.hudRow(m, row, (r) => ({ ...r, bar: f, barColor: o.color })),
-				},
-				clearRows: (m) => { for (const k of [...this.rec.hud.keys()]) if (k.startsWith(`${m}:`)) this.rec.hud.delete(k); },
+				setLine: (m, t) => { this.log.push(`hud.setLine:${m}:${t}`); this.out.lines.set(m, t); },
+				setBar: (m, f) => { this.log.push(`hud.setBar:${m}:${f}`); this.out.bars.set(m, f); },
+				...this.recorder.hud,
 			},
 			toast: (text, o) => { this.out.toasts.push(o?.merge === undefined ? { text } : { text, merge: o.merge }); },
 			clearToasts: (m) => { this.out.clearedToasts.push(m); },
+			clearDrawn: (pack) => clearDrawn(pack, port, this.recorder.markers),
+			markers: () => [...this.rec.markers.values()],
 			beginTick: () => { this.modWrites = 0; },
 			me: () => ({ id: 0, key: this.name, name: this.name, x: this.world.canonX(this.player.x), y: this.player.y, z: this.player.z }),
 			world: binding,
@@ -184,6 +163,7 @@ export class FakeHost implements ModHost {
 	notifyCraft(playerId: number, recipeId: string, kind: 'block' | 'pickaxe' | 'research'): void { this.core.notifyCraft(playerId, recipeId, kind); }
 	dispose(): void { this.core.dispose(); }
 	enabledPacks(): string[] { return this.core.enabledPacks(); }
+	markers(): readonly ModMarker[] { return this.core.markers(); }
 	get stats(): { lastTickMs: number } { return this.core.stats; }
 
 	// ---- the world, as a test sets it up ----
@@ -200,23 +180,6 @@ export class FakeHost implements ModHost {
 	/** The read-only API over this world (what the navigator takes): the same reads a mod gets. */
 	reader(): Reader {
 		return createReader(worldReads(this.world));
-	}
-
-	private hudRow(mod: string, row: string, change: (r: HudRowState) => HudRowState): void {
-		const key = `${mod}:${row}`;
-		const next = change(this.rec.hud.get(key) ?? { text: null, bar: null });
-		const clean: HudRowState = { text: next.text, bar: next.bar };
-		if (next.color !== undefined) clean.color = next.color;
-		if (next.barColor !== undefined) clean.barColor = next.barColor;
-		if (next.big === true) clean.big = true;
-		if (clean.text === null && clean.bar === null) this.rec.hud.delete(key);
-		else this.rec.hud.set(key, clean);
-	}
-
-	private liveBoxes(): number {
-		let n = 0;
-		for (const m of this.liveMobs.values()) n += this.packs.find((p) => p.name === m.pack)?.mobModels.find((d) => d.name === m.model)?.boxes.length ?? 0;
-		return n;
 	}
 
 	/** The block at a cell as the engine sees it (generates nothing: -1 for an unloaded chunk). */
@@ -266,51 +229,8 @@ export class FakeHost implements ModHost {
 			},
 			treasure: () => (this.treasureCell === null ? null : { ...this.treasureCell }),
 			loseTreasure: (_playerId, cells, note) => this.loseCells(cells, note),
-			mobs: {
-				spawn: (pack, model, x, y, z, yaw) => {
-					const boxes = this.packs.find((p) => p.name === pack)?.mobModels.find((d) => d.name === model)?.boxes.length ?? 0;
-					if (this.liveBoxes() + boxes > this.boxCap) return -1;
-					const id = this.nextMob++;
-					this.liveMobs.set(id, { id, pack, model, x, y, z, yaw, hurts: 0 });
-					this.rec.mobs.push({ op: 'spawn', id, pack, model, x, y, z, yaw });
-					return id;
-				},
-				move: (id, x, y, z, yaw) => {
-					const m = this.liveMobs.get(id);
-					if (m === undefined) return;
-					Object.assign(m, { x, y, z, yaw });
-					this.rec.mobs.push({ op: 'move', id, x, y, z, yaw });
-				},
-				hurt: (id) => {
-					const m = this.liveMobs.get(id);
-					if (m === undefined) return;
-					m.hurts++;
-					this.rec.mobs.push({ op: 'hurt', id });
-				},
-				remove: (id, how) => {
-					if (!this.liveMobs.delete(id)) return;
-					this.rec.mobs.push({ op: 'remove', id, how });
-				},
-				clear: () => {
-					this.liveMobs.clear();
-					this.rec.mobs.push({ op: 'clear' });
-				},
-			},
-			fx: {
-				shot: (pack, from, to, o) => { this.rec.fx.push({ op: 'shot', pack, from, to, speed: o.speed, look: o.look, ...(o.arc !== undefined ? { arc: o.arc } : {}) }); },
-				puff: (x, y, z, o) => { this.rec.fx.push({ op: 'puff', x, y, z, ...o }); },
-				blast: (x, y, z, radius) => { this.rec.fx.push({ op: 'blast', x, y, z, ...(radius !== undefined ? { radius } : {}) }); },
-				cracks: (key, cells, stage) => { this.rec.fx.push({ op: 'cracks', key, cells, stage }); },
-			},
-			sound: {
-				play: (pack, name, at, gain) => { this.rec.sounds.push({ pack, name, at, ...(gain !== undefined ? { gain } : {}) }); },
-			},
-			markers: {
-				set: (key, marker) => {
-					if (marker === null) this.rec.markers.delete(key);
-					else this.rec.markers.set(key, marker);
-				},
-			},
+			...this.recorder.ports,
+			markers: this.recorder.markers,
 		};
 	}
 
@@ -337,7 +257,7 @@ export class FakeHost implements ModHost {
 		for (const c of cells) if (c !== null && typeof c === 'object') this.writeOne(c.x, c.y, c.z, 0, t);
 		this.treasureCell = null;
 		this.player.inventory.treasure_block = 1;
-		this.treasureToasts.push(note === undefined ? 'Your treasure was lost. It is back with you.' : `Your treasure was lost. It is back with you. ${note}`);
+		this.treasureToasts.push(lostText(true, '', note)); // the fake has no bar to run out of: the block is simply back
 		this.out.dirty++;
 		return true;
 	}

@@ -13,9 +13,27 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { BLOCK_BY_NAME } from '../data/blocks.data';
-import type { ModApi, ModInstance, ModPlayer, BlockEdit, EditKind } from './types';
+import type { ModApi, ModInstance, ModPlayer, BlockEdit, EditKind, MobModelDef, PackDef } from './types';
 import type { ModHost } from './host-browser';
 import type { HostCore } from './host-core';
+import type { PortRecorder } from './port-recorder';
+
+// The Mod API v2 rows every suite pack carries (the rigs add them to the probe pack): two models of 4 and 1 boxes, a look and a sound.
+const SUITE_ZED: MobModelDef = {
+	name: 'zed', scale: 1,
+	boxes: [
+		{ role: 'body', size: [8, 12, 4], pos: [0, 12, 0], color: 0x40a040 },
+		{ role: 'head', size: [8, 8, 8], pos: [0, 24, 0], color: 0x60c060 },
+		{ role: 'legL', size: [4, 12, 4], pos: [-2, 0, 0], color: 0x205020 },
+		{ role: 'legR', size: [4, 12, 4], pos: [2, 0, 0], color: 0x205020 },
+	],
+};
+const SUITE_BEAM: MobModelDef = { name: 'beam', scale: 1, fog: false, boxes: [{ role: 'static', size: [2, 384, 2], pos: [0, 0, 0], color: 0x9040d0 }] };
+export const SUITE_V2_ROWS: Pick<PackDef, 'mobModels' | 'projectiles' | 'sounds'> = {
+	mobModels: [SUITE_ZED, SUITE_BEAM],
+	projectiles: [{ name: 'pebble', size: 0.12, color: 0x888888 }],
+	sounds: [{ name: 'pop', segments: [{ wave: 'noise', f0: 400, dur: 0.1, gain: 0.5 }] }],
+};
 
 export type RigOpts = {
 	seed?: number;
@@ -25,6 +43,8 @@ export type RigOpts = {
 	wraps?: boolean;
 	/** Start with the pack switched on (default true). */
 	on?: boolean;
+	/** The most drawn boxes alive at once (the real renderer's 260, ruling B8). Default 260. */
+	boxCap?: number;
 };
 
 export interface SuiteRig {
@@ -62,6 +82,11 @@ export interface SuiteRig {
 	/** The hotbar (block ids, 0 = empty slot) and the selected slot. */
 	hotbar(): number[];
 	setHotbar(ids: number[], selected?: number): void;
+	/** Everything the mod drew, played and showed through the Mod API v2 ports, in call order: the same recorder on both hosts (port-recorder.ts). */
+	readonly rec: PortRecorder['rec'];
+	readonly liveMobs: PortRecorder['liveMobs'];
+	/** The ordered calls a stopping pack makes (port-recorder.ts); a test may add its own entries, such as the hooks it runs. */
+	readonly log: string[];
 	readonly out: {
 		given: { item: string; count: number; hotbar: boolean }[];
 		toasts: { text: string; merge?: string }[];
@@ -401,7 +426,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(api.count(0, 'treasure_block')).toBe(1);
 			const toasts = rig.treasureToasts();
 			expect(toasts).toHaveLength(1);
-			expect(toasts[0]).toContain('lost');
+			expect(toasts[0]).toBe('Your treasure fell! It is on your bar. Put it down again.');
 			expect(rig.out.dirty).toBeGreaterThan(0);
 		});
 
@@ -907,9 +932,9 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect([edits.length, tracked.length]).toEqual(heard);
 			expect(crafts).toEqual(['before']);
 			expect(ticks).toBe(5);
-			expect(ends).toEqual([]);
+			expect(ends).toEqual(['leave', 'dispose']); // a crashed pack flushes at once (spec B §4: onLeave and dispose first, then what it drew is cleared)
 			rig.host.setPackEnabled('probe', false);
-			expect(ends).toEqual(['leave', 'dispose']); // the cleanup hooks still run when the player switches it off
+			expect(ends).toEqual(['leave', 'dispose']); // and switching it off later does not run them a second time
 			rig.hooks.tick = () => { ticks++; };
 			rig.host.setPackEnabled('probe', true);
 			expect(rig.inits()).toBe(2);
@@ -927,6 +952,232 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			rig.hooks.onJoin = () => { throw new Error('boom'); };
 			expect(() => rig.host.setPackEnabled('probe', true)).not.toThrow();
 			expect(() => frames(rig, 3)).not.toThrow();
+		});
+	});
+
+	describe(`${label}: Mod API v2 (drawn mobs, effects, sound, markers, HUD rows)`, () => {
+		const at = { x: 260.5, y: 21, z: 260.5 };
+
+		it('mobs: spawn gives an id and records the pose (yaw defaults to 0); move, hurt and remove act on that mob; clear takes down this pack\'s mobs', () => {
+			const rig = makeRig(), api = rig.api();
+			const a = api.mobs.spawn('zed', at.x, at.y, at.z, { yaw: 1.5 });
+			const b = api.mobs.spawn('zed', at.x + 2, at.y, at.z);
+			expect(a).toBeGreaterThanOrEqual(0);
+			expect(b).not.toBe(a);
+			api.mobs.move(a, at.x + 1, at.y, at.z, 3);
+			api.mobs.hurt(a);
+			api.mobs.remove(b, 'silent');
+			expect(rig.rec.mobs).toEqual([
+				{ op: 'spawn', id: a, pack: 'probe', model: 'zed', x: at.x, y: at.y, z: at.z, yaw: 1.5 },
+				{ op: 'spawn', id: b, pack: 'probe', model: 'zed', x: at.x + 2, y: at.y, z: at.z, yaw: 0 },
+				{ op: 'move', id: a, x: at.x + 1, y: at.y, z: at.z, yaw: 3 },
+				{ op: 'hurt', id: a },
+				{ op: 'remove', id: b, how: 'silent' },
+			]);
+			expect([...rig.liveMobs.keys()]).toEqual([a]);
+			api.mobs.clear();
+			expect(rig.liveMobs.size).toBe(0);
+			expect(rig.rec.mobs.at(-1)).toEqual({ op: 'clear', pack: 'probe' });
+		});
+
+		it('mobs: an unknown model and a non-finite position give -1 and reach no port; a bad `how` means puff', () => {
+			const rig = makeRig(), api = rig.api();
+			expect(api.mobs.spawn('nope', at.x, at.y, at.z)).toBe(-1);
+			expect(api.mobs.spawn('zed', NaN, at.y, at.z)).toBe(-1);
+			expect(rig.rec.mobs).toEqual([]);
+			const id = api.mobs.spawn('zed', at.x, at.y, at.z);
+			api.mobs.remove(id, 'bang' as 'puff');
+			expect(rig.rec.mobs.at(-1)).toEqual({ op: 'remove', id, how: 'puff' });
+		});
+
+		it('mobs: spawn is -1 over the box cap and works again after a remove', () => {
+			const rig = makeRig({ boxCap: 9 }), api = rig.api(); // zed = 4 boxes, beam = 1: two zeds and a beam fill it
+			const a = api.mobs.spawn('zed', at.x, at.y, at.z);
+			api.mobs.spawn('zed', at.x + 1, at.y, at.z);
+			api.mobs.spawn('beam', at.x + 2, at.y, at.z);
+			expect(api.mobs.spawn('zed', at.x + 3, at.y, at.z)).toBe(-1);
+			expect(api.mobs.spawn('beam', at.x + 3, at.y, at.z)).toBe(-1);
+			api.mobs.remove(a, 'puff');
+			expect(api.mobs.spawn('zed', at.x + 3, at.y, at.z)).toBeGreaterThanOrEqual(0);
+		});
+
+		it('mobs: on a planet world x is canonical for spawn and move', () => {
+			const rig = makeRig({ wraps: true }), api = rig.api();
+			const wrapped = api.canonX(-3);
+			expect(wrapped).toBeGreaterThan(400);
+			const id = api.mobs.spawn('zed', -3, 70, 5);
+			api.mobs.move(id, -2.5, 70, 5, 0);
+			expect(rig.rec.mobs[0]).toMatchObject({ op: 'spawn', x: wrapped });
+			expect(rig.rec.mobs[1]).toMatchObject({ op: 'move', x: wrapped + 0.5 });
+		});
+
+		it('fx: shot carries pack, look and speed (arc only when given); a look this pack lacks and a non-finite point are dropped', () => {
+			const rig = makeRig(), api = rig.api();
+			const a = { x: 1, y: 2, z: 3 }, b = { x: 4, y: 5, z: 6 };
+			api.fx.shot(a, b, { speed: 18, look: 'pebble' });
+			api.fx.shot(a, b, { speed: 18, look: 'pebble', arc: 4 });
+			api.fx.shot(a, b, { speed: 18, look: 'cannonball' });
+			api.fx.shot(a, { ...b, y: NaN }, { speed: 18, look: 'pebble' });
+			expect(rig.rec.fx).toEqual([
+				{ op: 'shot', pack: 'probe', from: a, to: b, speed: 18, look: 'pebble' },
+				{ op: 'shot', pack: 'probe', from: a, to: b, speed: 18, look: 'pebble', arc: 4 },
+			]);
+		});
+
+		it('fx: puff and blast pass their options (color, n, radius only when given); a bad point is dropped', () => {
+			const rig = makeRig(), api = rig.api();
+			api.fx.puff(5, 30, 5, { color: 0xff0000, n: 6 });
+			api.fx.puff(5, 30, 5);
+			api.fx.blast(5, 30, 5, { radius: 3 });
+			api.fx.blast(5, 30, 5);
+			api.fx.blast(NaN, 30, 5);
+			expect(rig.rec.fx).toEqual([
+				{ op: 'puff', x: 5, y: 30, z: 5, color: 0xff0000, n: 6 },
+				{ op: 'puff', x: 5, y: 30, z: 5 },
+				{ op: 'blast', x: 5, y: 30, z: 5, radius: 3 },
+				{ op: 'blast', x: 5, y: 30, z: 5 },
+			]);
+		});
+
+		it('fx: cracks are keyed mod:<pack>:<key>, the stage is clamped to 0..9, null clears, a bad key is dropped', () => {
+			const rig = makeRig(), api = rig.api();
+			api.fx.cracks('treasure', [{ x: 264, y: 22, z: 264 }], 14);
+			api.fx.cracks('treasure', [{ x: 264, y: 22, z: 264 }], -2);
+			api.fx.cracks('treasure', null, 0);
+			api.fx.cracks('bad key!', null, 0);
+			expect(rig.rec.fx).toEqual([
+				{ op: 'cracks', key: 'mod:probe:treasure', cells: [{ x: 264, y: 22, z: 264 }], stage: 9 },
+				{ op: 'cracks', key: 'mod:probe:treasure', cells: [{ x: 264, y: 22, z: 264 }], stage: 0 },
+				{ op: 'cracks', key: 'mod:probe:treasure', cells: null, stage: 0 },
+			]);
+		});
+
+		it('sound: a row of this pack or tnt plays (positional: canonical point, gain clamped to 0..1); any other name is dropped', () => {
+			const rig = makeRig(), api = rig.api();
+			api.sound.play('pop');
+			api.sound.play('pop', 5, 30, 5, { gain: 7 });
+			api.sound.play('tnt', 5, 30, 5, { gain: 0.25 });
+			api.sound.play('mystery', 5, 30, 5);
+			api.sound.play('pop', 5, NaN, 5);
+			expect(rig.rec.sounds).toEqual([
+				{ pack: 'probe', name: 'pop', at: null },
+				{ pack: 'probe', name: 'pop', at: { x: 5, y: 30, z: 5 }, gain: 1 },
+				{ pack: 'probe', name: 'tnt', at: { x: 5, y: 30, z: 5 }, gain: 0.25 },
+				{ pack: 'probe', name: 'pop', at: null },
+			]);
+		});
+
+		it('markers: set keys the marker <pack>:<key> and the host reports it for the map; the label is cut, a bad colour is white, null removes', () => {
+			const rig = makeRig({ wraps: true }), api = rig.api();
+			api.markers.set('gate0', { x: -1, z: 5, label: 'Gate', color: '#9040d0' });
+			api.markers.set('gate1', { x: 7, z: 5, label: 'A very long label that goes on and on', color: 'purple' });
+			api.markers.set('bad key', { x: 7, z: 5, label: 'x', color: '#000000' });
+			api.markers.set('gate2', { x: NaN, z: 5, label: 'x', color: '#000000' });
+			expect([...rig.rec.markers.keys()]).toEqual(['probe:gate0', 'probe:gate1']);
+			expect(rig.host.markers()).toEqual([
+				{ x: api.canonX(-1), z: 5, label: 'Gate', color: '#9040d0' },
+				{ x: 7, z: 5, label: 'A very long label that g', color: '#ffffff' },
+			]);
+			api.markers.set('gate0', null);
+			expect(rig.host.markers().map((m) => m.label)).toEqual(['A very long label that g']);
+		});
+
+		it('hud rows: main is the v1 line and bar; another row has its own line, bar, colour and big; a plain call clears the colour; a row with nothing is removed', () => {
+			const rig = makeRig(), api = rig.api();
+			api.hud.line(0, 'Hello');
+			api.hud.bar(0, 0.5);
+			api.hud.line(0, 'A wave is coming!', { row: 'wave', big: true, color: '#ff4040' });
+			api.hud.bar(0, 2, { row: 'attack', color: '#ff0000' });
+			expect(rig.out.lines.get('probe')).toBe('Hello');
+			expect(rig.out.bars.get('probe')).toBe(0.5);
+			expect(rig.out.lines.has('wave')).toBe(false);
+			expect([...rig.rec.hud.entries()]).toEqual([
+				['probe:main', { text: 'Hello', bar: 0.5 }],
+				['probe:wave', { text: 'A wave is coming!', bar: null, color: '#ff4040', big: true }],
+				['probe:attack', { text: null, bar: 1, barColor: '#ff0000' }],
+			]);
+			api.hud.line(0, 'Wave 1: 3 left', { row: 'wave' });
+			expect(rig.rec.hud.get('probe:wave')).toEqual({ text: 'Wave 1: 3 left', bar: null });
+			api.hud.line(0, null, { row: 'wave' });
+			expect(rig.rec.hud.has('probe:wave')).toBe(false);
+		});
+
+		it('loseTreasure with a note: the engine\'s one toast ends with the note (cut at 120 characters); no note, no extra text', () => {
+			const rig = makeRig(), api = rig.api();
+			const cell = { x: 264, y: 22, z: 264 };
+			rig.placeTreasure(cell.x, cell.y, cell.z);
+			expect(api.loseTreasure(0, [cell], { note: 'Next time it can break blocks near it.' })).toBe(true);
+			expect(rig.treasureToasts().at(-1)).toBe('Your treasure fell! It is on your bar. Put it down again. Next time it can break blocks near it.');
+			rig.placeTreasure(cell.x, cell.y, cell.z);
+			api.loseTreasure(0, [cell], { note: 'x'.repeat(300) });
+			expect(rig.treasureToasts().at(-1)).toBe(`Your treasure fell! It is on your bar. Put it down again. ${'x'.repeat(120)}`);
+			rig.placeTreasure(cell.x, cell.y, cell.z);
+			api.loseTreasure(0, [cell]);
+			expect(rig.treasureToasts().at(-1)).toBe('Your treasure fell! It is on your bar. Put it down again.');
+		});
+
+		/** A pack that has drawn everything: a mob, a marker, a crack group, a main line and bar and two more rows; the hooks log their calls. */
+		const drawEverything = (rig: SuiteRig) => {
+			const api = rig.api();
+			api.mobs.spawn('zed', at.x, at.y, at.z);
+			api.markers.set('gate', { x: 5, z: 6, label: 'Gate', color: '#9040d0' });
+			api.fx.cracks('treasure', [{ x: 264, y: 22, z: 264 }], 3);
+			api.hud.line(0, 'Hello');
+			api.hud.line(0, 'Wave 3: 7 left', { row: 'wave' });
+			api.hud.bar(0, 0.5, { row: 'attack' });
+			rig.hooks.onLeave = () => { rig.log.push('rules.onLeave'); rig.api().storage.set('flushed', true); };
+			rig.hooks.dispose = () => { rig.log.push('rules.dispose'); };
+			rig.log.length = 0;
+		};
+		const nothingLeft = (rig: SuiteRig) => {
+			expect(rig.liveMobs.size).toBe(0);
+			expect(rig.host.markers()).toEqual([]);
+			expect(rig.rec.markers.size).toBe(0);
+			expect(rig.rec.fx.at(-1)).toEqual({ op: 'clearCracks', prefix: 'mod:probe:' });
+			expect(rig.rec.hud.size).toBe(0);
+		};
+
+		it('cleanup, pack switched off: the rules flush first (onLeave, dispose), then mobs, markers, cracks, then every HUD row, then the lines clear', () => {
+			const rig = makeRig();
+			drawEverything(rig);
+			rig.host.setPackEnabled('probe', false);
+			expect(rig.log).toEqual([
+				'rules.onLeave', 'rules.dispose',
+				'mobs.clear:probe', 'markers.remove:probe:gate', 'cracks.clear:mod:probe:',
+				'hud.clearRows:probe', 'hud.setLine:probe:null', 'hud.setBar:probe:null',
+			]);
+			nothingLeft(rig);
+		});
+
+		it('cleanup, world ends (host.dispose): the same order, and the pack stays in the enabled list', () => {
+			const rig = makeRig();
+			drawEverything(rig);
+			rig.host.dispose();
+			expect(rig.log).toEqual([
+				'rules.onLeave', 'rules.dispose',
+				'mobs.clear:probe', 'markers.remove:probe:gate', 'cracks.clear:mod:probe:',
+				'hud.clearRows:probe', 'hud.setLine:probe:null', 'hud.setBar:probe:null',
+			]);
+			nothingLeft(rig);
+			expect(rig.out.enabled).toEqual([]); // leaving a world is not a switch-off
+		});
+
+		it('cleanup, a crashed pack (5 throws): the rules flush first, what it drew goes, all rows go, and the "stopped" line comes LAST; switching it off later clears the lines and does not flush again', () => {
+			vi.spyOn(console, 'error').mockImplementation(() => {});
+			const rig = makeRig();
+			drawEverything(rig);
+			rig.hooks.tick = () => { throw new Error('boom'); };
+			frames(rig, 5);
+			expect(rig.log).toEqual([
+				'rules.onLeave', 'rules.dispose',
+				'mobs.clear:probe', 'markers.remove:probe:gate', 'cracks.clear:mod:probe:',
+				'hud.clearRows:probe', 'hud.setBar:probe:null', 'hud.setLine:probe:Probe stopped. Switch it off and on.',
+			]);
+			nothingLeft(rig);
+			expect(rig.api().storage.get('flushed')).toBe(true);
+			rig.log.length = 0;
+			rig.host.setPackEnabled('probe', false);
+			expect(rig.log).toEqual(['hud.clearRows:probe', 'hud.setLine:probe:null', 'hud.setBar:probe:null']);
 		});
 	});
 }

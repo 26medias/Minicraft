@@ -187,7 +187,8 @@ export interface ApiPort {
 		move(id: number, x: number, y: number, z: number, yaw: number): void;
 		hurt(id: number): void;
 		remove(id: number, how: 'puff' | 'silent'): void;
-		clear(): void;
+		/** Takes down every mob of `pack` (`mobs.clear()` of that pack, and the host's cleanup when the pack stops). */
+		clear(pack: string): void;
 	};
 	fx?: {
 		shot(pack: string, from: Vec3, to: Vec3, opts: { speed: number; look: string; arc?: number }): void;
@@ -195,6 +196,8 @@ export interface ApiPort {
 		blast(x: number, y: number, z: number, radius: number | undefined): void;
 		/** `key` is already `mod:<pack>:<key>`. */
 		cracks(key: string, cells: readonly Cell[] | null, stage: number): void;
+		/** Takes down every crack group whose key starts with `prefix` (`mod:<pack>:`; the host's cleanup when the pack stops). */
+		clearCracks(prefix: string): void;
 	};
 	/** `pack` resolves the name against that pack's `SoundDef` rows (and `tnt`). */
 	sound?: { play(pack: string, name: string, at: Vec3 | null, gain: number | undefined): void };
@@ -274,6 +277,35 @@ export function createReader(port: Pick<ApiPort, 'height' | 'canonX' | 'dx' | 'r
 	};
 }
 
+/**
+ * The marker port over a Map keyed `<pack>:<key>`, shared by both hosts: the browser host keeps the live markers for the M map
+ * (`ModHost.markers()`), the fake host records them. `clear(pack)` drops every marker of one pack (the prefix includes the colon,
+ * so pack `fix` never touches pack `fixer`). `onSet` hears every change, `null` for a removal.
+ */
+export function markerPort(map: Map<string, ModMarker>, onSet?: (key: string, marker: ModMarker | null) => void) {
+	const set = (key: string, marker: ModMarker | null): void => {
+		if (marker === null) map.delete(key);
+		else map.set(key, marker);
+		onSet?.(key, marker);
+	};
+	return {
+		set,
+		clear(pack: string): void {
+			for (const key of [...map.keys()]) if (key.startsWith(`${pack}:`)) set(key, null);
+		},
+	};
+}
+
+/**
+ * Takes down what a pack drew, in the order of spec B §4: its mobs, its markers, its `mod:<pack>:` cracks. Both hosts call it when a
+ * pack stops (switched off, crashed, or the world ends), after the rules' `onLeave`/`dispose` and before the HUD rows go.
+ */
+export function clearDrawn(pack: string, ports: Pick<ApiPort, 'mobs' | 'fx'>, markers: { clear(pack: string): void }): void {
+	ports.mobs?.clear(pack);
+	markers.clear(pack);
+	ports.fx?.clearCracks(`mod:${pack}:`);
+}
+
 export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
 	const me = (): ModPlayer => {
 		const p = port.player();
@@ -341,7 +373,7 @@ export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
 			move: (id, x, y, z, yaw) => { if (finite(x, y, z, yaw)) port.mobs?.move(id, port.canonX(x), y, z, yaw); },
 			hurt: (id) => port.mobs?.hurt(id),
 			remove: (id, how) => port.mobs?.remove(id, how === 'silent' ? 'silent' : 'puff'),
-			clear: () => port.mobs?.clear(),
+			clear: () => port.mobs?.clear(ctx.pack.name),
 		},
 		fx: {
 			shot: (from, to, opts) => {

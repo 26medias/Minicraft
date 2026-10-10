@@ -35,7 +35,7 @@ export type PackCraftTab = { id: string; title: string; iconBlock: string };
 export type MobBoxRole = 'body' | 'head' | 'armL' | 'armR' | 'legL' | 'legR' | 'leg0' | 'leg1' | 'leg2' | 'leg3' | 'leg4' | 'leg5' | 'static';
 export const MOB_BOX_ROLES: readonly MobBoxRole[] = ['body', 'head', 'armL', 'armR', 'legL', 'legR', 'leg0', 'leg1', 'leg2', 'leg3', 'leg4', 'leg5', 'static'];
 export type MobFace = 'front' | 'top' | 'side';
-/** `size`, `pos` and `pivot` are whole units of 1/16 block. `color` and `accent` are 0xRRGGBB. */
+/** `size`, `pos` and `pivot` are whole units of 1/16 block. `pos` is the BOTTOM CENTRE of the box, measured from the middle of the mob's feet (y up, front toward -z); `pivot` is a point in the same frame (a limb's default pivot is the top centre of its box). `color` and `accent` are 0xRRGGBB. */
 export type MobBox = {
 	role: MobBoxRole;
 	size: [number, number, number]; pos: [number, number, number]; pivot?: [number, number, number];

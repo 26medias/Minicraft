@@ -10,7 +10,7 @@ import { newMobAnim, stepMobAnim, limbAngle, bodyBob, type MobAnim } from './mob
  * It does not use RemotePlayers, SkinTextures or SKINS.
  *
  * Model space: units of 1/16 block times `scale`, the origin on the ground under the mob, +y up, the mob looks
- * at -z (yaw 0; yaw = atan2(-dx, -dz)), its right is +x. A box's `pos` is its CENTRE. A limb (armL, armR, legL,
+ * at -z (yaw 0; yaw = atan2(-dx, -dz)), its right is +x. A box's `pos` is the BOTTOM CENTRE of the box (so a box on the ground has pos y 0 and every number stays whole). A limb (armL, armR, legL,
  * legR, leg0..leg5) turns about its `pivot`, which defaults to the top centre of the box; `pivot` is ignored by
  * every other role. `body` and `head` dip a little while the mob walks; `static` never moves.
  *
@@ -121,7 +121,7 @@ export class MobRenderer {
 		const body = def.boxes.find((b) => b.role === 'body') ?? def.boxes[0];
 		this.models.set(def.name, {
 			def, packed, geometries: [...byKey.values()], boxGeo, map, hurtMap, normal, hurt,
-			height: def.boxes.reduce((m, b) => Math.max(m, (b.pos[1] + b.size[1] / 2) * k), 0),
+			height: def.boxes.reduce((m, b) => Math.max(m, (b.pos[1] + b.size[1]) * k), 0),
 			color: body ? body.color : 0xffffff,
 		});
 	}
@@ -287,15 +287,15 @@ export class MobRenderer {
 		mesh.frustumCulled = false;
 		mesh.name = b.role;
 		if (!LIMB_ROLES.has(b.role)) {
-			mesh.position.set(b.pos[0] * k, b.pos[1] * k, b.pos[2] * k);
+			mesh.position.set(b.pos[0] * k, (b.pos[1] + b.size[1] / 2) * k, b.pos[2] * k);
 			group.add(mesh);
 			return { role: b.role, mesh, pivot: null, baseY: mesh.position.y };
 		}
-		const pv = b.pivot ?? [b.pos[0], b.pos[1] + b.size[1] / 2, b.pos[2]];
+		const pv = b.pivot ?? [b.pos[0], b.pos[1] + b.size[1], b.pos[2]];
 		const pivot = new THREE.Object3D();
 		pivot.name = `${b.role}Pivot`;
 		pivot.position.set(pv[0] * k, pv[1] * k, pv[2] * k);
-		mesh.position.set((b.pos[0] - pv[0]) * k, (b.pos[1] - pv[1]) * k, (b.pos[2] - pv[2]) * k);
+		mesh.position.set((b.pos[0] - pv[0]) * k, (b.pos[1] + b.size[1] / 2 - pv[1]) * k, (b.pos[2] - pv[2]) * k);
 		pivot.add(mesh);
 		group.add(pivot);
 		return { role: b.role, mesh, pivot, baseY: mesh.position.y };

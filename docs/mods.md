@@ -248,6 +248,8 @@ never delivered. The queue holds 4096 items; past that the rest are dropped and 
 variant of the same row keeps the position: no event. `onCraft({ playerId, recipeId, kind })` is called at once by `main.ts`
 after `applyCraft` (`notifyCraft`), for every pack that is on. `onJoin` runs once at init for `me()`; `onLeave` and `dispose`
 run once when the pack is switched off, when it stops after a crash and when the world is left (the order is under "Mod API v2").
+`onLeave(me, why)` gets `why`: `'exit'` when the world is left (`host.dispose()`; the pack stays on in the save, so keep what a reload
+needs) and `'off'` for a switch-off or a crash (the default). The siege keeps its saved state on `'exit'` and writes `off` on `'off'`.
 
 ### Mod API v2 (spec B §4)
 

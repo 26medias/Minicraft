@@ -34,6 +34,8 @@ export type RigOpts = {
 	player?: { x?: number; y?: number; z?: number };
 	/** Called with the fake host after the chunk set is loaded and before the treasure is placed (extra chunks, terrain). */
 	load?: (fake: FakeHost) => void;
+	/** Run the pack as it ships (`pack.rules()` from rules/index.ts), not the rig's own hook wrapper. Then `siege`, `ai`, `nav` and `api` are null: read the stored record. */
+	real?: boolean;
 };
 
 export type Rig = {
@@ -77,14 +79,17 @@ export function makeRig(o: RigOpts = {}): Rig {
 					tick: () => s.tick(),
 					onBlockEdit: (e) => { hooks.edits.push(e); s.onBlockEdit(e); },
 					onCraft: (e) => s.onCraft(e),
-					onLeave: () => s.onLeave(),
+					onLeave: (_p, why) => s.onLeave(why),
 					dispose: () => s.dispose(),
 				};
 			},
 		}),
 	};
-	const mods = { enabled: ['siege'], storage: { siege: o.director === undefined ? {} : { director: o.director } } };
-	const fake = createFakeHost({ packs: [testPack], active: ['siege'], mods, seed: o.seed ?? 1, wraps: o.wraps === true, boxCap: o.boxCap });
+	const stored: Record<string, unknown> = {};
+	if (o.director !== undefined) stored['director'] = o.director;
+	if (o.real === true && o.tuning !== undefined) stored['tuning'] = o.tuning; // the real rules read the override from storage
+	const mods = { enabled: ['siege'], storage: { siege: stored } };
+	const fake = createFakeHost({ packs: [o.real === true ? siege : testPack], active: ['siege'], mods, seed: o.seed ?? 1, wraps: o.wraps === true, boxCap: o.boxCap });
 	const t = o.treasure === undefined ? ([T0.x, T0.y, T0.z] as [number, number, number]) : o.treasure;
 	const mode = o.chunks ?? 'ring';
 	if (mode === 'ring') for (let cx = 13; cx <= 19; cx++) for (let cz = 13; cz <= 19; cz++) fake.loadFlat(cx, cz);

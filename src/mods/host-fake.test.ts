@@ -16,7 +16,7 @@ export function fakeRig(opts: RigOpts = {}): SuiteRig & { fake: FakeHost } {
 	let api: ModApi | undefined, inits = 0;
 	const instance: ModInstance = {
 		tick: (d) => hooks.tick?.(d), onBlockEdit: (e) => hooks.onBlockEdit?.(e), onTracked: (e) => hooks.onTracked?.(e),
-		onCraft: (e) => hooks.onCraft?.(e), onJoin: (p) => hooks.onJoin?.(p), onLeave: (p) => hooks.onLeave?.(p), dispose: () => hooks.dispose?.(),
+		onCraft: (e) => hooks.onCraft?.(e), onJoin: (p) => hooks.onJoin?.(p), onLeave: (p, why) => hooks.onLeave?.(p, why), dispose: () => hooks.dispose?.(),
 	};
 	const pack: PackDef = { ...probe, ...SUITE_V2_ROWS, name: opts.packName ?? 'probe', rules: () => ({ init: (a) => { api = a; inits++; return instance; } }) };
 	const fake = createFakeHost({ packs: [pack], active: opts.on === false ? [] : [pack.name], seed: opts.seed, wraps: opts.wraps, boxCap: opts.boxCap });

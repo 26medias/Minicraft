@@ -25,7 +25,7 @@ vi.mock('./siege', () => ({
 			onBlockEdit: (e: unknown) => h.log.push(`siege.onBlockEdit:${JSON.stringify(e)}`),
 			onCraft: (e: unknown) => h.log.push(`siege.onCraft:${JSON.stringify(e)}`),
 			flush: () => h.log.push('siege.flush'),
-			onLeave: () => h.log.push('siege.onLeave'),
+			onLeave: (why?: string) => h.log.push(why === undefined ? 'siege.onLeave' : `siege.onLeave:${why}`),
 			dispose: () => h.log.push('siege.dispose'),
 			state: () => h.snap,
 			waveSeed: () => 0,
@@ -198,6 +198,13 @@ describe('the hooks', () => {
 		h.log.length = 0;
 		inst.dispose!();
 		expect(h.log).toEqual(['siege.dispose', 'defences.dispose']);
+	});
+
+	it("onLeave tells the siege why: a world exit ('exit') keeps the saved state, a switch-off (nothing) does not", () => {
+		const { inst } = build();
+		h.log.length = 0;
+		inst.onLeave!({ id: 0, key: 'k', name: 'n', x: 0, y: 0, z: 0 }, 'exit');
+		expect(h.log).toEqual(['siege.onLeave:exit', 'defences.onLeave']);
 	});
 
 	it('has no other hook (onTracked, onJoin): the defences read the tracked index themselves', () => {

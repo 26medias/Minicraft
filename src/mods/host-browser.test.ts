@@ -75,7 +75,7 @@ export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
 	let api: ModApi | undefined, inits = 0;
 	const instance: ModInstance = {
 		tick: (d) => hooks.tick?.(d), onBlockEdit: (e) => hooks.onBlockEdit?.(e), onTracked: (e) => hooks.onTracked?.(e),
-		onCraft: (e) => hooks.onCraft?.(e), onJoin: (p) => hooks.onJoin?.(p), onLeave: (p) => hooks.onLeave?.(p), dispose: () => hooks.dispose?.(),
+		onCraft: (e) => hooks.onCraft?.(e), onJoin: (p) => hooks.onJoin?.(p), onLeave: (p, why) => hooks.onLeave?.(p, why), dispose: () => hooks.dispose?.(),
 	};
 	const pack: PackDef = extra.pack ?? { ...probe, ...SUITE_V2_ROWS, name: opts.packName ?? 'probe', rules: () => ({ init: (a) => { api = a; inits++; return instance; } }) };
 	// The Mod API v2 ports: the recorder the fake host uses too, so the shared suite reads the same `rec` on both hosts. Its HUD rows and

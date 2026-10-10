@@ -133,13 +133,15 @@ export type BlockEdit =
 export type ModPlayer = { id: number; key: string; name: string; x: number; y: number; z: number };  // solo id 0; key = the name
 export type CraftKind = 'block' | 'pickaxe' | 'research';
 
+export type LeaveWhy = 'off' | 'exit';
 export type ModInstance = {
 	tick?(dtMs: number): void;
 	onBlockEdit?(e: BlockEdit): void;
 	onTracked?(e: { x: number; y: number; z: number; id: number; added: boolean }): void;   // a position enters or leaves the set
 	onCraft?(e: { playerId: number; recipeId: string; kind: CraftKind }): void;
 	onJoin?(p: ModPlayer): void;       // solo: once at init for me()
-	onLeave?(p: ModPlayer): void;
+	/** `why`: 'exit' = the player leaves the world (the pack stays on in the save; keep what a reload needs); 'off' = the pack is switched off or stopped (clean up for good). Default 'off'. */
+	onLeave?(p: ModPlayer, why?: LeaveWhy): void;
 	dispose?(): void;                  // the host also clears this mod's HUD line, bar and merge-toasts
 };
 export type ModRules = { init(api: ModApi): ModInstance };

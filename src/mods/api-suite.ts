@@ -828,6 +828,21 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.host.enabledPacks()).toEqual(['probe']);
 		});
 
+		it("onLeave is told why: 'exit' for a world exit (host.dispose), 'off' for a switch-off and for a crashed pack", () => {
+			vi.spyOn(console, 'error').mockImplementation(() => {});
+			const why = (act: (rig: ReturnType<typeof makeRig>) => void, setup?: (rig: ReturnType<typeof makeRig>) => void): unknown[] => {
+				const rig = makeRig();
+				const seen: unknown[] = [];
+				rig.hooks.onLeave = (_p: unknown, w?: unknown) => { seen.push(w); };
+				setup?.(rig);
+				act(rig);
+				return seen;
+			};
+			expect(why((rig) => rig.host.dispose())).toEqual(['exit']);
+			expect(why((rig) => rig.host.setPackEnabled('probe', false))).toEqual(['off']);
+			expect(why((rig) => frames(rig, 2), (rig) => { rig.hooks.tick = () => { throw new Error('boom'); }; frames(rig, 6); })).toEqual(['off']);
+		});
+
 		it('dispose() ends the pack without touching the enabled list (leaving a world is not a switch-off)', () => {
 			const rig = makeRig();
 			rig.host.dispose();

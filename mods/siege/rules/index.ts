@@ -51,8 +51,8 @@ export function siegeRules(): ModRules {
 				onCraft(e) {
 					siege.onCraft(e);
 				},
-				onLeave() {
-					siege.onLeave();
+				onLeave(_p, why) {
+					siege.onLeave(why);
 					defences.onLeave();
 				},
 				dispose() {

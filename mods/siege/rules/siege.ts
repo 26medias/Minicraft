@@ -17,7 +17,7 @@
  * It owns the storage key `director`, the HUD rows `wave` and `attack`, the map markers `treasure` and `gate0..2`, the crack group `treasure`
  * and the gate models. It never touches the `ammo` key, the defences or the drops.
  */
-import type { BlockEdit, CraftKind, ModApi } from '../../../src/mods/types';
+import type { BlockEdit, CraftKind, LeaveWhy, ModApi } from '../../../src/mods/types';
 import type { Tuning } from '../tuning';
 import { Cells } from './cells';
 import { Director, type DirectorSnapshot } from './director';
@@ -33,8 +33,8 @@ export type Siege = {
 	onCraft(e: { playerId: number; recipeId: string; kind: CraftKind }): void;
 	/** Writes the director record again if the last write failed. */
 	flush(): void;
-	/** The player leaves or the pack goes off: flush, take the wave and its drawings down, state -> off. Same as `dispose`. */
-	onLeave(): void;
+	/** The player leaves or the pack goes off: flush, take the wave and its drawings down. Default `'off'` (= `dispose`): state -> off. `'exit'` (a world exit) keeps the saved state, so the next load runs the B6 reload rule. */
+	onLeave(why?: LeaveWhy): void;
 	dispose(): void;
 	/** A copy of the director's state (see `DirectorSnapshot`). */
 	state(): DirectorSnapshot;
@@ -51,7 +51,7 @@ export function createSiege(api: ModApi, tuning: Tuning, book: MobBook, nav: Nav
 		onBlockEdit: (e) => director.onBlockEdit(e),
 		onCraft: (e) => director.onCraft(e),
 		flush: () => director.flush(),
-		onLeave: () => director.shutdown(),
+		onLeave: (why) => director.shutdown(why === 'exit'),
 		dispose: () => director.shutdown(),
 		state: () => director.snapshot(),
 		waveSeed: (wave) => director.waveSeed(wave),

@@ -10,7 +10,7 @@
  */
 import { EditQueue, type QueueItem } from './edit-queue';
 import { Stepper, STEP_MS, createModStorage, seededRandom, type ApiCtx } from './api';
-import type { Cell, HudBarOpts, HudRowOpts, ModApi, ModInstance, ModMarker, ModPlayer, PackDef } from './types';
+import type { Cell, HudBarOpts, HudRowOpts, ModApi, ModInstance, ModMarker, ModPlayer, PackDef, LeaveWhy } from './types';
 import type { ModHost } from './host-browser';
 
 /** How a host listens to its world. */
@@ -144,7 +144,7 @@ export class HostCore implements ModHost {
 
 	/** Ends every pack; the enabled list is left alone (leaving a world is not a switch-off). */
 	dispose(): void {
-		for (const r of [...this.running]) this.stop(r.pack.name);
+		for (const r of [...this.running]) this.stop(r.pack.name, 'exit');
 	}
 
 	enabledPacks(): string[] {
@@ -212,10 +212,10 @@ export class HostCore implements ModHost {
 		run.guard.run('onJoin', () => run.instance.onJoin?.(me));
 	}
 
-	private stop(name: string): void {
+	private stop(name: string, why: LeaveWhy = 'off'): void {
 		const run = this.running.find((r) => r.pack.name === name);
 		if (run === undefined) return;
-		this.end(run);
+		this.end(run, why);
 		this.env.hud.clearRows?.(name);
 		this.env.hud.setLine(name, null);
 		this.env.hud.setBar(name, null);
@@ -233,11 +233,11 @@ export class HostCore implements ModHost {
 	 * hold, so they run while the pack's ports still work), then what the pack drew is taken down. A pack that crashed
 	 * (`markStopped`) has already done this, so switching it off later does it no second time.
 	 */
-	private end(run: Running): void {
+	private end(run: Running, why: LeaveWhy): void {
 		if (run.ended) return;
 		run.ended = true;
 		const me = this.env.me();
-		run.guard.run('onLeave', () => run.instance.onLeave?.(me));
+		run.guard.run('onLeave', () => run.instance.onLeave?.(me, why));
 		run.guard.run('dispose', () => run.instance.dispose?.());
 		this.env.clearDrawn?.(run.pack.name);
 	}
@@ -245,7 +245,7 @@ export class HostCore implements ModHost {
 	private markStopped(run: Running): void {
 		run.stopped = true;
 		run.guard.disableAll(); // no half-stopped pack: the other hooks must not run under a "stopped" line
-		this.end(run); // flush first, then clear mobs, markers and cracks; the HUD rows and the "stopped" line come last
+		this.end(run, 'off'); // flush first, then clear mobs, markers and cracks; the HUD rows and the "stopped" line come last
 		this.env.hud.clearRows?.(run.pack.name);
 		this.env.hud.setBar(run.pack.name, null);
 		this.env.hud.setLine(run.pack.name, `${run.pack.label} stopped. Switch it off and on.`);

@@ -250,14 +250,19 @@ export class Director {
 		if (this.retryAt !== null) this.persist();
 	}
 
-	/** The pack goes off or the world is left: take everything down, state -> off. Safe to call twice. */
-	shutdown(): void {
+	/**
+	 * The pack goes off or the world is left: take everything down. Safe to call twice (the first call decides).
+	 * `keepState` (a world exit): the saved state stays as it is, so the next load applies the B6 reload rule (idle, halved countdown).
+	 * Otherwise (a pack switch-off, a crash): state -> off.
+	 */
+	shutdown(keepState = false): void {
 		if (this.down) return;
 		this.flush();
 		this.abortWave('silent');
 		this.setMarker('treasure', null);
 		for (let i = 0; i < this.tuning.director.gateMax; i++) this.setMarker(`gate${i}`, null);
 		this.down = true;
+		if (keepState) return; // `flush` above already wrote the last failed write; `persist` ran at every transition
 		if (this.state !== 'off') {
 			this.state = 'off';
 			this.history.push('off');

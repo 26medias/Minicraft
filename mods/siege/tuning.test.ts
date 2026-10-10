@@ -190,13 +190,58 @@ describe('resolveTuning clamps every class of value', () => {
 	});
 });
 
+/**
+ * The source with its comments removed (line and block), so a comment that names a key does not count as a read.
+ * A small scanner: it skips string and template literals (so `'//'` in a string stays) and does not parse regex literals or `${}` holes,
+ * which the rules code does not need. Exported only for the self-test below.
+ */
+export function stripComments(src: string): string {
+	let out = '';
+	let i = 0;
+	while (i < src.length) {
+		const c = src[i]!;
+		const n = src[i + 1];
+		if (c === '/' && n === '/') {
+			while (i < src.length && src[i] !== '\n') i++;
+		} else if (c === '/' && n === '*') {
+			const end = src.indexOf('*/', i + 2);
+			i = end < 0 ? src.length : end + 2;
+			out += ' ';
+		} else if (c === "'" || c === '"' || c === '`') {
+			let j = i + 1;
+			while (j < src.length && src[j] !== c) j += src[j] === '\\' ? 2 : 1;
+			out += src.slice(i, j + 1);
+			i = j + 1;
+		} else {
+			out += c;
+			i++;
+		}
+	}
+	return out;
+}
+
 describe('no dead key (final review 1, finding 2)', () => {
 	// Six keys once sat in the table and did nothing: an override such as maxDrop 1 changed nothing and said nothing. Every leaf of the
 	// defaults must be read by the rules code (mods/siege/**, no tests, not tuning.ts itself) as `.key` or as a destructured `key`.
 	const root = new URL('.', import.meta.url).pathname;
 	const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
-	const code = files(root).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.endsWith('tuning.ts')).map((f) => readFileSync(f, 'utf8')).join('\n');
+	const code = files(root).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.endsWith('tuning.ts')).map((f) => stripComments(readFileSync(f, 'utf8'))).join('\n');
 	// mob and defence rows are keyed by name; their own fields are leaves too.
+	it('stripComments removes line and block comments and keeps string contents', () => {
+		const src = "const a = x.keep; // dead: x.gone\n/* x.gone2 */ const u = 'http://x.gone3'; /** x.gone4\n * x.gone5 */ let q = `a//b`;";
+		const out = stripComments(src);
+		expect(out).toContain('x.keep');
+		expect(out).toContain("'http://x.gone3'");
+		expect(out).toContain('`a//b`');
+		expect(out).not.toMatch(/x\.gone\b/);
+		for (const dead of ['gone2', 'gone4', 'gone5']) expect(out).not.toContain(dead);
+	});
+	it('a key named only in a comment is not read (the regex finds nothing once comments are stripped)', () => {
+		const re = (key: string): RegExp => new RegExp(`\\.${key}\\b|[{,]\\s*${key}\\s*[,}:]|\\['${key}'\\]`);
+		const src = 'const a = 5; // reads cfg.attackMs here\n/* { attackMs } */';
+		expect(re('attackMs').test(src)).toBe(true); // raw source: the comment fools the regex
+		expect(re('attackMs').test(stripComments(src))).toBe(false);
+	});
 	it.each([...new Set(leaves(DEFAULT_TUNING as unknown as Obj).map(([, k]) => k))])('the key %s is read by the rules', (key) => {
 		expect(new RegExp(`\\.${key}\\b|[{,]\\s*${key}\\s*[,}:]|\\['${key}'\\]`).test(code)).toBe(true);
 	});

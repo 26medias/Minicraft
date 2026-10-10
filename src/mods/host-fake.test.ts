@@ -67,6 +67,17 @@ describe('fake host: its own promises', () => {
 		expect(fake.player.inventory['probe_ingredient']).toBe(8);
 	});
 
+	it('a mod write is labelled `mod` for the world\'s own listeners (GameLoop.setCell does the same)', () => {
+		const heard: string[] = [];
+		const probePack: PackDef = { ...probe, rules: () => ({ init: (a) => { a.setBlock(264, 22, 264, BLOCK_BY_NAME['stone'].id); return {}; } }) };
+		const f2 = createFakeHost({ packs: [probePack], active: ['probe'] });
+		f2.loadFlat(16, 16);
+		f2.world.addEditListener((_x, _y, _z, _o, _n, kind) => heard.push(kind));
+		f2.setPackEnabled('probe', false);
+		f2.setPackEnabled('probe', true); // init writes now that the chunk is loaded
+		expect(heard).toEqual(['mod']);
+	});
+
 	it('cells of a chunk never declared loaded read -1, declared ones are flat', () => {
 		const fake = createFakeHost({ packs: [] });
 		expect(fake.cell(264, 5, 264)).toBe(-1);

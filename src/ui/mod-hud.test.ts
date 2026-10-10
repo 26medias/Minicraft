@@ -4,7 +4,7 @@ import { ModHud, barPercent } from './mod-hud';
 import { FakeEl } from './fake-dom.test-utils';
 
 /** A FakeEl that counts its writes. */
-const writes = { n: 0 };
+const writes = { n: 0, width: 0 };
 function counting(raw: FakeEl): FakeEl {
 	return new Proxy(raw, {
 		set(target, prop, value) {
@@ -28,7 +28,7 @@ function make() {
 	g.document = {
 		createElement: (tag: string) => {
 			const raw = new FakeEl(tag);
-			raw.style = new Proxy({} as Record<string, string>, { set(t, p, v) { if (p === 'width') bars.set(raw, v as string); t[p as string] = v; return true; } });
+			raw.style = new Proxy({} as Record<string, string>, { set(t, p, v) { if (p === 'width') { bars.set(raw, v as string); writes.width++; } t[p as string] = v; return true; } });
 			return counting(raw);
 		},
 	};
@@ -80,7 +80,16 @@ describe('ModHud', () => {
 		expect(writes.n).toBe(before);
 		hud.setLine('ant', 'Wave 2');
 		expect(writes.n).toBe(before + 1);
-		hud.setBar('ant', 0.5); // the bar width is a style write, not a text write: it must still happen
+	});
+
+	it('writes the bar width only when the whole percent changed', () => {
+		const { hud } = make();
+		hud.setBar('ant', 0.401);
+		const before = writes.width;
+		for (let i = 0; i < 100; i++) hud.setBar('ant', 0.404); // 40 %, 40 %, ...
+		expect(writes.width).toBe(before);
+		hud.setBar('ant', 0.5);
+		expect(writes.width).toBe(before + 1);
 	});
 
 	it('a bar only change updates the width once', () => {

@@ -2,6 +2,7 @@
 // close. North is up. The picture is WorldMapImage (what this session has seen); the maths is in
 // world-map-model.ts.
 import { skinColor } from '../data/skins.data';
+import type { ModMarker } from '../mods/types';
 import type { GeoTag, Kingdom } from '../net/protocol';
 import { tagColor } from './geotag-style';
 import { WORLD_CHUNKS_X, WORLD_CHUNKS_Z } from '../engine/world/coords';
@@ -16,6 +17,8 @@ import {
 	kingdomOnScreen,
 	openingView,
 	panBy,
+	placeLabels,
+	type ScreenRect,
 	screenToWorld,
 	showTagLabel,
 	tagOnScreen,
@@ -26,6 +29,83 @@ import {
 
 export type MapMe = { x: number; z: number; yaw: number };
 export type MapMarker = { id: number; name: string; skin: string; x: number; z: number; bot: boolean };
+
+/** A mod marker's label is cut to this many characters (siege spec B §4). */
+export const MOD_MARKER_LABEL_MAX = 24;
+const MOD_MARKER_SIZE = 14;
+const MOD_MARKER_FALLBACK = '#ffffff';
+const MOD_LABEL_FONT = '600 13px sans-serif';
+const MOD_LABEL_H = 18;
+const MOD_LABEL_PAD = 5;
+const MOD_LABEL_GAP = 6;
+
+/** The label as drawn: cut at 24 characters. */
+export function modMarkerLabel(label: string): string {
+	return label.length > MOD_MARKER_LABEL_MAX ? label.slice(0, MOD_MARKER_LABEL_MAX) : label;
+}
+
+/** A '#rrggbb' colour, or white. */
+export function modMarkerColor(color: string): string {
+	return /^#[0-9a-fA-F]{6}$/.test(color) ? color : MOD_MARKER_FALLBACK;
+}
+
+/** One marker ready to draw: its square's centre on screen, its colour, and its label with the pill behind it (null = skipped, it would overlap one already placed). */
+export type ModMarkerDraw = { x: number; y: number; color: string; label: string; pill: ScreenRect | null };
+
+/**
+ * Where the pack markers go on a w × h screen: those whose square is on screen, in order, each with its label unless the label's
+ * pill would overlap one already kept (`placeLabels`; a skipped label does not block later ones; the square is always drawn).
+ * `measure` is the text width in px at the label font.
+ */
+export function layoutModMarkers(
+	view: MapView,
+	w: number,
+	h: number,
+	markers: readonly ModMarker[],
+	measure: (text: string) => number,
+): ModMarkerDraw[] {
+	const out: ModMarkerDraw[] = [];
+	const pills: ScreenRect[] = [];
+	const pillOwner: number[] = [];
+	const half = MOD_MARKER_SIZE / 2 + 3;
+	for (const m of markers) {
+		const p = worldToScreen(view, w, h, m.x, m.z);
+		const x = Math.round(p.x), y = Math.round(p.y);
+		if (x < -half || x > w + half || y < -half || y > h + half) continue;
+		const label = modMarkerLabel(m.label);
+		let pill: ScreenRect | null = null;
+		if (label !== '') {
+			const tw = measure(label);
+			pill = { x: x - tw / 2 - MOD_LABEL_PAD, y: y + half + MOD_LABEL_GAP - 2, w: tw + 2 * MOD_LABEL_PAD, h: MOD_LABEL_H };
+			pills.push(pill);
+			pillOwner.push(out.length);
+		}
+		out.push({ x, y, color: modMarkerColor(m.color), label, pill });
+	}
+	const shown = placeLabels(pills);
+	pillOwner.forEach((o, i) => { if (!shown[i]) out[o].pill = null; });
+	return out;
+}
+
+/** A pack marker in the style of a friend dot: a colour square with a dark rim, and the name in a dark pill below it. */
+export function drawModMarker(ctx: CanvasRenderingContext2D, m: ModMarkerDraw): void {
+	const size = MOD_MARKER_SIZE;
+	ctx.save();
+	ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+	ctx.fillRect(m.x - size / 2 - 3, m.y - size / 2 - 3, size + 6, size + 6);
+	ctx.fillStyle = m.color;
+	ctx.fillRect(m.x - size / 2, m.y - size / 2, size, size);
+	if (m.pill) {
+		ctx.font = MOD_LABEL_FONT;
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+		ctx.fillRect(m.pill.x, m.pill.y, m.pill.w, m.pill.h);
+		ctx.fillStyle = '#FFFFFF';
+		ctx.fillText(m.label, m.pill.x + m.pill.w / 2, m.pill.y + m.pill.h / 2 + 1);
+	}
+	ctx.restore();
+}
 
 /** One wheel notch (deltaY 100) zooms by this factor. */
 const WHEEL_ZOOM = 1.25;
@@ -129,8 +209,8 @@ export class WorldMap {
 		return { ...this.view };
 	}
 
-	/** Every frame while open: the terrain if it changed, then the geotags, the kingdoms, then the markers. */
-	draw(me: MapMe, others: readonly MapMarker[], tags: readonly GeoTag[] = [], kingdoms: readonly Kingdom[] = []): void {
+	/** Every frame while open: the terrain if it changed, then the geotags, the kingdoms, the packs' markers, then the friends and me. */
+	draw(me: MapMe, others: readonly MapMarker[], tags: readonly GeoTag[] = [], kingdoms: readonly Kingdom[] = [], modMarkers: readonly ModMarker[] = []): void {
 		if (!this.open_ || !this.ctx) return;
 		this.me = me;
 		this.resize();
@@ -171,6 +251,10 @@ export class WorldMap {
 
 		for (const t of tags) this.drawTag(ctx, t);
 		this.drawKingdoms(ctx, kingdoms);
+		if (modMarkers.length > 0) {
+			ctx.font = MOD_LABEL_FONT;
+			for (const d of layoutModMarkers(this.view, w, h, modMarkers, (t) => ctx.measureText(t).width)) drawModMarker(ctx, d);
+		}
 		for (const m of others) this.drawFriend(ctx, m);
 		this.drawMe(ctx);
 		const done = this.image.generatedCount;

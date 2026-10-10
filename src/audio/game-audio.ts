@@ -9,7 +9,9 @@ import { waterLevels, windLevels, type Sampler } from './ambience';
 import { audioContext, loadSounds, setDuck, soundsReady, startLoop, playSound, type LoopHandle } from './engine';
 import { music } from './music';
 import { distanceGain, hitsDue, makeBoomGate, makeSplashDetector, makeThrottle, PICKUP_EVERY_MS } from './rules';
-import { hitSound, placeSound, type SoundName } from './sounds.data';
+import { hitSound, placeSound, SOUND_VOLUME, type SoundName } from './sounds.data';
+import type { SoundDef } from '../mods/types';
+import { playSynth } from './synth';
 
 type MiningNow = { x: number; y: number; z: number; blockId: BlockId; elapsedMs: number; durationMs: number } | null;
 
@@ -36,6 +38,8 @@ export class GameAudio {
 	private readonly remoteGate = makeThrottle(REMOTE_EVERY_MS);
 	private remotePending: { sound: SoundName; d: number } | null = null;
 	private lastVy = 0;
+	/** The packs' synthesized sounds by name (siege spec B §4); `at` and `local` look here first, then at the files. */
+	private readonly synths = new Map<string, SoundDef>();
 	private readonly startedAt = performance.now();
 	private silenced = false;
 	/** The last scan's targets, for the dev oracle (sound-smoke). */
@@ -94,11 +98,12 @@ export class GameAudio {
 		return def ? blockSound(def) : 'stone';
 	}
 
-	private dist(x: number, y: number, z: number): number {
+	/** From the ear to (x, y, z) plus `centre` on each axis: 0.5 for a block's corner coordinates, 0 for an entity's centre. */
+	private dist(x: number, y: number, z: number, centre = 0.5): number {
 		const [ex, ey, ez] = this.player.eyePosition();
-		const dx = x + 0.5 - ex;
+		const dx = x + centre - ex;
 		// Planet §A3: a sound just across the seam is near, not 511 blocks away.
-		return Math.hypot(this.world.wraps ? wrapDeltaX(dx) : dx, y + 0.5 - ey, z + 0.5 - ez);
+		return Math.hypot(this.world.wraps ? wrapDeltaX(dx) : dx, y + centre - ey, z + centre - ez);
 	}
 
 	// --- The local player ---------------------------------------------------------------------
@@ -153,6 +158,52 @@ export class GameAudio {
 		if (this.silenced) return;
 		const g = distanceGain(this.dist(x, y, z), 64);
 		if (g > 0 && this.boomGate(performance.now())) playSound('tnt', g);
+	}
+
+	/**
+	 * A blast that no other boom can silence: the treasure falling (siege spec B §4, `fx.blast`). Same sound and falloff as
+	 * `boom`, but it skips the boom gate, so a mine cascade that filled the gate cannot swallow it, and it does not use a
+	 * gate slot. (x, y, z) is the blast's centre, not a block corner. Range 64 like `boom`.
+	 */
+	boomNow(x: number, y: number, z: number): void {
+		if (this.silenced) return;
+		const g = distanceGain(this.dist(x, y, z, 0), 64);
+		if (g > 0) playSound('tnt', g);
+	}
+
+	// --- Mod sounds -----------------------------------------------------------------------------
+
+	/** Makes a pack's sounds playable by name through `at` and `local` (a later row of the same name replaces the earlier). */
+	registerSynths(defs: readonly SoundDef[]): void {
+		for (const d of defs) this.synths.set(d.name, d);
+	}
+
+	/** Forgets every registered pack sound (pack off, world exit). */
+	clearSynths(): void {
+		this.synths.clear();
+	}
+
+	private playNamed(name: string, gain: number): void {
+		const def = this.synths.get(name);
+		if (def) playSynth(def, { gain });
+		else if (Object.hasOwn(SOUND_VOLUME, name)) playSound(name as SoundName, gain);
+	}
+
+	/**
+	 * A sound at an ENTITY position (x, y, z are its centre: no +0.5 block-centre offset), quieter with distance: it fades to
+	 * nothing at `range` blocks (default 32), the short way round the seam on a planet. `name` is a registered pack sound or an
+	 * engine file sound such as `tnt`; anything else is silent. `gain` multiplies the result.
+	 */
+	at(name: string, x: number, y: number, z: number, range = 32, gain = 1): void {
+		if (this.silenced) return;
+		const g = distanceGain(this.dist(x, y, z, 0), range) * gain;
+		if (g > 0) this.playNamed(name, g);
+	}
+
+	/** A sound with no position (a UI-like cue from a pack), at `gain`. */
+	local(name: string, gain = 1): void {
+		if (this.silenced) return;
+		this.playNamed(name, gain);
 	}
 
 	private water(now: number): void {

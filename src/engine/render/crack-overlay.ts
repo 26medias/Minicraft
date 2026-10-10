@@ -3,6 +3,9 @@ import { CRACK_STAGES } from '../../game/crack';
 import { RENDER_SPACE } from './render-space';
 import { wirePlanet } from './planet-bend';
 
+/** Mod cracks live under `mod:<pack>:<key>`: the host owns them, so `retain` (the remote-miner sweep) never drops them. */
+export const MOD_CRACK_PREFIX = 'mod:';
+
 /** Slightly larger than a voxel so the cracks sit on every face without z-fighting. */
 const CRACK_SCALE = 1.004;
 
@@ -88,13 +91,20 @@ export class CrackOverlay {
 		for (const k of [...this.meshes.keys()]) if (k.startsWith(prefix)) this.clear(k);
 	}
 
+	/** Remove every mesh whose key starts with `prefix` (a pack's `mod:<pack>:`, on pack-off and dispose), groups included. */
+	clearPrefix(prefix: string): void {
+		for (const k of [...this.meshes.keys()]) if (k.startsWith(prefix)) this.clear(k);
+	}
+
 	/**
 	 * Remove every key not in `keep` (the remote miners who stopped since last frame). A group mesh
 	 * (`${group}#i`) is kept when `keep` has either the mesh's own key or its group — so `keep` can
-	 * hold just `'local'` and every `local#i` mesh of the group survives.
+	 * hold just `'local'` and every `local#i` mesh of the group survives. Keys under `mod:` are never touched: a pack's
+	 * cracks are cleared by the host (`clearPrefix`), not by the miners' sweep.
 	 */
 	retain(keep: ReadonlySet<string>): void {
 		for (const key of [...this.meshes.keys()]) {
+			if (key.startsWith(MOD_CRACK_PREFIX)) continue;
 			const hash = key.indexOf('#');
 			const group = hash === -1 ? key : key.slice(0, hash);
 			if (!keep.has(key) && !keep.has(group)) this.clear(key);

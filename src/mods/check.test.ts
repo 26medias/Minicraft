@@ -207,7 +207,7 @@ describe('the compiled packs pass the check', () => {
 		// Catches pending packs being checked as dev packs (their ids would pass in the dev range and then break at release).
 		const siege = packByName('siege'), probe = packByName('probe');
 		expect(checkCompiled([probe, siege], real)).toEqual([]);
-		const inDevRange = definePack({ ...siege, idRange: [65010, 65099], ids: { siege_stub_shooter: 65010, siege_stub_mine: 65018, siege_stub_bone: 65020 } });
+		const inDevRange = definePack({ ...siege, idRange: [65010, 65099], ids: Object.fromEntries(siege.blocks.map((b, i) => [b.name, 65010 + 8 * i])) });
 		expect(checkCompiled([inDevRange], real).join('\n')).toMatch(/shipped range 65010-65099 must be inside 1100-64999/);
 		const probeLow = definePack({ ...probe, idRange: [1200, 1299], ids: { probe_shooter: 1200, probe_mine: 1208, probe_ingredient: 1210 } });
 		expect(checkCompiled([probeLow], real).join('\n')).toMatch(/dev range 1200-1299 must be inside 65000-65099/);

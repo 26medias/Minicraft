@@ -113,7 +113,10 @@ run can then craft the shooter.
 ## Adding a shipped pack
 
 1. Make `mods/<folder>/pack.ts` (and `rules/`) like the test pack. Use an `idRange` inside 1100-64999. Never use the dev range.
-2. `npm run gen-mod-ids` writes `ids.json` and `ids.lock.json`. Commit both. Never edit them by hand.
+2. Make `ids.json` and `ids.lock.json` first, both holding just `{}`. `pack.ts` imports `ids.json`, and the generator imports `pack.ts`,
+   so without the two files the generator stops with ERR_MODULE_NOT_FOUND. Then `npm run gen-mod-ids` writes both. Commit both.
+   Never edit them by hand. Before a pack's first release you may reset both to `{}` and generate them again (the siege did this to
+   drop the ids of its stub); after the first release the files only grow.
 3. Import the pack in `src/mods/shipped.ts` and add it to `SHIPPED_PACKS`.
 4. `npm test` must pass: the pack check runs over the new pack, and the nopack tests show what changed (the "Mods" entry, the
    R row when the pack has a facing block).

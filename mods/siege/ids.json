@@ -1,5 +1,9 @@
 {
-	"siege_stub_shooter": 1100,
-	"siege_stub_mine": 1108,
-	"siege_stub_bone": 1110
+	"pebble_shooter": 1100,
+	"berry_turret": 1108,
+	"pop_mine": 1116,
+	"arc_cannon": 1118,
+	"big_berry_turret": 1126,
+	"bone": 1134,
+	"string": 1135
 }

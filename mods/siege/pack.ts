@@ -1,55 +1,43 @@
 /**
- * THE STUB of the Treasure Siege pack (spec B, slice B0). It exists so that two packs are compiled in from the start and the
- * tests that used to assume one pack are written (and proved) against two. It holds one row of each kind those tests key on:
- * a facing block, an empty-only block, an item-only drop, a research, a recipe with `requires`, and a craft tab.
+ * The Treasure Siege pack (spec B): monsters walk to your Treasure Block and you build things that pop them.
+ * Folder `siege`, `PackDef.name` `siege`, ids from 1100, tiles `siege_*`. PENDING (`src/mods/pending.ts`): compiled in under
+ * the dev flag only until slice B5 ships it.
  *
- * Slice B3 REPLACES this file with the real pack and resets `ids.json` and `ids.lock.json` to `{}` before regenerating them
- * (the stub's ids are throwaway and must not survive to a release: `mods/siege/pack.test.ts` pins that there is no `siege_stub` key).
+ * Bundler rule: the whole pack is built inside ONE function, and the module's only top-level statement is `export default`
+ * of a pure call of it. A pure call that has spread or property arguments is NOT dropped by Rollup, so every spread and
+ * property read stays inside `buildPack`. `scripts/check-dist.ts` fails a production build that holds a pack that must not ship.
  *
- * The pack is PENDING (`src/mods/pending.ts`): compiled in under the dev flag only, never in a production build. It keeps the
- * one-pure-function shape of the test pack's file (see the bundler rule there), which `check-dist` relies on.
- * Do not write the test pack's path in a comment of a pack file or of `pending.ts`: a source map quotes the source, and `check-dist` would flag it.
+ * Rows only: the ids come from `ids.json` (written by `npm run gen-mod-ids`, append-only), imported here and nowhere else.
  */
-import { emptyOnlyTiles, facingTiles, plainTile } from '../../src/mods/tiles';
 import { definePack } from '../../src/mods/types';
 import ids from './ids.json';
+import { siegeModels, siegeProjectiles } from './models';
+import { siegeRecipes, siegeTabs } from './recipes';
+import { siegeResearch } from './research';
+import { siegeRules } from './rules';
+import { siegeSounds } from './sounds';
+import { siegeBlocks } from './tiles';
 
 function buildPack() {
-	const shooter = facingTiles('siege_stub_shooter', 'iron_block', [0xa0, 0xa0, 0xb0], [
-		'..#.....', '..###...', '..#####.', '..#####.', '..###...', '..#.....', '........',
-	]);
-	const mine = emptyOnlyTiles('siege_stub_mine', 'cobblestone', [0xa0, 0x80, 0xb0], [
-		'........', '...##...', '..####..', '.######.', '..####..', '...##...', '........',
-	]);
-	const bone = plainTile('siege_stub_bone', 'oak_planks', [0xe0, 0xe0, 0xd0], [
-		'.######.', '#......#', '#.####.#', '#.####.#', '#.####.#', '#......#', '.######.',
-	]);
-
+	const content = siegeBlocks();
 	return /* @__PURE__ */ definePack({
 		name: 'siege',
 		label: 'Treasure Siege',
 		blurb: 'Monsters walk to your Treasure Block. Build things that pop them.',
-		idRange: [1100, 1199],
+		idRange: [1100, 1299],
 		ids,
 		usesTreasure: true,
-		blocks: [
-			{ name: 'siege_stub_shooter', label: 'Stub Shooter', hardness: 1, form: 'facing', tiles: shooter.tiles },
-			{ name: 'siege_stub_mine', label: 'Stub Mine', hardness: 0.5, form: 'empty-only', tiles: mine.tiles },
-			{ name: 'siege_stub_bone', label: 'Stub Bone', form: 'plain', itemOnly: true, tiles: bone.tiles },
-		],
-		derivedTextures: { ...shooter.rows, ...mine.rows, ...bone.rows },
-		research: [
-			{ id: 'siege_stub_research', label: 'Stub Research', tier: 1, needs: [{ anyOf: ['dirt'], count: 4 }], iconBlock: 'siege_stub_bone' },
-		],
-		recipes: [
-			{ id: 'siege_stub_shooter', output: { kind: 'block', name: 'siege_stub_shooter', count: 1 }, needs: [{ anyOf: ['siege_stub_bone'], count: 2 }, { anyOf: ['dirt'], count: 4 }], tab: 'defence', requires: ['siege_stub_research'] },
-			{ id: 'siege_stub_mine', output: { kind: 'block', name: 'siege_stub_mine', count: 1 }, needs: [{ anyOf: ['dirt'], count: 2 }], tab: 'defence', requires: ['siege_stub_research'] },
-		],
-		craftTabs: [
-			{ id: 'research', title: 'Research', iconBlock: 'siege_stub_bone' },
-			{ id: 'defence', title: 'Defence', iconBlock: 'siege_stub_shooter' },
-		],
-		trackedBlocks: ['siege_stub_shooter'],
+		blocks: content.blocks,
+		derivedTextures: content.derivedTextures,
+		research: siegeResearch(),
+		recipes: siegeRecipes(),
+		craftTabs: siegeTabs(),
+		// All five defences are indexed; the mine too.
+		trackedBlocks: ['pebble_shooter', 'berry_turret', 'pop_mine', 'arc_cannon', 'big_berry_turret'],
+		mobModels: siegeModels(),
+		projectiles: siegeProjectiles(),
+		sounds: siegeSounds(),
+		rules: siegeRules,
 	});
 }
 

@@ -11,6 +11,7 @@ import { TREASURE_ID } from '../net/kingdom-box';
 import type { KingdomStore } from '../net/kingdoms';
 import { ACTIVE_PACKS } from '../mods/registry';
 import type { Cell, PackDef } from '../mods/types';
+import { variantInfo } from '../mods/variants';
 import { keyText } from '../ui/controls-model';
 import { countOf } from './inventory';
 import { buildKeyToAction } from './input-gate';
@@ -82,14 +83,32 @@ export function firstEmptyHotbarSlot(hotbar: readonly BlockId[]): number {
 	return hotbar.indexOf(AIR);
 }
 
-type SoloTreasurePlayer = Pick<Player, 'treasure' | 'inventory' | 'hotbar'>;
+/** What the grant reads and writes (no hand). */
+type GrantPlayer = Pick<Player, 'treasure' | 'inventory' | 'hotbar'>;
+type SoloTreasurePlayer = GrantPlayer & Pick<Player, 'selected'>;
 
 /** Puts the block on the first empty slot unless the bar has it; true when it is on the bar afterwards. Never overwrites a slot. */
-function toBar(player: SoloTreasurePlayer): boolean {
+function toBar(player: GrantPlayer): boolean {
 	if (player.hotbar.includes(TREASURE_ID)) return true;
 	const slot = firstEmptyHotbarSlot(player.hotbar);
 	if (slot < 0) return false;
 	player.hotbar = player.hotbar.map((b, i) => (i === slot ? TREASURE_ID : b));
+	return true;
+}
+
+/**
+ * The treasure comes back after a mod took it (spec B §4): it goes to the SELECTED slot, the one in the hand. A block already on the bar
+ * stays where it is. An empty selected slot takes it. Else, when the bar has a free slot, the held block steps aside into it; else, when
+ * the held block is a plain one (no variants: the count stays in the bag), the treasure takes its slot. A pack block in the hand with a full
+ * bar stays and the treasure waits in the bag. True when the treasure is on the bar afterwards.
+ */
+function toSelectedSlot(player: SoloTreasurePlayer): boolean {
+	if (player.hotbar.includes(TREASURE_ID)) return true;
+	const sel = player.selected, held = player.hotbar[sel];
+	if (held === undefined) return toBar(player);
+	const free = firstEmptyHotbarSlot(player.hotbar);
+	if (held !== AIR && free < 0 && variantInfo(held) !== null) return false;
+	player.hotbar = player.hotbar.map((b, i) => (i === sel ? TREASURE_ID : i === free && held !== AIR ? held : b));
 	return true;
 }
 
@@ -99,7 +118,7 @@ function toBar(player: SoloTreasurePlayer): boolean {
  * only if it holds none, on the first empty hotbar slot, else it stays in the bag. Mutates `player`. `changed` says the player
  * was granted (the caller refreshes the HUD and marks the save dirty); `text` is the toast.
  */
-export function grantSoloTreasure(player: SoloTreasurePlayer, opts: { packOn: boolean; inventoryKey: string }): { changed: boolean; text: string | null } {
+export function grantSoloTreasure(player: GrantPlayer, opts: { packOn: boolean; inventoryKey: string }): { changed: boolean; text: string | null } {
 	if (player.treasure !== undefined || !opts.packOn) return { changed: false, text: null };
 	player.treasure = null;
 	// A block already in the inventory is not given again and not moved: the player put it where it is.
@@ -157,7 +176,7 @@ export function createSoloTreasure(env: SoloTreasureEnv) {
 			} else {
 				// Lost to a mod: nothing else counts it, so the block comes back here.
 				env.player.inventory = { ...env.player.inventory, [TREASURE]: 1 };
-				const onBar = toBar(env.player);
+				const onBar = toSelectedSlot(env.player);
 				env.changed();
 				env.toast(lostText(onBar, env.inventoryKey(), note));
 			}

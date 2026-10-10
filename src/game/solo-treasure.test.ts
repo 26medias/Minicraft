@@ -491,18 +491,49 @@ describe('loop.loseTreasure (spec §7.2): the only way a mod removes the treasur
 		expect(h.world.getBlock(264, 42, 267)).toBe(stone);
 		expect(h.player.treasure).toBeNull();
 		expect(h.player.inventory.treasure_block).toBe(1);
-		expect(h.player.hotbar).toEqual(bar(stone, TREASURE_ID));
+		expect(h.player.hotbar).toEqual(bar(TREASURE_ID, stone));   // the SELECTED slot (the hand) gets it back, the held stone moves to the free slot
 		expect(h.events).toEqual(['lost']);
 		expect(h.toasts).toHaveLength(1);
 		expect(h.toasts[0]).toBe('Your treasure fell! It is on your bar. Put it down again.');
 		expect(h.changed()).toBe(1);
 	});
 
-	it('with a full bar the block waits in the bag and the toast says where, with the live key', () => {
-		const h = placed({ hotbar: [...FULL] });
+	it('a full bar with a plain block in the hand: the treasure takes the selected slot, the block stays in the bag count', () => {
+		const h = placed({ hotbar: [...FULL], inventory: { stone: 5 } });
+		expect(h.st.lose([T])).toBe(true);
+		expect(h.player.hotbar).toEqual([TREASURE_ID, ...FULL.slice(1)]);
+		expect(h.player.inventory).toMatchObject({ treasure_block: 1, stone: 5 });
+		expect(h.toasts[0]).toBe('Your treasure fell! It is on your bar. Put it down again.');
+	});
+
+	it('the selected slot is the one that is used, wherever it is; an empty selected slot just takes it', () => {
+		const h = placed({ hotbar: bar(stone, dirt, glass) });
+		h.player.selected = 1;
+		expect(h.st.lose([T])).toBe(true);
+		expect(h.player.hotbar).toEqual([stone, TREASURE_ID, glass, dirt, ...Array(5).fill(AIR)]);   // dirt moved to the first free slot
+		const e = placed({ hotbar: bar(stone, dirt) });
+		e.player.selected = 5;   // an empty slot
+		expect(e.st.lose([T])).toBe(true);
+		expect(e.player.hotbar).toEqual([stone, dirt, AIR, AIR, AIR, TREASURE_ID, AIR, AIR, AIR]);
+	});
+
+	it('a block that is already on the bar is not moved; a free slot lets even a turret in the hand step aside', () => {
+		const h = placed({ hotbar: bar(stone, TREASURE_ID) });
+		expect(h.st.lose([T])).toBe(true);
+		expect(h.player.hotbar).toEqual(bar(stone, TREASURE_ID));
+		const SHOOTER = 65000;   // a facing block of the test pack: not a plain block
+		const t = placed({ hotbar: bar(SHOOTER) });
+		expect(t.st.lose([T])).toBe(true);
+		expect(t.player.hotbar).toEqual(bar(TREASURE_ID, SHOOTER));
+	});
+
+	it('with a full bar and a pack block in the hand the block waits in the bag and the toast says where, with the live key', () => {
+		const SHOOTER = 65000;
+		const hotbar = [SHOOTER, ...FULL.slice(1)];
+		const h = placed({ hotbar: [...hotbar] });
 		h.bindings.inventory = 'KeyB';
 		expect(h.st.lose([T])).toBe(true);
-		expect(h.player.hotbar).toEqual(FULL);
+		expect(h.player.hotbar).toEqual(hotbar);
 		expect(h.player.inventory.treasure_block).toBe(1);
 		expect(h.toasts[0]).toBe('Your treasure fell! It is in your bag. Open it with B and put it on your bar.');
 	});

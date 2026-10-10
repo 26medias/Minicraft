@@ -684,7 +684,7 @@ export class GameLoop {
 	 * the player's placed treasure must be one of them (else false and nothing is written: this is not a free bulk write). Writes
 	 * ONLY the given cells to air, with the usual mod-write refusals (unloaded chunk, bedrock, editGuard, malformed cell) except that
 	 * the treasure cell itself may go, and no per-tick budget. Then `player.treasure` is null and 'lost' fires (main.ts gives the
-	 * block back and shows the toast). A mod's setBlock/setBlocks onto 1009 stays refused.
+	 * block back and shows the toast). A stale `player.treasure` (its cell no longer holds 1009) is dropped and nothing is written. A mod's setBlock/setBlocks onto 1009 stays refused.
 	 */
 	loseTreasure(cells: readonly { x: number; y: number; z: number }[]): boolean {
 		const t = this.player.treasure;
@@ -695,6 +695,10 @@ export class GameLoop {
 			return r !== null && r.x === t.x && r.y === t.y && r.z === t.z;
 		};
 		if (!cells.some(listed)) return false;
+		if (this.treasureCellIsStale(t)) {
+			this.player.treasure = null; // a stale record: the cell no longer holds the treasure, so nothing is written over it
+			return false;
+		}
 		const batch = this.newBatch();
 		// The treasure's own cell first: when it cannot be written (an unloaded chunk) nothing at all is.
 		if (this.writeModCell(batch, t.x, t.y, t.z, AIR, t) === 'refused') return false;
@@ -708,6 +712,15 @@ export class GameLoop {
 		this.onWorldMutated?.();
 		this.onTreasure?.('lost');
 		return true;
+	}
+
+	/** True when the treasure's chunk is loaded and the cell does not hold the treasure (1009). An unloaded chunk is not stale: the write is refused anyway. */
+	private treasureCellIsStale(t: { x: number; y: number; z: number }): boolean {
+		const r = this.world.resolve(t.x, t.y, t.z);
+		if (!r) return false;
+		const { cx, cz, lx, lz } = worldToChunk(r.x, r.z);
+		const chunk = this.world.getChunk(cx, cz);
+		return chunk !== undefined && chunk.get(lx, r.y, lz) !== TREASURE_ID;
 	}
 
 	/** The host calls this at the start of each mod tick: the 2048-cells-per-tick budget starts again. */

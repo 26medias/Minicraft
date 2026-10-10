@@ -119,15 +119,14 @@ export function createModStorage(io: StorageIO, onChange: () => void): ModApi['s
 
 // ---- give (spec §7.2 Items) -----------------------------------------------------------------------------------------
 
-/** A player never holds more than one treasure block (inventory.ts MAX_COUNT, kingdoms spec §5). */
+/** The treasure is never given by a mod (it could duplicate the placed one): only the grant and `loseTreasure` create it. */
 const TREASURE_NAME = BLOCKS[TREASURE_ID].name;
-const TREASURE_CAP = 1;
 
-export type GiveCtx = { countOf(item: string): number; isPackOn(pack: string): boolean };
+export type GiveCtx = { isPackOn(pack: string): boolean };
 
 /**
  * What `give` hands to the host, or null for a refusal: an unknown name, air, a count that is not a positive integer, the
- * treasure past its cap, a block of a compiled pack that is not on in this world. A variant name is mapped to its base item
+ * treasure (always), a block of a compiled pack that is not on in this world. A variant name is mapped to its base item
  * (`turret__e` gives `turret`); `hotbar` defaults to false and is ignored for an itemOnly block.
  */
 export function resolveGive(name: unknown, count: unknown, hotbar: boolean | undefined, ctx: GiveCtx): { item: string; hotbar: boolean } | null {
@@ -138,7 +137,7 @@ export function resolveGive(name: unknown, count: unknown, hotbar: boolean | und
 	const base = baseIdOf(id), item = itemNameOf(id);
 	const pack = packOf(base);
 	if (pack !== undefined && !ctx.isPackOn(pack.name)) return null;
-	if (item === TREASURE_NAME && ctx.countOf(item) + count > TREASURE_CAP) return null;
+	if (item === TREASURE_NAME) return null;
 	return { item, hotbar: hotbar === true && !isItemOnly(base) };
 }
 
@@ -262,9 +261,11 @@ export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
 		withVariant: (id, v) => {
 			const info = variantInfo(id);
 			if (info === null) return id;
-			return variantId(info.base, v.facing ?? info.facing ?? 0, v.empty ?? info.empty);
+			const facing = v.facing ?? info.facing ?? 0;
+			if (!Number.isInteger(facing) || facing < 0 || facing > 3) return id; // a facing past 3 would land on another row
+			return variantId(info.base, facing as 0 | 1 | 2 | 3, v.empty ?? info.empty);
 		},
-		setBlock: (x, y, z, id) => port.setCell(Math.floor(x), Math.floor(y), Math.floor(z), id),
+		setBlock: (x, y, z, id) => port.setCell(x, y, z, id), // a fraction is refused, like setBlocks and GameLoop.setCell
 		setBlocks: (cells) => port.setCells(cells),
 		tracked: () => ctx.tracked(),
 		players: () => [me()],
@@ -280,7 +281,7 @@ export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
 		loseTreasure: (playerId, cells) => playerId === NOBODY && port.loseTreasure(playerId, cells),
 		give: (playerId, name, count, opts) => {
 			if (playerId !== NOBODY) return false;
-			const g = resolveGive(name, count, opts?.hotbar, { countOf: (item) => port.count(item), isPackOn: ctx.isPackOn });
+			const g = resolveGive(name, count, opts?.hotbar, { isPackOn: ctx.isPackOn });
 			return g !== null && port.give(g.item, count, g.hotbar);
 		},
 		hud: {

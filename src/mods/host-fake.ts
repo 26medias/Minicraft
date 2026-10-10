@@ -19,6 +19,7 @@ import type { EditKind } from '../engine/world/world';
 import { BLOCK_BY_NAME, BLOCKS, isSolid } from '../data/blocks.data';
 import { nearImageX, worldToChunk } from '../engine/world/coords';
 import { cellInBox, playerBox } from '../game/blast-shapes';
+import { applyModGive } from '../game/craft-apply';
 import { TREASURE_ID } from '../net/kingdom-box';
 import { MOD_WRITE_CALL_MAX, MOD_WRITE_TICK_MAX, TREASURE_LOSE_MAX } from '../game/loop';
 import { createModApi, worldReads, type ApiPort } from './api';
@@ -50,7 +51,7 @@ export class FakeHost implements ModHost {
 	readonly mods: ModsStore;
 	readonly clock = { ms: 0, advance: (ms: number) => { this.clock.ms += ms; } };
 	/** The one local player. */
-	readonly player = { x: 260.5, y: GROUND, z: 260.5, inventory: {} as Record<string, number>, research: new Set<string>(), aim: null as Cell | null };
+	readonly player = { x: 260.5, y: GROUND, z: 260.5, inventory: {} as Record<string, number>, hotbar: Array<number>(9).fill(0), selected: 0, research: new Set<string>(), aim: null as Cell | null };
 	readonly out = {
 		given: [] as { item: string; count: number; hotbar: boolean }[],
 		toasts: [] as { text: string; merge?: string }[],
@@ -187,8 +188,7 @@ export class FakeHost implements ModHost {
 			research: () => this.player.research,
 			give: (item, count, hotbar) => {
 				this.out.given.push({ item, count, hotbar });
-				this.player.inventory[item] = (this.player.inventory[item] ?? 0) + count;
-				return true;
+				return applyModGive(this.player, item, count, hotbar);
 			},
 			treasure: () => (this.treasureCell === null ? null : { ...this.treasureCell }),
 			loseTreasure: (_playerId, cells) => this.loseCells(cells),
@@ -205,6 +205,15 @@ export class FakeHost implements ModHost {
 			return r !== null && r.x === t.x && r.y === t.y && r.z === t.z;
 		};
 		if (!cells.some(listed)) return false;
+		const held = this.world.resolve(t.x, t.y, t.z);
+		if (held !== null) {
+			const { cx, cz, lx, lz } = worldToChunk(held.x, held.z);
+			const chunk = this.world.getChunk(cx, cz);
+			if (chunk !== undefined && chunk.get(lx, held.y, lz) !== TREASURE_ID) { // a stale record: nothing is written over whatever stands there
+				this.treasureCell = null;
+				return false;
+			}
+		}
 		if (this.writeOne(t.x, t.y, t.z, 0, t) === 'refused') return false;
 		for (const c of cells) if (c !== null && typeof c === 'object') this.writeOne(c.x, c.y, c.z, 0, t);
 		this.treasureCell = null;

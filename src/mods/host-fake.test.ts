@@ -39,6 +39,9 @@ export function fakeRig(opts: RigOpts = {}): SuiteRig & { fake: FakeHost } {
 		guard: (fn) => { fake.world.editGuard = fn; },
 		placeTreasure: (x, y, z) => fake.placeTreasure(x, y, z),
 		treasureToasts: () => fake.treasureToasts,
+		staleTreasure: (x, y, z) => { fake.treasureCell = { x, y, z }; },
+		hotbar: () => [...fake.player.hotbar],
+		setHotbar: (ids, selected = 0) => { fake.player.hotbar = [...ids]; fake.player.selected = selected; },
 		out: fake.out,
 	};
 }

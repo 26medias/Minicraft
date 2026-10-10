@@ -62,3 +62,19 @@ export function applyCraft(
 	markDirty();
 	return result;
 }
+
+/**
+ * The Mod API's `give` (mod system spec §7.2), headless. The count goes into the inventory. With `onBar` the block also goes on the FIRST
+ * EMPTY hotbar slot (nothing when it is already on the bar); a full bar is left alone, so a held or occupied slot is never replaced.
+ * (A crafted block uses craftedBlockSlot, which may take a greyed slot or the selected one: a mod give does not.) False for an unknown item.
+ */
+export function applyModGive(player: { inventory: Inventory; hotbar: BlockId[] }, itemName: string, count: number, onBar: boolean): boolean {
+	const id = BLOCK_BY_NAME[itemName]?.id;
+	if (id === undefined) return false;
+	player.inventory = { ...player.inventory, [itemName]: countOf(player.inventory, itemName) + count };
+	if (onBar && !player.hotbar.includes(id)) {
+		const slot = player.hotbar.indexOf(AIR);
+		if (slot >= 0) player.hotbar = player.hotbar.map((b, i) => (i === slot ? id : b));
+	}
+	return true;
+}

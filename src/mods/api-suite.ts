@@ -57,6 +57,11 @@ export interface SuiteRig {
 	placeTreasure(x: number, y: number, z: number): void;
 	/** What the engine told the player about the treasure (its own toasts, not the mod's). */
 	treasureToasts(): string[];
+	/** A STALE treasure: the engine still records the treasure at this cell, but the cell no longer holds it (nothing is written). */
+	staleTreasure(x: number, y: number, z: number): void;
+	/** The hotbar (block ids, 0 = empty slot) and the selected slot. */
+	hotbar(): number[];
+	setHotbar(ids: number[], selected?: number): void;
 	readonly out: {
 		given: { item: string; count: number; hotbar: boolean }[];
 		toasts: { text: string; merge?: string }[];
@@ -155,6 +160,16 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(api.withVariant(MINE, { facing: 3, empty: true })).toBe(MINE + 1); // empty-only: facing ignored
 			expect(api.withVariant(STONE, { facing: 1 })).toBe(STONE);
 		});
+
+		it('withVariant returns the id unchanged for a facing that is not 0..3 (it never lands on another row)', () => {
+			const api = makeRig().api();
+			for (const f of [9, 4, -1, 1.5, NaN, Infinity, '2' as unknown as 0]) {
+				expect(api.withVariant(SHOOTER + 2, { facing: f as 0 }), String(f)).toBe(SHOOTER + 2);
+				expect(api.withVariant(SHOOTER, { facing: f as 0, empty: true }), String(f)).toBe(SHOOTER);
+			}
+			expect(api.withVariant(SHOOTER, { facing: 0 })).toBe(SHOOTER);
+			expect(api.withVariant(MINE, { facing: 9 as 0 })).toBe(MINE); // empty-only: facing is ignored, so it cannot be wrong
+		});
 	});
 
 	describe(`${label}: writes`, () => {
@@ -180,9 +195,13 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 				['unknown id', api.setBlock(FAR.x, 22, FAR.z, 65500)],
 				['fraction id', api.setBlock(FAR.x, 22, FAR.z, 1.5)],
 				['NaN cell', api.setBlock(NaN, 22, FAR.z, STONE)],
+				['fraction x', api.setBlock(FAR.x + 0.5, 22, FAR.z, STONE)],
+				['fraction y', api.setBlock(FAR.x, 22.5, FAR.z, STONE)],
+				['fraction z', api.setBlock(FAR.x, 22, FAR.z + 0.5, STONE)],
 			];
 			for (const [what, ok] of ref) expect(ok, what).toBe(false);
 			expect(rig.get(FAR.x, 22, FAR.z)).toBe(AIR);
+			expect(rig.get(FAR.x + 1, 22, FAR.z)).toBe(AIR); // a fraction is refused, not floored to a neighbour
 			expect(rig.get(FAR.x, 0, FAR.z)).toBe(BEDROCK);
 			rig.edit(FAR.x, 23, FAR.z, TREASURE, 'place'); // a treasure already there (the engine put it)
 			expect(api.setBlock(FAR.x, 23, FAR.z, AIR)).toBe(false);
@@ -291,24 +310,46 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.out.given).toEqual([{ item: 'probe_ingredient', count: 5, hotbar: false }]);
 		});
 
-		it('give refuses: unknown name, air, counts that are not positive integers, another player, the treasure at its cap, a pack that is off', () => {
+		it('give refuses: unknown name, air, counts that are not positive integers, another player, the treasure (always), a pack that is off', () => {
 			const rig = makeRig(), api = rig.api();
 			expect(api.give(0, 'no_such', 1)).toBe(false);
 			expect(api.give(0, 'air', 1)).toBe(false);
 			for (const c of [0, -2, 1.5, NaN, Infinity]) expect(api.give(0, 'dirt', c), String(c)).toBe(false);
 			expect(api.give(1, 'dirt', 1)).toBe(false);
 			expect(api.give(0, 'treasure_block', 2)).toBe(false);
+			expect(api.give(0, 'treasure_block', 1)).toBe(false); // none in the bag, none placed: still refused (only the grant and loseTreasure make it)
 			rig.setCount('treasure_block', 1);
 			expect(api.give(0, 'treasure_block', 1)).toBe(false);
 			rig.setCount('treasure_block', 0);
-			expect(api.give(0, 'treasure_block', 1)).toBe(true);
-			expect(rig.out.given).toEqual([{ item: 'treasure_block', count: 1, hotbar: false }]);
-			rig.out.given.length = 0;
+			rig.placeTreasure(FAR.x, 22, FAR.z); // the treasure is on the ground and the bag has none: a give would be a duplicate
+			rig.setCount('treasure_block', 0);
+			expect(api.give(0, 'treasure_block', 1)).toBe(false);
+			expect(api.count(0, 'treasure_block')).toBe(0);
+			expect(rig.out.given).toEqual([]);
 			rig.host.setPackEnabled('probe', false);
 			expect(api.give(0, 'probe_shooter', 1)).toBe(false); // a block of a compiled pack that is not on
 			expect(api.give(0, 'probe_mine__empty', 1)).toBe(false);
 			expect(api.give(0, 'dirt', 1)).toBe(true);
 			expect(rig.out.given).toEqual([{ item: 'dirt', count: 1, hotbar: false }]);
+		});
+
+		it('give with hotbar: the first EMPTY slot, never an occupied one; a full bar keeps the inventory count only', () => {
+			const rig = makeRig(), api = rig.api();
+			const DIRT = id('dirt'), SAND = id('sand');
+			rig.setHotbar([STONE, STONE, DIRT, 0, 0, 0, 0, 0, 0], 1);
+			expect(api.give(0, 'probe_shooter__e', 1, { hotbar: true })).toBe(true);
+			expect(rig.hotbar()).toEqual([STONE, STONE, DIRT, SHOOTER, 0, 0, 0, 0, 0]); // slot 3, the first empty one (not the selected 1)
+			expect(api.count(0, 'probe_shooter')).toBe(1);
+			expect(api.give(0, 'probe_shooter', 1, { hotbar: true })).toBe(true); // already on the bar: no second slot
+			expect(rig.hotbar()).toEqual([STONE, STONE, DIRT, SHOOTER, 0, 0, 0, 0, 0]);
+			expect(api.count(0, 'probe_shooter')).toBe(2);
+			const full = [STONE, STONE, DIRT, SHOOTER, SAND, SAND, SAND, SAND, SAND];
+			rig.setHotbar(full, 4);
+			expect(api.give(0, 'oak_log', 3, { hotbar: true })).toBe(true); // true: the items are in the inventory
+			expect(rig.hotbar()).toEqual(full); // the held block (slot 4) is NOT replaced
+			expect(api.count(0, 'oak_log')).toBe(3);
+			expect(api.give(0, 'oak_log', 1)).toBe(true); // without hotbar the bar is never touched
+			expect(rig.hotbar()).toEqual(full);
 		});
 	});
 
@@ -406,6 +447,23 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.get(guarded.x, guarded.y, guarded.z)).toBe(STONE);
 			expect(rig.get(T.x, T.y, T.z)).toBe(AIR);
 			expect(rig.chunks()).toBe(before);
+		});
+
+		it('loseTreasure with a STALE treasure (the cell no longer holds it) writes nothing, forgets the treasure and returns false', () => {
+			const rig = makeRig(), api = rig.api();
+			const DIRT = id('dirt');
+			const side = { x: T.x + 1, y: T.y, z: T.z };
+			fill(rig, [side]);
+			rig.edit(T.x, T.y, T.z, DIRT, 'place'); // something else stands where the engine thinks the treasure is
+			rig.staleTreasure(T.x, T.y, T.z);
+			expect(api.treasure(0)).toEqual(T);
+			expect(api.loseTreasure(0, [T, side])).toBe(false);
+			expect(rig.get(T.x, T.y, T.z)).toBe(DIRT); // NOT overwritten with air
+			expect(rig.get(side.x, side.y, side.z)).toBe(STONE); // the other listed cell is untouched too
+			expect(api.treasure(0)).toBeNull(); // the stale record is dropped
+			expect(api.count(0, 'treasure_block')).toBe(0); // nothing is handed back
+			expect(rig.treasureToasts()).toEqual([]);
+			expect(api.loseTreasure(0, [T])).toBe(false);
 		});
 
 		it('a lost treasure can be placed again: treasure() follows', () => {
@@ -823,6 +881,44 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			rig.host.setPackEnabled('probe', true);
 			frames(rig, 2);
 			expect(calls).toBe(7);
+		});
+
+		it('when one hook is disabled EVERY hook of the pack stops (no half-stopped pack); switching off and on starts all of them again', () => {
+			vi.spyOn(console, 'error').mockImplementation(() => {});
+			const rig = makeRig();
+			const { edits, tracked } = listen(rig);
+			const crafts: string[] = [], ends: string[] = [];
+			let ticks = 0;
+			rig.hooks.tick = () => { ticks++; throw new Error('boom'); };
+			rig.hooks.onCraft = (e) => { crafts.push(e.recipeId); };
+			rig.hooks.onLeave = () => { ends.push('leave'); };
+			rig.hooks.dispose = () => { ends.push('dispose'); };
+			rig.edit(FAR.x, 22, FAR.z, STONE, 'place');
+			rig.host.notifyCraft(0, 'before', 'block');
+			frames(rig, 1);
+			expect([edits.length, crafts.length]).toEqual([1, 1]); // all hooks live while none is disabled
+			frames(rig, 4);
+			expect(ticks).toBe(5);
+			expect(rig.out.lines.get('probe')).toBe('Probe stopped. Switch it off and on.');
+			const heard = [edits.length, tracked.length];
+			rig.edit(FAR.x + 1, 22, FAR.z, SHOOTER, 'place'); // a block edit AND a tracked add, after the stop
+			rig.host.notifyCraft(0, 'after', 'block');
+			frames(rig, 3);
+			expect([edits.length, tracked.length]).toEqual(heard);
+			expect(crafts).toEqual(['before']);
+			expect(ticks).toBe(5);
+			expect(ends).toEqual([]);
+			rig.host.setPackEnabled('probe', false);
+			expect(ends).toEqual(['leave', 'dispose']); // the cleanup hooks still run when the player switches it off
+			rig.hooks.tick = () => { ticks++; };
+			rig.host.setPackEnabled('probe', true);
+			expect(rig.inits()).toBe(2);
+			rig.edit(FAR.x + 2, 22, FAR.z, STONE, 'place');
+			rig.host.notifyCraft(0, 'again', 'block');
+			frames(rig, 1);
+			expect(edits.length).toBe(heard[0] + 1);
+			expect(crafts).toEqual(['before', 'again']);
+			expect(ticks).toBe(6);
 		});
 
 		it('a throwing onJoin (it runs inside the switch-on) does not break the host', () => {

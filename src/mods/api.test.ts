@@ -134,7 +134,7 @@ describe('createModStorage', () => {
 });
 
 describe('resolveGive', () => {
-	const ctx = (counts: Record<string, number> = {}, off: string[] = []) => ({ countOf: (n: string) => counts[n] ?? 0, isPackOn: (p: string) => !off.includes(p) });
+	const ctx = (off: string[] = []) => ({ isPackOn: (p: string) => !off.includes(p) });
 	it('maps a variant name to its base item', () => {
 		expect(resolveGive('probe_shooter__e', 2, undefined, ctx())).toEqual({ item: 'probe_shooter', hotbar: false });
 		expect(resolveGive('probe_mine__empty', 1, true, ctx())).toEqual({ item: 'probe_mine', hotbar: true });
@@ -144,18 +144,18 @@ describe('resolveGive', () => {
 		expect(resolveGive('dirt', 1, true, ctx())?.hotbar).toBe(true);
 		expect(resolveGive('probe_ingredient', 1, true, ctx())?.hotbar).toBe(false);
 	});
-	it('refuses unknown names, air, odd counts, the treasure at its cap and a pack that is off', () => {
+	it('refuses unknown names, air, odd counts, the treasure (always) and a pack that is off', () => {
 		expect(resolveGive('nope', 1, false, ctx())).toBeNull();
 		expect(resolveGive('constructor', 1, false, ctx())).toBeNull();
 		expect(resolveGive('air', 1, false, ctx())).toBeNull();
 		expect(resolveGive(5 as unknown as string, 1, false, ctx())).toBeNull();
 		for (const c of [0, -1, 1.5, NaN, Infinity, '2' as unknown as number]) expect(resolveGive('dirt', c, false, ctx()), String(c)).toBeNull();
-		expect(resolveGive('treasure_block', 1, false, ctx())).toEqual({ item: 'treasure_block', hotbar: false });
-		expect(resolveGive('treasure_block', 1, false, ctx({ treasure_block: 1 }))).toBeNull();
+		expect(resolveGive('treasure_block', 1, false, ctx())).toBeNull(); // only the grant and loseTreasure create the treasure
+		expect(resolveGive('treasure_block', 1, true, ctx())).toBeNull();
 		expect(resolveGive('treasure_block', 2, false, ctx())).toBeNull();
-		expect(resolveGive('probe_shooter', 1, false, ctx({}, ['probe']))).toBeNull();
-		expect(resolveGive('probe_shooter__w_empty', 1, false, ctx({}, ['probe']))).toBeNull();
-		expect(resolveGive('dirt', 1, false, ctx({}, ['probe']))).not.toBeNull();
+		expect(resolveGive('probe_shooter', 1, false, ctx(['probe']))).toBeNull();
+		expect(resolveGive('probe_shooter__w_empty', 1, false, ctx(['probe']))).toBeNull();
+		expect(resolveGive('dirt', 1, false, ctx(['probe']))).not.toBeNull();
 	});
 });
 

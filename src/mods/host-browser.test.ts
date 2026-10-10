@@ -8,6 +8,7 @@ import { ACTIVE_PACKS, activePackNames } from './registry';
 import { probeCalls, resetProbeCalls } from '../../mods/_test/rules';
 import type { BlockEdit, ModApi, ModInstance, PackDef } from './types';
 import { BLOCK_BY_NAME } from '../data/blocks.data';
+import { applyModGive } from '../game/craft-apply';
 import { createSoloTreasure } from '../game/treasure-grant';
 import { TREASURE_ID } from '../net/kingdom-box';
 
@@ -25,8 +26,7 @@ function depsFor(h: Harness, seed = 1) {
 		world: h.world, loop: h.loop, seed, player: h.player,
 		give: (name, count, o) => {
 			out.given.push({ item: name, count, hotbar: o.hotbar });
-			h.player.inventory = { ...h.player.inventory, [name]: (h.player.inventory[name] ?? 0) + count };
-			return true;
+			return applyModGive(h.player, name, count, o.hotbar);
 		},
 		toast: (text, o) => { out.toasts.push(o?.merge === undefined ? { text } : { text, merge: o.merge }); },
 		clearToasts: (m) => { out.clearedToasts.push(m); },
@@ -111,6 +111,9 @@ export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
 			treasureToasts.length = 0; // the "it is here" toast is setup noise: the suite reads the toasts of what the MOD does
 		},
 		treasureToasts: () => treasureToasts,
+		staleTreasure: (x, y, z) => { h.player.treasure = { x, y, z }; },
+		hotbar: () => [...h.player.hotbar],
+		setHotbar: (ids, selected = 0) => { h.player.hotbar = [...ids]; h.player.selected = selected; },
 		out,
 	};
 	return rig;

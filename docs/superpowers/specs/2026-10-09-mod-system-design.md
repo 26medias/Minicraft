@@ -286,18 +286,18 @@ export type ModPlayer = { id: number; key: string; name: string; x: number; y: n
 | Group | Members |
 |---|---|
 | Reads | `block(x,y,z)` (id, or **−1 when the chunk is not loaded**; never generates); `isLoaded(x,z)`; `isSolid(x,y,z)` (false when unloaded); `surfaceY(x,z)` (−1 when unloaded; the first solid block scanning down from the top, leaves included; up to 256 non-generating reads, about 0.45 µs per call, no cache); `blockInfo(id): { name; hardness; solid; liquid; transparent }`; `name(id)`, `idOf(name)`; `height`; `dx(ax,bx)` wrapped east–west delta and `canonX(x)`: positions are canonical, never use `\|dx\|` on raw x |
-| Variants | `variant(id): { base; facing; empty } \| null`; `withVariant(id, { facing?, empty? }): number` |
-| Writes | `setBlock(x,y,z,id): boolean`; `setBlocks(cells: {x,y,z,id}[]): number` (≤ 512 cells per call, ≤ 2048 per tick; returns how many applied). Refused: unloaded cell, out of the world, bedrock, **any cell whose old or new id is 1009**, `editGuard` refusal, a solid block inside a player (using `nearImageX` on wrap worlds). Lamp ids register their light |
+| Variants | `variant(id): { base; facing; empty } \| null`; `withVariant(id, { facing?, empty? }): number` (a `facing` that is not an integer 0..3 returns `id` unchanged) |
+| Writes | `setBlock(x,y,z,id): boolean`; `setBlocks(cells: {x,y,z,id}[]): number` (≤ 512 cells per call, ≤ 2048 per tick; returns how many applied). Refused: a coordinate that is not an integer (`setBlock` does not floor), unloaded cell, out of the world, bedrock, **any cell whose old or new id is 1009**, `editGuard` refusal, a solid block inside a player (using `nearImageX` on wrap worlds). Lamp ids register their light |
 | Tracked | `tracked(): Iterable<{x,y,z,id}>`: every block of the pack's tracked rows in this world (§7.3) |
 | Players | `players()`, `me()`, `count(playerId, name)`, `aim(playerId): {x,y,z,id} \| null`, `researchLevel(playerId)` (this pack's research), `hasResearch(playerId, id)`, `treasure(playerId)`, `loseTreasure(playerId, cells: {x,y,z}[])` |
-| Items | `give(playerId, name, count, opts?: { hotbar?: boolean })`: false for an unknown name, air, a count that is not a positive integer, the treasure at its cap, or a block of a compiled pack that is not on; a variant name is mapped to its base; `hotbar` defaults to **false** and is ignored for `itemOnly` blocks |
+| Items | `give(playerId, name, count, opts?: { hotbar?: boolean })`: false for an unknown name, air, a count that is not a positive integer, **the treasure (always: only the grant and `loseTreasure` create it, so a mod cannot duplicate it)**, or a block of a compiled pack that is not on; a variant name is mapped to its base; `hotbar` defaults to **false** and is ignored for `itemOnly` blocks. With `hotbar: true` the block goes on the **first empty hotbar slot** (nothing when it is already on the bar); a full bar is left alone and the items stay in the inventory (still `true`): a held or occupied slot is never replaced |
 | HUD | `hud.line(playerId, text \| null)`, `hud.bar(playerId, fraction \| null)`, `toast(playerId, text, { merge?: string })`: one line and one bar **per mod** (stacked by mod name); the host writes the DOM only when the text changed; same-`merge` toasts within 2 s become one ("+3 Bone"); kind `mod`, at most 3 on screen. `playerId` is ignored in solo |
 | Storage | `storage.get(key)` (a copy), `storage.set(key, json): boolean`, `storage.keys()`, `storage.bytes()` (all four use the shared measure of §6) |
 | Time, random | `now()` (ms of mod time this session); `random()` seeded from the world seed and the mod name |
 
 `loseTreasure(playerId, cells)` (at most 4096 cells; a radius-8 TNT is about 2140) is the **only** way a mod removes the treasure: the engine writes the given cells to air
 (the blast shape is the mod's), removes the treasure, puts it back in the inventory, sets `player.treasure = null` and
-shows the toast. It cannot write elsewhere.
+shows the toast. It cannot write elsewhere. A stale `player.treasure` (its cell no longer holds 1009) is dropped: nothing is written and the call returns `false`.
 
 ### 7.3 Engine write path, event funnel, tracked index (new engine code)
 
@@ -320,7 +320,7 @@ shows the toast. It cannot write elsewhere.
   cobblestone); every other scheduler write (flow, drain, commit, sponge absorb to air) has no kind and is dropped. The loop's kind **always wins**; no inference from ids (so shift-replace of
   an east defence by another variant of the same row is `replace`, not `rotate`, and R cannot refill ammo). The host
   **queues** events and delivers them at the start of the next tick (a mod cannot recurse); the queue is capped at 4096,
-  then one `{ kind: 'overflow' }` is delivered and the rest are dropped. A mod ignores its own `mod` events.
+  then one `{ kind: 'overflow' }` is delivered and the rest are dropped. `mod` events are not delivered to any pack in v1; an origin field comes with the first need.
 - **Zero cost without a pack.** `World.setBlock`/`setBlockFlow` read the old id and build the event **only when a listener
   exists**; with no pack enabled in the world the host registers no listener, builds no tracked index and no queue (the
   index is built on the first switch-on, from `world.modifiedChunks()`, and rebuilt the same way when a pack is switched
@@ -353,7 +353,7 @@ shows the toast. It cannot write elsewhere.
   hidden tab runs no `requestAnimationFrame`, so no extra gate exists. A `GameLoop`-level test counts test-pack ticks
   through `tickBody`: ticks unpaused; none paused; none in the inventory screen (A12).
 - **Errors.** A hook that throws is logged once per hook with the pack name. After 5 throws in a row the hook is disabled
-  until the pack is toggled, and the host shows the mod's HUD line "<label> stopped. Switch it off and on." A storage
+  and so is **every other hook of the pack** (tick, onBlockEdit, onTracked, onCraft, onJoin; not a half-stopped pack), until the pack is toggled, and the host shows the mod's HUD line "<label> stopped. Switch it off and on." `onLeave` and `dispose` still run when the player switches the pack off A storage
   over-cap `false` is not an error.
 - **Budget.** Each tick's duration is recorded and shown in the F3 overlay; a tick over 8 ms logs a warning at most once a
   second. No hard kill. The F3 line shows only when a pack is active. Spec B uses this to measure path cost.

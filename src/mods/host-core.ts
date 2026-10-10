@@ -48,16 +48,26 @@ const HOOK_FAILS_MAX = 5;
 /** A tick longer than this logs a warning, at most once a second. */
 const SLOW_TICK_MS = 8;
 
+/** The hooks that still run for a stopped pack: they undo what the pack did. */
+const CLEANUP_HOOKS: ReadonlySet<string> = new Set(['onLeave', 'dispose']);
+
 class HookGuard {
 	private hooks = new Map<string, { fails: number; logged: boolean; off: boolean }>();
 
 	constructor(private readonly pack: string, private readonly onStopped: () => void) {}
 
-	/** Runs `fn`; a throw is counted, logged (once per hook) and swallowed. A disabled hook is not run. */
+	private allOff = false;
+
+	/** Stops every hook of the pack except the cleanup ones (`onLeave`, `dispose`), which still run when the player switches the pack off. */
+	disableAll(): void {
+		this.allOff = true;
+	}
+
+	/** Runs `fn`; a throw is counted, logged (once per hook) and swallowed. A disabled hook is not run, and when any hook is disabled none is. */
 	run<T>(hook: string, fn: () => T): T | undefined {
 		let s = this.hooks.get(hook);
 		if (s === undefined) this.hooks.set(hook, (s = { fails: 0, logged: false, off: false }));
-		if (s.off) return undefined;
+		if (s.off || (this.allOff && !CLEANUP_HOOKS.has(hook))) return undefined;
 		try {
 			const r = fn();
 			s.fails = 0;
@@ -184,6 +194,7 @@ export class HostCore implements ModHost {
 
 	private markStopped(run: Running): void {
 		run.stopped = true;
+		run.guard.disableAll(); // no half-stopped pack: the other hooks must not run under a "stopped" line
 		this.env.hud.setBar(run.pack.name, null);
 		this.env.hud.setLine(run.pack.name, `${run.pack.label} stopped. Switch it off and on.`);
 	}

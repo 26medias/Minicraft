@@ -57,7 +57,7 @@ import { createHostFor, ModsStore } from './mods/host-browser';
 import { countOf } from './game/inventory';
 import { RECIPES } from './data/recipes.data';
 import { MpLink } from './game/mp-link';
-import { applyCraft, craftedBlockSlot } from './game/craft-apply';
+import { applyCraft, applyModGive, craftedBlockSlot } from './game/craft-apply';
 import { hotbarBadges, keycapLabel } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
@@ -972,13 +972,7 @@ async function main() {
 			{
 				world, loop, seed: world.seed, player,
 				give: (itemName, count, o) => {
-					const id = BLOCK_BY_NAME[itemName]?.id;
-					if (id === undefined) return false;
-					player.inventory = { ...player.inventory, [itemName]: countOf(player.inventory, itemName) + count };
-					if (o.hotbar) {
-						const slot = craftedBlockSlot(player.hotbar, player.selected, id, player.inventory, mustMine);
-						player.hotbar = player.hotbar.map((b, i) => (i === slot ? id : b));
-					}
+					if (!applyModGive(player, itemName, count, o.hotbar)) return false;
 					syncHotbar();
 					autosave.markDirty();
 					return true;

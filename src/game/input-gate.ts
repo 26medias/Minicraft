@@ -1,4 +1,5 @@
-import { ACTIONS, type Action } from '../data/keybindings.data';
+import { type Action, visibleActions } from '../data/keybindings.data';
+import { variantInfo } from '../mods/variants';
 
 export type GateState = { frozen: boolean; inventoryOpen: boolean; pickerOpen: boolean; pauseOpen?: boolean; mapOpen?: boolean };
 
@@ -12,21 +13,26 @@ export function shouldHandleKey(down: boolean, action: Action, s: GateState): bo
 	if (s.inventoryOpen) return action === 'inventory' || action.startsWith('slot');
 	// The map (docs/map.md) is a modal screen: only M, which closes it.
 	if (s.mapOpen) return action === 'toggleMap';
-	// The colour picker is a modal too: neither the I screen, a pickaxe switch nor the map may start behind it.
-	if (s.pickerOpen && (action === 'inventory' || action === 'cyclePickaxe' || action === 'toggleMap')) return false;
+	// The colour picker is a modal too: neither the I screen, a pickaxe switch, the map nor a turn may start behind it.
+	if (s.pickerOpen && (action === 'inventory' || action === 'cyclePickaxe' || action === 'toggleMap' || action === 'rotate')) return false;
 	return true;
 }
 /**
  * e.code → action for the keydown/keyup handlers. `''` is the unbound value (spec §11): it is
  * skipped, because a key the browser cannot identify reports e.code === '' and must do nothing.
  * Two actions on one code: the later one in ACTIONS wins, as main.ts's loop always did.
+ * `hasFacing` (hasFacingBlocks()): with no facing block compiled in `rotate` is not mapped at all, so the R key does nothing
+ * there. With one, `rotate` still gives way to any other action on the same code: the player chose that action's key, while
+ * rotate's KeyR is only a default, and "the later action wins" would silently kill Ignite rebound to R (mod system spec §4).
  */
-export function buildKeyToAction(bindings: Record<Action, string>): Record<string, Action> {
+export function buildKeyToAction(bindings: Record<Action, string>, hasFacing = false): Record<string, Action> {
 	const out: Record<string, Action> = {};
-	for (const action of ACTIONS) {
+	for (const action of visibleActions(hasFacing)) {
 		const code = bindings[action];
-		if (code) out[code] = action;
+		if (code && action !== 'rotate') out[code] = action;
 	}
+	const turn = bindings.rotate;
+	if (hasFacing && turn && !(turn in out)) out[turn] = 'rotate';
 	return out;
 }
 
@@ -36,7 +42,7 @@ export function buildKeyToAction(bindings: Record<Action, string>): Record<strin
  * the symbol keys stay physical: on AZERTY, walking is Z Q S D, where W A S D sit on QWERTY.
  */
 export const LETTER_ACTIONS: ReadonlySet<Action> = new Set<Action>([
-	'toggleFly', 'ignite', 'pickLightColor', 'inventory', 'cyclePickaxe', 'toggleVoice', 'toggleMap',
+	'toggleFly', 'ignite', 'pickLightColor', 'inventory', 'cyclePickaxe', 'toggleVoice', 'toggleMap', 'rotate',
 ]);
 
 const LETTER = /^[a-z]$/;
@@ -85,4 +91,22 @@ export function sneakKeyChange(code: string, down: boolean, s: GateState): boole
 	if (!down) return false;
 	if (s.frozen || s.inventoryOpen || s.pauseOpen || s.mapOpen) return null;
 	return true;
+}
+
+/** The part of a KeyboardEvent the R key reads. */
+export type RotateKeyEvent = { repeat: boolean; ctrlKey: boolean; metaKey: boolean; altKey: boolean };
+
+/**
+ * Whether this R keydown turns the aimed block (mod system spec §4). Not with no facing block compiled in, not on a held key,
+ * not behind a modal (the colour picker, the freeze, the I screen, the pause menu, the map), and not in any Ctrl, Meta or Alt
+ * combination. It never calls preventDefault, so Ctrl+R / Cmd+R still reload the page.
+ */
+export function rotateKeyAction(e: RotateKeyEvent, s: GateState & { hasFacing: boolean }): boolean {
+	if (!s.hasFacing || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return false;
+	return shouldHandleKey(true, 'rotate', s);
+}
+
+/** The "Press R to turn it." toast: the first facing block placed (any id of its row) while it has not been shown yet. */
+export function needsRotateHint(placedId: number, alreadyShown: boolean): boolean {
+	return !alreadyShown && variantInfo(placedId)?.facing != null;
 }

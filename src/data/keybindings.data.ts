@@ -21,7 +21,8 @@ export type Action =
 	| 'inventory'
 	| 'cyclePickaxe'
 	| 'toggleVoice'
-	| 'toggleMap';
+	| 'toggleMap'
+	| 'rotate';
 
 export const ACTIONS: Action[] = [
 	'forward',
@@ -47,7 +48,16 @@ export const ACTIONS: Action[] = [
 	'cyclePickaxe',
 	'toggleVoice',
 	'toggleMap',
+	'rotate',
 ];
+
+/**
+ * The actions a screen lists. `rotate` (R turns a facing block, mod system spec §4) stays in `Action`, `ACTIONS` and the
+ * stored options, but a build with no facing block compiled in neither shows it nor acts on it: pass `hasFacingBlocks()`.
+ */
+export function visibleActions(hasFacing: boolean): Action[] {
+	return hasFacing ? ACTIONS : ACTIONS.filter((a) => a !== 'rotate');
+}
 
 export const ACTION_LABEL: Record<Action, string> = {
 	forward: 'Move Forward',
@@ -73,6 +83,7 @@ export const ACTION_LABEL: Record<Action, string> = {
 	cyclePickaxe: 'Switch Pickaxe',
 	toggleVoice: 'Talk (multiplayer)',
 	toggleMap: 'Map',
+	rotate: 'Turn a Block',
 };
 
 export const DEFAULT_KEYBINDINGS: Record<Action, string> = {
@@ -99,6 +110,7 @@ export const DEFAULT_KEYBINDINGS: Record<Action, string> = {
 	cyclePickaxe: 'KeyP',
 	toggleVoice: 'KeyV',
 	toggleMap: 'KeyM',
+	rotate: 'KeyR',
 };
 
 export type Options = {

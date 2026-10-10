@@ -20,6 +20,7 @@ import { updateLightsForBlockChange } from '../engine/world/lighting';
 import { RENDER_SPACE } from '../engine/render/render-space';
 import { STREAM_PAUSE_EYE_Y } from '../engine/world/planet-view';
 import { LiquidScheduler } from './liquid-scheduler';
+import { nextFacingId } from '../mods/variants';
 import { chunkIndex, WORLD_CHUNKS_Z, chunkDistX, nearImageX, worldToChunk } from '../engine/world/coords';
 import { planFrame, chebyshev, budgetFor, MESH_RADIUS, UNMOUNT_RADIUS, DATA_RADIUS } from './chunk-scheduler';
 import { areaBounds, areaCells, inHeldZone, isMultiBlock, isRemovableId, miningDuration, removableCellsBy, type AreaBounds } from './tools';
@@ -718,6 +719,29 @@ export class GameLoop {
 		if (newId === LAMP_ID) this.lights?.add(x, y, z, lampColor);
 		this.markChunkDirtyAround(x, z);
 		this.applyLightUpdate(x, y, z);
+		this.onWorldMutated?.();
+		return true;
+	}
+
+	/**
+	 * The R key (mod system spec §4): turn the aimed facing block one step (N→E→S→W→N, `empty` kept). Acts only on a block with a
+	 * facing; an empty-only block, a plain block, air and nothing aimed return false and touch nothing (main.ts then plays no
+	 * sound). Runs in the kind scope `rotate` and re-meshes through the edit lane around the cell (both chunks at a chunk edge).
+	 * No relight: the variants of a row share their light. A mine in progress on this cell is dropped, as replaceBlock does.
+	 * Fires onWorldMutated so the new facing is saved.
+	 */
+	rotateAimed(): boolean {
+		const hit = this.aim;
+		if (!hit || this.paused) return false; // while paused the aim is the last live tick's
+		const { x, y, z } = hit;
+		const oldId = this.world.getBlock(x, y, z);
+		const newId = nextFacingId(oldId);
+		if (newId === null || this.kingdomRefuses(x, y, z, newId)) return false;
+		this.world.withKind('rotate', () => this.world.setBlock(x, y, z, newId));
+		if (this.world.getBlock(x, y, z) !== newId) return false; // the world's edit guard refused the write
+		const m = this.mining;
+		if (m && m.target.x === x && m.target.y === y && m.target.z === z) this.mining = null;
+		this.markChunkDirtyAround(x, z);
 		this.onWorldMutated?.();
 		return true;
 	}

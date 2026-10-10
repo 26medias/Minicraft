@@ -1,7 +1,8 @@
 // No-pack parity (see blocks.nopack.test.ts): inventory rows, the Controls and Options rows, key bindings, the F3 text.
 import { describe, it, expect } from 'vitest';
 import { BLOCKS, GROUP_ORDER } from '../data/blocks.data';
-import { ACTIONS, ACTION_LABEL, DEFAULT_KEYBINDINGS } from '../data/keybindings.data';
+import { ACTIONS, ACTION_LABEL, DEFAULT_KEYBINDINGS, visibleActions } from '../data/keybindings.data';
+import { hasFacingBlocks } from '../mods/registry';
 import { inventoryRows } from './craft-model';
 import { controlRows } from './controls-model';
 import { bindingLabel } from './options';
@@ -20,10 +21,15 @@ describe('no-pack parity: inventory and controls', () => {
 	});
 
 	it('the Options screen lists the 23 golden actions with their labels and keys, and the default bindings are the golden ones', () => {
-		expect([...ACTIONS]).toEqual(golden.actions);
-		expect(ACTIONS.length).toBe(23);
-		expect(ACTIONS.map((a) => ({ action: a, label: ACTION_LABEL[a], button: bindingLabel(DEFAULT_KEYBINDINGS[a]) }))).toEqual(golden.optionsActionRows);
-		expect(DEFAULT_KEYBINDINGS).toEqual(golden.defaultKeybindings);
+		// `rotate` (the R key, mod system S5b) is in ACTIONS and the defaults but hidden with no facing block (visibleActions).
+		const shown = visibleActions(hasFacingBlocks());
+		expect([...shown]).toEqual(golden.actions);
+		expect(shown.length).toBe(23);
+		expect(ACTIONS.filter((a) => a !== 'rotate')).toEqual(golden.actions);
+		expect(shown.map((a) => ({ action: a, label: ACTION_LABEL[a], button: bindingLabel(DEFAULT_KEYBINDINGS[a]) }))).toEqual(golden.optionsActionRows);
+		const { rotate, ...others } = DEFAULT_KEYBINDINGS;
+		expect(rotate).toBe('KeyR');
+		expect(others).toEqual(golden.defaultKeybindings);
 	});
 });
 

@@ -59,7 +59,8 @@ import { hotbarBadges, keycapLabel } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
 import { playerSave, resolvePlayerExtras } from './game/player-extras';
-import { shouldHandleKey, buildKeyToAction, sneakKeyChange, actionForKey } from './game/input-gate';
+import { shouldHandleKey, buildKeyToAction, sneakKeyChange, actionForKey, rotateKeyAction, needsRotateHint } from './game/input-gate';
+import { hasFacingBlocks } from './mods/registry';
 import { isMultiBlock, nextOwnedTier } from './game/tools';
 import { isHandEdit } from './game/hand-edit';
 import type { MenuAction } from './ui/menu';
@@ -639,7 +640,7 @@ async function main() {
 		};
 		worldMap.onClose = () => closeMap(true);
 		const canvas = renderer.gl.domElement;
-		const pauseMenu = new PauseMenu(app, () => controlRows(opts.keybindings, layoutLabel));
+		const pauseMenu = new PauseMenu(app, () => controlRows(opts.keybindings, layoutLabel, hasFacingBlocks()));
 		const pauseState = (): PauseState => ({
 			locked: document.pointerLockElement === canvas,
 			pauseOpen,
@@ -698,7 +699,10 @@ async function main() {
 			player.selected = slot;
 			syncHotbar();
 		};
-		const keyToAction: Record<string, Action> = buildKeyToAction(opts.keybindings);
+		// R turns a facing block (mod system spec §4): with none compiled in the key is not mapped and its screen rows are hidden.
+		const keyToAction: Record<string, Action> = buildKeyToAction(opts.keybindings, hasFacingBlocks());
+		/** The "Press R to turn it." toast shows once per game start (a per-world flag would need a save field). */
+		let rotateHintShown = false;
 		/** Multiplayer: sends one cosmetic `fx` (set below once the session is wired). null in solo. */
 		let mpFx: ((kind: FxKind, x: number, y: number, z: number, tier: number) => void) | null = null;
 		/** Multiplayer: the V key, voice on/off (set once the session is wired). null in solo. */
@@ -794,6 +798,12 @@ async function main() {
 					if (down && !e.repeat) {
 						if (inventoryOpen) closeInventory();
 						else openInventory();
+					}
+					break;
+				case 'rotate':
+					// Turn the aimed facing block; the existing stone-place sound only when it turned (no sound for a no-op).
+					if (down && rotateKeyAction(e, { frozen, inventoryOpen, pickerOpen: colorPicker.isOpen, pauseOpen, mapOpen, hasFacing: hasFacingBlocks() }) && loop.rotateAimed()) {
+						gameAudio?.placed(BLOCK_BY_NAME['stone'].id);
 					}
 					break;
 				case 'cyclePickaxe':
@@ -1620,6 +1630,10 @@ async function main() {
 				if (placed.ok) {
 					syncHotbar();
 					if (placing !== undefined) gameAudio?.placed(placing);
+					if (placing !== undefined && needsRotateHint(placing, rotateHintShown)) {
+						rotateHintShown = true;
+						toasts.show('Press R to turn it.', CHEAT_TOAST_COLOR, 'cheat');
+					}
 				} // a place that needed a count spent one; markDirty comes from onWorldMutated
 				else if (placed.reason === 'no-count' || placed.reason === 'kingdom') playNope(); // spec §3's soft "nope"; kingdoms spec §6.2.1
 			}

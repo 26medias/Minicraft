@@ -22,14 +22,15 @@ export type ControlLine = { does: string; keys: string };
 /**
  * The rows the Controls view shows for these bindings (spec §3.5). A key is shown only on the action
  * it really triggers (buildKeyToAction: a code bound twice goes to the later action), an unbound key
- * is left out, and a row with no key left is dropped.
+ * is left out, and a row with no key left is dropped. `hasFacing` (hasFacingBlocks()) lets R hold a key: without a facing block
+ * the key map has no `rotate`, so its row has no live key and is dropped (mod system spec §4).
  */
-export function controlRows(bindings: Record<Action, string>, layout: (code: string) => string | null = () => null): ControlLine[] {
+export function controlRows(bindings: Record<Action, string>, layout: (code: string) => string | null = () => null, hasFacing = false): ControlLine[] {
 	// A letter action shows its letter; a physical letter key (walking) shows what this keyboard prints
 	// on it when the browser can tell (AZERTY: Z Q S D), else the QWERTY name.
 	const label = (a: Action, code: string): string =>
 		!LETTER_ACTIONS.has(a) && /^Key[A-Z]$/.test(code) ? (layout(code) ?? keyText(code)) : keyText(code);
-	const winner = buildKeyToAction(bindings);
+	const winner = buildKeyToAction(bindings, hasFacing);
 	const live = (a: Action): string => {
 		const code = bindings[a];
 		return code !== '' && winner[code] === a ? code : '';

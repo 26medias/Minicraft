@@ -29,6 +29,9 @@
  *  6. A defence with 0 ammo left is swapped to its gray (`empty`) variant, facing kept. The first one in a world also says how
  *     to fill it again (`told` in the ammo record).
  *
+ * A won wave fills every defence again (`refill()`, called by `rules/index.ts`): gray ones are swapped back, partial entries are dropped.
+ * A lost wave does not (the child digs them up himself, B8).
+ *
  * Ammo: `slots` holds the defences that were shot (a full defence has no slot). The record in the pack storage key `ammo`
  * is `{ v: 1, e: [[x, y, z, left], ...], told?: true }`: only defences with some ammo left but not full (a gray block IS the
  * empty state). It is written by `flush()` only, and `flush()` is called: when a defence runs empty, when a defence that had a
@@ -53,6 +56,11 @@ export type Defences = {
 	onBlockEdit(e: BlockEdit): void;
 	/** Write the ammo record if it changed. Call it when a wave ends. */
 	flush(): void;
+	/**
+	 * Every defence in a loaded cell is full again: a gray one turns back to its loaded block (facing kept), a half-used one forgets its
+	 * count, and the record is written. Call it when a wave is WON, so a child never has to dig a turret up to fill it. No toast.
+	 */
+	refill(): void;
 	/** The pack is going: write the ammo record. */
 	onLeave(): void;
 	/** Write the ammo record and stop reacting (shots in the air never land). */
@@ -239,6 +247,19 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 		flush();
 	}
 
+	/** A won wave: every defence in a loaded cell is full again (see `Defences.refill`). */
+	function refill(): void {
+		if (off) return;
+		for (const c of api.tracked()) {
+			const id = api.block(c.x, c.y, c.z);
+			const row = rows.get(id);   // -1 (a cell that is not loaded) is no row: it keeps its state
+			if (row === undefined) continue;
+			if (row.empty) api.setBlock(c.x, c.y, c.z, api.withVariant(id, { empty: false }));   // a refused swap shows again at the next win
+			if (slots.delete(cellKey(c.x, c.y, c.z))) dirty = true;
+		}
+		flush();
+	}
+
 	function slotOf(row: Row, key: number, x: number, y: number, z: number): Slot {
 		let s = slots.get(key);
 		if (s === undefined) {
@@ -393,6 +414,7 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 		tick,
 		onBlockEdit,
 		flush,
+		refill,
 		onLeave: flush,
 		dispose() {
 			if (off) return;

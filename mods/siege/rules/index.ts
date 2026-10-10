@@ -6,7 +6,8 @@
  *  1. `siege.tick()`: the countdowns, the wave, the mobs move, and the one `nav.step` of the tick (the composer never steps the navigator).
  *  2. `defences.tick()`: unless the wave is HELD (the player is farther than the resume distance, `Siege.state().held`). A held wave is
  *     fully frozen: the mobs stand still, so the defences stand still too. A shot that was in the air lands when the wave resumes.
- *  3. When a wave ends (`warn` or `active` -> any other state: won, lost, treasure mined back, dropped) the ammo is flushed, after the
+ *  3. The tick a wave is WON (`flags.won` went up) every defence is filled again (`defences.refill()`), no menu, no toast.
+ *  4. When a wave ends (`warn` or `active` -> any other state: won, lost, treasure mined back, dropped) the ammo is flushed, after the
  *     defences' tick of that same tick, so the last shot of the wave is in the record. (Pack off: `onLeave` and `dispose` flush.)
  *
  * Hooks: `onBlockEdit` goes to both parts, `onCraft` to the siege (craft-before-place), `onLeave` and `dispose` to both (the host runs
@@ -30,11 +31,15 @@ export function siegeRules(): ModRules {
 			const siege = createSiege(api, tuning, book, nav);
 			const defences = createDefences(api, tuning, book);
 			let inWave = false;
+			let wonSeen = siege.state().flags.won;
 			return {
 				tick() {
 					siege.tick();
 					const s = siege.state();
 					if (!s.held) defences.tick();
+					// A won wave fills every defence again, with no menu (the playtest ran dry by wave 6). A lost one does not.
+					if (s.flags.won > wonSeen) defences.refill();
+					wonSeen = s.flags.won;
 					const waveOn = s.state === 'warn' || s.state === 'active';
 					if (inWave && !waveOn) defences.flush();
 					inWave = waveOn;

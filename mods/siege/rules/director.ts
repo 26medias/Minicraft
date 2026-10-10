@@ -13,7 +13,7 @@
  *
  * Persistence (B12): storage key `director` = `{ v: 1, state, wave, sessions, flags }`, written at transitions ONLY, plus the one
  * `sessions` write at load. `wave` is the number of waves FINISHED (won or lost); the wave being played is `wave + 1`. `flags` =
- * `{ won, crafted, defenceToast }`. A malformed record reads as the defaults. B6: on load `armed` is kept (its countdown starts again)
+ * `{ won, crafted, defenceToast, blastWarned }` (`blastWarned`: the first won wave said that a big wave can break blocks). A malformed record reads as the defaults. B6: on load `armed` is kept (its countdown starts again)
  * and every other state but `off` becomes `idle`, with the first countdown halved (`idleAfterLoadFactor`). Mobs are never saved.
  *
  * Seeds: `hash(first api.random() draw, sessions, wave number)`, so a wave differs per world and per session.
@@ -31,14 +31,16 @@ import type { Navigator } from './nav';
 import { GOLD, Rows, WHITE } from './rows';
 
 export type DirectorState = 'off' | 'armed' | 'idle' | 'warn' | 'active' | 'won' | 'lost';
-export type Flags = { won: number; crafted: boolean; defenceToast: boolean };
+export type Flags = { won: number; crafted: boolean; defenceToast: boolean; blastWarned: boolean };
 export type DirectorRecord = { v: 1; state: DirectorState; wave: number; sessions: number; flags: Flags };
 
 export const STORAGE_KEY = 'director';
 export const WARN_TEXT = 'A wave is coming!';
 export const WAITING_TEXT = 'A wave is waiting at your treasure.';
 export const WON_TEXT = 'You beat the wave! Well done.';
-export const FIRST_DEFENCE_TEXT = 'Waves are coming! Keep your Treasure Block safe.';
+/** Said once, in the toast of the first won wave: from then on a big wave breaks blocks near the treasure (ruling B9). */
+export const BLAST_WARNING_TEXT = 'Be ready! A big wave can now break blocks near your treasure.';
+export const FIRST_DEFENCE_TEXT = 'Waves are coming! Put your turret next to your treasure.';
 export const GATE_COLOR = '#a050f0', TREASURE_COLOR = '#ffd24a';
 
 const STATES: readonly DirectorState[] = ['off', 'armed', 'idle', 'warn', 'active', 'won', 'lost'];
@@ -57,7 +59,7 @@ const sameCell = (a: Cell, b: Cell): boolean => a.x === b.x && a.y === b.y && a.
 
 /** A malformed or unknown record reads as the defaults (ruling B12). */
 export function parseRecord(raw: unknown): DirectorRecord {
-	const out: DirectorRecord = { v: 1, state: 'off', wave: 0, sessions: 0, flags: { won: 0, crafted: false, defenceToast: false } };
+	const out: DirectorRecord = { v: 1, state: 'off', wave: 0, sessions: 0, flags: { won: 0, crafted: false, defenceToast: false, blastWarned: false } };
 	if (!isObj(raw) || raw.v !== 1) return out;
 	if (typeof raw.state === 'string' && STATES.includes(raw.state as DirectorState)) out.state = raw.state as DirectorState;
 	out.wave = count(raw.wave);
@@ -66,6 +68,7 @@ export function parseRecord(raw: unknown): DirectorRecord {
 		out.flags.won = count(raw.flags.won);
 		out.flags.crafted = raw.flags.crafted === true;
 		out.flags.defenceToast = raw.flags.defenceToast === true;
+		out.flags.blastWarned = raw.flags.blastWarned === true;
 	}
 	return out;
 }
@@ -547,7 +550,10 @@ export class Director {
 		this.history.push('won');
 		this.abortWave('silent');
 		this.api.sound.play(SOUND.fanfare);
-		this.api.toast(0, WON_TEXT);
+		// The first win also tells what a big wave can do from now on (once per world; only where the blast needs a win).
+		const warn = !this.flags.blastWarned && this.tuning.director.blastNeedsWin;
+		if (warn) this.flags.blastWarned = true;
+		this.api.toast(0, warn ? `${WON_TEXT} ${BLAST_WARNING_TEXT}` : WON_TEXT);
 		this.startIdle();
 		this.enter('idle');
 	}

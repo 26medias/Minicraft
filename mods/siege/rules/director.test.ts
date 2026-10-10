@@ -7,7 +7,7 @@ import { GATE } from '../models';
 import { SOUND } from '../sounds';
 import { Cells } from './cells';
 import {
-	FIRST_DEFENCE_TEXT, GATE_COLOR, WAITING_TEXT, WARN_TEXT, WON_TEXT, parseRecord,
+	BLAST_WARNING_TEXT, FIRST_DEFENCE_TEXT, GATE_COLOR, WAITING_TEXT, WARN_TEXT, WON_TEXT, parseRecord,
 } from './director';
 import { GOLD, WHITE } from './rows';
 import { armedRecord, fastTuning, killAll, makeRig, T0, type Rig } from './rig.test';
@@ -27,18 +27,20 @@ const toState = (r: Rig, want: string, max = 3000) => r.until(() => state(r).sta
 describe('the stored record', () => {
 	it('reads a malformed or unknown record as the defaults, and keeps what is valid', () => {
 		const d = parseRecord(undefined);
-		expect(d).toEqual({ v: 1, state: 'off', wave: 0, sessions: 0, flags: { won: 0, crafted: false, defenceToast: false } });
+		expect(d).toEqual({ v: 1, state: 'off', wave: 0, sessions: 0, flags: { won: 0, crafted: false, defenceToast: false, blastWarned: false } });
 		expect(parseRecord({ v: 2, state: 'active', wave: 5, sessions: 3 })).toEqual(d);
 		expect(parseRecord('x')).toEqual(d);
 		expect(parseRecord({ v: 1, state: 'boom', wave: -1, sessions: 1.5, flags: { won: 'x', crafted: 1 } })).toEqual(d);
 		expect(parseRecord({ v: 1, state: 'idle', wave: 4, sessions: 9, flags: { won: 2, crafted: true, defenceToast: true, extra: 1 } }))
-			.toEqual({ v: 1, state: 'idle', wave: 4, sessions: 9, flags: { won: 2, crafted: true, defenceToast: true } });
+			.toEqual({ v: 1, state: 'idle', wave: 4, sessions: 9, flags: { won: 2, crafted: true, defenceToast: true, blastWarned: false } });
+		expect(parseRecord({ v: 1, flags: { blastWarned: true } }).flags.blastWarned).toBe(true);
+		expect(parseRecord({ v: 1, flags: { blastWarned: 1 } }).flags.blastWarned).toBe(false);
 	});
 
 	it('a world that loads with a malformed record starts off and writes a clean one', () => {
 		const r = makeRig({ director: { v: 9, state: 'active' }, treasure: null, chunks: 'none' });
 		expect(state(r).state).toBe('off');
-		expect(stored(r)).toEqual({ v: 1, state: 'off', wave: 0, sessions: 1, flags: { won: 0, crafted: false, defenceToast: false } });
+		expect(stored(r)).toEqual({ v: 1, state: 'off', wave: 0, sessions: 1, flags: { won: 0, crafted: false, defenceToast: false, blastWarned: false } });
 	});
 });
 
@@ -66,11 +68,49 @@ describe('states and transitions', () => {
 		expect(s.history.slice(-6)).toEqual(['armed', 'warn', 'active', 'won', 'idle'].slice(-5).length === 5 ? ['off', 'armed', 'warn', 'active', 'won', 'idle'].slice(-6) : []);
 		expect(s.flags.won).toBe(1);
 		expect(s.completed).toBe(1);
-		expect(r.fake.out.toasts.map((t) => t.text)).toContain(WON_TEXT);
+		expect(r.fake.out.toasts.map((t) => t.text)).toContain(`${WON_TEXT} ${BLAST_WARNING_TEXT}`);   // the first win also says what the next waves can do
 		expect(r.fake.rec.sounds.map((x) => x.name)).toContain(SOUND.fanfare);
 		expect(stored(r)).toMatchObject({ state: 'idle', wave: 1, flags: { won: 1 } });
 		expect(hudWave(r)).toBeUndefined(); // the wave row is gone
 		expect(s.countdownMs).toBe(20_000); // a fresh countdown
+	});
+
+	it('the warning about the blast rides on the FIRST won wave only: in the toast, once, persisted; the second win has the plain text', () => {
+		const wonToasts = (r: Rig) => r.fake.out.toasts.map((t) => t.text).filter((t) => t.startsWith(WON_TEXT));
+		const r = makeRig({ tuning: fastTuning(), director: armedRecord('off') });
+		toState(r, 'active');
+		r.until(() => state(r).spawned === 3, 200, 'three spawns');
+		killAll(r);
+		r.run(1);
+		expect(wonToasts(r)).toEqual([`${WON_TEXT} ${BLAST_WARNING_TEXT}`]);
+		expect(stored(r)).toMatchObject({ flags: { won: 1, blastWarned: true } });
+		toState(r, 'active');
+		r.until(() => state(r).spawned === state(r).size, 400, 'the spawns');
+		killAll(r);
+		r.run(1);
+		expect(state(r).flags.won).toBe(2);
+		expect(wonToasts(r)).toEqual([`${WON_TEXT} ${BLAST_WARNING_TEXT}`, WON_TEXT]);
+	});
+
+	it('a world that was warned already, or one where the blast needs no win, gets the plain text at its first win', () => {
+		const warned = makeRig({ tuning: fastTuning(), director: armedRecord('off', { flags: { won: 2, crafted: true, defenceToast: true, blastWarned: true } }) });
+		toState(warned, 'active');
+		warned.until(() => state(warned).spawned === 3, 200, 'three spawns');
+		killAll(warned);
+		warned.run(1);
+		expect(warned.fake.out.toasts.map((t) => t.text).filter((t) => t.startsWith(WON_TEXT))).toEqual([WON_TEXT]);
+		const noWin = makeRig({ tuning: fastTuning({ director: { blastNeedsWin: false } }), director: armedRecord('off') });
+		toState(noWin, 'active');
+		noWin.until(() => state(noWin).spawned === 3, 200, 'three spawns');
+		killAll(noWin);
+		noWin.run(1);
+		expect(noWin.fake.out.toasts.map((t) => t.text).filter((t) => t.startsWith(WON_TEXT))).toEqual([WON_TEXT]);
+		expect(stored(noWin)).toMatchObject({ flags: { blastWarned: false } });
+	});
+
+	it('the warning fits in the one toast: under 120 characters with the win text (the engine cuts there), and it names the breaking', () => {
+		expect(`${WON_TEXT} ${BLAST_WARNING_TEXT}`.length).toBeLessThanOrEqual(120);
+		expect(BLAST_WARNING_TEXT).toContain('break blocks');
 	});
 
 	it('craft-before-place and place-before-craft both arm within a second; a research craft, or no craft, does not', () => {

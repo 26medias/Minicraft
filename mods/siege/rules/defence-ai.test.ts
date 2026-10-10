@@ -163,7 +163,7 @@ describe('hits and damage per tuning', () => {
 		const r = rig();
 		r.place('berry_turret', 270, G, 270);
 		r.step();
-		r.mob(TANK, 270 + 9, 270);   // range is 8
+		r.mob(TANK, 270 + 11, 270);   // range is 10
 		r.step(5);
 		expect(r.shots()).toBe(0);
 		const flyer = r.mob({ ...TANK, move: 'flyer' }, 272, 270);
@@ -207,15 +207,22 @@ describe('the cone of the Pebble Shooter (yaw, +-vertical)', () => {
 		expect(fires(f, -(cone + 2))).toBe(false);
 	});
 
-	it.each([0, 1, 2, 3] as Facing[])('facing %i: a mob at the side or behind is never shot', (f) => {
-		expect(fires(f, 90)).toBe(false);
+	it.each([0, 1, 2, 3] as Facing[])('facing %i: a mob at either side is shot (a child puts it down any way), one right behind is not', (f) => {
+		expect(fires(f, 90)).toBe(true);
+		expect(fires(f, -90)).toBe(true);
 		expect(fires(f, 180)).toBe(false);
-		expect(fires(f, -90)).toBe(false);
+		expect(fires(f, 160)).toBe(false);
+		expect(fires(f, -160)).toBe(false);
+	});
+
+	it('the cone is wide: 110 degrees each side of the facing', () => {
+		expect(cone).toBe(110);
 	});
 
 	it('the cone comes from the tuning: 10 degrees leaves a mob at 20 degrees alone, 35 shoots it', () => {
 		expect(fires(0, 20, { tuning: tuned({ pebble_shooter: { coneDeg: 10 } }) })).toBe(false);
 		expect(fires(0, 20, { tuning: tuned({ pebble_shooter: { coneDeg: 35 } }) })).toBe(true);
+		expect(fires(0, 90, { tuning: tuned({ pebble_shooter: { coneDeg: 35 } }) })).toBe(false);
 	});
 
 	it('the shot is drawn along the facing, not toward the mob', () => {
@@ -260,9 +267,49 @@ describe('the cone of the Pebble Shooter (yaw, +-vertical)', () => {
 });
 
 describe('line of sight', () => {
-	it('a solid block between the turret and the mob stops the shot, and taking it away lets it through', () => {
+	it('the Berry Turret is a lobbed berry: a wall or a ridge between it and a mob does not stop it (needLine false)', () => {
 		const r = rig();
 		r.place('berry_turret', 270, G, 270);
+		r.step();
+		const z = r.mob(TANK, 277, 270);   // 7 blocks away, behind a wall 3 blocks high
+		for (let y = G; y < G + 3; y++) for (let x = 272; x <= 273; x++) r.fake.world.setBlock(x, y, 270, STONE);
+		r.step(2);
+		expect(r.shots()).toBe(1);
+		r.step(15);
+		expect(z.hp).toBeLessThan(TANK.hp);
+	});
+
+	it('the Berry Turret reaches 10 blocks (a mob 9 away is shot, 11 away is not)', () => {
+		const at = (d: number): boolean => {
+			const r = rig();
+			r.place('berry_turret', 270, G, 270);
+			r.step();
+			r.mob(TANK, 270 + d, 270);
+			r.step(3);
+			return r.shots() > 0;
+		};
+		expect(at(9)).toBe(true);
+		expect(at(11)).toBe(false);
+	});
+
+	it('the Big Berry Turret, the Pebble Shooter and the Arc Cannon keep their rule: only the Arc Cannon ignores a wall', () => {
+		const shotsBehindWall = (name: string): number => {
+			const r = rig();
+			r.place(name, 270, G, 270, 1);
+			r.step();
+			r.mob(TANK, 276, 270);
+			for (let y = G; y < G + 3; y++) r.fake.world.setBlock(273, y, 270, STONE);
+			r.step(3);
+			return r.shots();
+		};
+		expect(shotsBehindWall('big_berry_turret')).toBe(0);
+		expect(shotsBehindWall('pebble_shooter')).toBe(0);
+		expect(shotsBehindWall('arc_cannon')).toBe(1);
+	});
+
+	it('a solid block between the turret and the mob stops the shot, and taking it away lets it through', () => {
+		const r = rig();
+		r.place('big_berry_turret', 270, G, 270);
 		r.step();
 		r.mob(TANK, 275, 270);
 		r.fake.world.setBlock(272, G, 270, STONE);
@@ -277,12 +324,12 @@ describe('line of sight', () => {
 
 	it("the shooter's own cell does not block it (it is a solid block), and neither does a block in the target's cell", () => {
 		const r = rig();
-		r.place('berry_turret', 270, G, 270);
+		r.place('big_berry_turret', 270, G, 270);
 		r.step();
 		const z = r.mob(TANK, 273, 270);
 		r.step(2);
 		expect(r.shots()).toBe(1);
-		expect(r.cell(270, G, 270)).toBe(full('berry_turret'));
+		expect(r.cell(270, G, 270)).toBe(full('big_berry_turret'));
 		// a mob whose feet cell is a solid block (stuck in the wall): the line to it still ends in its own cell
 		r.book.remove(z.id, 'silent');
 		const w = r.mob(TANK, 273, 273);
@@ -294,7 +341,7 @@ describe('line of sight', () => {
 
 	it('the aim is the body centre: a wall one block high hides the feet but not the chest of a zombie', () => {
 		const r = rig();
-		r.place('berry_turret', 270, G + 1, 270);   // on a block, so the muzzle is at y 22.5
+		r.place('big_berry_turret', 270, G + 1, 270);   // on a block, so the muzzle is at y 22.5
 		r.fake.world.setBlock(270, G, 270, STONE);
 		r.step();
 		r.mob(TANK, 275, 270);
@@ -305,16 +352,16 @@ describe('line of sight', () => {
 	});
 
 	it('an unloaded cell on the line blocks the shot', () => {
-		const t = tuned({ berry_turret: { range: 40 } });
+		const t = tuned({ big_berry_turret: { range: 40 } });
 		const open = rig({ tuning: t });
-		open.place('berry_turret', 268, G, 270);
+		open.place('big_berry_turret', 268, G, 270);
 		open.step();
 		open.mob(TANK, 285, 270);
 		open.step(2);
 		expect(open.shots()).toBe(1);
 		// chunk x 16 (x 256..271) is the gap between the turret at x 255 and the mob at x 275
 		const dark = rig({ tuning: t, chunks: [[15, 16], [17, 16]] });
-		dark.place('berry_turret', 255, G, 270);
+		dark.place('big_berry_turret', 255, G, 270);
 		dark.step();
 		dark.mob(TANK, 275, 270);
 		dark.step(3);
@@ -648,6 +695,65 @@ describe('ammo', () => {
 		r.fake.edit(270, G, 270, full('berry_turret'), 'replace');
 		r.step(30);
 		expect(r.shots()).toBe(6);
+	});
+
+	it('refill() (a won wave): a gray defence is loaded again with its facing, a half-used one is full, the record is clear, no toast', () => {
+		const r = fast();
+		r.place('berry_turret', 270, G, 270, 2);
+		r.place('berry_turret', 270, G, 274, 1);
+		r.step();
+		r.mob(TANK, 273, 270);
+		r.step(30);
+		expect(r.cell(270, G, 270)).toBe(gray('berry_turret', 2));
+		expect(r.cell(270, G, 274)).toBe(gray('berry_turret', 1));
+		const toasts = r.toasts().length;
+		r.d.refill();
+		expect(r.cell(270, G, 270)).toBe(full('berry_turret', 2));
+		expect(r.cell(270, G, 274)).toBe(full('berry_turret', 1));
+		expect(saved(r)).toEqual({ v: 1, e: [], told: true });   // the told flag stays; no entry is left
+		expect(r.toasts().length).toBe(toasts);
+		// and they shoot a full load again: 3 shots each, then gray again
+		const before = r.shots();
+		r.step(60);
+		expect(r.shots() - before).toBeGreaterThanOrEqual(3);
+	});
+
+	it('refill() brings a half-used defence back to full: its entry is gone and it has all its shots again', () => {
+		const r = fast();
+		r.place('berry_turret', 270, G, 270);
+		r.step();
+		const z = r.mob(TANK, 273, 270);
+		r.step(1);
+		expect(r.shots()).toBeGreaterThan(0);
+		expect(r.shots()).toBeLessThan(3);
+		r.d.flush();
+		expect(saved(r)).toMatchObject({ v: 1, e: [[270, G, 270, expect.any(Number)]] });
+		r.d.refill();
+		expect(saved(r)).toBeUndefined();
+		r.book.remove(z.id, 'silent');
+		r.mob(TANK, 273, 270);
+		const before = r.shots();
+		r.step(40);
+		expect(r.shots() - before).toBe(3);   // a full load, not what was left
+	});
+
+	it('refill() also re-arms a spent Pop Mine', () => {
+		const r = rig();
+		r.place('pop_mine', 270, G, 270);
+		r.step();
+		r.mob(TANK, 271, 270);
+		r.step(3);
+		expect(r.cell(270, G, 270)).toBe(gray('pop_mine'));
+		r.d.refill();
+		expect(r.cell(270, G, 270)).toBe(full('pop_mine'));
+	});
+
+	it('refill() on an idle game with nothing placed writes nothing', () => {
+		const r = rig();
+		r.step();
+		const before = r.sets.length;
+		r.d.refill();
+		expect(r.sets.length).toBe(before);
 	});
 
 	it('putting a new block over a partly used one with the replace action refills it', () => {

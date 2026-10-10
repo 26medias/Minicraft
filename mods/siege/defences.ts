@@ -33,7 +33,8 @@ export function defenceDefs(t: Tuning): readonly DefenceDef[] {
 	return [
 		{
 			block: 'berry_turret', label: 'Berry Turret',
-			trigger: { kind: 'distance', range: d.berry_turret.range, needLine: true },
+			/** A lobbed berry: it flies over a ridge, so no line is needed (a playtest: the turret went blind behind a hill). */
+			trigger: { kind: 'distance', range: d.berry_turret.range, needLine: false },
 			aim: { kind: 'auto' },
 			payload: { kind: 'projectile', damage: d.berry_turret.damage, speed: d.berry_turret.shotSpeed, look: 'berry' },
 			rate: d.berry_turret.rate, ammo: d.berry_turret.ammo, targets: ['ground'],

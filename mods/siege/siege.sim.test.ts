@@ -15,7 +15,7 @@ import type { Cell } from '../../src/mods/types';
 import siege from './pack';
 import { Navigator } from './rules/nav';
 import { SOFT_NOTE } from './rules/mobs-ai';
-import { WAITING_TEXT } from './rules/director';
+import { BLAST_WARNING_TEXT, WAITING_TEXT, WON_TEXT } from './rules/director';
 
 vi.setConfig({ testTimeout: 300_000 });
 
@@ -28,7 +28,7 @@ const LOST_TEXT = 'Your treasure fell! It is on your bar. Put it down again.';
 const FAST = { director: { armedMs: [20_000, 20_000], idleMs: [20_000, 20_000], warnMs: 20_000, warnLateMs: 20_000 } };
 const fast = (extra: Record<string, unknown> = {}) => ({ ...FAST, ...extra });
 const record = (o: { sessions?: number; wave?: number; won?: number; crafted?: boolean } = {}) =>
-	({ v: 1, state: 'off', wave: o.wave ?? 0, sessions: o.sessions ?? 0, flags: { won: o.won ?? 0, crafted: o.crafted ?? false, defenceToast: o.crafted ?? false } });
+	({ v: 1, state: 'off', wave: o.wave ?? 0, sessions: o.sessions ?? 0, flags: { won: o.won ?? 0, crafted: o.crafted ?? false, defenceToast: o.crafted ?? false, blastWarned: false } });
 
 // ---- the world ----
 
@@ -72,7 +72,7 @@ function findSite(fake: FakeHost): Cell {
 
 // ---- the sim ----
 
-type Dir = { v: 1; state: string; wave: number; sessions: number; flags: { won: number; crafted: boolean; defenceToast: boolean } };
+type Dir = { v: 1; state: string; wave: number; sessions: number; flags: { won: number; crafted: boolean; defenceToast: boolean; blastWarned: boolean } };
 type Event = { tick: number; state: string; wave: number };
 type Placed = { name: string; x: number; y: number; z: number; facing: Facing };
 
@@ -248,6 +248,9 @@ describe('wave 1 against one Berry Turret', () => {
 		const T = s.treasure;
 		// He puts the turret down between the gate and the treasure, three blocks out.
 		const turret = s.place('berry_turret', Math.round(T.x + ux * 3), Math.round(T.z + uz * 3));
+		// A second turret that is already empty (gray): it does nothing in the wave, and the win fills it.
+		const dry = ground(s.fake, T.x - 3, T.z + 3)!;
+		s.fake.edit(dry.x, dry.y, dry.z, variantId(BLOCK_BY_NAME['berry_turret'].id, 2, true), 'place');
 		expect(s.fake.mods.get()?.storage['siege']?.['ammo']).toBeUndefined();
 		expect(playWave(s)).toBe(true);
 		expect(s.dir()).toMatchObject({ state: 'idle', wave: 1, flags: { won: 1, crafted: true } });
@@ -260,11 +263,15 @@ describe('wave 1 against one Berry Turret', () => {
 		// The drops: one bone each, given by the rules, not on the bar.
 		expect(s.fake.player.inventory.bone).toBe(3);
 		expect(s.fake.out.given.filter((g) => g.item === 'bone')).toEqual(Array(3).fill({ item: 'bone', count: 1, hotbar: false }));
-		expect(s.fake.out.toasts.some((t) => t.text === 'You beat the wave! Well done.')).toBe(true);
-		// The wave's end wrote the turret's ammo (it fired; a full defence has no entry).
+		// The first win says what a big wave can do from now on, in the same toast, once.
+		expect(s.fake.out.toasts.filter((t) => t.text.startsWith(WON_TEXT)).map((t) => t.text)).toEqual([`${WON_TEXT} ${BLAST_WARNING_TEXT}`]);
+		// The turret fired, and the won wave filled it again by itself: no entry in the ammo record, the block is the full one.
 		const shots = s.fake.rec.fx.filter((f) => f.op === 'shot').length;
-		expect(s.fake.mods.get()?.storage['siege']?.['ammo']).toEqual({ v: 1, e: [[turret.x, turret.y, turret.z, 100 - shots]] });
-		console.log(`sim (a): wave 1 lasted ${s.waveTicks(1) / 10} s of mod time, ${s.fake.rec.fx.filter((f) => f.op === 'shot').length} shots`);
+		expect(shots).toBeGreaterThan(0);
+		expect(s.fake.mods.get()?.storage['siege']?.['ammo']).toBeUndefined();
+		expect(s.fake.cell(turret.x, turret.y, turret.z)).toBe(defence('berry_turret', turret.facing));
+		expect(s.fake.cell(dry.x, dry.y, dry.z)).toBe(defence('berry_turret', 2));   // the gray one is loaded again, its facing kept
+		console.log(`sim (a): wave 1 lasted ${s.waveTicks(1) / 10} s of mod time, ${shots} shots`);
 	});
 });
 
@@ -330,7 +337,7 @@ describe('a naive child (two Pebble Shooters, 6 blocks out toward the gate, turn
 	// about 43 degrees off (the worst a nearest-of-four turn can be, on hilly ground: no level lane that far off exists in 200 sessions).
 	const picks = () => [sessionFor(0, true), sessionFor(10, true), sessionFor(30, true), sessionFor(43, false)];
 
-	it('wins at 0, 10 and 30 degrees off the lane (inside the 35 degree cone), and loses softly or wins at the worst facing', () => {
+	it('wins at 0, 10 and 30 degrees off the lane (inside the cone), and loses softly or wins at the worst facing', () => {
 		const ps = picks();
 		// The picks really are near the angles the test names, so a changed world cannot turn this into four easy lanes.
 		expect(Math.abs(ps[0].delta)).toBeLessThan(6);
@@ -338,7 +345,7 @@ describe('a naive child (two Pebble Shooters, 6 blocks out toward the gate, turn
 		expect(Math.abs(Math.abs(ps[2].delta) - 30)).toBeLessThan(6);
 		expect(Math.abs(ps[3].delta)).toBeGreaterThan(38);
 		const runs = ps.map((p) => naive(p.k));
-		console.log('sim (b): naive child, cone 35:', runs.map((r) => `${r.delta} deg ${r.outcome} (${r.shots} shots)`).join('; '));
+		console.log('sim (b): naive child, shipped cone:', runs.map((r) => `${r.delta} deg ${r.outcome} (${r.shots} shots)`).join('; '));
 		expect(runs.filter((r) => r.outcome === 'won').length).toBeGreaterThanOrEqual(3);
 		expect(runs.slice(0, 3).map((r) => r.outcome)).toEqual(['won', 'won', 'won']);
 		for (const r of runs) expect(r.outcome, `${r.delta} degrees off: a lost first wave is soft`).not.toBe('hard');
@@ -349,6 +356,67 @@ describe('a naive child (two Pebble Shooters, 6 blocks out toward the gate, turn
 		console.log('sim (b): naive child, cone 10:', runs.map((r) => `${r.delta} deg ${r.outcome} (${r.shots} shots)`).join('; '));
 		expect(runs.filter((r) => r.outcome === 'won').length).toBeLessThan(3);
 		for (const r of runs) expect(r.outcome).not.toBe('hard');
+	});
+});
+
+// ---- (b2) a lone Pebble Shooter beside the treasure ----
+
+describe('a lone Pebble Shooter two blocks from the treasure on the gate side, put down any of the four ways', () => {
+	// The playtest: a child puts it down as it comes and it did nothing (cone 35). With the wide cone (110 degrees each side) the
+	// four ways are lost only when the lane is right behind the way it points, so at least 3 of the 4 facings win. The lane is the
+	// gate's bearing; each of the four worlds (sessions 0 to 3) has another one.
+	const wins = (cone: number | undefined, session: number): Facing[] => {
+		const won: Facing[] = [];
+		for (const f of [0, 1, 2, 3] as Facing[]) {
+			const s = makeSim({ tuning: fast(cone === undefined ? {} : { defences: { pebble_shooter: { coneDeg: cone } } }), director: record({ sessions: session }) });
+			learnShooters(s);
+			s.stock({ moss_block: 4, iron_ore: 2 });
+			expect(s.craft('siege_pebble_shooter')).toBe(true);
+			s.until(() => s.dir().state === 'warn', 2000, 'the warning');
+			s.run(30);
+			const T = s.treasure, { ux, uz } = lane(s);
+			s.place('pebble_shooter', Math.round(T.x + ux * 2), Math.round(T.z + uz * 2), f);
+			if (playWave(s)) won.push(f);
+		}
+		return won;
+	};
+
+	it('wins at least 3 of the 4 facings, in each of four worlds', () => {
+		const per = [0, 1, 2, 3].map((k) => wins(undefined, k));
+		console.log(`sim (b2): lone Pebble Shooter, cone 110: facings won per world ${JSON.stringify(per)}`);
+		for (const w of per) expect(w.length).toBeGreaterThanOrEqual(3);
+	});
+
+	it('with the old cone (35 degrees) the same placements win fewer than 3 of 4 facings in at least one world (the instrument can go red)', () => {
+		const per = [0, 1, 2, 3].map((k) => wins(35, k));
+		console.log(`sim (b2): lone Pebble Shooter, cone 35: facings won per world ${JSON.stringify(per)}`);
+		expect(per.filter((w) => w.length >= 3)).toHaveLength(0);
+	});
+});
+
+// ---- (b3) a Berry Turret behind a wall ----
+
+describe('a Berry Turret 6 blocks from the treasure inside a wall three blocks high', () => {
+	it('still shoots: the berry is lobbed, so the wall hides nothing from it (and pops the zombies it hits)', () => {
+		const s = makeSim({ tuning: fast() });
+		learnShooters(s);
+		s.stock({ moss_block: 6, iron_ore: 4 });
+		expect(s.craft('siege_berry_turret')).toBe(true);
+		s.until(() => s.dir().state === 'warn', 2000, 'the warning');
+		s.run(5);
+		const { ux, uz } = lane(s), T = s.treasure;
+		const turret = s.place('berry_turret', Math.round(T.x + ux * 6), Math.round(T.z + uz * 6));
+		// A ring of stone, three high, round it (radius 2): from inside no zombie can be seen in a straight line.
+		for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+			if (Math.max(Math.abs(dx), Math.abs(dz)) !== 2) continue;
+			for (let h = 0; h < 3; h++) s.fake.edit(turret.x + dx, turret.y + h, turret.z + dz, BLOCK_BY_NAME['stone'].id, 'place');
+		}
+		const shots = () => s.fake.rec.fx.filter((f) => f.op === 'shot').length;
+		s.until(() => shots() > 0, 3000, 'the first shot');
+		s.run(200);
+		console.log(`sim (b3): ${shots()} berries from a walled-in turret`);
+		expect(shots()).toBeGreaterThan(3);
+		expect(s.fake.rec.mobs.filter((c) => c.op === 'hurt').length).toBeGreaterThan(0);
 	});
 });
 
@@ -385,8 +453,6 @@ describe('a crafted defence that is never put down', () => {
 // ---- (d) the first waves cannot damage the base ----
 
 describe('the crater (spec 7, ruling B9)', () => {
-	const solid = (s: Sim) => s.cube(3).filter((b) => b > 0).length;
-
 	it('wave < 3 or no won wave: the fall is soft, the cube around the treasure is untouched', () => {
 		// Wave 3, but no wave won (two lost before): soft.
 		const a = makeSim({ tuning: fast(), director: record({ wave: 2, won: 0, crafted: true }) });
@@ -404,7 +470,7 @@ describe('the crater (spec 7, ruling B9)', () => {
 		expect(b.fake.treasureToasts).toEqual([LOST_TEXT]);
 	});
 
-	it('the chain: wave 1 won, wave 2 lost soft WITH the note, wave 3 lost HARD (the ball of radius 3 goes), and the treasure is back each time', () => {
+	it('the chain: wave 1 won, wave 2 lost soft WITH the note, wave 3 lost HARD (the base above the ground goes; the ground and an empty turret stay), and the treasure is back each time', () => {
 		const s = makeSim({ tuning: fast() });
 		learnShooters(s);
 		s.stock({ moss_block: 6, iron_ore: 4 });
@@ -420,23 +486,48 @@ describe('the crater (spec 7, ruling B9)', () => {
 		expect(playWave(s)).toBe(false);
 		expect(s.cube(3)).toEqual(before2);
 		expect(s.fake.treasureToasts).toEqual([`${LOST_TEXT} ${SOFT_NOTE}`]);
-		// Wave 3: nothing stops them, and he has won a wave: the ball goes.
+		// Wave 3: he has built a stone base near the treasure (two walls, three high, a way in left open) and an EMPTY (gray) Berry Turret
+		// stands beside it. Nothing shoots, and he has won a wave: the blast goes.
 		s.putTreasureBack();
-		const before3 = s.cube(3), solid3 = solid(s);
+		const wall = BLOCK_BY_NAME['stone'].id;
+		const base: Cell[] = [];
+		for (let k = -2; k <= 2; k++) for (let h = 0; h < 3; h++) {
+			base.push({ x: T.x - 2, y: T.y + h, z: T.z + k }, { x: T.x + k, y: T.y + h, z: T.z - 2 });
+		}
+		for (const c of base) s.fake.edit(c.x, c.y, c.z, wall, 'place');
+		const gray = variantId(BLOCK_BY_NAME['berry_turret'].id, 1, true);
+		const empty: Cell = { x: T.x + 2, y: T.y, z: T.z + 2 };
+		s.fake.edit(empty.x, empty.y, empty.z, gray, 'place');
+		const read = () => {
+			const out = new Map<string, number>();
+			for (let x = -3; x <= 3; x++) for (let y = -3; y <= 3; y++) for (let z = -3; z <= 3; z++) out.set(`${x},${y},${z}`, s.fake.cell(T.x + x, T.y + y, T.z + z));
+			return out;
+		};
+		const before3 = read();
+		const solid3 = [...before3.values()].filter((b) => b > 0).length;
 		expect(playWave(s)).toBe(false);
-		const after3 = s.cube(3);
-		const gone = before3.flatMap((b, i) => (b !== after3[i] ? [i] : []));
+		const after3 = read();
+		const gone = [...before3].filter(([k, b]) => after3.get(k) !== b).map(([k]) => k);
 		console.log(`sim (d): the wave-3 fall removed ${gone.length} of ${solid3} solid cells in the 7x7x7 cube`);
-		expect(gone.length).toBeGreaterThan(20);
-		expect(solid(s)).toBeLessThan(solid3);
+		// The base above the ground went, all of it that the blast reaches (a wall cell is at most 2.83 blocks from the treasure).
+		for (const c of base) {
+			const inside = Math.hypot(c.x - T.x, c.y - T.y, c.z - T.z) <= 3;
+			expect(s.fake.cell(c.x, c.y, c.z), `base cell ${c.x - T.x},${c.y - T.y},${c.z - T.z}`).toBe(inside ? 0 : wall);   // beyond 3 blocks it stays
+		}
+		expect(base.filter((c) => Math.hypot(c.x - T.x, c.y - T.y, c.z - T.z) <= 3).length).toBeGreaterThanOrEqual(24);
+		expect(gone.length).toBeGreaterThanOrEqual(24);
+		expect(solid3 - [...after3.values()].filter((b) => b > 0).length).toBe(gone.length);   // cells only went, none was added
 		expect(s.fake.treasureToasts.at(-1)).toBe(LOST_TEXT);
 		expect(s.dir().flags.won).toBe(1);
 		expect(s.fake.player.inventory.treasure_block).toBe(1);
-		// Nothing farther than 3 blocks from the treasure changed (the cube's corners are farther).
-		for (const i of gone) {
-			const j = i >= 171 ? i + 1 : i; // the treasure cell (index 171 of 343) was left out of the list
-			const x = Math.floor(j / 49) - 3, y = Math.floor(j / 7) % 7 - 3, z = (j % 7) - 3;
-			expect(Math.hypot(x, y, z), `cell ${x},${y},${z}`).toBeLessThanOrEqual(3 + 1e-9);
+		// The ground under the treasure stays flat: nothing below the treasure's own level changed (hemisphere), and the empty turret is still there.
+		for (const [k, b] of before3) if (Number(k.split(',')[1]) < 0) expect(after3.get(k), `ground cell ${k}`).toBe(b);
+		expect(s.fake.cell(empty.x, empty.y, empty.z)).toBe(gray);
+		// Nothing farther than 3 blocks from the treasure changed, and nothing below its level.
+		for (const k of gone) {
+			const [x, y, z] = k.split(',').map(Number);
+			expect(Math.hypot(x, y, z), `cell ${k}`).toBeLessThanOrEqual(3 + 1e-9);
+			expect(y, `cell ${k}`).toBeGreaterThanOrEqual(0);
 		}
 	});
 });
@@ -447,7 +538,7 @@ type Campaign = { s: Sim; tiers: { level: number; wave: number }[]; lost: number
 let campaignMemo: Campaign | null = null;
 
 /**
- * Four Berry Turrets round the treasure from wave 1 (refilled after every wave: dug up and put down), an Arc Cannon once the Cannons are
+ * Four Berry Turrets round the treasure from wave 1 (never dug up: a won wave fills them again by itself), an Arc Cannon once the Cannons are
  * learned, and a bot that spends ONLY what the waves dropped on the research of tier 2 and 3 (the ores it asks for he "mined").
  */
 function campaign(): Campaign {
@@ -467,7 +558,6 @@ function campaign(): Campaign {
 		if (!won) lost.push(w);
 		log.push(`wave ${w}: ${won ? 'won' : 'lost'}, ${s.waveTicks(w) / 10} s, bone ${inv().bone ?? 0}, string ${inv().string ?? 0}`);
 		if (s.fake.treasureCell === null) s.putTreasureBack();
-		for (const p of placed) s.replace(p);
 		if (tiers[tiers.length - 1].level === 1 && (inv().bone ?? 0) >= 6) {
 			s.stock({ iron_ore: 16, gold_ore: 4 });
 			expect(s.craft('siege_cannons')).toBe(true);
@@ -497,6 +587,9 @@ describe('reachability: level 3 from wave drops only', () => {
 		expect(tiers[1].wave - tiers[0].wave).toBeLessThanOrEqual(4);
 		expect(tiers[2].wave - tiers[1].wave).toBeLessThanOrEqual(4);
 		expect(lost).toEqual([]);
+		// The warning about the blast was said once, with the first win, and never again in the many wins after it.
+		expect(s.fake.out.toasts.filter((t) => t.text.includes(BLAST_WARNING_TEXT))).toHaveLength(1);
+		expect(s.fake.out.toasts.filter((t) => t.text.startsWith(WON_TEXT)).length).toBeGreaterThanOrEqual(5);
 		// The bot never put a bone or a string into the bag: everything it spent was given by the rules, one per beaten mob.
 		const given = (item: string) => s.fake.out.given.filter((g) => g.item === item).reduce((n, g) => n + g.count, 0);
 		expect(given('bone')).toBeGreaterThanOrEqual(6 + 2);

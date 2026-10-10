@@ -3,6 +3,8 @@ import pack from './pack';
 import { defenceDefs } from './defences';
 import { mobDefs } from './mobs';
 import { DEFAULT_TUNING } from './tuning';
+import { BLAST_WARNING_TEXT, FIRST_DEFENCE_TEXT, WAITING_TEXT, WARN_TEXT, WON_TEXT } from './rules/director';
+import { ATTACK_TEXT, SOFT_NOTE } from './rules/mobs-ai';
 
 /** Words a seven-year-old's screen must not hold (spec B section 9). */
 const BANNED = ['ammo', 'mod', 'mods', 'damage', 'health', 'kill', 'die', 'dead', 'blood', 'gore'];
@@ -28,6 +30,8 @@ function kidStrings(): string[] {
 		...pack.craftTabs.map((t) => t.title),
 		...mobDefs(DEFAULT_TUNING).flatMap((m) => [m.label, m.drop.label]),
 		...defenceDefs(DEFAULT_TUNING).map((d) => d.label),
+		// The words the rules show: the toasts and the HUD rows of the wave.
+		FIRST_DEFENCE_TEXT, BLAST_WARNING_TEXT, `${WON_TEXT} ${BLAST_WARNING_TEXT}`, WON_TEXT, WARN_TEXT, WAITING_TEXT, ATTACK_TEXT, SOFT_NOTE,
 	];
 }
 
@@ -53,6 +57,12 @@ describe('the string lint (spec B section 9)', () => {
 		// A banned word inside a longer word is fine ("model", "kills" is not a listed word), a whole word is not.
 		expect(lint('A model')).toEqual([]);
 		expect(lint('New: Pebble Shooter, Berry Turret, Pop Mine!')).toEqual([]);
+	});
+
+	it('the words of the rules: the first-defence text says what to do, the win warning names the blast', () => {
+		expect(FIRST_DEFENCE_TEXT).toBe('Waves are coming! Put your turret next to your treasure.');
+		expect(BLAST_WARNING_TEXT).toBe('Be ready! A big wave can now break blocks near your treasure.');
+		expect(`${WON_TEXT} ${BLAST_WARNING_TEXT}`.length).toBeLessThanOrEqual(120);
 	});
 
 	it('the pack texts are exactly those the spec names', () => {

@@ -22,6 +22,7 @@
  *   the attack use this ONE shape (`Cells.near`). The nearest mob in the book mines the treasure; the others wait.
  */
 import type { BlockEdit, Cell, ModApi } from '../../../src/mods/types';
+import { DEFENCE_BLOCKS } from '../defences';
 import type { MobDef } from '../mobs';
 import { SOUND } from '../sounds';
 import type { Tuning } from '../tuning';
@@ -449,14 +450,14 @@ export class MobAi {
 
 	/**
 	 * The treasure falls. SOFT (only the treasure cell, no blast) unless this is wave `blastBreaksFromWave` or later AND he has won a
-	 * wave (ruling B9); then the cells are the sphere. The note is told only after a soft fall that comes right before a hard one.
+	 * wave (ruling B9); then the cells are the hemisphere (the treasure's level and above, the defences kept). The note is told only after a soft fall that comes right before a hard one.
 	 */
 	private fell(ctx: AiCtx): AiOutcome {
 		const d = this.tuning.director, T = ctx.treasure;
 		const hard = ctx.wave >= d.blastBreaksFromWave && (!d.blastNeedsWin || ctx.won >= 1);
 		const note = !hard && (!d.blastNeedsWin || ctx.won >= 1) && ctx.wave + 1 >= d.blastBreaksFromWave ? SOFT_NOTE : undefined;
 		this.fallTries++;
-		const cells = hard && this.fallTries < 3 ? this.sphere(T, d.blastRadius) : [{ x: T.x, y: T.y, z: T.z }];
+		const cells = hard && this.fallTries < 3 ? this.hemisphere(T, d.blastRadius) : [{ x: T.x, y: T.y, z: T.z }];
 		const ok = this.api.loseTreasure(0, cells, note === undefined ? undefined : { note });
 		if (!ok) return this.fallTries >= FALL_TRIES ? 'failed' : null;
 		const cx = T.x + 0.5, cy = T.y + 0.5, cz = T.z + 0.5;
@@ -467,18 +468,33 @@ export class MobAi {
 		return 'fell';
 	}
 
-	/** The treasure cell and every solid, breakable block within `radius` of it (bedrock and unloaded cells stay). */
-	private sphere(t: Cell, radius: number): Cell[] {
+	/**
+	 * The treasure cell and every solid, breakable block within `radius` of it at the treasure's own level or ABOVE (a hemisphere: the ground
+	 * under it stays flat). Bedrock, unloaded cells and every defence block of the pack (all five, any facing, full or gray) stay.
+	 */
+	private hemisphere(t: Cell, radius: number): Cell[] {
 		const out: Cell[] = [{ x: t.x, y: t.y, z: t.z }];
+		const keep = this.defenceIds();
 		const r = Math.floor(radius), r2 = radius * radius;
-		for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) {
+		for (let dx = -r; dx <= r; dx++) for (let dy = 0; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) {
 			if ((dx === 0 && dy === 0 && dz === 0) || dx * dx + dy * dy + dz * dz > r2) continue;
 			const x = this.api.canonX(t.x + dx), y = t.y + dy, z = t.z + dz;
 			const id = this.api.block(x, y, z);
-			if (id < 0) continue;
+			if (id < 0 || keep.has(id)) continue;
 			const info = this.api.blockInfo(id);
 			if (info.solid && info.hardness > 0 && info.name !== 'bedrock') out.push({ x, y, z });
 		}
 		return out;
+	}
+
+	/** Every block id of the five defences: the item id and the other ids of its row (facings, gray copies). */
+	private defenceIds(): Set<number> {
+		const ids = new Set<number>();
+		for (const name of DEFENCE_BLOCKS) {
+			const base = this.api.idOf(name);
+			if (base < 0) continue;
+			for (let id = base; id < base + 8; id++) if (this.api.variant(id)?.base === base) ids.add(id);
+		}
+		return ids;
 	}
 }

@@ -31,7 +31,7 @@ describe('DEFAULT_TUNING holds every number of the spec', () => {
 	});
 
 	it('ai, nav and combat: stuck rules, the pool of 800, the cap of 20000, the costs', () => {
-		expect(DEFAULT_TUNING.ai).toEqual({ stuckMs: 240_000, stuckProgress: 0.5, noEdgeMs: 5_000, fallPerTick: 3, lookAhead: 3 });
+		expect(DEFAULT_TUNING.ai).toEqual({ stuckMs: 75_000, stuckProgress: 0.5, noEdgeMs: 5_000, fallPerTick: 3, lookAhead: 3 });
 		expect(DEFAULT_TUNING.nav).toEqual({ pool: 800, cap: 20_000, unreachableMs: 6_000, backoffMs: 6_000, windowMargin: 24, heuristicWeight: 1.5, climbCost: 1.5, waterCost: 3, maxDrop: 3 });
 		expect(DEFAULT_TUNING.combat).toEqual({ losStep: 0.5, aimHeight: 0.9 });
 	});
@@ -43,8 +43,8 @@ describe('DEFAULT_TUNING holds every number of the spec', () => {
 			crawler: { hp: 12, speed: 2.0, fromLevel: 2, weight: 5, height: 1 },
 		});
 		expect(DEFAULT_TUNING.defences).toEqual({
-			pebble_shooter: { range: 12, coneDeg: 35, vertical: 2, damage: 3, shotSpeed: 13.5, rate: 60, ammo: 120 },
-			berry_turret: { range: 8, damage: 2, shotSpeed: 16.5, rate: 50, ammo: 100 },
+			pebble_shooter: { range: 12, coneDeg: 110, vertical: 2, damage: 3, shotSpeed: 13.5, rate: 60, ammo: 120 },
+			berry_turret: { range: 10, damage: 2, shotSpeed: 16.5, rate: 50, ammo: 100 },
 			pop_mine: { radius: 2.5, damage: 20, ammo: 1 },
 			arc_cannon: { range: 16, damage: 6, splash: 2, arc: 4, shotSpeed: 10.5, rate: 15, ammo: 40 },
 			big_berry_turret: { range: 12, damage: 4, shotSpeed: 18, rate: 90, ammo: 200 },

@@ -622,13 +622,16 @@ describe('the treasure falls (ruling B9)', () => {
 		const diff = changed(before, after);
 		const stoneCells = [...before].filter(([k, v]) => {
 			const [dx, dy, dz] = k.split(',').map(Number);
-			return dx * dx + dy * dy + dz * dz <= 9 && v !== 0 && v !== BLOCK_BY_NAME['bedrock'].id && !(dx === 0 && dy === 0 && dz === 0);
+			return dx * dx + dy * dy + dz * dz <= 9 && dy >= 0 && v !== 0 && v !== BLOCK_BY_NAME['bedrock'].id && !(dx === 0 && dy === 0 && dz === 0);
 		}).length;
 		if (hard) {
-			expect(diff.length).toBe(stoneCells + 1); // the sphere and the treasure cell
+			expect(diff.length).toBe(stoneCells + 1); // the HEMISPHERE (the treasure's level and above) and the treasure cell
 			expect(diff).toContain('0,0,0');
+			expect(stoneCells).toBeGreaterThan(10);
 			expect(r.fake.cell(t.x, 0, t.z)).toBe(BLOCK_BY_NAME['bedrock'].id); // bedrock stays
 			expect(r.fake.cell(t.x, 3 + 4, t.z)).toBe(before.get('0,4,0')); // outside the radius stays
+			// the ground under the treasure stays flat: nothing below the treasure's own y is touched
+			for (const [k, v] of before) if (Number(k.split(',')[1]) < 0) expect(after.get(k), `cell ${k}`).toBe(v);
 			expect(r.fake.rec.fx.some((f) => f.op === 'blast')).toBe(true);
 		} else {
 			expect(diff).toEqual(['0,0,0']); // only the treasure cell
@@ -641,6 +644,33 @@ describe('the treasure falls (ruling B9)', () => {
 		expect(r.fake.rec.sounds.map((s) => s.name)).toContain(SOUND.lost);
 		expect(r.book.count()).toBe(0);
 		expect(r.fake.rec.hud.has('siege:attack')).toBe(false);
+	});
+
+	it('the blast keeps every defence of the pack: Berry Turret, Pebble Shooter, Pop Mine, Arc Cannon, Big Berry Turret, in any facing and gray or full', () => {
+		const { r, t } = rock();
+		const id = (name: string, facing = 0, empty = false) => r.api.withVariant(r.api.idOf(name), { facing: facing as 0, empty });
+		const kept: [number, number, number, number][] = [
+			[-1, 0, 0, id('berry_turret', 1)], [0, 1, 0, id('pebble_shooter', 2)], [0, 0, -2, id('pop_mine')], [-2, 1, 1, id('arc_cannon', 3, true)],
+			[1, 2, 1, id('big_berry_turret')], [0, 0, 2, id('pop_mine', 0, true)],
+		];
+		for (const [dx, dy, dz, b] of kept) r.fake.world.setBlock(t.x + dx, t.y + dy, t.z + dz, b);
+		const { before, after } = fall(r, t, 3, 1);
+		for (const [dx, dy, dz, b] of kept) expect(r.fake.cell(t.x + dx, t.y + dy, t.z + dz), `${dx},${dy},${dz}`).toBe(b);
+		// ... while the stone round them goes
+		const diff = changed(before, after);
+		expect(diff.length).toBeGreaterThan(10);
+		for (const [dx, dy, dz] of kept) expect(diff).not.toContain(`${dx},${dy},${dz}`);
+		// and none of them was ever asked for
+		expect(r.fake.treasureToasts).toHaveLength(1);
+	});
+
+	it('a defence outside the blast, and a hard fall with no defence near, are as before', () => {
+		const { r, t } = rock();
+		const turret = r.api.idOf('berry_turret');
+		r.fake.world.setBlock(t.x - 4, t.y, t.z, turret);
+		const { before, after } = fall(r, t, 3, 1);
+		expect(r.fake.cell(t.x - 4, t.y, t.z)).toBe(turret);
+		expect(changed(before, after).length).toBeGreaterThan(10);
 	});
 
 	it('the mobs end in puffs when the treasure falls', () => {

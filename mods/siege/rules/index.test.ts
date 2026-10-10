@@ -12,7 +12,8 @@ import { siegeRules } from './index';
 
 const h = vi.hoisted(() => ({
 	log: [] as string[],
-	snap: { state: 'idle', held: false } as { state: string; held: boolean },
+	snap: { state: 'idle', held: false, flags: { won: 0 } } as { state: string; held: boolean; flags: { won: number } },
+	won: 0,
 	args: {} as { siege?: unknown[]; defences?: unknown[] },
 }));
 
@@ -38,6 +39,7 @@ vi.mock('./defence-ai', () => ({
 			tick: () => h.log.push('defences.tick'),
 			onBlockEdit: (e: unknown) => h.log.push(`defences.onBlockEdit:${JSON.stringify(e)}`),
 			flush: () => h.log.push('defences.flush'),
+			refill: () => h.log.push('defences.refill'),
 			onLeave: () => h.log.push('defences.onLeave'),
 			dispose: () => h.log.push('defences.dispose'),
 		};
@@ -49,11 +51,11 @@ const build = (tuning?: unknown): { api: ModApi; inst: ModInstance } => {
 	const api = fakeApi(tuning);
 	return { api, inst: siegeRules().init(api) };
 };
-const setState = (state: string, held = false) => { h.snap = { state, held }; };
+const setState = (state: string, held = false) => { h.snap = { state, held, flags: { won: h.won } }; };
 /** One mod tick in the state the siege is in after it. */
 const tick = (inst: ModInstance, state: string, held = false) => { setState(state, held); h.log.length = 0; inst.tick!(100); return [...h.log]; };
 
-beforeEach(() => { h.log.length = 0; h.args = {}; setState('idle'); });
+beforeEach(() => { h.log.length = 0; h.args = {}; h.won = 0; setState('idle'); });
 
 describe('what is built from what', () => {
 	it('the siege and the defences get the api, ONE tuning read from storage `tuning` (clamped), ONE mob book, and the navigator sized by that tuning', () => {
@@ -139,6 +141,36 @@ describe('the ammo flush at the end of a wave', () => {
 		const { inst } = build();
 		tick(inst, 'active');
 		expect(tick(inst, 'active', true)).toEqual(['siege.tick']);
+	});
+});
+
+describe('a won wave fills the defences again', () => {
+	it('refills once, in the tick the won counter goes up: after the defences tick and before the flush', () => {
+		const { inst } = build();
+		tick(inst, 'active');
+		h.won = 1;
+		expect(tick(inst, 'idle')).toEqual(['siege.tick', 'defences.tick', 'defences.refill', 'defences.flush']);
+		// the next ticks of the idle game do not refill again
+		expect(tick(inst, 'idle')).toEqual(['siege.tick', 'defences.tick']);
+		expect(tick(inst, 'idle')).toEqual(['siege.tick', 'defences.tick']);
+	});
+
+	it('a lost wave, a dropped wave and a taken-back treasure refill nothing', () => {
+		const { inst } = build();
+		for (const end of ['off', 'idle']) {
+			tick(inst, 'warn');
+			tick(inst, 'active');
+			expect(tick(inst, end)).not.toContain('defences.refill');
+		}
+	});
+
+	it('a game loaded with wins already counted does not refill at its first tick', () => {
+		h.won = 4;
+		setState('idle');
+		const { inst } = build();
+		expect(tick(inst, 'idle')).toEqual(['siege.tick', 'defences.tick']);
+		h.won = 5;
+		expect(tick(inst, 'idle')).toContain('defences.refill');
 	});
 });
 

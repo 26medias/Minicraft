@@ -485,7 +485,7 @@ export class MobAi {
 			// The support of a kept defence (also one just outside the radius): the cell above holds one.
 			if (keep.has(this.api.block(x, y + 1, z))) continue;
 			const info = this.api.blockInfo(id);
-			if (info.solid && info.hardness > 0 && info.name !== 'bedrock') out.push({ x, y, z });
+			if (info.solid && info.hardness > 0) out.push({ x, y, z }); // hardness 0 is unbreakable (bedrock)
 		}
 		return out;
 	}

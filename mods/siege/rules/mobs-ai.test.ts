@@ -176,6 +176,28 @@ describe('walking', () => {
 		expect(replan.z).toBeGreaterThan(278); // 7+ cells before the wall
 	});
 
+	// EDIT_REACH is 3 cells on each axis: an edit exactly 3 away makes the route be read again, 4 away does not. (The route is the straight
+	// line x 264, y 20, z 284 down to the treasure; the wall at z 272 is only seen early when the route is read again.)
+	it.each([
+		['x', 267, 20, 272, 268, 20, 272],
+		['y', 264, 23, 272, 264, 24, 272],
+		['z', 264, 20, 287, 264, 20, 288],
+	])('the reach of an edit is 3 cells on %s: at 3 the route is read again at once, at 4 the mob finds the wall at the lookahead', (_axis, ix, iy, iz, ox, oy, oz) => {
+		const replanZ = (x: number, y: number, z: number): number => {
+			const r = rig();
+			const spy = spyRequests(r);
+			spawn(r, 'zombie', { x: 264, y: 20, z: 284 });
+			drive(r, 15);
+			fill(r, 261, 267, 20, 21, 272, 272, STONE);
+			r.ai.onBlockEdit({ kind: 'place', x, y, z, oldId: 0, newId: STONE });
+			drive(r, 2);
+			const replan = spy.calls.find((c) => c.key.includes('@'));
+			return replan === undefined ? -Infinity : replan.z;
+		};
+		expect(replanZ(ix as number, iy as number, iz as number)).toBeGreaterThan(278); // read again at once: the replan comes long before the wall
+		expect(replanZ(ox as number, oy as number, oz as number)).toBe(-Infinity); // not read again within two ticks
+	});
+
 	it('an edit far from the path changes nothing; a rotate or an overflow behaves as the contract says', () => {
 		const r = rig();
 		const spy = spyRequests(r);
@@ -646,6 +668,22 @@ describe('the treasure falls (ruling B9)', () => {
 		expect(r.fake.rec.sounds.find((s) => s.name === SOUND.lost)!.at).toBeNull();
 		expect(r.book.count()).toBe(0);
 		expect(r.fake.rec.hud.has('siege:attack')).toBe(false);
+	});
+
+	it('the blast never asks for an unbreakable block (hardness 0: bedrock) even when one stands inside the hemisphere', () => {
+		// The check above ("bedrock is never asked for") is empty in the plain rock() world: bedrock sits at y 0, below the hemisphere.
+		// Here bedrock is put INSIDE it, next to ordinary stone, so the guard has something to refuse.
+		const { r, t } = rock();
+		const BED = BLOCK_BY_NAME['bedrock'].id;
+		r.fake.world.setBlock(t.x, t.y + 1, t.z + 1, BED);
+		const lost: Cell[][] = [];
+		const real = r.api.loseTreasure.bind(r.api);
+		r.api.loseTreasure = (p, cells, o) => { lost.push([...cells]); return real(p, cells, o); };
+		fall(r, t, 3, 1); // hard: wave 3 after one win
+		const asked = lost.flat().map((c) => `${c.x},${c.y},${c.z}`);
+		expect(asked).toContain(`${t.x},${t.y + 1},${t.z - 1}`);      // the stone on the other side is asked for
+		expect(asked).not.toContain(`${t.x},${t.y + 1},${t.z + 1}`);  // the bedrock is not
+		expect(r.fake.cell(t.x, t.y + 1, t.z + 1)).toBe(BED);
 	});
 
 	it('the blast keeps every defence of the pack: Berry Turret, Pebble Shooter, Pop Mine, Arc Cannon, Big Berry Turret, in any facing and gray or full', () => {

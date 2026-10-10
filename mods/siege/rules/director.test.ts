@@ -253,6 +253,25 @@ describe('persistence: transitions only (review focus 3)', () => {
 	});
 });
 
+describe('a wave is won only when EVERY mob has spawned and none is left', () => {
+	it('killing each mob as soon as it spawns, before the next one spawns, does not win the wave early (3 mobs: not at 1, not at 2)', () => {
+		const r = makeRig({ tuning: fastTuning({ director: { spawnWindowMs: 6_000 } }), director: armedRecord('off') });
+		toState(r, 'active');
+		for (const k of [1, 2]) {
+			r.until(() => state(r).spawned === k, 400, `spawn ${k}`);
+			expect(killAll(r)).toBe(1);
+			r.run(1); // the director sees: k spawned, none alive, size 3
+			expect(state(r).state).toBe('active');
+			expect(state(r).flags.won).toBe(0);
+		}
+		r.until(() => state(r).spawned === 3, 400, 'spawn 3');
+		expect(killAll(r)).toBe(1);
+		r.run(1);
+		expect(state(r).state).toBe('idle');
+		expect(state(r).flags.won).toBe(1);
+	});
+});
+
 describe('reload (ruling B6)', () => {
 	it.each(['warn', 'active', 'won', 'lost', 'idle'])('a world saved in %s loads as idle with its first countdown halved, then fresh ones', (saved) => {
 		const r = makeRig({ tuning: fastTuning(), director: armedRecord(saved, { wave: 1, sessions: 4 }) });

@@ -555,6 +555,29 @@ describe('the Pop Mine', () => {
 		expect(r.fake.rec.fx.filter((f) => f.op === 'blast')).toHaveLength(1);
 	});
 
+	it('a Pop Mine with 3 ammo still blows itself up on the first blast: gray at once, no ammo left over, no second blast', () => {
+		const r = rig({ tuning: tuned({ pop_mine: { ammo: 3 } }) });
+		r.place('pop_mine', 270, G, 270);
+		r.step();
+		r.mob(TANK, 271, 270);
+		r.step(1);
+		expect(r.fake.rec.fx.filter((f) => f.op === 'blast')).toHaveLength(1);
+		expect(r.cell(270, G, 270)).toBe(gray('pop_mine')); // all the ammo went with the blast (a self-destruct), not 3 -> 2
+		r.step(20);
+		expect(r.fake.rec.fx.filter((f) => f.op === 'blast')).toHaveLength(1);
+		expect(r.fake.mods.get()?.storage['siege']?.['ammo']).toMatchObject({ e: [] }); // and no entry is kept for it
+	});
+
+	it('the last shot turns the defence gray in the SAME tick (not one tick later)', () => {
+		const r = rig({ tuning: tuned({ berry_turret: { ammo: 1 } }) });
+		r.place('berry_turret', 270, G, 270);
+		r.step();
+		r.mob(TANK, 274, 270);
+		r.step(1);
+		expect(r.shots()).toBe(1);
+		expect(r.cell(270, G, 270)).toBe(gray('berry_turret'));
+	});
+
 	it('changes no block except its own, which becomes the gray variant; it blows once', () => {
 		const r = mineRig();
 		const before = cellsAround(r, 270, G, 270);

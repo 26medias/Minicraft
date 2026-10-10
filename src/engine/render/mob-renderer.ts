@@ -29,11 +29,15 @@ export const HURT_MS = 200;
 /** A move longer than this (blocks) is a jump: the mob is put there, not slid. */
 export const SNAP_BLOCKS = 8;
 export const WARM_TICKS = 30;
+/** A pop (the mob is beaten) throws this many specks (the default puff is 8): two pops together still fit the particle cap (PUFF_MAX 24) in part, and the cap trims the rest. */
+export const POP_SPECKS = 16;
+/** A pop is the mob colour moved this far toward white: a light, happy puff that reads on dark grass. */
+export const POP_WHITE = 0.75;
 const WARM_Y = -1000;
 
 export type MobRendererOptions = {
-	/** A smoke puff at a game-space point (x canonical; the particle system draws it at its nearest image). */
-	puff(x: number, y: number, z: number, color?: number): void;
+	/** A smoke puff at a game-space point (x canonical; the particle system draws it at its nearest image); `n` specks, the system caps it. */
+	puff(x: number, y: number, z: number, color?: number, n?: number): void;
 	/** The world wraps east-west: x = 511 is next to x = 0. */
 	wraps: boolean;
 };
@@ -78,6 +82,12 @@ function lerpAngle(a: number, b: number, f: number): number {
 	if (d > Math.PI) d -= 2 * Math.PI;
 	else if (d < -Math.PI) d += 2 * Math.PI;
 	return a + d * f;
+}
+
+/** The colour of a pop: `color` moved POP_WHITE of the way to white. */
+export function popColor(color: number): number {
+	const w = (v: number): number => Math.round(v + (255 - v) * POP_WHITE);
+	return (w((color >> 16) & 255) << 16) | (w((color >> 8) & 255) << 8) | w(color & 255);
 }
 
 export class MobRenderer {
@@ -164,7 +174,7 @@ export class MobRenderer {
 		e.t0 = this.clock;
 	}
 
-	/** A red flash for HURT_MS of game clock. */
+	/** A white flash for HURT_MS of game clock. */
 	hurt(id: number): void {
 		const e = this.entities.get(id);
 		if (e) e.hurtUntil = this.clock + HURT_MS;
@@ -175,7 +185,7 @@ export class MobRenderer {
 		if (!e) return;
 		if (how === 'puff') {
 			const p = this.sample(e, this.clock, this.tmp);
-			this.opts.puff(p.x, p.y + e.model.height / 2, p.z, e.model.color);
+			this.opts.puff(p.x, p.y + e.model.height / 2, p.z, popColor(e.model.color), POP_SPECKS);
 		}
 		this.drop(id, e);
 	}

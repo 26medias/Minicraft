@@ -43,11 +43,11 @@ describe('DEFAULT_TUNING holds every number of the spec', () => {
 			crawler: { hp: 12, speed: 2.0, fromLevel: 2, weight: 5, height: 1 },
 		});
 		expect(DEFAULT_TUNING.defences).toEqual({
-			pebble_shooter: { range: 12, coneDeg: 35, vertical: 2, damage: 3, shotSpeed: 18, rate: 60, ammo: 120 },
-			berry_turret: { range: 8, damage: 2, shotSpeed: 22, rate: 50, ammo: 100 },
+			pebble_shooter: { range: 12, coneDeg: 35, vertical: 2, damage: 3, shotSpeed: 13.5, rate: 60, ammo: 120 },
+			berry_turret: { range: 8, damage: 2, shotSpeed: 16.5, rate: 50, ammo: 100 },
 			pop_mine: { radius: 2.5, damage: 20, ammo: 1 },
-			arc_cannon: { range: 16, damage: 6, splash: 2, arc: 4, shotSpeed: 14, rate: 15, ammo: 40 },
-			big_berry_turret: { range: 12, damage: 4, shotSpeed: 24, rate: 90, ammo: 200 },
+			arc_cannon: { range: 16, damage: 6, splash: 2, arc: 4, shotSpeed: 10.5, rate: 15, ammo: 40 },
+			big_berry_turret: { range: 12, damage: 4, shotSpeed: 18, rate: 90, ammo: 200 },
 		});
 	});
 

@@ -975,7 +975,7 @@ async function main() {
 		// (below), the audio is built further down, and a world with no pack that needs them builds nothing.
 		const drawing = createModDrawing({
 			packs: ACTIVE_PACKS,
-			makeMobs: () => new MobRenderer(renderer.scene, { puff: (x, y, z, color) => particles.spawnPuff(x, y, z, color), wraps: world.wraps }),
+			makeMobs: () => new MobRenderer(renderer.scene, { puff: (x, y, z, color, n) => particles.spawnPuff(x, y, z, color, n), wraps: world.wraps }),
 			warm: (mobs) => {
 				mobs.warm(renderer.gl, renderer.camera);
 				particles.warm();

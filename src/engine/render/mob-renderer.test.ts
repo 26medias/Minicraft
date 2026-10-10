@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as THREE from 'three';
-import { MobRenderer, MOB_BOX_CAP, MOVE_MS, HURT_MS, SNAP_BLOCKS, WARM_TICKS, type MobRendererOptions } from './mob-renderer';
+import { MobRenderer, MOB_BOX_CAP, MOVE_MS, HURT_MS, SNAP_BLOCKS, WARM_TICKS, POP_SPECKS, popColor, type MobRendererOptions } from './mob-renderer';
+import { PUFF_MAX } from './particles';
 import { PLANET_UNIFORMS } from './planet-bend';
 import { nearImageX } from '../world/coords';
 import { HUMANOID, CRAWLER, BEAM, boxesModel } from './mob-models.fixture';
@@ -474,9 +475,10 @@ describe('MobRenderer: removal and puffs', () => {
 		const a = r.spawn('zombie', 507, 3, 9, 0);
 		r.remove(a, 'puff');
 		expect(puff).toHaveBeenCalledTimes(1);
-		const [x, y, z, color] = puff.mock.calls[0];
+		const [x, y, z, color, n] = puff.mock.calls[0];
 		expect([x, y, z]).toEqual([507, 3 + 32 / 16 / 2, 9]); // the zombie is 2 blocks tall
-		expect(color).toBe(0x3b6ea5);
+		expect(color).toBe(popColor(0x3b6ea5)); // a light tint of the body colour, not the body colour
+		expect(n).toBe(POP_SPECKS);
 		const b = r.spawn('zombie', 1, 0, 0, 0);
 		r.remove(b, 'silent');
 		r.spawn('zombie', 1, 0, 0, 0);
@@ -484,6 +486,20 @@ describe('MobRenderer: removal and puffs', () => {
 		r.remove(a, 'puff'); // already gone
 		expect(puff).toHaveBeenCalledTimes(1);
 		expect(r.boxCount()).toBe(0);
+	});
+
+	it('a pop is a happy puff: lighter than the body, more specks than the default 8, and inside the particle cap', () => {
+		expect(POP_SPECKS).toBeGreaterThan(8);
+		expect(POP_SPECKS).toBeLessThanOrEqual(PUFF_MAX);
+		const lum = (c: number) => 0.3 * ((c >> 16) & 255) + 0.59 * ((c >> 8) & 255) + 0.11 * (c & 255);
+		for (const c of [0x3b6ea5, 0x802828, 0x7a3fb0, 0x000000, 0xffffff]) {
+			expect(lum(popColor(c)), c.toString(16)).toBeGreaterThanOrEqual(lum(c));
+			if (c !== 0xffffff) expect(lum(popColor(c)), c.toString(16)).toBeGreaterThan(lum(c) + 40);
+		}
+		// A tint of the body, not plain white: the order of the channels is kept.
+		const t = popColor(0x802828);
+		expect((t >> 16) & 255).toBeGreaterThan((t >> 8) & 255);
+		expect(popColor(0xffffff)).toBe(0xffffff);
 	});
 
 	it('a puff comes from the pose drawn now, mid-move', () => {

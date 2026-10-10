@@ -80,7 +80,7 @@ every call and exposes them to tests), a case in `api-suite.ts`. A first serial 
 |---|---|---|
 | Mobs | `mobs.spawn(model, x, y, z, { yaw? }): number` | A new drawn entity; returns its id, **−1 when over the box cap**. x is canonicalised (`canonX`). |
 | | `mobs.move(id, x, y, z, yaw)` | Pose at the end of this tick; the renderer interpolates over 100 ms (wrap-aware). A jump over 8 blocks snaps. **Yaw convention: 0 looks at −z; yaw = atan2(−dx, −dz).** |
-| | `mobs.hurt(id)` | 200 ms red flash. `mobs.remove(id, 'puff'\|'silent')`; `mobs.clear()`. |
+| | `mobs.hurt(id)` | 200 ms white flash. `mobs.remove(id, 'puff'\|'silent')`; `mobs.clear()`. |
 | Effects | `fx.shot(from, to, { speed, look, arc? })` | A visual projectile; damage is rules code. Flight advances only in the unpaused tick branch. |
 | | `fx.puff(x, y, z, { color?, n? })` | Smoke/sparks (≤ 24 live). |
 | | `fx.blast(x, y, z, { radius? })` | Visual and sound only (sparks, a flash mesh, `tnt` with a gate-exempt call so a mine cascade cannot silence the treasure blast). |

@@ -12,8 +12,8 @@ import { faceRects, FACE_ORDER, FACE_CORNERS, cornerPx, type Rect, type FaceName
  *   flat boxes of the same colour share it whatever their size. So a 24-block beam costs a texel, not a net.
  * - `accent` paints the top and bottom faces. `marks` paint a rect (face-local px, from the face's top-left) on
  *   the front face (-z), the top face, or the two side faces (left and right). A mark is clipped to its face.
- * - The hurt texture is a red-shifted copy of the same layout (a tint would turn green to brown). Static boxes
- *   never flash: their rects are copied unchanged, and a model of only static boxes has no hurt texture.
+ * - The hurt texture is a whitened copy of the same layout (a white flash reads on every mob, the red one too, and not as
+ *   blood). Static boxes never flash: their rects are copied unchanged, and a model of only static boxes has no hurt texture.
  */
 
 /** The largest packed texture side. Over it the model is refused (a pack check keeps real models far below). */
@@ -24,7 +24,7 @@ export type PackedModel = {
 	height: number;
 	/** RGBA, rows top-down, uploaded with flipY false. */
 	data: Uint8Array;
-	/** The red-shifted copy; null when every box is static. */
+	/** The whitened copy; null when every box is static. */
 	hurtData: Uint8Array | null;
 	/** Per input box: the 48 uv values of its BoxGeometry. Boxes that share a rect share the same array. */
 	uvs: Float32Array[];
@@ -42,9 +42,13 @@ function rgb(c: number): [number, number, number] {
 	return [(c >> 16) & 255, (c >> 8) & 255, c & 255];
 }
 
-/** The hurt colour of a texel: red up, green and blue down. Always red-dominant. */
+/** How far a hurt texel moves toward white (0 = unchanged, 1 = white). */
+export const HURT_WHITE = 0.75;
+
+/** The hurt colour of a texel: each channel moves most of the way to white, so the flash is brighter than the mob whatever its colour. */
 export function hurtRgb(r: number, g: number, b: number): [number, number, number] {
-	return [Math.min(255, Math.round(r * 0.5 + 150)), Math.round(g * 0.35), Math.round(b * 0.35)];
+	const w = (v: number): number => Math.min(255, Math.round(v + (255 - v) * HURT_WHITE));
+	return [w(r), w(g), w(b)];
 }
 
 function nextPow2(n: number): number {

@@ -5,8 +5,8 @@
  * A `pivot` is a point in the same frame: the joint a limb swings from.
  * Only the heads (eyes) use marks and accents; every other box is one flat colour, so a model packs into a small texture.
  *
- * The models: `zombie` (green), `runner` (red, a little smaller), `crawler` (a round purple beetle: body, head, six legs
- * `leg0..leg5`; the even legs and the odd legs make the two tripods of its walk), `gate` (an arch and a tall thin beam).
+ * The models: `zombie` (green), `runner` (red, a little smaller), `crawler` (a round purple beetle with yellow back spots: body, head, six legs
+ * `leg0..leg5`; the even legs and the odd legs make the two tripods of its walk), `gate` (an arch and a tall beam).
  */
 import type { MobBox, MobModelDef, ProjectileDef } from '../../src/mods/types';
 
@@ -25,13 +25,18 @@ function box(role: MobBox['role'], size: [number, number, number], at: [number, 
 }
 
 /** A person with a round head: 32 units tall. Legs and arms swing from the hip and the shoulder. */
-function humanoid(name: string, scale: number, c: { skin: number; shirt: number; pants: number; eye: number; pupil?: number; brow?: number }): MobModelDef {
+function humanoid(name: string, scale: number, c: { skin: number; shirt: number; pants: number; eye: number; pupil?: number; brow?: number; shine?: number }): MobModelDef {
 	const eyes: NonNullable<MobBox['marks']> = [
 		{ face: 'front', rect: [1, 3, 2, 2], color: c.eye },
 		{ face: 'front', rect: [5, 3, 2, 2], color: c.eye },
 		...(c.pupil === undefined ? [] : [
 			{ face: 'front' as const, rect: [2, 4, 1, 1] as [number, number, number, number], color: c.pupil },
 			{ face: 'front' as const, rect: [5, 4, 1, 1] as [number, number, number, number], color: c.pupil },
+		]),
+		// A white shine pixel in each dark eye reads as a goofy eye, not a hole (painted after the eye).
+		...(c.shine === undefined ? [] : [
+			{ face: 'front' as const, rect: [1, 3, 1, 1] as [number, number, number, number], color: c.shine },
+			{ face: 'front' as const, rect: [5, 3, 1, 1] as [number, number, number, number], color: c.shine },
 		]),
 		{ face: 'front', rect: [2, 6, 4, 1], color: c.brow ?? 0x203018 },
 	];
@@ -47,19 +52,22 @@ function humanoid(name: string, scale: number, c: { skin: number; shirt: number;
 	};
 }
 
+/** The beetle is drawn 1.4 times its box size: a 10-unit body is 0.875 block tall, so it is not lost in the grass tufts. */
+export const CRAWLER_SCALE = 1.4;
+
 function crawler(): MobModelDef {
-	const leg = 0x3d1f5c, shell = 0x7a3fb0, dark = 0x4a2480, head = 0x5a2d8c, spot = 0xd8b0ff, eye = 0xffffff;
+	const leg = 0x3d1f5c, shell = 0x7a3fb0, dark = 0x4a2480, head = 0x5a2d8c, spot = 0xffe23a, eye = 0xffffff;
 	// Legs stick out to the sides at three places along the body; the pivot is the end that joins the body.
 	const sideLeg = (role: MobBox['role'], side: -1 | 1, z: number): MobBox =>
 		box(role, [6, 4, 2], [side * 8, 0, z], leg, { pivot: [side * 5, 4, z] });
 	return {
-		name: 'crawler', scale: 1, boxes: [
+		name: 'crawler', scale: CRAWLER_SCALE, boxes: [
 			box('body', [10, 6, 12], [0, 4, 0], shell, {
 				accent: dark,
 				marks: [
-					{ face: 'top', rect: [2, 3, 2, 2], color: spot },
-					{ face: 'top', rect: [6, 3, 2, 2], color: spot },
-					{ face: 'top', rect: [4, 7, 2, 2], color: spot },
+					{ face: 'top', rect: [1, 2, 3, 3], color: spot },
+					{ face: 'top', rect: [6, 2, 3, 3], color: spot },
+					{ face: 'top', rect: [3, 7, 4, 3], color: spot },
 				],
 			}),
 			box('head', [6, 5, 6], [0, 4, -9], head, {
@@ -75,26 +83,31 @@ function crawler(): MobModelDef {
 	};
 }
 
-/** The gate: two feet, two pillars, a lintel, two finials and a thin beam 24 blocks tall. Static, bright, and seen through the fog. */
+/**
+ * The gate: a portal doorway about 4.75 blocks tall and 4 wide (two feet, two pillars, a lintel, two finials) with a beam 24 blocks
+ * tall in the middle: a bright purple beam 6/16 block wide, and a thin lighter panel between the pillars (there is no translucent
+ * material, so the glow is a lighter colour; a box inside the beam would not show). Static, one texel per box, and seen through the fog.
+ */
 function gate(): MobModelDef {
-	const stone = 0x9a4be0, glow = 0xd9a0ff;
+	const stone = 0x9a4be0, frame = 0xc070ff, beam = 0xb060ff, panel = 0xdca8ff;
 	return {
 		name: GATE, scale: 1, fog: false, boxes: [
-			box('static', [8, 2, 8], [-14, 0, 0], stone),
-			box('static', [8, 2, 8], [14, 0, 0], stone),
-			box('static', [4, 28, 4], [-14, 2, 0], glow),
-			box('static', [4, 28, 4], [14, 2, 0], glow),
-			box('static', [32, 4, 4], [0, 30, 0], glow),
-			box('static', [6, 6, 6], [-14, 34, 0], stone),
-			box('static', [6, 6, 6], [14, 34, 0], stone),
-			box('static', [2, 384, 2], [0, 0, 0], glow),
+			box('static', [12, 2, 12], [-28, 0, 0], stone),
+			box('static', [12, 2, 12], [28, 0, 0], stone),
+			box('static', [8, 56, 8], [-28, 2, 0], frame),
+			box('static', [8, 56, 8], [28, 2, 0], frame),
+			box('static', [64, 8, 8], [0, 58, 0], frame),
+			box('static', [12, 10, 12], [-28, 66, 0], stone),
+			box('static', [12, 10, 12], [28, 66, 0], stone),
+			box('static', [6, 384, 6], [0, 0, 0], beam),
+			box('static', [48, 56, 2], [0, 2, 0], panel),
 		],
 	};
 }
 
 export function siegeModels(): MobModelDef[] {
 	return [
-		humanoid('zombie', 0.9, { skin: 0x5fa04a, shirt: 0x7a5a3a, pants: 0x3b4a6b, eye: 0x101010 }),
+		humanoid('zombie', 0.9, { skin: 0x5fa04a, shirt: 0x7a5a3a, pants: 0x3b4a6b, eye: 0x101010, shine: 0xffffff }),
 		humanoid('runner', 0.85, { skin: 0xc04a3a, shirt: 0x802828, pants: 0x402020, eye: 0xfff0f0, pupil: 0x300808, brow: 0x501010 }),
 		crawler(),
 		gate(),
@@ -104,8 +117,8 @@ export function siegeModels(): MobModelDef[] {
 /** Looks of the shots (a size in blocks and a colour). */
 export function siegeProjectiles(): ProjectileDef[] {
 	return [
-		{ name: 'pebble', size: 0.12, color: 0x9a9a9a },
-		{ name: 'berry', size: 0.14, color: 0xd02040 },
-		{ name: 'ball', size: 0.22, color: 0x303038 },
+		{ name: 'pebble', size: 0.2, color: 0xf5d58a, glow: true },
+		{ name: 'berry', size: 0.22, color: 0xff3050, glow: true },
+		{ name: 'ball', size: 0.3, color: 0xb8c4e8, glow: true },
 	];
 }

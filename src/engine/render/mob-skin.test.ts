@@ -162,7 +162,11 @@ describe('packModel: painting', () => {
 });
 
 describe('packModel: the hurt texture', () => {
-	it('is a red-shifted copy of the same layout', () => {
+	const lum = (d: Uint8Array, k: number) => 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2];
+	/** Mean luminance over the used texels of a packed model (alpha 255). */
+	const mean = (d: Uint8Array) => { let sum = 0, n = 0; for (let k = 0; k < d.length; k += 4) if (d[k + 3] === 255) { sum += lum(d, k); n++; } return sum / n; };
+
+	it('is a whitened copy of the same layout: every texel moves most of the way to white, so it is brighter than the mob', () => {
 		const p = packModel(HUMANOID.boxes);
 		expect(p.hurtData).not.toBeNull();
 		expect(p.hurtData!.length).toBe(p.data.length);
@@ -171,19 +175,32 @@ describe('packModel: the hurt texture', () => {
 				const n = px(p, x, y), h = px(p, x, y, true);
 				if (n[3] === 0) continue; // an unused texel
 				expect(h).toEqual([...hurtRgb(n[0], n[1], n[2]), 255]);
-				expect(h[0], `red-dominant at ${x},${y}`).toBeGreaterThanOrEqual(150);
-				expect(h[0]).toBeGreaterThanOrEqual(h[1]);
-				expect(h[0]).toBeGreaterThanOrEqual(h[2]);
+				for (let c = 0; c < 3; c++) {
+					expect(h[c], `channel ${c} at ${x},${y} is not darker`).toBeGreaterThanOrEqual(n[c]);
+					expect(h[c], `channel ${c} at ${x},${y} is at least half way to white`).toBeGreaterThanOrEqual(n[c] + (255 - n[c]) / 2);
+				}
 			}
 		}
 	});
 
-	it('a green stays red-ish, not brown: green and blue fall to a third, red rises', () => {
+	it('is brighter than the mob for every model, the red runner too (the old red shift was invisible on red)', () => {
+		for (const def of [HUMANOID, RUNNER, CRAWLER]) {
+			const p = packModel(def.boxes);
+			expect(mean(p.hurtData!), def.name).toBeGreaterThan(mean(p.data) + 40);
+		}
+		// The red runner: its hurt red channel did not move before (red 200 -> 250 of 255); now green and blue come up too.
+		const [r, g, b] = hurtRgb(0xc9, 0x4a, 0x3a);
+		expect(g).toBeGreaterThan(0xc9 * 0.7);
+		expect(b).toBeGreaterThan(0xc9 * 0.7);
+		expect(r).toBeGreaterThan(0xc9);
+	});
+
+	it('a green stays light and green-ish, never red or brown, and white stays white', () => {
 		const [r, g, b] = hurtRgb(0x6f, 0xbf, 0x5a);
+		expect(g).toBeGreaterThanOrEqual(r);
+		expect(g).toBeGreaterThanOrEqual(b);
 		expect(r).toBeGreaterThan(0x6f);
-		expect(g).toBeLessThan(0xbf / 2);
-		expect(b).toBeLessThan(0x5a / 2);
-		expect(hurtRgb(255, 255, 255)[0]).toBe(255);
+		expect(hurtRgb(255, 255, 255)).toEqual([255, 255, 255]);
 	});
 
 	it('static boxes never flash: their texels are copied unchanged; a model of only static boxes has no hurt texture', () => {

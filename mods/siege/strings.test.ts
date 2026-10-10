@@ -5,6 +5,7 @@ import { mobDefs } from './mobs';
 import { DEFAULT_TUNING } from './tuning';
 import { BLAST_WARNING_TEXT, firstDefenceText, WAITING_TEXT, WARN_TEXT, WON_TEXT } from './rules/director';
 import { ATTACK_TEXT, SOFT_NOTE } from './rules/mobs-ai';
+import { placedText, TREASURE_TEXT } from '../../src/game/treasure-grant';
 
 /** Words a seven-year-old's screen must not hold (spec B section 9). */
 const BANNED = ['ammo', 'mod', 'mods', 'damage', 'health', 'kill', 'die', 'dead', 'blood', 'gore'];
@@ -32,6 +33,8 @@ function kidStrings(): string[] {
 		...defenceDefs(DEFAULT_TUNING).map((d) => d.label),
 		// The words the rules show: the toasts and the HUD rows of the wave.
 		...defenceDefs(DEFAULT_TUNING).map((d) => firstDefenceText(d.label)), BLAST_WARNING_TEXT, `${WON_TEXT} ${BLAST_WARNING_TEXT}`, WON_TEXT, WARN_TEXT, WAITING_TEXT, ATTACK_TEXT, SOFT_NOTE,
+		// The engine toasts of the treasure that this pack uses (first placement with the next step, the short one, the bag words).
+		placedText(new Set(), 'I'), placedText(new Set(), ''), placedText(new Set(['siege_shooters']), 'I'), TREASURE_TEXT.onBar, TREASURE_TEXT.pickedUp,
 	];
 }
 
@@ -67,8 +70,9 @@ describe('the string lint (spec B section 9)', () => {
 			expect(firstDefenceText(d.label).length, d.label).toBeLessThanOrEqual(120);
 			if (!/turret/i.test(d.label)) expect(firstDefenceText(d.label), d.label).not.toMatch(/turret/i);
 		}
-		// "now" was wrong: the blast starts at wave 3 (and after a win), so the first win says "later".
-		expect(BLAST_WARNING_TEXT).toBe('Be ready! Later, a big wave can break blocks near your treasure.');
+		// "now" was wrong: the blast starts at wave 3 (and after a win), so the text says "can", not "now". The first win shows both sentences.
+		expect(`${WON_TEXT} ${BLAST_WARNING_TEXT}`).toBe('You beat the wave! Well done. Big waves can break blocks near your treasure.');
+		expect(BLAST_WARNING_TEXT).toBe('Big waves can break blocks near your treasure.');
 		expect(BLAST_WARNING_TEXT).not.toMatch(/\bnow\b/i);
 		expect(`${WON_TEXT} ${BLAST_WARNING_TEXT}`.length).toBeLessThanOrEqual(120);
 	});

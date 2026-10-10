@@ -39,7 +39,7 @@ export const WARN_TEXT = 'A wave is coming!';
 export const WAITING_TEXT = 'A wave is waiting at your treasure.';
 export const WON_TEXT = 'You beat the wave! Well done.';
 /** Said once, in the toast of the first won wave: LATER (from wave `blastBreaksFromWave`) a big wave breaks blocks near the treasure (ruling B9). */
-export const BLAST_WARNING_TEXT = 'Be ready! Later, a big wave can break blocks near your treasure.';
+export const BLAST_WARNING_TEXT = 'Big waves can break blocks near your treasure.';
 /** The first-defence toast names the block that was crafted ("turret" was wrong for a Pebble Shooter or a Pop Mine). */
 export const firstDefenceText = (label: string): string => `Waves are coming! Put your ${label} next to your treasure.`;
 export const GATE_COLOR = '#a050f0', TREASURE_COLOR = '#ffd24a';

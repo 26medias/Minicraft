@@ -48,6 +48,15 @@ export const TREASURE_TEXT = {
 	pickedUpPlain: 'Treasure picked up.',
 } as const;
 
+/**
+ * The toast when the treasure is placed. A player who has learned no research yet gets the next step as well: open the bag, then Craft
+ * (the Research tab is there), to make shooters. Later placements say the short words only. The key is the live inventory key ('' when unbound).
+ */
+export function placedText(research: ReadonlySet<string> | undefined, key: string): string {
+	if (research === undefined || research.size > 0) return TREASURE_TEXT.placed;
+	return `Your treasure is here. Open ${key === '' ? 'your bag' : key}, then Craft, to make shooters.`;
+}
+
 /** The toast limit of a mod's toast (`api.toast` cuts at 120); the lost toast with its note follows it. */
 const TOAST_LIMIT = 120;
 
@@ -88,7 +97,7 @@ export function firstEmptyHotbarSlot(hotbar: readonly BlockId[]): number {
 
 /** What the grant reads and writes (no hand). */
 type GrantPlayer = Pick<Player, 'treasure' | 'inventory' | 'hotbar'>;
-type SoloTreasurePlayer = GrantPlayer & Pick<Player, 'selected'>;
+type SoloTreasurePlayer = GrantPlayer & Pick<Player, 'selected'> & Partial<Pick<Player, 'research'>>;
 
 /** Puts the block on the first empty slot unless the bar has it; true when it is on the bar afterwards. Never overwrites a slot. */
 function toBar(player: GrantPlayer): boolean {
@@ -172,7 +181,7 @@ export function createSoloTreasure(env: SoloTreasureEnv) {
 		/** GameLoop.onTreasure. */
 		onEvent(ev: TreasureEvent): void {
 			if (ev === 'placed') {
-				env.toast(TREASURE_TEXT.placed);
+				env.toast(packOn() ? placedText(env.player.research, env.inventoryKey()) : TREASURE_TEXT.placed);
 			} else if (ev === 'back') {
 				waiting = true;
 				env.toast(packOn() ? TREASURE_TEXT.pickedUp : TREASURE_TEXT.pickedUpPlain);

@@ -255,15 +255,41 @@ describe('kingdomRefuses in solo (spec §8, Place)', () => {
 });
 
 describe('place (spec §8, Place)', () => {
-	it('saves the position (canonical), spends the block, and says "Your treasure is here. Keep it safe."', () => {
+	it('saves the position (canonical), spends the block, and says where to go next (no research learned yet)', () => {
 		const h = rig();
 		h.world.setBlock(264, 41, 267, stone);
 		expect(place(h, hit(264, 41, 267, 'pz'))).toEqual({ ok: true });
 		expect(h.world.getBlock(264, 41, 268)).toBe(TREASURE_ID);
 		expect(h.player.treasure).toEqual({ x: 264, y: 41, z: 268 });
 		expect(h.player.inventory.treasure_block).toBe(0);
-		expect(h.toasts).toEqual(['Your treasure is here. Keep it safe.']);
+		expect(h.toasts).toEqual(['Your treasure is here. Open I, then Craft, to make shooters.']);
 		expect(h.st.treasure()).toEqual({ x: 264, y: 41, z: 268 });
+	});
+
+	it('the next step names the LIVE inventory key, says "your bag" when unbound, and is short enough for a toast', () => {
+		const a = rig();
+		a.bindings.inventory = 'KeyB';
+		a.world.setBlock(264, 41, 267, stone);
+		place(a, hit(264, 41, 267, 'pz'));
+		expect(a.toasts).toEqual(['Your treasure is here. Open B, then Craft, to make shooters.']);
+		const b = rig();
+		b.bindings.inventory = '';
+		b.world.setBlock(264, 41, 267, stone);
+		place(b, hit(264, 41, 267, 'pz'));
+		expect(b.toasts).toEqual(['Your treasure is here. Open your bag, then Craft, to make shooters.']);
+		for (const t of [...a.toasts, ...b.toasts]) expect(t.length).toBeLessThanOrEqual(120);
+	});
+
+	it('once he has learned any research, the toast is the short one; with the pack off it is the short one too', () => {
+		const learned = rig();
+		learned.player.research = new Set(['siege_shooters']);
+		learned.world.setBlock(264, 41, 267, stone);
+		place(learned, hit(264, 41, 267, 'pz'));
+		expect(learned.toasts).toEqual([TREASURE_TEXT.placed]);
+		const off = rig({ enabled: [] });
+		off.world.setBlock(264, 41, 267, stone);
+		place(off, hit(264, 41, 267, 'pz'));
+		expect(off.toasts).toEqual([TREASURE_TEXT.placed]);
 	});
 
 	it('the position is saved with the player (a placed treasure survives save → load)', () => {
@@ -319,7 +345,7 @@ describe('shift-replace (spec §7.3)', () => {
 		expect(place(h, hit(264, 41, 267, 'pz'), true)).toEqual({ ok: true });
 		expect(h.world.getBlock(264, 41, 267)).toBe(TREASURE_ID);
 		expect(h.player.treasure).toEqual({ x: 264, y: 41, z: 267 });
-		expect(h.toasts).toEqual(['Your treasure is here. Keep it safe.']);
+		expect(h.toasts).toEqual(['Your treasure is here. Open I, then Craft, to make shooters.']);
 	});
 
 	it('shift-replacing the treasure with another block clears the position, returns it to the count and the first empty slot', () => {

@@ -97,7 +97,7 @@ export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
 		edit: (x, y, z, id, kind) => { if (kind === null) h.world.setBlock(x, y, z, id); else h.world.withKind(kind, () => h.world.setBlock(x, y, z, id)); },
 		flow: (x, y, z, id) => h.world.setBlockFlow(x, y, z, id, 1),
 		get: (x, y, z) => h.world.getBlock(x, y, z),
-		chunks: () => { let n = 0; for (const _ of h.world.allChunks()) n++; return n; },
+		chunks: () => [...h.world.allChunks()].length,
 		listeners,
 		movePlayer: (x, y, z) => { h.player.position = [x, y, z]; },
 		setCount: (item, n) => { h.player.inventory = { ...h.player.inventory, [item]: n }; },

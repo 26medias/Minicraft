@@ -122,9 +122,8 @@ describe('init and teardown', () => {
 
 describe('the tick clock', () => {
 	function slowRig(ms: number) {
-		let fake!: FakeHost;
 		const s = spy('slow', [], { tick: () => { fake.clock.advance(ms); } });
-		fake = createFakeHost({ packs: [s.pack], active: ['slow'] });
+		const fake: FakeHost = createFakeHost({ packs: [s.pack], active: ['slow'] });
 		return fake;
 	}
 

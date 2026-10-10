@@ -54,6 +54,7 @@ import { TICK_MS } from './data/playtime.data';
 import { Inventory } from './ui/inventory';
 import { ModHud } from './ui/mod-hud';
 import { createHostFor, ModsStore } from './mods/host-browser';
+import { resolveMods } from './mods/resolve-mods';
 import { countOf } from './game/inventory';
 import { RECIPES } from './data/recipes.data';
 import { MpLink } from './game/mp-link';
@@ -874,7 +875,7 @@ async function main() {
 		let mpSync: MpSync | null = null;
 		// Mod system spec §6, §7.4: the one live copy of the world's `mods` record. AutoSave reads it through getMods (undefined
 		// until the world has ever had a pack on, so a world with no pack saves exactly what it did before).
-		const modsStore = new ModsStore(save?.mods);
+		const modsStore = new ModsStore(resolveMods(save?.mods)); // resolveMods: a malformed local record must not stop the world from opening
 		if (mp) {
 			const extrasNow = (): ExtrasData => ({
 				inventory: { ...player.inventory },
@@ -987,7 +988,7 @@ async function main() {
 				treasure: () => soloTreasure?.treasure() ?? null,
 				loseTreasure: (_playerId, cells) => soloTreasure?.lose(cells) ?? false,
 			},
-			save ?? {},
+			{ mods: modsStore.get() },
 			!!mp,
 		);
 		loop.modHost = modHost;

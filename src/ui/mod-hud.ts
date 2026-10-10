@@ -18,14 +18,20 @@ const BAR_CSS = 'width:160px;height:8px;border-radius:4px;background:rgba(0,0,0,
 const FILL_CSS = 'height:100%;width:0%;background:#f5c542;';
 
 export class ModHud {
-	private readonly host: HTMLDivElement;
+	/** Created on the first write: a world with no pack running adds nothing to the DOM. */
+	private host: HTMLDivElement | null = null;
 	private readonly rows = new Map<string, Row>();
 
-	constructor(container: HTMLElement) {
-		this.host = document.createElement('div');
-		this.host.id = 'mod-hud';
-		this.host.style.cssText = HOST_CSS;
-		container.appendChild(this.host);
+	constructor(private readonly container: HTMLElement) {}
+
+	private ensureHost(): HTMLDivElement {
+		if (this.host === null) {
+			this.host = document.createElement('div');
+			this.host.id = 'mod-hud';
+			this.host.style.cssText = HOST_CSS;
+			this.container.appendChild(this.host);
+		}
+		return this.host;
 	}
 
 	setLine(mod: string, text: string | null): void {
@@ -78,6 +84,6 @@ export class ModHud {
 
 	/** Stacked by mod name. */
 	private layout(): void {
-		this.host.replaceChildren(...[...this.rows.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, r]) => r.el));
+		this.ensureHost().replaceChildren(...[...this.rows.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, r]) => r.el));
 	}
 }

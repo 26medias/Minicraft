@@ -149,9 +149,7 @@ export class FakeHost implements ModHost {
 	}
 
 	chunkCount(): number {
-		let n = 0;
-		for (const _ of this.world.allChunks()) n++;
-		return n;
+		return [...this.world.allChunks()].length;
 	}
 
 	/** Live edit listeners (feed + tracked index): 0 while no pack is on. */

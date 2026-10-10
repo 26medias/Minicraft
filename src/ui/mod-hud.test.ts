@@ -101,3 +101,27 @@ describe('ModHud', () => {
 		expect(fills()).toEqual(['75%']);
 	});
 });
+
+describe('ModHud: the host element is created lazily (final review, item 7)', () => {
+	const hostsIn = (root: FakeEl) => root.find((e) => e.id === 'mod-hud');
+
+	it('adds no #mod-hud node until the first line or bar is written', () => {
+		const { hud, root } = make();
+		expect(hostsIn(root)).toHaveLength(0);
+		hud.setLine('ant', null); // a pack being stopped clears its line and bar: still nothing to show
+		hud.setBar('ant', null);
+		expect(hostsIn(root)).toHaveLength(0);
+		expect(root.children).toHaveLength(0);
+		hud.setLine('ant', 'Wave 1');
+		expect(hostsIn(root)).toHaveLength(1);
+	});
+
+	it('a first bar creates it too, and there is only ever one', () => {
+		const { hud, root } = make();
+		hud.setBar('ant', 0.5);
+		hud.setLine('zoo', 'Zoo');
+		hud.setLine('ant', 'Ant');
+		expect(hostsIn(root)).toHaveLength(1);
+		expect(root.children).toHaveLength(1);
+	});
+});

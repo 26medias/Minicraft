@@ -82,7 +82,7 @@ type Sim = {
 	ticks(): number;
 	/** Every change of the stored director state, in order (the record is written at transitions only). */
 	events: Event[];
-	/** Wall time of every step, and whether the navigator spent expansions in it. */
+	/** CPU time (ms) of every step, and whether the navigator spent expansions in it. */
 	steps: { ms: number; searched: boolean }[];
 	run(n: number): void;
 	until(pred: () => boolean, max: number, what: string): number;
@@ -136,9 +136,12 @@ function makeSim(o: SimOpts = {}): Sim {
 	let ticks = 0, last = '';
 	const step = (): void => {
 		spent = 0;
-		const t0 = performance.now();
+		// CPU time of this process, not wall time: a loaded machine (a parallel full run) stretches the wall clock of a step 2 to 10 times
+		// with no change in the work it does (the old wall-clock reading flaked in two gates). A real slowdown still adds CPU time.
+		const c0 = process.cpuUsage();
 		fake.step(0.1);
-		steps.push({ ms: performance.now() - t0, searched: spent > 0 });
+		const c1 = process.cpuUsage(c0);
+		steps.push({ ms: (c1.user + c1.system) / 1000, searched: spent > 0 });
 		ticks++;
 		const d = dir(), key = `${d.state}:${d.wave}`;
 		if (key !== last) { last = key; events.push({ tick: ticks, state: d.state, wave: d.wave }); }

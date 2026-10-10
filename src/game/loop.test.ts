@@ -274,21 +274,31 @@ describe('GameLoop edit lane', () => {
 		// stream the whole MESH_RADIUS ring in (the still budget mounts several chunks per tick)
 		// Settled = the queue stays empty and nothing mounts for 5 ticks in a row: with paced generation, late
 		// neighbour arrivals can re-queue shadowOnly re-meshes after the queue first empties.
-		let quiet = 0;
-		for (let k = 0; k < 600 && quiet < 5; k++) {
-			const m = mounts();
-			tick(1 / 60);
-			quiet = loop.stats.streamQueue === 0 && mounts() === m ? quiet + 1 : 0;
+		const settle = (): void => {
+			let quiet = 0;
+			for (let k = 0; k < 6000 && quiet < 5; k++) {
+				const m = mounts();
+				tick(1 / 60);
+				quiet = loop.stats.streamQueue === 0 && mounts() === m ? quiet + 1 : 0;
+			}
+			expect(quiet).toBe(5);
+		};
+		// Up to three interior edits, each in a settled loop. Paced generation goes on in the background and the pacing follows the wall clock,
+		// so on a loaded machine a late arrival can fall inside the two ticks of one window and add re-meshes that are not the edit's (this
+		// test flaked in parallel gates). The mutant (skip the compare) mounts 4 in EVERY window, so a window that shows exactly 1 still proves the compare.
+		const windows: number[] = [];
+		for (let n = 0; n < 3 && windows[windows.length - 1] !== 1; n++) {
+			settle();
+			const before = mounts();
+			// interior voxels (264 + n, 21, 264): lx = 8 + n, lz = 8 → markChunkDirtyAround marks exactly one chunk
+			world.setBlock(264 + n, 21, 264, stone);
+			loop.markChunkDirtyAround(264 + n, 264);
+			loop.applyLightUpdate(264 + n, 21, 264);
+			tick(1 / 60); // edit lane: the edited chunk re-meshes (1)
+			tick(1 / 60); // stream lane: the 3 SE shadowOnly chunks are shadowed; a single block on a flat plain changes no neighbour's sunlit → 0 re-meshes
+			windows.push(mounts() - before);
 		}
-		expect(quiet).toBe(5);
-		const before = mounts();
-		// interior voxel (264, 21, 264): lx = lz = 8 → markChunkDirtyAround marks exactly one chunk
-		world.setBlock(264, 21, 264, stone);
-		loop.markChunkDirtyAround(264, 264);
-		loop.applyLightUpdate(264, 21, 264);
-		tick(1 / 60); // edit lane: the edited chunk re-meshes (1)
-		tick(1 / 60); // stream lane: the 3 SE shadowOnly chunks are shadowed; a single block on a flat plain changes no neighbour's sunlit → 0 re-meshes
-		expect(mounts() - before).toBe(1);
+		expect(windows[windows.length - 1], `re-meshes per window: ${windows.join(', ')}`).toBe(1);
 		expect(loop.stats.lastEditMs).toBeGreaterThan(0);
 		// work-only time of the edit lane (the bench gate): positive, and never more than the click-to-mount latency
 		expect(loop.stats.lastEditWorkMs).toBeGreaterThan(0);

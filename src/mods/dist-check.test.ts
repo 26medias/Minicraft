@@ -3,7 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { checkDist } from '../../scripts/check-dist';
+import { checkDist, checkShipped, pendingNeedles, tileNames } from '../../scripts/check-dist';
+import { PENDING_PACKS } from './pending';
+import type { PackDef } from './types';
 
 const made: string[] = [];
 const temp = (tag: string): string => { const d = mkdtempSync(join(tmpdir(), `mc-dist-${tag}-`)); made.push(d); return d; };
@@ -27,6 +29,41 @@ describe('check-dist (spec §3.1)', () => {
 		expect(checkDist([dirty]).join('\n')).toMatch(/a\.js: contains "probe_"/);
 		expect(checkDist([dirty]).join('\n')).toMatch(/b\.js\.map: contains "_test\/pack\.ts"/);
 		expect(checkDist([clean])).toEqual([]);
+	});
+
+	it('flags a pending pack\'s tile in a folder (the negative check), by default and with explicit needles', () => {
+		// Catches the negative check dropped: a pending pack compiled into a production bundle would pass unseen until its flip.
+		const dirty = temp('pending'), clean = temp('pending-clean');
+		writeFileSync(join(dirty, 'a.js'), 'const t = "siege_pebble_shooter_front";');
+		writeFileSync(join(clean, 'a.js'), 'const t = "pebble";');
+		expect(checkDist([dirty], ['siege_pebble_shooter_front']).join('\n')).toMatch(/a\.js: contains "siege_pebble_shooter_front" \(a pending pack is in a production build\)/);
+		expect(checkDist([clean], ['siege_pebble_shooter_front'])).toEqual([]);
+		// The default needles are the tiles of whatever is pending now: a folder holding one of them is flagged with no needles given.
+		expect(pendingNeedles()).toEqual(tileNames(PENDING_PACKS));
+		const withPending = temp('pending-default');
+		writeFileSync(join(withPending, 'a.js'), `const t = ${JSON.stringify(pendingNeedles())};`);
+		expect(checkDist([withPending]).length > 0).toBe(PENDING_PACKS.length > 0);
+	});
+
+	it('the positive checks: every tile of a shipped pack is a key of dist/atlas.json, and the site and SDK bundles hold its label', () => {
+		// Catches a shipped pack missing from the atlas (new bundle + old atlas crashes every world) or from a bundle.
+		const pack = { name: 'siege', label: 'Treasure Siege', derivedTextures: { siege_a: {}, siege_b: {} } } as unknown as PackDef;
+		const site = temp('pos-site'), sdk = temp('pos-sdk');
+		writeFileSync(join(site, 'atlas.json'), '{"tiles":{"siege_a":{},"siege_b":{}}}');
+		writeFileSync(join(site, 'app.js'), 'x="Treasure Siege"');
+		writeFileSync(join(sdk, 'index.js'), 'y="Treasure Siege"');
+		expect(checkShipped([pack], site, sdk)).toEqual([]);
+		expect(checkShipped([], site, sdk)).toEqual([]);
+		writeFileSync(join(site, 'atlas.json'), '{"tiles":{"siege_a":{},"siege_b_empty":{}}}');
+		expect(checkShipped([pack], site, sdk).join('\n')).toMatch(/has no tile "siege_b"/);
+		writeFileSync(join(site, 'atlas.json'), '{"tiles":{"siege_a":{},"siege_b":{}}}');
+		writeFileSync(join(sdk, 'index.js'), 'y="Mods"');
+		expect(checkShipped([pack], site, sdk).join('\n')).toMatch(/SDK bundle does not hold the label "Treasure Siege"/);
+		expect(checkShipped([pack], site, null)).toEqual([]);
+		writeFileSync(join(site, 'app.js'), 'x="Mods"');
+		expect(checkShipped([pack], site, null).join('\n')).toMatch(/site bundle does not hold the label/);
+		rmSync(join(site, 'atlas.json'));
+		expect(checkShipped([pack], site, null).join('\n')).toMatch(/atlas\.json: does not exist/);
 	});
 
 	it('fails closed on a missing or empty folder (the SDK was not built)', () => {

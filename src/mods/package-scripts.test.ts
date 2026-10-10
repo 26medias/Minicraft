@@ -1,12 +1,22 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
 
 describe('package.json scripts (mod system plan S1.1, S1.9)', () => {
-	it('npm test runs both vitest projects, root first and the no-pack project second', () => {
-		// Catches the no-pack project dropped from `npm test`: the parity tests would then never run in the gate.
-		expect(pkg.scripts.test).toBe('vitest run && vitest run -c vitest.nopack.config.ts');
+	it('npm test runs the three vitest projects: root, then no-pack, then shipped (flag off)', () => {
+		// Catches a project dropped from `npm test`: its parity tests would then never run in the gate.
+		expect(pkg.scripts.test).toBe('vitest run && vitest run -c vitest.nopack.config.ts && vitest run -c vitest.shipped.config.ts');
+	});
+
+	it('pretest and predev always rebuild the atlas, so a stale atlas can never hide a missing pack tile', () => {
+		// Catches the hook dropped: a shipped pack's tiles missing from a left-over atlas fail the tests (or crash the dev server).
+		expect(pkg.scripts.pretest).toBe('npm run build-atlas');
+		expect(pkg.scripts.predev).toBe('npm run build-atlas');
+	});
+
+	it('the golden capture sets MC_NO_SHIPPED=1 itself', () => {
+		expect(pkg.scripts['capture:golden']).toBe('MC_NO_SHIPPED=1 tsx scripts/capture-nopack-golden.ts');
 	});
 
 	it('dev:devpack builds the test pack atlas, then starts Vite with the flag on and all three network variables blank', () => {
@@ -31,5 +41,17 @@ describe('package.json scripts (mod system plan S1.1, S1.9)', () => {
 	it('the production build never passes the dev flag', () => {
 		// The test pack must not reach dist/: prebuild, build and build-atlas have no --devpack and no MC_DEVPACK.
 		for (const k of ['prebuild', 'build', 'build-atlas', 'build:bot']) expect(pkg.scripts[k], k).not.toMatch(/devpack|MC_DEVPACK/i);
+	});
+
+	it('every script that starts a dev server rebuilds the atlas first (the one on disk goes stale)', () => {
+		// Catches a smoke, perf or e2e script served over a left-over atlas: once a pack ships, that crashes every world.
+		const starters = readdirSync('scripts').filter((f) => f.endsWith('.ts') && /spawn\([^)]*\[\s*'vite'/.test(readFileSync(`scripts/${f}`, 'utf8')));
+		expect(starters.length).toBeGreaterThanOrEqual(10);
+		for (const f of starters) {
+			const src = readFileSync(`scripts/${f}`, 'utf8');
+			// mods-e2e builds the DEVPACK atlas itself (and puts the normal one back at the end); capture-nopack-golden builds the no-ship one.
+			const own = f === 'mods-e2e.ts' ? /build-atlas\.ts', '--devpack'/ : f === 'capture-nopack-golden.ts' ? /MC_NO_SHIPPED/ : /buildNormalAtlas\(\);/;
+			expect(src, f).toMatch(own);
+		}
 	});
 });

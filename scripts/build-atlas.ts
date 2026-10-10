@@ -13,7 +13,8 @@ const TILES_PER_ROW = Math.floor(ATLAS_SIZE / CELL); // 32
 
 const ASSETS_DIR = 'src/assets/blocks';
 
-// `--devpack` adds the test pack's tiles (mod system spec §3.1). `--out <dir>` writes atlas.png and atlas.json there
+// `MC_NO_SHIPPED=1` builds the atlas of the game before any pack shipped: the committed no-pack golden (siege spec §10.2). A normal
+// run has the shipped packs' tiles in it. `--devpack` adds the test pack's tiles (mod system spec §3.1). `--out <dir>` writes atlas.png and atlas.json there
 // instead of public/ (the tests build into a temp dir and never touch the atlas on disk). Production never passes --devpack.
 const DEVPACK_FLAG = argv.includes('--devpack');
 const outArg = argv.indexOf('--out');
@@ -36,6 +37,7 @@ function applyTint(raw: Uint8Array, tint: [number, number, number]): Uint8Array 
 async function main() {
 	// The flag must be set BEFORE anything that loads blocks.data: static imports hoist above this line, so these are dynamic.
 	if (DEVPACK_FLAG) (globalThis as { __MC_DEVPACK__?: boolean }).__MC_DEVPACK__ = true;
+	if (process.env.MC_NO_SHIPPED === '1') (globalThis as { __MC_NO_SHIPPED__?: boolean }).__MC_NO_SHIPPED__ = true;
 	const { BLOCKS } = await import('../src/data/blocks.data.js');
 	const { textureNames } = await import('../src/data/catalog-rules.js');
 	const { DERIVED_TEXTURES, PICKAXE_TIERS, greyTint, iconOver, pickaxeIcon, pickaxeIconName, toySide } = await import('../src/data/atlas-derive.js');

@@ -13,12 +13,18 @@
 // than localhost/127.0.0.1 is aborted and stops the run (exit 2). The server is stopped by port only.
 // Without --port the script keeps the pauseMenuItems value that is already in the JSON (null if there is none).
 //
+// Run it as `MC_NO_SHIPPED=1 npm run capture:golden [-- --port <free port>]`. The variable asks `src/mods/shipped.ts` for no shipped pack, so
+// the golden stays "the game before any pack shipped"; the script REFUSES (exit 1) unless BLOCKS.length is 1010 and no pack ships
+// (`scripts/lib/golden-guard.ts`). `--check` runs only that refusal: it writes nothing and exits 0 when a capture would be allowed.
+// The atlas hashes come from an atlas built into a temp folder with the same variable (public/atlas.* is the normal atlas).
+//
 // The Options rows, ACTIONS and the key bindings are captured WITHOUT the R action (`visibleActions(false)`, the shape a build
 // with no facing block shows), so a re-run reproduces the committed values although `rotate` is now an action.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { BLOCKS } from '../src/data/blocks.data';
@@ -30,6 +36,8 @@ import { CRAFT_TABS, inventoryRows } from '../src/ui/craft-model';
 import { controlRows } from '../src/ui/controls-model';
 import { isCounted } from '../src/game/inventory';
 import { blockNames } from '../packages/minicraft-bot/src/bot-world';
+import { SHIPPED_PACKS } from '../src/mods/shipped';
+import { goldenRefusal } from './lib/golden-guard';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(ROOT, 'src/mods/nopack.golden.json');
@@ -139,7 +147,22 @@ async function capturePauseMenu(port: number): Promise<PauseMenuItems> {
 	}
 }
 
+/** sha256 of the atlas files of the no-ship game, built into a temp folder with MC_NO_SHIPPED=1 (never read from public/). */
+function noShipAtlasHashes(): { jsonSha256: string; pngSha256: string } {
+	const dir = mkdtempSync(join(tmpdir(), 'mc-golden-atlas-'));
+	try {
+		const r = spawnSync('npx', ['tsx', 'scripts/build-atlas.ts', '--out', dir], { cwd: ROOT, env: { ...process.env, MC_NO_SHIPPED: '1' }, stdio: 'inherit' });
+		if (r.status !== 0) throw new Error('the no-ship atlas did not build');
+		return { jsonSha256: sha256(readFileSync(join(dir, 'atlas.json'))), pngSha256: sha256(readFileSync(join(dir, 'atlas.png'))) };
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
 async function main() {
+	const refusal = goldenRefusal(BLOCKS.length, SHIPPED_PACKS.length);
+	if (refusal !== null) { console.error(`capture-nopack-golden: refused. ${refusal}`); process.exit(1); }
+	if (process.argv.includes('--check')) { console.log('capture-nopack-golden: ok (a capture would be allowed)'); return; }
 	const live = BLOCKS.filter((b) => b);
 	const blockPairs = BLOCKS.map((b) => (b ? [b.id, b.name] : null));
 	const names = new Set<string>([
@@ -173,10 +196,7 @@ async function main() {
 		optionsActionRows: actions.map((a) => ({ action: a, label: ACTION_LABEL[a], button: bindingLabel(DEFAULT_KEYBINDINGS[a]) })),
 		actions: [...actions],
 		defaultKeybindings,
-		atlas: {
-			jsonSha256: sha256(readFileSync(resolve(ROOT, 'public/atlas.json'))),
-			pngSha256: sha256(readFileSync(resolve(ROOT, 'public/atlas.png'))),
-		},
+		atlas: noShipAtlasHashes(),
 		perfOverlayText: await perfOverlayText(),
 		pauseMenuItems,
 	};

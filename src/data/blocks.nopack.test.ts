@@ -3,7 +3,10 @@
 // here means a world with no pack would play or save differently from today.
 import { describe, it, expect, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { BLOCKS } from './blocks.data';
 import { DERIVED_TEXTURES, CORE_DERIVED_TEXTURES } from './atlas-derive';
 import { ACTIVE_PACKS, hasFacingBlocks, packOf } from '../mods/registry';
@@ -37,13 +40,22 @@ describe('no-pack parity: the block catalog', () => {
 		expect(Object.keys(DERIVED_TEXTURES).sort()).toEqual(Object.keys(CORE_DERIVED_TEXTURES).sort());
 	});
 
-	it('the atlas on disk is the one the golden hashed, and its UV table has the 1010-block size', () => {
-		// The production atlas is built without the flag: any change to build-atlas that moves a tile moves these hashes.
-		expect(sha256(readFileSync('public/atlas.json'))).toBe(golden.atlas.jsonSha256);
-		expect(sha256(readFileSync('public/atlas.png'))).toBe(golden.atlas.pngSha256);
-		const atlas = JSON.parse(readFileSync('public/atlas.json', 'utf8')) as AtlasJson;
-		expect(buildUvTable(atlas).length).toBe(1010 * 6 * 4 + 4);
-	});
+	it('the no-ship atlas is the one the golden hashed, and its UV table has the 1010-block size', () => {
+		// public/atlas.* is the NORMAL atlas, which holds the shipped packs' tiles. The golden is the atlas of the game before any pack
+		// shipped, so it is built here into a temp folder with the guard on (MC_NO_SHIPPED=1): any change to build-atlas that moves a
+		// tile moves these hashes.
+		const dir = mkdtempSync(join(tmpdir(), 'mc-nopack-atlas-'));
+		try {
+			const r = spawnSync(resolve('node_modules/.bin/tsx'), ['scripts/build-atlas.ts', '--out', dir], { encoding: 'utf8', env: { ...process.env, MC_NO_SHIPPED: '1' } });
+			expect(r.status, r.stderr).toBe(0);
+			expect(sha256(readFileSync(join(dir, 'atlas.json')))).toBe(golden.atlas.jsonSha256);
+			expect(sha256(readFileSync(join(dir, 'atlas.png')))).toBe(golden.atlas.pngSha256);
+			const atlas = JSON.parse(readFileSync(join(dir, 'atlas.json'), 'utf8')) as AtlasJson;
+			expect(buildUvTable(atlas).length).toBe(1010 * 6 * 4 + 4);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 60_000);
 
 	it('importing the data modules prints nothing', async () => {
 		// Catches a debug console.log in the registry or the pack merge: it would print in every player's console.

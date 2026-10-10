@@ -8,6 +8,7 @@
 import { chromium, type Route } from 'playwright';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { buildNormalAtlas } from './lib/atlas';
 
 function arg(name: string, def: string) {
 	const i = process.argv.indexOf(name);
@@ -36,6 +37,7 @@ function fakeMp(route: Route) {
 }
 
 async function main() {
+	buildNormalAtlas();
 	const dev = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], {
 		env: { ...process.env, VITE_MINICRAFT_API_URL: DEAD_API, VITE_MINICRAFT_MP_URL: MP_URL, VITE_MINICRAFT_MP_TOKEN: 'shots' },
 		stdio: 'ignore',

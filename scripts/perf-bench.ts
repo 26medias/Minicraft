@@ -20,6 +20,7 @@ import { spawn } from 'node:child_process';
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { spawnV3 } from '../src/engine/world/v3/spawn';
 import { BLOCK_BY_NAME, BLOCKS, isSolid, isLiquid } from '../src/data/blocks.data';
+import { buildNormalAtlas } from './lib/atlas';
 
 function arg(name: string, def: string) {
 	const i = process.argv.indexOf(name);
@@ -60,6 +61,7 @@ const median = (xs: number[]) => {
 
 let stopDev: (() => void) | null = null;
 async function startDev(): Promise<() => void> {
+	buildNormalAtlas();
 	const p = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], {
 		env: { ...process.env, VITE_MINICRAFT_API_URL: 'http://127.0.0.1:9099' },
 		stdio: 'ignore',

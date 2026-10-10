@@ -7,10 +7,20 @@
  * holds `probe_` tiles). It FAILS CLOSED: a folder that is missing or holds no file is an error, so the gate cannot
  * pass because the SDK was not built (run `npm run build` and `npm run build:bot` first).
  * The needles are NOT a list of the registry's import line: a source map may quote `import testPack from '../../mods/_test/pack'`.
+ *
+ * Siege spec §10.2, two more checks that read the pack lists (src/mods/pending.ts and shipped.ts):
+ *   - NEGATIVE: the tile names of every PENDING pack must not appear in a production bundle (a pending pack is compiled under the dev
+ *     flag only; this proves the one-pure-function pattern of its module still lets Rollup drop it). Vacuous once nothing is pending.
+ *   - POSITIVE: for every SHIPPED pack, `dist/atlas.json` holds each of its tiles (literal `"tile"` needles) and the site bundle (and,
+ *     without --site-only, the SDK bundle) holds its label. Run with `MC_NO_SHIPPED=1` in the environment the check reads the full list
+ *     anyway (`SHIPPED_ALL`), so a bad build cannot hide by emptying the list.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { PENDING_PACKS } from '../src/mods/pending';
+import { SHIPPED_ALL } from '../src/mods/shipped';
+import type { PackDef } from '../src/mods/types';
 
 export const NEEDLES = ['probe_', '_test/pack.ts', '_test/ids.json', '_test/rules'] as const;
 const TEXT = /\.(js|mjs|cjs|map|json|html|css|txt|webmanifest|ts)$/;
@@ -22,8 +32,13 @@ function files(dir: string): string[] {
 	});
 }
 
-/** The problems found in these folders (empty = clean). */
-export function checkDist(dirs: readonly string[]): string[] {
+/** Every tile name of the packs: they start with the pack name and are string literals in the bundle that draws them. */
+export const tileNames = (packs: readonly PackDef[]): string[] => packs.flatMap((p) => Object.keys(p.derivedTextures));
+/** Needles that must be absent from a production bundle: the tiles of the pending packs. */
+export const pendingNeedles = (): string[] => tileNames(PENDING_PACKS);
+
+/** The problems found in these folders (empty = clean). `absent` are extra needles that must not appear (default: the pending packs' tiles). */
+export function checkDist(dirs: readonly string[], absent: readonly string[] = pendingNeedles()): string[] {
 	const errs: string[] = [];
 	for (const dir of dirs) {
 		if (!existsSync(dir) || !statSync(dir).isDirectory()) { errs.push(`${dir}: does not exist (fail closed: build it first)`); continue; }
@@ -33,6 +48,31 @@ export function checkDist(dirs: readonly string[]): string[] {
 			if (!TEXT.test(f)) continue;
 			const text = readFileSync(f, 'utf8');
 			for (const needle of NEEDLES) if (text.includes(needle)) errs.push(`${f}: contains "${needle}" (the test pack is in a production build)`);
+			for (const needle of absent) if (text.includes(needle)) errs.push(`${f}: contains "${needle}" (a pending pack is in a production build)`);
+		}
+	}
+	return errs;
+}
+
+/** True when some text file under `dir` contains `needle`. */
+function anyFileHolds(dir: string, needle: string): boolean {
+	return files(dir).some((f) => TEXT.test(f) && readFileSync(f, 'utf8').includes(needle));
+}
+
+/**
+ * The positive checks for shipped packs: the site's atlas holds every tile (as a quoted key), and the site bundle and the SDK bundle (when
+ * given) hold each label. A dir that does not exist is reported by `checkDist`, not here.
+ */
+export function checkShipped(packs: readonly PackDef[], site: string, sdk: string | null): string[] {
+	const errs: string[] = [];
+	const atlas = join(site, 'atlas.json');
+	const atlasText = existsSync(atlas) ? readFileSync(atlas, 'utf8') : null;
+	for (const pack of packs) {
+		if (atlasText === null) errs.push(`${atlas}: does not exist (the shipped pack ${pack.name} needs its tiles)`);
+		else for (const tile of Object.keys(pack.derivedTextures)) if (!atlasText.includes(`"${tile}"`)) errs.push(`${atlas}: has no tile "${tile}" (pack ${pack.name} ships)`);
+		for (const [where, dir] of [['site', site], ['SDK', sdk]] as const) {
+			if (dir === null || !existsSync(dir) || !statSync(dir).isDirectory()) continue;
+			if (!anyFileHolds(dir, pack.label)) errs.push(`${dir}: the ${where} bundle does not hold the label "${pack.label}" (pack ${pack.name} ships)`);
 		}
 	}
 	return errs;
@@ -44,6 +84,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
 	const given = args.filter((a) => a !== '--site-only');
 	const dirs = given.length ? given : siteOnly ? ['dist'] : ['dist', 'packages/minicraft-bot/dist'];
 	const errs = checkDist(dirs);
+	// Positive checks only for the default folders (a custom folder list is a unit-test or ad hoc call).
+	if (given.length === 0) errs.push(...checkShipped(SHIPPED_ALL, 'dist', siteOnly ? null : 'packages/minicraft-bot/dist'));
 	if (errs.length) { console.error(errs.slice(0, 20).join('\n')); process.exit(1); }
 	console.log(`check-dist: ok (${dirs.join(', ')})`);
 }

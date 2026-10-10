@@ -2,9 +2,10 @@
 // its own vite on PORT with the save API pointed at a dead local address, and every non-localhost request aborts the run.
 import { chromium, type Page } from 'playwright';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import sharp from 'sharp';
 import { DEAD_API, freePort, guardLocalOnly, portBusy } from './lib/local-only';
+import { buildNormalAtlas } from './lib/atlas';
 
 const OUT = 'planet-shots-out';
 let PORT = 0;
@@ -36,7 +37,7 @@ async function main() {
 	mkdirSync(OUT, { recursive: true });
 	PORT = await freePort();
 	if (await portBusy(PORT)) throw new Error(`port ${PORT} is busy`);
-	if (!existsSync('public/atlas.png')) spawnSync('npm', ['run', 'build-atlas'], { stdio: 'inherit' });
+	buildNormalAtlas();
 	const dev = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], { env: { ...process.env, VITE_MINICRAFT_API_URL: DEAD_API }, stdio: 'ignore' });
 	const stop = () => { spawnSync('fuser', ['-k', `${PORT}/tcp`], { stdio: 'ignore' }); dev.kill(); };
 	process.on('exit', stop);

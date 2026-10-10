@@ -17,6 +17,6 @@
 		"noEmit": true,
 		"types": ["vite/client"]
 	},
-	"include": ["src", "scripts", "mods", "vite.config.ts", "vitest.config.ts", "vitest.nopack.config.ts"],
+	"include": ["src", "scripts", "mods", "vite.config.ts", "vitest.config.ts", "vitest.nopack.config.ts", "vitest.shipped.config.ts"],
 	"exclude": ["scripts/town-render.ts"]
 }

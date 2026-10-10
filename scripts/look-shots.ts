@@ -9,6 +9,7 @@
 import { chromium, type Page } from 'playwright';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { buildNormalAtlas } from './lib/atlas';
 
 function arg(name: string): string | null {
 	const i = process.argv.indexOf(name);
@@ -33,6 +34,7 @@ async function startDev(): Promise<() => void> {
 	} catch (e) {
 		if ((e as Error).message.startsWith('port')) throw e;
 	}
+	buildNormalAtlas();
 	const p = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], {
 		env: { ...process.env, VITE_MINICRAFT_API_URL: DEAD_API },
 		stdio: 'ignore',

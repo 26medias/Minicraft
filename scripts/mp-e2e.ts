@@ -40,6 +40,7 @@ import { skinColor, skinOf } from '../src/data/skins.data';
 import { upgradeLegacySkin } from '../src/engine/render/skin-legacy';
 import { CLIENT_VERSION } from '../src/net/protocol';
 import { NEWEST_GEN_VERSION } from '../src/engine/world/generation';
+import { buildNormalAtlas } from './lib/atlas';
 
 /**
  * The bot SDK's types come from its source; the code is the BUILT bundle, loaded at run time (the root
@@ -177,6 +178,7 @@ async function killMc(signal: 'TERM' | 'KILL'): Promise<number> {
 }
 
 function startVite(port: number): ChildProcess {
+	buildNormalAtlas();
 	const p = spawn('npx', ['vite', '--port', String(port), '--strictPort'], {
 		cwd: ROOT,
 		env: {

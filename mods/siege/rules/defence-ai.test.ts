@@ -993,6 +993,34 @@ describe('ammo', () => {
 		}
 	});
 
+	it('garbage entries aimed at a REAL defence (fractions, strings, NaN, wrong length, nested, a prototype key) never throw, never half-load, and the defence stays full', () => {
+		// Each entry points at the Berry Turret that stands at (270, G, 270): without the shape check the entry would be believed.
+		const garbage: unknown[] = [
+			[270, G, 270, 1.5], [270.5, G, 270, 1], [270, G, 270, '1'], ['270', G, 270, 1], [270, G, 270, NaN], [270, G, 270, Infinity],
+			[270, G, 270, 1, 9], [270, G, 270], [[270], G, 270, 1], { 0: 270, 1: G, 2: 270, 3: 1, length: 4 }, null, undefined, 5, true,
+		];
+		for (const bad of garbage) {
+			const r = rig({
+				tuning: t3,
+				mods: { enabled: [], storage: { siege: { [KEY]: { v: 1, e: [bad], told: 'yes', __proto__: { polluted: true } } } } },
+				setup: (fake) => { fake.edit(270, G, 270, full('berry_turret'), 'place'); },
+			});
+			r.mob(TANK, 273, 270);
+			expect(() => r.step(30), JSON.stringify(bad)).not.toThrow();
+			expect(r.shots(), JSON.stringify(bad)).toBe(3);   // a full load: the garbage was not believed
+			r.d.flush();
+			expect(saved(r), JSON.stringify(bad)).toEqual({ v: 1, e: [], told: true });   // the turret ran dry (told once); nothing half-loaded is written back
+			expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+		}
+		// the whole list as one record, and `e` as every wrong type
+		for (const e of [garbage, 'abc', 7, { length: 1 }, null, [garbage]]) {
+			const r = rig({ tuning: t3, mods: { enabled: [], storage: { siege: { [KEY]: { v: 1, e } } } }, setup: (fake) => { fake.edit(270, G, 270, full('berry_turret'), 'place'); } });
+			r.mob(TANK, 273, 270);
+			expect(() => r.step(30)).not.toThrow();
+			expect(r.shots()).toBe(3);
+		}
+	});
+
 	it('a bad record writes nothing at load either', () => {
 		const r = rig({ mods: { enabled: [], storage: { siege: { [KEY]: { v: 9 } } } } });
 		r.step(50);

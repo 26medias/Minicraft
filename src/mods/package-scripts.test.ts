@@ -15,6 +15,15 @@ describe('package.json scripts (mod system plan S1.1, S1.9)', () => {
 		expect(pkg.scripts.predev).toBe('npm run build-atlas');
 	});
 
+	it('e2e:siege runs scripts/siege-e2e.ts, which needs its own scratch folder and runs the production shape', () => {
+		// Catches the script dropped from package.json (the gate item 7 would silently skip it) or a dev-flag build behind it.
+		expect(pkg.scripts['e2e:siege']).toBe('tsx scripts/siege-e2e.ts');
+		const src = readFileSync('scripts/siege-e2e.ts', 'utf8');
+		expect(src).toContain('MODS_E2E_SCRATCH');
+		expect(src).toContain("MC_DEVPACK: ''");
+		expect(src).toContain('--mute-audio');
+	});
+
 	it('the golden capture sets MC_NO_SHIPPED=1 itself', () => {
 		expect(pkg.scripts['capture:golden']).toBe('MC_NO_SHIPPED=1 tsx scripts/capture-nopack-golden.ts');
 	});

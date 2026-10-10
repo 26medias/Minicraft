@@ -57,7 +57,10 @@ export type HostDeps = {
 	nowMs(): number;
 	/** Solo: the stored player name, else 'Player'. */
 	playerName: string;
-	/** S7 (the solo treasure) fills these; until then the API answers null and false. */
+	/**
+	 * The solo treasure (S7, spec §8): main.ts fills these from `createSoloTreasure` (game/treasure-grant.ts). `treasure` is the placed
+	 * cell or null; `loseTreasure` is GameLoop.loseTreasure plus the block coming back. Absent: the API answers null and false.
+	 */
 	treasure?(playerId: number): Cell | null;
 	loseTreasure?(playerId: number, cells: readonly Cell[]): boolean;
 };

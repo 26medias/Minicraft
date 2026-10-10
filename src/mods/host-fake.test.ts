@@ -37,6 +37,8 @@ export function fakeRig(opts: RigOpts = {}): SuiteRig & { fake: FakeHost } {
 		setResearch: (ids) => { fake.player.research = new Set(ids); },
 		setAim: (cell) => { fake.player.aim = cell; },
 		guard: (fn) => { fake.world.editGuard = fn; },
+		placeTreasure: (x, y, z) => fake.placeTreasure(x, y, z),
+		treasureToasts: () => fake.treasureToasts,
 		out: fake.out,
 	};
 }
@@ -44,6 +46,18 @@ export function fakeRig(opts: RigOpts = {}): SuiteRig & { fake: FakeHost } {
 runApiSuite('fake host', fakeRig);
 
 describe('fake host: its own promises', () => {
+	it('loseTreasure writes nothing when the treasure\'s own chunk is not loaded (the loop\'s rule)', () => {
+		const fake = createFakeHost({ packs: ACTIVE_PACKS });
+		fake.loadFlat(16, 16);
+		fake.edit(264, 22, 264, BLOCK_BY_NAME['stone'].id, null);
+		fake.treasureCell = { x: 2, y: 30, z: 2 }; // chunk (0,0) is not loaded
+		// The suite reaches the port through a pack's API; this case needs a treasure the rigs cannot place (an unloaded chunk), so it asks the port.
+		const port = (fake as unknown as { port(): { loseTreasure(p: number, c: { x: number; y: number; z: number }[]): boolean } }).port();
+		expect(port.loseTreasure(0, [{ x: 264, y: 22, z: 264 }, { x: 2, y: 30, z: 2 }])).toBe(false);
+		expect(fake.cell(264, 22, 264)).toBe(BLOCK_BY_NAME['stone'].id);
+		expect(fake.treasureCell).toEqual({ x: 2, y: 30, z: 2 });
+	});
+
 	it('a world that never had a pack keeps no mods record', () => {
 		const fake = createFakeHost({ packs: ACTIVE_PACKS });
 		expect(fake.mods.get()).toBeUndefined();

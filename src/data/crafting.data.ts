@@ -34,7 +34,7 @@ export const WORLDGEN_BLOCKS: readonly string[] = Object.freeze([
 	'oak_log', 'oak_leaves', 'birch_log', 'birch_leaves', 'spruce_log', 'spruce_leaves', 'acacia_log', 'acacia_leaves', 'cherry_log', 'cherry_leaves',
 ]);
 
-/** Spec §3: blocks that only crafting makes, plus the treasure block, which only the multiplayer grant gives (kingdoms spec §3.1). They need a count to place in every world. */
+/** Spec §3: blocks that only crafting makes, plus the treasure block, which only a grant gives: one per player, in multiplayer by the kingdoms grant (kingdoms spec §3.1), in solo only when a pack uses it, with no zone (mod system spec §8). They need a count to place in every world. */
 export const CRAFTED_ONLY: readonly string[] = Object.freeze(['big_tnt', 'mega_tnt', 'fireworks', 'tunnel_tnt', 'block_bomb', 'flatten_tnt', 'lake_tnt', 'slime_pad', 'launch_pad', 'treasure_block']);
 
 /**

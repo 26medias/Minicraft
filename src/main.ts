@@ -77,7 +77,7 @@ import { Reconnector } from './game/mp-reconnect';
 import { LeavingCountdown, leavingText } from './game/leaving';
 import { resolveMpSpawn } from './game/mp-spawn';
 import { safeSpawn, surfaceFinder } from './game/kingdom-exit';
-import { treasureGrant } from './game/treasure-grant';
+import { createSoloTreasure, inventoryKeyText, treasureGrant } from './game/treasure-grant';
 import { tntKey } from './game/tnt';
 import { MpClient } from './net/mp-client';
 import { GeotagStore } from './net/geotags';
@@ -952,6 +952,19 @@ async function main() {
 		// Mod system (spec §7.4): one host per solo world; none in multiplayer (ruling A2) and none when no pack is compiled in.
 		// `give` is the only way a mod touches the inventory: counts, the bar when asked, the HUD and the save.
 		const modHud = new ModHud(app);
+		// The solo treasure (mod system spec §8): the grant, its words, the bar, and the two Mod API hooks. null in multiplayer, where the
+		// KingdomStore owns the treasure. `enabledPacks` is read when a grant or an event happens, after `modHost` exists.
+		const soloTreasure = mp ? null : createSoloTreasure({
+			player,
+			enabledPacks: () => modHost?.enabledPacks() ?? [],
+			inventoryKey: () => inventoryKeyText(opts.keybindings, hasFacingBlocks()),
+			toast: (text) => toasts.show(text, CHEAT_TOAST_COLOR, 'cheat'),
+			changed: () => {
+				syncHotbar();
+				autosave.markDirty();
+			},
+			loseCells: (cells) => loop.loseTreasure(cells),
+		});
 		const modHost = createHostFor(
 			{
 				world, loop, seed: world.seed, player,
@@ -974,11 +987,17 @@ async function main() {
 				markDirty: () => autosave.markDirty(),
 				nowMs: () => performance.now(),
 				playerName: loadMpPrefs().name?.trim() || 'Player',
+				treasure: () => soloTreasure?.treasure() ?? null,
+				loseTreasure: (_playerId, cells) => soloTreasure?.lose(cells) ?? false,
 			},
 			save ?? {},
 			!!mp,
 		);
 		loop.modHost = modHost;
+		if (soloTreasure) {
+			loop.onTreasure = (ev) => soloTreasure.onEvent(ev);
+			soloTreasure.grant(); // at load: a world with a pack on and no treasure yet gets one (the Mods panel calls grant at switch-on)
+		}
 		loop.setGraphics(getGraphicsSettings());
 		onGraphicsSettings((g) => loop.setGraphics(g));
 		const applyPlanet = (g: GraphicsSettings) => {
@@ -1027,6 +1046,7 @@ async function main() {
 		// that just became available joins the hotbar (§3). Every count change marks the save dirty.
 		const countRemoved = (ids: BlockId[]) => {
 			applyRemoved(player, ids, mustMine);
+			soloTreasure?.settle(); // a mined-back treasure goes on the first empty slot
 			syncHotbar(); // unconditional: the badges change with every count, not only when the bar does
 			autosave.markDirty();
 		};
@@ -1666,6 +1686,7 @@ async function main() {
 				// replaceBlock fire onWorldMutated, which marks the save dirty.
 				const placing = player.hotbar[player.selected];
 				const placed = tryPlace({ loop, world, player, hit, shift: e.shiftKey, mustMine, lampColor: opts.currentLightColor, yaw: cam.yaw });
+				soloTreasure?.settle(); // a shift-replaced treasure came back to the count: it goes on the first empty slot
 				if (placed.ok) {
 					syncHotbar();
 					if (placing !== undefined) gameAudio?.placed(placing);

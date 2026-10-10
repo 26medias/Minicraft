@@ -53,6 +53,10 @@ export interface SuiteRig {
 	setAim(cell: { x: number; y: number; z: number } | null): void;
 	/** world.editGuard (multiplayer's backstop): false refuses the write. */
 	guard(fn: ((x: number, y: number, z: number) => boolean) | null): void;
+	/** The player places his solo treasure at a cell (the engine's place path: the block is written and `treasure()` reports it). */
+	placeTreasure(x: number, y: number, z: number): void;
+	/** What the engine told the player about the treasure (its own toasts, not the mod's). */
+	treasureToasts(): string[];
 	readonly out: {
 		given: { item: string; count: number; hotbar: boolean }[];
 		toasts: { text: string; merge?: string }[];
@@ -306,11 +310,112 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(api.give(0, 'dirt', 1)).toBe(true);
 			expect(rig.out.given).toEqual([{ item: 'dirt', count: 1, hotbar: false }]);
 		});
+	});
 
-		it('treasure() is null and loseTreasure() is false until the solo treasure is wired (S7)', () => {
-			const api = makeRig().api();
+	describe(`${label}: treasure (S7, spec §7.2, A11)`, () => {
+		const T = { x: FAR.x, y: 22, z: FAR.z };
+		const fill = (rig: SuiteRig, cells: { x: number; y: number; z: number }[]) => { for (const c of cells) rig.edit(c.x, c.y, c.z, STONE, null); };
+		/** n cells in the loaded chunk, 256 per layer from y 2 up (the treasure sits at y 22, and is not among them). */
+		const cellsOf = (n: number) => Array.from({ length: n }, (_, i) => ({ x: 256 + (i & 15), y: 2 + (i >> 8), z: 256 + ((i >> 4) & 15) }));
+
+		it('treasure() is null until the player places one, then its cell; another player reads null', () => {
+			const rig = makeRig(), api = rig.api();
 			expect(api.treasure(0)).toBeNull();
-			expect(api.loseTreasure(0, [{ x: FAR.x, y: 19, z: FAR.z }])).toBe(false);
+			rig.placeTreasure(T.x, T.y, T.z);
+			expect(api.treasure(0)).toEqual(T);
+			expect(api.treasure(1)).toBeNull();
+			expect(rig.get(T.x, T.y, T.z)).toBe(TREASURE);
+		});
+
+		it('treasure() hands out a copy', () => {
+			const rig = makeRig(), api = rig.api();
+			rig.placeTreasure(T.x, T.y, T.z);
+			(api.treasure(0) as { x: number }).x = 0;
+			expect(api.treasure(0)).toEqual(T);
+		});
+
+		it('a mod write onto the treasure cell stays refused, old id or new (A11): setBlock and setBlocks', () => {
+			const rig = makeRig(), api = rig.api();
+			rig.placeTreasure(T.x, T.y, T.z);
+			expect(api.setBlock(T.x, T.y, T.z, AIR)).toBe(false);
+			expect(api.setBlock(T.x, T.y, T.z, STONE)).toBe(false);
+			expect(api.setBlocks([{ ...T, id: AIR }, { x: T.x + 1, y: T.y, z: T.z, id: TREASURE }])).toBe(0);
+			expect(rig.get(T.x, T.y, T.z)).toBe(TREASURE);
+			expect(rig.get(T.x + 1, T.y, T.z)).toBe(AIR);
+			expect(api.treasure(0)).toEqual(T);
+		});
+
+		it('loseTreasure writes ONLY the given cells to air, returns the block to the player, and treasure() is null', () => {
+			const rig = makeRig(), api = rig.api();
+			rig.placeTreasure(T.x, T.y, T.z);
+			const side = { x: T.x + 1, y: T.y, z: T.z }, below = { x: T.x, y: T.y - 1, z: T.z }, other = { x: T.x - 1, y: T.y, z: T.z }, above = { x: T.x, y: T.y + 1, z: T.z };
+			fill(rig, [side, other, above]);
+			expect(api.loseTreasure(0, [T, side, below])).toBe(true);
+			expect(rig.get(T.x, T.y, T.z)).toBe(AIR);
+			expect(rig.get(side.x, side.y, side.z)).toBe(AIR);
+			expect(rig.get(below.x, below.y, below.z)).toBe(AIR);
+			expect(rig.get(other.x, other.y, other.z)).toBe(STONE); // not given: untouched
+			expect(rig.get(above.x, above.y, above.z)).toBe(STONE);
+			expect(api.treasure(0)).toBeNull();
+			expect(api.count(0, 'treasure_block')).toBe(1);
+			const toasts = rig.treasureToasts();
+			expect(toasts).toHaveLength(1);
+			expect(toasts[0]).toContain('lost');
+			expect(rig.out.dirty).toBeGreaterThan(0);
+		});
+
+		it('loseTreasure is false, and writes nothing, when the treasure is not among the cells, nothing is placed, or the player is not 0', () => {
+			const rig = makeRig(), api = rig.api();
+			const side = { x: T.x + 1, y: T.y, z: T.z };
+			fill(rig, [side]);
+			expect(api.loseTreasure(0, [T, side])).toBe(false); // nothing placed yet
+			expect(rig.get(side.x, side.y, side.z)).toBe(STONE);
+			rig.placeTreasure(T.x, T.y, T.z);
+			expect(api.loseTreasure(0, [side])).toBe(false); // placed, but not listed
+			expect(api.loseTreasure(0, [])).toBe(false);
+			expect(api.loseTreasure(1, [T, side])).toBe(false); // another player
+			expect(rig.get(side.x, side.y, side.z)).toBe(STONE);
+			expect(rig.get(T.x, T.y, T.z)).toBe(TREASURE);
+			expect(api.treasure(0)).toEqual(T);
+			expect(rig.treasureToasts()).toEqual([]);
+		});
+
+		it('loseTreasure accepts 4096 cells (more than the 2048 of a tick) and refuses 4097 without writing', () => {
+			const rig = makeRig(), api = rig.api();
+			rig.placeTreasure(T.x, T.y, T.z);
+			const big = cellsOf(4096);
+			fill(rig, big);
+			expect(api.loseTreasure(0, [...big, T])).toBe(false); // 4096 cells + the treasure = 4097
+			expect(big.every((c) => rig.get(c.x, c.y, c.z) === STONE)).toBe(true);
+			expect(rig.get(T.x, T.y, T.z)).toBe(TREASURE);
+			expect(api.loseTreasure(0, [...big.slice(0, 4095), T])).toBe(true);
+			expect(big.slice(0, 4095).every((c) => rig.get(c.x, c.y, c.z) === AIR)).toBe(true);
+			expect(rig.get(big[4095].x, big[4095].y, big[4095].z)).toBe(STONE);
+		});
+
+		it('loseTreasure keeps the other write refusals: bedrock, an unloaded chunk, the edit guard, a malformed cell', () => {
+			const rig = makeRig(), api = rig.api();
+			rig.placeTreasure(T.x, T.y, T.z);
+			const guarded = { x: T.x + 2, y: T.y, z: T.z };
+			fill(rig, [guarded]);
+			rig.guard((x, y, z) => !(x === guarded.x && y === guarded.y && z === guarded.z));
+			const before = rig.chunks();
+			const junk = [null, 7, { x: 1.5, y: 2, z: 3 }, { x: 2, y: 30, z: 2 }] as unknown as { x: number; y: number; z: number }[];
+			expect(api.loseTreasure(0, [...junk, { x: FAR.x, y: 0, z: FAR.z }, guarded, T])).toBe(true);
+			expect(rig.get(FAR.x, 0, FAR.z)).toBe(BEDROCK);
+			expect(rig.get(guarded.x, guarded.y, guarded.z)).toBe(STONE);
+			expect(rig.get(T.x, T.y, T.z)).toBe(AIR);
+			expect(rig.chunks()).toBe(before);
+		});
+
+		it('a lost treasure can be placed again: treasure() follows', () => {
+			const rig = makeRig(), api = rig.api();
+			rig.placeTreasure(T.x, T.y, T.z);
+			expect(api.loseTreasure(0, [T])).toBe(true);
+			expect(api.treasure(0)).toBeNull();
+			expect(api.loseTreasure(0, [T])).toBe(false);
+			rig.placeTreasure(T.x + 3, T.y, T.z);
+			expect(api.treasure(0)).toEqual({ x: T.x + 3, y: T.y, z: T.z });
 		});
 	});
 

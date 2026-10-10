@@ -36,6 +36,8 @@ const BEDROCK_ID = BLOCK_BY_NAME['bedrock'].id;
 /** Mod system spec §7.3: a mod writes at most this many cells per call and per tick (the host resets the tick counter with beginModTick). */
 export const MOD_WRITE_CALL_MAX = 512;
 export const MOD_WRITE_TICK_MAX = 2048;
+/** The most cells one loseTreasure call may carry (a radius-8 TNT is about 2140). */
+export const TREASURE_LOSE_MAX = 4096;
 /** A lamp a mod places has no colour of its own: the warm white of the default light setting. */
 const MOD_LAMP_COLOR = '#FFF5E0';
 const FACE_OFFSET: Readonly<Record<Face, [number, number, number]>> = {
@@ -162,6 +164,12 @@ export class GameLoop {
 
 	onBlockBroken: ((ev: BlockBrokenEvent) => void) | null = null;
 	/**
+	 * The solo treasure (mod system spec §7.3, §8), set by main.ts in single player: `player.treasure` just changed here. 'placed' (placeBlock or
+	 * a shift-place), 'back' (mined, or shift-replaced by another block: the count is updated by the caller after this), 'lost'
+	 * (loseTreasure). Never fired in multiplayer, where the KingdomStore owns the treasure.
+	 */
+	onTreasure: ((ev: 'placed' | 'back' | 'lost') => void) | null = null;
+	/**
 	 * Kingdoms spec §6.2.2–3: a hand action refused because of a kingdom (a mine click, an ignite), once per click;
 	 * main.ts plays the "nope". A refused place is reported by tryPlace's reason 'kingdom' instead, never here.
 	 */
@@ -269,11 +277,12 @@ export class GameLoop {
 
 	/**
 	 * Kingdoms spec §6.2.1: would writing `id` at (x, y, z) be refused? A foreign cell always is; a treasure block also
-	 * is wherever `treasureRefusal` objects, and always without a store (solo never has one).
+	 * is wherever `treasureRefusal` objects. Solo has no store: the treasure is refused until the player has been granted one
+	 * (`player.treasure` is not undefined; pack on or off, mod system spec §8), and then it goes anywhere.
 	 */
 	kingdomRefuses(x: number, y: number, z: number, id: BlockId): boolean {
 		const k = this.kingdomStore;
-		if (!k) return id === TREASURE_ID;
+		if (!k) return id === TREASURE_ID && this.player.treasure === undefined;
 		if (!k.mayEdit(x, y, z)) return true;
 		return id === TREASURE_ID && k.treasureRefusal(x, y, z) !== null;
 	}
@@ -670,6 +679,37 @@ export class GameLoop {
 		return ok;
 	}
 
+	/**
+	 * The Mod API's loseTreasure (spec §7.2), solo only: the one way a mod removes the treasure. At most TREASURE_LOSE_MAX cells, and
+	 * the player's placed treasure must be one of them (else false and nothing is written: this is not a free bulk write). Writes
+	 * ONLY the given cells to air, with the usual mod-write refusals (unloaded chunk, bedrock, editGuard, malformed cell) except that
+	 * the treasure cell itself may go, and no per-tick budget. Then `player.treasure` is null and 'lost' fires (main.ts gives the
+	 * block back and shows the toast). A mod's setBlock/setBlocks onto 1009 stays refused.
+	 */
+	loseTreasure(cells: readonly { x: number; y: number; z: number }[]): boolean {
+		const t = this.player.treasure;
+		if (this.kingdomStore || !t || !Array.isArray(cells) || cells.length > TREASURE_LOSE_MAX) return false;
+		const listed = (c: { x: number; y: number; z: number } | null): boolean => {
+			if (c === null || typeof c !== 'object') return false;
+			const r = Number.isInteger(c.x) && Number.isInteger(c.y) && Number.isInteger(c.z) ? this.world.resolve(c.x, c.y, c.z) : null;
+			return r !== null && r.x === t.x && r.y === t.y && r.z === t.z;
+		};
+		if (!cells.some(listed)) return false;
+		const batch = this.newBatch();
+		// The treasure's own cell first: when it cannot be written (an unloaded chunk) nothing at all is.
+		if (this.writeModCell(batch, t.x, t.y, t.z, AIR, t) === 'refused') return false;
+		for (const c of cells) {
+			if (c === null || typeof c !== 'object') continue;
+			this.writeModCell(batch, c.x, c.y, c.z, AIR, t);
+		}
+		this.dropUnloaded(batch);
+		this.routeBatch(batch, t, 'bulk');
+		this.player.treasure = null;
+		this.onWorldMutated?.();
+		this.onTreasure?.('lost');
+		return true;
+	}
+
 	/** The host calls this at the start of each mod tick: the 2048-cells-per-tick budget starts again. */
 	beginModTick(): void {
 		this.modWrites = 0;
@@ -680,7 +720,11 @@ export class GameLoop {
 		for (const i of batch.dirty) if (!this.world.getChunkByIndex(i)) batch.dirty.delete(i);
 	}
 
-	private writeModCell(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }, x: number, y: number, z: number, id: number): 'written' | 'same' | 'refused' {
+	/**
+	 * `lose` (loseTreasure only): the player's treasure cell. An old id of 1009 is refused everywhere EXCEPT that one cell, and the
+	 * write is not counted against the per-tick budget (a blast is more than 2048 cells). Every other refusal stands.
+	 */
+	private writeModCell(batch: { dirty: Set<number>; shadow: Map<number, Chunk> }, x: number, y: number, z: number, id: number, lose?: { x: number; y: number; z: number }): 'written' | 'same' | 'refused' {
 		if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || !Number.isInteger(id) || BLOCKS[id] === undefined) return 'refused';
 		const r = this.world.resolve(x, y, z);
 		if (!r) return 'refused';
@@ -688,12 +732,15 @@ export class GameLoop {
 		const chunk = this.world.getChunk(cx, cz);
 		if (!chunk) return 'refused'; // never generate a chunk for a mod
 		const oldId = chunk.get(lx, r.y, lz);
-		if (id === TREASURE_ID || oldId === TREASURE_ID || id === BEDROCK_ID || oldId === BEDROCK_ID) return 'refused';
+		const treasureCell = lose !== undefined && r.x === lose.x && r.y === lose.y && r.z === lose.z;
+		if (id === TREASURE_ID || (oldId === TREASURE_ID && !treasureCell) || id === BEDROCK_ID || oldId === BEDROCK_ID) return 'refused';
 		if (this.world.editGuard && !this.world.editGuard(r.x, r.y, r.z)) return 'refused';
 		if (isSolid(id) && cellInBox(nearImageX(r.x, this.player.position[0], this.world.wraps), r.y, r.z, playerBox(this.player.position))) return 'refused';
 		if (oldId === id) return 'same';
-		if (this.modWrites >= MOD_WRITE_TICK_MAX) return 'refused';
-		this.modWrites++;
+		if (lose === undefined) {
+			if (this.modWrites >= MOD_WRITE_TICK_MAX) return 'refused';
+			this.modWrites++;
+		}
 		const m = this.mining;
 		if (m && m.target.x === r.x && m.target.y === r.y && m.target.z === r.z) this.mining = null;
 		this.clearBlockEffects(r.x, r.y, r.z, oldId, false);
@@ -722,6 +769,8 @@ export class GameLoop {
 		this.markChunkDirtyAround(x, z);
 		this.applyLightUpdate(x, y, z);
 		this.onWorldMutated?.();
+		if (oldId === TREASURE_ID) this.soloTreasureBack();
+		if (newId === TREASURE_ID) this.soloTreasurePlaced(x, y, z);
 		return true;
 	}
 
@@ -771,7 +820,22 @@ export class GameLoop {
 		this.markChunkDirtyAround(hit.x, hit.z);
 		this.applyLightUpdate(x, y, z);
 		this.onWorldMutated?.();
+		if (id === TREASURE_ID) this.soloTreasurePlaced(x, y, z);
 		return true;
+	}
+
+	/** Solo only (mod system spec §7.3): a treasure was placed here. Direct hooks: they work with the pack off, when no host listens. */
+	private soloTreasurePlaced(x: number, y: number, z: number): void {
+		if (this.kingdomStore) return; // (every caller was let through by kingdomRefuses, so the player has been granted)
+		this.player.treasure = { x: this.world.canonX(x), y, z };
+		this.onTreasure?.('placed');
+	}
+
+	/** Solo only: the treasure left its cell (mined, or replaced by another block). */
+	private soloTreasureBack(): void {
+		if (this.kingdomStore || this.player.treasure === undefined) return;
+		this.player.treasure = null;
+		this.onTreasure?.('back');
 	}
 
 	/** Remote ops queued and not yet applied. */
@@ -1098,6 +1162,7 @@ export class GameLoop {
 			this.world.withKind('mine', () => this.world.setBlock(target.x, target.y, target.z, AIR));
 			this.markChunkDirtyAround(target.x, target.z);
 			this.applyLightUpdate(target.x, target.y, target.z);
+			if (blockId === TREASURE_ID) this.soloTreasureBack();
 			this.onBlockBroken?.({ x: target.x, y: target.y, z: target.z, blockId });
 		}
 	}

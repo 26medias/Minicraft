@@ -20,7 +20,7 @@ import { BLOCK_BY_NAME, BLOCKS, isSolid } from '../data/blocks.data';
 import { nearImageX, worldToChunk } from '../engine/world/coords';
 import { cellInBox, playerBox } from '../game/blast-shapes';
 import { TREASURE_ID } from '../net/kingdom-box';
-import { MOD_WRITE_CALL_MAX, MOD_WRITE_TICK_MAX } from '../game/loop';
+import { MOD_WRITE_CALL_MAX, MOD_WRITE_TICK_MAX, TREASURE_LOSE_MAX } from '../game/loop';
 import { createModApi, worldReads, type ApiPort } from './api';
 import { HostCore, type WorldBinding } from './host-core';
 import { createTrackedIndex, type TrackedIndex } from './tracked';
@@ -61,9 +61,10 @@ export class FakeHost implements ModHost {
 		dirty: 0,
 		enabled: [] as [string, boolean][],
 	};
-	/** Fills in for HostDeps.treasure / loseTreasure (S7). */
-	treasure: ((playerId: number) => Cell | null) | null = null;
-	loseTreasure: ((playerId: number, cells: readonly Cell[]) => boolean) | null = null;
+	/** The solo treasure (S7), the way GameLoop keeps it: the placed cell (canonical x), null while it is in the bag. */
+	treasureCell: Cell | null = null;
+	/** What the engine told the player about the treasure (main.ts shows these as toasts; they are not the mod's). */
+	readonly treasureToasts: string[] = [];
 	private modWrites = 0;
 	private listeners = 0;
 	private offFeed: (() => void) | null = null;
@@ -161,6 +162,13 @@ export class FakeHost implements ModHost {
 		else this.world.withKind(kind, () => this.world.setBlock(x, y, z, id));
 	}
 
+	/** The player places his treasure at a cell (what GameLoop.placeBlock does in solo): the block is written and `treasure()` reports it. */
+	placeTreasure(x: number, y: number, z: number): void {
+		this.edit(x, y, z, TREASURE_ID, 'place');
+		const r = this.world.resolve(x, y, z)!;
+		this.treasureCell = { x: r.x, y: r.y, z: r.z };
+	}
+
 	/** A liquid flow write (setBlockFlow, never labelled). */
 	flow(x: number, y: number, z: number, id: number): void {
 		this.world.setBlockFlow(x, y, z, id, 1);
@@ -182,9 +190,28 @@ export class FakeHost implements ModHost {
 				this.player.inventory[item] = (this.player.inventory[item] ?? 0) + count;
 				return true;
 			},
-			treasure: (playerId) => this.treasure?.(playerId) ?? null,
-			loseTreasure: (playerId, cells) => this.loseTreasure?.(playerId, cells) ?? false,
+			treasure: () => (this.treasureCell === null ? null : { ...this.treasureCell }),
+			loseTreasure: (_playerId, cells) => this.loseCells(cells),
 		};
+	}
+
+	/** GameLoop.loseTreasure's rules (the suite pins both): the placed treasure must be among the cells; only they are written. */
+	private loseCells(cells: readonly Cell[]): boolean {
+		const t = this.treasureCell;
+		if (t === null || !Array.isArray(cells) || cells.length > TREASURE_LOSE_MAX) return false;
+		const listed = (c: Cell | null): boolean => {
+			if (c === null || typeof c !== 'object' || !Number.isInteger(c.x) || !Number.isInteger(c.y) || !Number.isInteger(c.z)) return false;
+			const r = this.world.resolve(c.x, c.y, c.z);
+			return r !== null && r.x === t.x && r.y === t.y && r.z === t.z;
+		};
+		if (!cells.some(listed)) return false;
+		if (this.writeOne(t.x, t.y, t.z, 0, t) === 'refused') return false;
+		for (const c of cells) if (c !== null && typeof c === 'object') this.writeOne(c.x, c.y, c.z, 0, t);
+		this.treasureCell = null;
+		this.player.inventory.treasure_block = 1;
+		this.treasureToasts.push('Your treasure was lost. It is back with you.');
+		this.out.dirty++;
+		return true;
 	}
 
 	/** GameLoop.setCells' rules: how many cells now hold their id. The suite pins both to the same answers. */
@@ -194,7 +221,8 @@ export class FakeHost implements ModHost {
 		return ok;
 	}
 
-	private writeOne(x: number, y: number, z: number, id: number): 'written' | 'same' | 'refused' {
+	/** `lose`: loseTreasure's treasure cell (an old 1009 may go there only; the write has no per-tick budget). */
+	private writeOne(x: number, y: number, z: number, id: number, lose?: Cell): 'written' | 'same' | 'refused' {
 		const world = this.world;
 		if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || !Number.isInteger(id) || BLOCKS[id] === undefined) return 'refused';
 		const r = world.resolve(x, y, z);
@@ -203,12 +231,15 @@ export class FakeHost implements ModHost {
 		const chunk = world.getChunk(cx, cz);
 		if (!chunk) return 'refused';
 		const oldId = chunk.get(lx, r.y, lz);
-		if (id === TREASURE_ID || oldId === TREASURE_ID || id === BEDROCK || oldId === BEDROCK) return 'refused';
+		const treasureCell = lose !== undefined && r.x === lose.x && r.y === lose.y && r.z === lose.z;
+		if (id === TREASURE_ID || (oldId === TREASURE_ID && !treasureCell) || id === BEDROCK || oldId === BEDROCK) return 'refused';
 		if (world.editGuard && !world.editGuard(r.x, r.y, r.z)) return 'refused';
 		if (isSolid(id) && cellInBox(nearImageX(r.x, this.player.x, world.wraps), r.y, r.z, playerBox([this.player.x, this.player.y, this.player.z]))) return 'refused';
 		if (oldId === id) return 'same';
-		if (this.modWrites >= MOD_WRITE_TICK_MAX) return 'refused';
-		this.modWrites++;
+		if (lose === undefined) {
+			if (this.modWrites >= MOD_WRITE_TICK_MAX) return 'refused';
+			this.modWrites++;
+		}
 		world.withKind('mod', () => world.setBlock(r.x, r.y, r.z, id));
 		return 'written';
 	}

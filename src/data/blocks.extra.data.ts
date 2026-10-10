@@ -37,7 +37,7 @@ export const EXTRA_BLOCKS: BlockDef[] = [
 	{ id: 1008, name: 'lake_tnt', label: 'Lake TNT', solid: true, transparent: false, translucent: false, group: 'basics', hardness: 0.5,
 		lightLevel: 0, lightFilter: 15, liquid: 'none', tnt: { radius: 4, fuse: 3, shape: 'lake' },
 		textures: { kind: 'top-bottom-side', top: 'lake_tnt_top', bottom: 'lake_tnt_bottom', side: 'lake_tnt_side' } },
-	// Kingdoms spec §3: one per multiplayer player, never crafted; placing it claims a 31³ kingdom. Never renumber.
+	// Kingdoms spec §3: one per player, never crafted; in multiplayer placing it claims a 31³ kingdom; in solo only when a pack uses it, with no zone (mod system spec §8). Never renumber.
 	{ id: 1009, name: 'treasure_block', label: 'Treasure Block', solid: true, transparent: false, translucent: false, group: 'basics', hardness: 1,
 		lightLevel: 10, lightFilter: 15, liquid: 'none',
 		textures: { kind: 'uniform', all: 'treasure_block' } },

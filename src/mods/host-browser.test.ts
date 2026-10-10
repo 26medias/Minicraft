@@ -8,6 +8,8 @@ import { ACTIVE_PACKS, activePackNames } from './registry';
 import { probeCalls, resetProbeCalls } from '../../mods/_test/rules';
 import type { BlockEdit, ModApi, ModInstance, PackDef } from './types';
 import { BLOCK_BY_NAME } from '../data/blocks.data';
+import { createSoloTreasure } from '../game/treasure-grant';
+import { TREASURE_ID } from '../net/kingdom-box';
 
 const probe = ACTIVE_PACKS.find((p) => p.name === 'probe')!;
 const STONE = BLOCK_BY_NAME['stone'].id, BEDROCK = BLOCK_BY_NAME['bedrock'].id, GLASS = BLOCK_BY_NAME['glass'].id, SHOOTER = BLOCK_BY_NAME['probe_shooter'].id;
@@ -66,6 +68,7 @@ export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
 	}
 	h.player.flying = true;
 	h.player.position = [260.5, 20, 260.5];
+	h.player.hotbar = Array(9).fill(0);
 	const { deps, out, clock, mods } = depsFor(h, opts.seed ?? 1);
 	const hooks: ModInstance = {};
 	let api: ModApi | undefined, inits = 0;
@@ -75,6 +78,15 @@ export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
 	};
 	const pack: PackDef = extra.pack ?? { ...probe, name: opts.packName ?? 'probe', rules: () => ({ init: (a) => { api = a; inits++; return instance; } }) };
 	const host = createBrowserHost(deps, opts.on === false ? [] : [pack.name], [pack]);
+	// The solo treasure, wired the way main.ts wires it (S7): the hooks of HostDeps and the loop's events.
+	const treasureToasts: string[] = [];
+	const solo = createSoloTreasure({
+		player: h.player, enabledPacks: () => host.enabledPacks(), packs: [pack], inventoryKey: () => 'I',
+		toast: (t) => { treasureToasts.push(t); }, changed: () => { out.dirty++; }, loseCells: (cells) => h.loop.loseTreasure(cells),
+	});
+	h.loop.onTreasure = (ev) => solo.onEvent(ev);
+	deps.treasure = () => solo.treasure();
+	deps.loseTreasure = (_id, cells) => solo.lose(cells);
 	const rig: SuiteRig & { h: Harness; deps: HostDeps; clock: { ms: number }; mods: ModsStore } = {
 		h, deps, clock, mods,
 		host, core: host,
@@ -92,6 +104,13 @@ export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
 		setResearch: (ids) => { h.player.research = new Set(ids); },
 		setAim: (cell) => { (h.loop as unknown as { aim: unknown }).aim = cell === null ? null : { ...cell, face: 'py', distance: 1 }; },
 		guard: (fn) => { h.world.editGuard = fn; },
+		placeTreasure: (x, y, z) => {
+			h.player.treasure ??= null; // granted: the loop refuses a treasure until then
+			h.player.inventory = { ...h.player.inventory, treasure_block: 1 };
+			if (!h.loop.placeBlock({ x, y: y - 1, z, face: 'py', distance: 1 }, TREASURE_ID, '#ffffff')) throw new Error('the rig could not place the treasure');
+			treasureToasts.length = 0; // the "it is here" toast is setup noise: the suite reads the toasts of what the MOD does
+		},
+		treasureToasts: () => treasureToasts,
 		out,
 	};
 	return rig;
@@ -171,6 +190,27 @@ describe('browser host: the GameLoop wiring (S6.3)', () => {
 		rig.h.loop.simulate(0.1);
 		expect(writes).toEqual([2048, 2048]);
 	});
+});
+
+describe('browser host: the solo treasure through the Mod API (S7)', () => {
+	it('pack on, place, pack off, mine back, pack on: treasure() is right at every step (spec §7.3)', () => {
+		const rig = browserRig();
+		const at = { x: 260, y: 21, z: 257 }; // the ray from the player's eye runs -z along x 260 at y 21
+		expect(rig.api().treasure(0)).toBeNull();
+		rig.placeTreasure(at.x, at.y, at.z);
+		expect(rig.api().treasure(0)).toEqual(at);
+		rig.host.setPackEnabled('probe', false); // no host listener now: the loop's own hooks keep the position
+		expect(rig.h.player.treasure).toEqual(at);
+		rig.h.loop.setLeftMouseDown(true);
+		for (let i = 0; i < 400 && rig.get(at.x, at.y, at.z) !== 0; i++) rig.h.tick(0.05);
+		rig.h.loop.setLeftMouseDown(false);
+		expect(rig.get(at.x, at.y, at.z)).toBe(0);
+		expect(rig.h.player.treasure).toBeNull();
+		rig.host.setPackEnabled('probe', true);
+		expect(rig.api().treasure(0)).toBeNull();
+		rig.placeTreasure(at.x, at.y, at.z); // put it down again
+		expect(rig.api().treasure(0)).toEqual(at);
+	}, 30_000);
 });
 
 describe('browser host: ruling A2 and the zero-cost rule', () => {

@@ -20,11 +20,11 @@ owner's colour and as *"Kingdom of {name}"* on the minimap and the M map. Spec:
 - **TNT and big pickaxes never remove a treasure block**, even yours: only a plain mine of the treasure itself does.
 - **Stuck?** If a friend walls you in, press **Esc → Leave this kingdom**: you land just outside it, on solid ground.
   You never spawn inside a friend's kingdom either.
-- **Single Player** has no treasure block and no kingdoms.
+- **Single Player** has no kingdoms. It has a treasure block only when a mod pack that uses it is on: one per player, no zone (R1).
 
 ## The rulings (R1–R12)
 
-- **R1** Multiplayer only: nobody gets a treasure in solo, and solo saves are unchanged.
+- **R1** Kingdoms are multiplayer only. In solo nobody gets a treasure unless a pack with `usesTreasure` is on (mod system spec §8): then `player.treasure` (undefined = never granted, null = granted and not placed, a cell = placed) is granted once per world at load or at switch-on, the block can be placed anywhere (no box, no `KingdomStore`), and mining it back returns it. A world with no pack is unchanged: nothing is granted and 1009 stays refused. The solo rules live in `src/game/treasure-grant.ts` and the `GameLoop` hooks (`kingdomRefuses`, `placeBlock`, `replaceBlock`, `updateMining`, `loseTreasure`).
 - **R2** Texture: the gold block tile with an original crown icon, glowing (light 10).
 - **R3** The treasure is immune to TNT, the blast toys and area pickaxes; an aimed treasure is mined alone.
 - **R4** The box is clamped at the world's floor, ceiling and z edges (not refused); it wraps east–west.

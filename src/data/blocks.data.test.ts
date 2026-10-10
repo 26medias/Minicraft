@@ -79,15 +79,11 @@ describe('block catalog', () => {
 
 describe('BlockDef light + liquid fields', () => {
 	it('every block defines lightLevel, lightFilter, liquid', () => {
-		for (const b of BLOCKS) {
-			expect(typeof b.lightLevel).toBe('number');
-			expect(typeof b.lightFilter).toBe('number');
-			expect(['none', 'water', 'lava']).toContain(b.liquid);
-			expect(b.lightLevel).toBeGreaterThanOrEqual(0);
-			expect(b.lightLevel).toBeLessThanOrEqual(15);
-			expect(b.lightFilter).toBeGreaterThanOrEqual(0);
-			expect(b.lightFilter).toBeLessThanOrEqual(15);
-		}
+		// One pass and one assertion: with a dev pack compiled in, BLOCKS has about 65 000 slots (ids 65000+), and seven
+		// expect() calls per slot took longer than the 5 s test limit. The check is the same for every slot.
+		const inRange = (n: unknown) => typeof n === 'number' && n >= 0 && n <= 15;
+		const bad = BLOCKS.filter((b) => !(inRange(b.lightLevel) && inRange(b.lightFilter) && ['none', 'water', 'lava'].includes(b.liquid))).map((b) => b.name);
+		expect(bad).toEqual([]);
 	});
 
 	it('air has filter 0 and emits nothing', () => {

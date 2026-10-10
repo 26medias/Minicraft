@@ -13,7 +13,7 @@
  * Hooks: `onBlockEdit` goes to both parts, `onCraft` to the siege (craft-before-place), `onLeave` and `dispose` to both (the host runs
  * them once, before it clears what is drawn). Storage keys: `director` (siege), `ammo` (defences), `tuning` (an override that is only read).
  *
- * No top-level calls: the pack must stay out of a production build while it is pending (`scripts/check-dist.ts`).
+ * No top-level calls: keep the module free of side effects, so the bundler can drop what is not used and so a pack that is not shipped stays out of a production build (`scripts/check-dist.ts`).
  */
 import type { ModApi, ModInstance, ModRules } from '../../../src/mods/types';
 import { resolveTuning } from '../tuning';

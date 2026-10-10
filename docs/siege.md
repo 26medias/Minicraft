@@ -36,7 +36,7 @@ Mobs: Zombie (walker), Runner (fast walker, from research level 2), Crawler (cli
   `blastBreaksFromWave: 1` and `blastNeedsWin: false` bring back the original dynamite.
 - **Distance** (B4): a wave starts only while he is within 50 blocks of the treasure (horizontal). A running wave holds while he is farther than 50 and resumes within 40.
 - **A wave is dropped when the game closes** (B6): mobs are not saved; a reload keeps `armed` and turns the rest into `idle` with a halved first countdown.
-  A Quit (leaving the world) keeps the saved state, so this rule runs after a Quit too. Only switching the pack off, or the treasure being mined or moved, writes `off`.
+  A Quit (leaving the world) keeps the saved state, so this rule runs after a Quit too. Switching the pack off, a crash, a lost wave, and the treasure being mined or moved all write `off`. Only a Quit keeps the state.
 - **Caps** (B8): 20 live mobs, 3 gates, 260 drawn boxes. **Mobs never hurt, block or collide with players** (B7).
 - **Idle play writes nothing**: the director saves only at state changes. Persisted records carry `v: 1` and are frozen at release (B12): storage keys `director`, `ammo`, `tuning`, the research ids.
 - A sealed box round the treasure beats every walker wave (stuck mobs are removed and drop nothing). That is accepted.
@@ -94,9 +94,12 @@ Rollback keeps the terrain and the research. It does **not** keep the pack items
 
 What an old build does with a world that had the siege on:
 
-- Its `mods` record stays in the save. The old build ignores it. The **research** and the **treasure** (`player.research`, `player.treasure`) survive: the API keeps a field the old build does not send.
+- Its `mods` record stays in the save. The old build ignores it. The **research** and the **treasure** (`player.research`, `player.treasure`) survive **in the cloud copy only**: the API keeps a field the old build does not send (see the localStorage point below).
 - The **counts of bone, string and every pack item are NOT kept.** The old build does not know their ids. It strips them from the inventory and from the hotbar when it loads a world,
   and its next save writes the stripped copy to **both stores** (localStorage and the cloud). They do not come back after a roll-forward.
+- **The localStorage copy loses the siege data on its next save.** The old build writes a fixed payload, so it drops the `mods` record (the siege state and its storage), the research and the treasure pointer from the localStorage copy.
+  Only the **cloud copy** keeps them: the new build fills them back in from the cloud copy when it loads the world. A world that has **no cloud copy** loses them for good.
+  Such a world can then be given a second treasure.
 - The pop mines and shooters that stand in the world turn invisible and walk-through (their block ids are unknown to the old build). The ids stay in the chunks.
 - A treasure that stands in a solo world can be mined in the old build. The cell becomes air, and `player.treasure` still points at that cell until the new build runs again.
 
@@ -113,9 +116,13 @@ worlds that listed it in `mods.enabled` start nothing for it, but a build withou
   | `chunk.worker` | 99.8 KB | 153 KB | +53 % |
   | `map.worker` | 115 KB | 169 KB | +46 % |
   | `world-map.worker` | 96.7 KB | 150 KB | +55 % |
-  | main bundle (`index-*.js`) | 949 KB | 1066 KB | +12 % |
+  | main bundle (`index-*.js`) | 949 KB | 1059 KB | +12 % |
 
   No behaviour changes. A later idea: make the workers import only the core block tables, not the whole pack registry. Not done in this release.
+
+## Known gaps
+
+- **A treasure that no walker can reach** (for example on an island, in a sealed room, or on a pillar with no path) gives a silent free win, or no mobs at all. The playtest suggested a toast, "No monster can reach your treasure." It is not built.
 
 ## Known limits
 

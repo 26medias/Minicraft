@@ -642,6 +642,8 @@ describe('the treasure falls (ruling B9)', () => {
 		expect(r.fake.treasureToasts[0].includes(SOFT_NOTE)).toBe(note);
 		expect(r.fake.player.inventory['treasure_block']).toBe(1);
 		expect(r.fake.rec.sounds.map((s) => s.name)).toContain(SOUND.lost);
+		// Local, not positional: a positional sound is silent beyond 32 blocks, and the child may stand 50 away (the wave holds beyond that).
+		expect(r.fake.rec.sounds.find((s) => s.name === SOUND.lost)!.at).toBeNull();
 		expect(r.book.count()).toBe(0);
 		expect(r.fake.rec.hud.has('siege:attack')).toBe(false);
 	});

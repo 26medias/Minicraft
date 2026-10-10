@@ -1073,12 +1073,12 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			api.sound.play('pop', 5, 30, 5, { gain: 7 });
 			api.sound.play('tnt', 5, 30, 5, { gain: 0.25 });
 			api.sound.play('mystery', 5, 30, 5);
-			api.sound.play('pop', 5, NaN, 5);
+			api.sound.play('pop', 5, NaN, 5); // a half position is dropped (final review 1)
+			api.sound.play('pop', 5); // so is one with y and z missing
 			expect(rig.rec.sounds).toEqual([
 				{ pack: 'probe', name: 'pop', at: null },
 				{ pack: 'probe', name: 'pop', at: { x: 5, y: 30, z: 5 }, gain: 1 },
 				{ pack: 'probe', name: 'tnt', at: { x: 5, y: 30, z: 5 }, gain: 0.25 },
-				{ pack: 'probe', name: 'pop', at: null },
 			]);
 		});
 

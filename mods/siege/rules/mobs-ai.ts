@@ -463,7 +463,7 @@ export class MobAi {
 		const cx = T.x + 0.5, cy = T.y + 0.5, cz = T.z + 0.5;
 		if (hard) this.api.fx.blast(cx, cy, cz, { radius: d.blastRadius });
 		else this.api.fx.puff(cx, cy, cz, { n: 12 });
-		this.api.sound.play(SOUND.lost, cx, cy, cz);
+		this.api.sound.play(SOUND.lost); // local: heard anywhere in the 50-block hold range (a positional sound is silent beyond 32)
 		this.endWave('puff');
 		return 'fell';
 	}

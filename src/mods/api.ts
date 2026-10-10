@@ -248,6 +248,8 @@ export function worldReads(world: World): Pick<ApiPort, 'height' | 'canonX' | 'd
 
 /** The one sound the engine owns that a pack may play without a row (the blast). */
 const ENGINE_SOUND = 'tnt';
+/** The most cells one crack group may hold (`fx.cracks`): the overlay draws every cell. */
+export const CRACK_CELLS_MAX = 4096;
 const NOBODY = 0;
 
 const solidId = (id: number) => id >= 0 && BLOCKS[id]?.solid === true;
@@ -312,6 +314,8 @@ export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
 		return { id: NOBODY, key: p.name, name: p.name, x: port.canonX(p.x), y: p.y, z: p.z };
 	};
 	const reader = createReader(port);
+	/** The ids of the mobs this pack spawned and has not removed. */
+	const ownMobs = new Set<number>();
 	return {
 		...reader,
 		isLoaded: (x, z) => {
@@ -368,12 +372,18 @@ export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
 		mobs: {
 			spawn: (model, x, y, z, opts) => {
 				if (port.mobs === undefined || typeof model !== 'string' || !ctx.pack.mobModels.some((m) => m.name === model) || !finite(x, y, z)) return -1;
-				return port.mobs.spawn(ctx.pack.name, model, port.canonX(x), y, z, finite(opts?.yaw) ? opts!.yaw! : 0);
+				const id = port.mobs.spawn(ctx.pack.name, model, port.canonX(x), y, z, finite(opts?.yaw) ? opts!.yaw! : 0);
+				if (id >= 0) ownMobs.add(id);
+				return id;
 			},
-			move: (id, x, y, z, yaw) => { if (finite(x, y, z, yaw)) port.mobs?.move(id, port.canonX(x), y, z, yaw); },
-			hurt: (id) => port.mobs?.hurt(id),
-			remove: (id, how) => port.mobs?.remove(id, how === 'silent' ? 'silent' : 'puff'),
-			clear: () => port.mobs?.clear(ctx.pack.name),
+			// Only a mob THIS pack spawned can be moved, hurt or removed (final review 1): another pack's id, or one never spawned, is ignored.
+			move: (id, x, y, z, yaw) => { if (ownMobs.has(id) && finite(x, y, z, yaw)) port.mobs?.move(id, port.canonX(x), y, z, yaw); },
+			hurt: (id) => { if (ownMobs.has(id)) port.mobs?.hurt(id); },
+			remove: (id, how) => {
+				if (!ownMobs.delete(id)) return;
+				port.mobs?.remove(id, how === 'silent' ? 'silent' : 'puff');
+			},
+			clear: () => { ownMobs.clear(); port.mobs?.clear(ctx.pack.name); },
 		},
 		fx: {
 			shot: (from, to, opts) => {
@@ -384,13 +394,18 @@ export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
 			blast: (x, y, z, opts) => { if (finite(x, y, z)) port.fx?.blast(port.canonX(x), y, z, finite(opts?.radius) ? opts!.radius : undefined); },
 			cracks: (key, cells, stage) => {
 				if (port.fx === undefined || typeof key !== 'string' || !validStorageKey(key) || !finite(stage)) return;
-				port.fx.cracks(`mod:${ctx.pack.name}:${key}`, cells === null ? null : cells.map((c) => ({ x: port.canonX(c.x), y: c.y, z: c.z })), Math.min(9, Math.max(0, Math.floor(stage))));
+				if (cells !== null && !Array.isArray(cells)) return; // bad input is dropped, never thrown
+				// The first CRACK_CELLS_MAX good cells; an entry that is not a finite cell is skipped.
+				const good = cells === null ? null : cells.filter((c) => c !== null && typeof c === 'object' && finite(c.x, c.y, c.z)).slice(0, CRACK_CELLS_MAX).map((c) => ({ x: port.canonX(c.x), y: c.y, z: c.z }));
+				port.fx.cracks(`mod:${ctx.pack.name}:${key}`, good, Math.min(9, Math.max(0, Math.floor(stage))));
 			},
 		},
 		sound: {
 			play: (name, x, y, z, opts) => {
 				if (port.sound === undefined || typeof name !== 'string' || !(name === ENGINE_SOUND || ctx.pack.sounds.some((s) => s.name === name))) return;
-				const at = finite(x, y, z) ? { x: port.canonX(x!), y: y!, z: z! } : null;
+				// A position is all three finite numbers, or none (a local sound). A half position is a mistake: the call is dropped, not played at full volume.
+				if ((x !== undefined || y !== undefined || z !== undefined) && !finite(x, y, z)) return;
+				const at = x === undefined ? null : { x: port.canonX(x), y: y!, z: z! };
 				port.sound.play(ctx.pack.name, name, at, finite(opts?.gain) ? Math.min(1, Math.max(0, opts!.gain!)) : undefined);
 			},
 		},

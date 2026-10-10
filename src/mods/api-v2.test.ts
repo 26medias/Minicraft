@@ -144,12 +144,11 @@ describe('api.fx, api.sound, api.markers over the fake host', () => {
 		api().sound.play('pop', -1, 70, 5, { gain: 7 });
 		api().sound.play('tnt', 5, 70, 5, { gain: 0.25 });
 		api().sound.play('mystery', 5, 70, 5);
-		api().sound.play('pop', 5, NaN, 5);
+		api().sound.play('pop', 5, NaN, 5); // a half position is dropped (final review 1)
 		expect(fake.rec.sounds).toEqual([
 			{ pack: 'fix', name: 'pop', at: null },
 			{ pack: 'fix', name: 'pop', at: { x: fake.world.canonX(-1), y: 70, z: 5 }, gain: 1 },
 			{ pack: 'fix', name: 'tnt', at: { x: 5, y: 70, z: 5 }, gain: 0.25 },
-			{ pack: 'fix', name: 'pop', at: null },
 		]);
 	});
 
@@ -319,5 +318,66 @@ describe('the reader the navigator takes', () => {
 		expect(r.isSolid(3, 5, 3)).toBe(true);
 		fake.edit(3, 5, 3, 0, null);
 		expect(r.isSolid(3, 5, 3)).toBe(false);
+	});
+});
+
+describe('argument checks of the v2 verbs (final review 1, finding 5)', () => {
+	it('fx.cracks drops a cells argument that is not an array, drops bad entries, and caps the group at 4096 cells', () => {
+		const { fake, api } = rig();
+		expect(() => api().fx.cracks('k', 'abc' as never, 3)).not.toThrow();
+		expect(() => api().fx.cracks('k', 7 as never, 3)).not.toThrow();
+		expect(() => api().fx.cracks('k', [null, { x: 1, y: 2 }, { x: NaN, y: 2, z: 3 }, { x: 4, y: 5, z: 6 }] as never, 3)).not.toThrow();
+		expect(fake.rec.fx).toEqual([{ op: 'cracks', key: 'mod:fix:k', cells: [{ x: 4, y: 5, z: 6 }], stage: 3 }]);
+		fake.rec.fx.length = 0;
+		api().fx.cracks('big', Array.from({ length: 5000 }, (_, i) => ({ x: 260 + (i % 100), y: 22, z: 260 + Math.floor(i / 100) })), 2);
+		const call = fake.rec.fx[0] as unknown as { cells: { x: number }[] };
+		expect(call.cells).toHaveLength(4096);
+		expect(call.cells[0]).toEqual({ x: 260, y: 22, z: 260 }); // the first 4096 are kept, in order
+	});
+
+	it('sound.play with only some of x, y, z (or one that is not finite) is dropped, not played at full volume; none of them is a local sound', () => {
+		const { fake, api } = rig();
+		api().sound.play('pop', 5);
+		api().sound.play('pop', 5, 70);
+		api().sound.play('pop', undefined, 70, 5);
+		api().sound.play('pop', 5, NaN, 5);
+		api().sound.play('pop', 5, 70, Infinity);
+		expect(fake.rec.sounds).toEqual([]);
+		api().sound.play('pop');
+		api().sound.play('pop', 5, 70, 5);
+		expect(fake.rec.sounds).toEqual([{ pack: 'fix', name: 'pop', at: null }, { pack: 'fix', name: 'pop', at: { x: 5, y: 70, z: 5 } }]);
+	});
+
+	it('mobs.move, hurt and remove act only on a mob this pack spawned: another pack\'s id (and an id never spawned) is ignored', () => {
+		const calls: string[] = [];
+		let next = 0;
+		const port = (): ApiPort => ({
+			height: 64, canonX: (x) => x, dx: (a, b) => b - a, read: () => 0, isLoaded: () => true, surfaceY: () => 5,
+			setCell: () => true, setCells: () => 0, aim: () => null, player: () => ({ name: 'N', x: 1, y: 2, z: 3 }), count: () => 0,
+			research: () => new Set(), give: () => true, treasure: () => null, loseTreasure: () => false,
+			mobs: {
+				spawn: () => next++,
+				move: (id) => { calls.push(`move:${id}`); },
+				hurt: (id) => { calls.push(`hurt:${id}`); },
+				remove: (id) => { calls.push(`remove:${id}`); },
+				clear: () => undefined,
+			},
+		});
+		const ctx = (name: string): ApiCtx => ({
+			pack: fixturePack({ name, mobModels: [humanoid] }),
+			isPackOn: () => true, tracked: () => [], now: () => 0, random: () => 0.5,
+			hud: { line: () => undefined, bar: () => undefined, toast: () => undefined },
+			storage: { get: () => undefined, set: () => true, keys: () => [], bytes: () => 0 },
+		});
+		const a = createModApi(port(), ctx('fix')), b = createModApi(port(), ctx('fixb'));
+		const idA = a.mobs.spawn('zed', 1, 2, 3), idB = b.mobs.spawn('zed', 1, 2, 3);
+		expect([idA, idB]).toEqual([0, 1]);
+		b.mobs.move(idA, 1, 2, 3, 0); b.mobs.hurt(idA); b.mobs.remove(idA, 'puff');
+		a.mobs.move(99, 1, 2, 3, 0); a.mobs.hurt(99); a.mobs.remove(99, 'silent');
+		expect(calls).toEqual([]);
+		a.mobs.move(idA, 1, 2, 3, 0); a.mobs.hurt(idA); a.mobs.remove(idA, 'puff');
+		expect(calls).toEqual(['move:0', 'hurt:0', 'remove:0']);
+		a.mobs.hurt(idA); // gone: not again
+		expect(calls).toHaveLength(3);
 	});
 });

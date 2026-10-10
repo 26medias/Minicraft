@@ -16,9 +16,9 @@ Minicraft is a **deliberately minimal** Minecraft-style voxel sandbox for a 7-ye
 - Mod loading by players, custom resource packs
 - Achievements, quests
 
-**Mobs will exist only through mods.** The Treasure Siege is PLANNED, not built (specs in `docs/superpowers/specs/2026-10-09-siege-overview-design.md`).
-So far only the mod system for single player exists (`docs/mods.md`), and no pack is shipped. Mobs will never hurt players; players cannot hit them; only defence blocks do. Mods are folders in the repo,
-built into the site. The siege's research tree will be the one progression system.
+**Mobs exist only as the optional, default-off Treasure Siege mod.** Treasure Siege exists in solo; multiplayer planned (spec C). It ships in the bundle and is off in every world until
+the child switches it on (Esc menu, "Treasure Siege"). Overview and release steps: `docs/siege.md`; the mod system: `docs/mods.md`. Mobs never hurt players; players cannot hit them; only defence blocks do.
+Mods are folders in the repo (`mods/`), built into the site. The siege's research tree is the one progression system. Do not add other mobs, combat or progression outside a pack.
 
 **Multiplayer exists as a private two-family feature** (Noah and a friend in the same world, on a server Julien starts by hand). It is not a platform: keep it that small. See `docs/multiplayer.md` (design and UX) and `docs/protocol.md` (the wire protocol).
 
@@ -43,7 +43,7 @@ architect, foreman, landscaper; overview: `docs/bots.md`; runbook:
 `docs/bot-builders-guide.md` first; a bot that builds whole places starts at `bots/src/build/README.md`.
 
 Per-subsystem docs live in `docs/`: `lighting.md`, `liquids.md`, `movement.md`, `worldgen.md`, `worldgen-from-seed.md` (rebuild reference), `performance.md`,
-`persistence.md`, `inventory.md`, `crafting.md`, `playtime.md`, `play-log.md`, `multiplayer.md`, `protocol.md`, `bots.md`, `bot-builders-guide.md`, `voice.md`, `map.md`, `geotags.md`, `kingdoms.md`, `mods.md` (the mod system: packs, the Mod API, the hosts; the pack how-to is `mods/README.md`). `docs/specs.md` is the source of truth for the tech stack.
+`persistence.md`, `inventory.md`, `crafting.md`, `playtime.md`, `play-log.md`, `multiplayer.md`, `protocol.md`, `bots.md`, `bot-builders-guide.md`, `voice.md`, `map.md`, `geotags.md`, `kingdoms.md`, `siege.md`, `mods.md` (the mod system: packs, the Mod API, the hosts; the pack how-to is `mods/README.md`). `docs/specs.md` is the source of truth for the tech stack.
 
 ⚠ **The kid's real worlds live in the localStorage of
 `https://noah.leap-forward.ca` and in `gs://minicraft-worlds`. Never point tests

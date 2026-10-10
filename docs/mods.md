@@ -4,10 +4,10 @@ This is the one place that explains the mod system. The design and the rulings (
 `docs/superpowers/specs/2026-10-09-mod-system-design.md`. Section numbers below are the spec's. The how-to for the pack
 file itself (blocks, tiles, recipes) is in `mods/README.md`.
 
-The mod system is built for the siege (spec B). It is also a small, general part of the engine. No real pack ships yet.
-The test pack, `mods/_test/`, exists only when the dev flag is on. So does every **pending** pack (see "Pending packs").
-The Treasure Siege pack, `mods/siege/`, is pending. It has its content (blocks, tiles, research, recipes, models, sounds) and, until the rules slice
-(B4b of spec B) lands, a rules module that does nothing. The engine side it needs, Mod API v2, is built and wired (see "Mod API v2").
+The mod system is built for the siege (spec B). It is also a small, general part of the engine. One real pack ships: Treasure Siege, `mods/siege/`
+(`docs/siege.md`). It is in the production bundle and **off by default in every world**; a world that never switches it on plays as before.
+The test pack, `mods/_test/`, exists only when the dev flag is on. So does every **pending** pack (see "Pending packs"); none is pending now.
+The engine side the siege needs, Mod API v2, is built and wired (see "Mod API v2").
 
 ## What a pack is
 
@@ -35,8 +35,8 @@ mods/<folder>/
   ids.json         block name -> first id, append-only, written by `npm run gen-mod-ids`
   ids.lock.json    the same entries, written by the generator only; a unit test compares the two
   rules/           TypeScript on the Mod API only (src/mods/types)
-src/mods/shipped.ts   the hand-edited list of compiled packs (SHIPPED_PACKS); empty today
-src/mods/pending.ts   packs that exist but do not ship yet (PENDING_PACKS); the siege, until slice B5 moves it to shipped.ts
+src/mods/shipped.ts   the hand-edited list of compiled packs (SHIPPED_ALL; SHIPPED_PACKS is the same list unless the no-ship guard is on); the siege
+src/mods/pending.ts   packs that exist but do not ship yet (PENDING_PACKS); empty now
 src/mods/registry.ts  ACTIVE_PACKS = SHIPPED_PACKS, plus (when the dev flag is on) the test pack and the pending packs
 ```
 
@@ -72,7 +72,7 @@ To add a **real** pack:
 
 1. Make `mods/<folder>/pack.ts` and `rules/` in this shape. Use ids in 1100 to 64999.
 2. Run `npm run gen-mod-ids`. It writes `ids.json` and `ids.lock.json`.
-3. Add the import and the pack to `src/mods/shipped.ts`.
+3. Add the import and the pack to `SHIPPED_ALL` in `src/mods/shipped.ts` (or to `PENDING_PACKS` while it is not ready to ship).
 4. Run `npm test`. The pack check (`src/mods/check.ts`) runs over every compiled pack. It checks ids, names, tiles, recipes,
    research, tabs, tracked blocks and the atlas budget.
 5. Rebuild the atlas (`npm run build-atlas`, also run by `prebuild`). Re-upload it at deploy (see below).
@@ -95,7 +95,26 @@ has the pack's blocks, recipes and tracked rows, so rules code is tested against
   production build. **Do not write the test pack's path (`_test/pack...`) in a comment of a pack file or of `pending.ts`**: a source map quotes the source, and
   `scripts/check-dist.ts` flags the path as if the test pack had shipped.
 - A "what is off in the world" test means **every compiled pack off** (`!compiled.has(pack)`), not only the test pack.
-- Two dry runs prove the tests (the wave log, "B0 two-pack dry runs"): with the siege pending, and in a rehearsal where it is shipped.
+- Two dry runs prove the tests (the wave log, "B0 two-pack dry runs"): with the siege pending, and in a rehearsal where it is shipped. The siege moved from pending to
+  shipped in slice B5; the mechanism stays for the next pack. `scripts/check-dist.ts` fails a production bundle that holds a pending pack's tile name.
+
+## Shipped packs and the no-ship guard (siege spec §10.2)
+
+A shipped pack changes the production build: its tiles are in the atlas and its blocks are in `BLOCKS` above the core. Three promises keep "no pack on, nothing changes" true:
+
+- `src/mods/shipped.ts` has a guard. `SHIPPED_PACKS` is **empty** when `__MC_NO_SHIPPED__` is true (a Vite or vitest `define`, or a global) or when the
+  environment variable `MC_NO_SHIPPED=1` is set (read behind a `typeof process` guard). It is the game as it was before any pack shipped. `SHIPPED_ALL` is always the list.
+- **The nopack project** (`vitest.nopack.config.ts`) resolves `./shipped` to an empty list, so its tests keep the **unchanged golden** (`src/mods/nopack.golden.json`:
+  BLOCKS 1010, CatalogMax 1009). The atlas hashes in the golden are those of the no-ship atlas: tests build it into a temp folder with `MC_NO_SHIPPED=1`
+  (`build-atlas` honours the variable) and never read `public/atlas.*`. Re-capture only with `npm run capture:golden` (it sets the variable; it refuses unless BLOCKS.length is 1010 and nothing ships; `-- --check` runs only that refusal).
+- **The shipped project** (`vitest.shipped.config.ts`, `*.shipped.test.ts`, flag off, no alias) runs the same promises with the shipped packs compiled in and every pack off in the world:
+  the first 1010 blocks, the core recipes, tabs, rows, names and the Esc buttons equal the golden. What a shipped pack adds is **derived** from the pack (id range, `<pack>:` tab prefix);
+  only the real extras are typed (the Esc entry name, the R row, the crafted-only names).
+- `pretest` and `predev` always rebuild the atlas; every script that starts a dev server (smoke, perf, e2e) calls `buildNormalAtlas()` (`scripts/lib/atlas.ts`) first.
+- `check-dist` has positive checks: for every shipped pack `dist/atlas.json` holds each tile name and the site and SDK bundles hold the pack label.
+
+The Esc entry (and the title of its panel) is named after the pack while **exactly one** pack is compiled in ("Treasure Siege"); with two or more it reads "Mods"
+(`modsEntryName`). The element id stays `pause-mods`.
 
 ## Ids and `gen-mod-ids`
 
@@ -344,7 +363,7 @@ The treasure verbs (`treasure`, `loseTreasure`) are a worked example: `HostDeps.
 
 ## Tests
 
-`npm test` runs the root project (the dev flag on, so the test pack is compiled in) and the nopack project (flag off, production's shape). The API suite runs
+`npm test` runs three projects: the root project (the dev flag on, so the test pack is compiled in), the nopack project (flag off, no shipped pack) and the shipped project (flag off, the shipped packs compiled in, none on). The end-to-end runs are `npm run e2e:mods` (the test pack and the Mod API v2 verbs) and `npm run e2e:siege` (three runs of the real game; both need `MODS_E2E_SCRATCH`). The API suite runs
 twice in the root project: `host-fake.test.ts` and `host-browser.test.ts` (the browser host over a real `World` and `GameLoop`, which also pins the wiring:
 ticks while unpaused, none paused, the kind of every real write site). Pure parts: `api.test.ts`, `ui/mod-hud.test.ts`, `ui/toasts.mod.test.ts`,
 `ui/perf-overlay.mod.test.ts`. Mod API v2: `api-v2.test.ts` (the API over the recording ports), a case per verb and the cleanup order in the shared suite,
@@ -362,7 +381,7 @@ order of a release is in `docs/persistence.md` (API first, then the site by hand
 ## What is NOT in the mod system (spec A)
 
 - No mobs, paths, shots, blast effects, gates, map markers or sounds in spec A. They belong to the siege (spec B): that is Mod API v2, above.
-- No pack ships. `SHIPPED_PACKS` is empty. With no pack compiled in, "Mods" is hidden in the Esc menu, the R row is hidden,
+- Spec A shipped no pack; the siege ships since spec B (off by default). With no pack compiled in (the nopack project), the Mods entry is hidden in the Esc menu, the R row is hidden,
   and a world plays exactly as before (the nopack tests pin this).
 - No multiplayer. In a multiplayer world every pack is off. Multiplayer packs are spec C.
 - No change to the wire protocol, the server, `CLIENT_VERSION` or `MC_MIN_CLIENT`. The bot SDK does not host packs.

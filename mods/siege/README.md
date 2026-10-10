@@ -1,7 +1,7 @@
 # The siege pack (mods/siege)
 
 Treasure Siege: monsters walk to the Treasure Block and the child builds defences that pop them. Spec:
-`docs/superpowers/specs/2026-10-10-siege-mod-design.md`. The pack is PENDING (`src/mods/pending.ts`) until slice B5 ships it.
+`docs/superpowers/specs/2026-10-10-siege-mod-design.md`. The pack SHIPS (`src/mods/shipped.ts`) and is off by default in every world; the overview is `docs/siege.md`.
 
 | File | What it holds |
 |---|---|
@@ -26,6 +26,6 @@ the front looks toward -z. A `pivot` is a point in the same frame.
 - **A won wave fills every defence again**, with no menu and no toast: gray ones are swapped back to their loaded block (facing kept),
   half-used ones are full. This includes the **Pop Mine**: a spent mine is armed again for free after a win. That is on purpose.
   A lost wave refills nothing. See `Defences.refill()` in `rules/defence-ai.ts`.
-- **The blast is a hemisphere** (the treasure's level and above) and never breaks a defence block of the pack.
+- **The blast is a hemisphere** (the treasure's level and above) and never breaks a defence block of the pack, nor the block directly under one (a defence never floats over a hole).
 - **Line of sight** sees through the Treasure Block and the pack's own defence blocks. Walls and ground block it.
 - The **Pebble Shooter** fires inside a 150 degree cone each side of its facing, and its shot is drawn toward the mob.

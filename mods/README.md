@@ -6,7 +6,7 @@ rules at a fixed step. The design is in `docs/superpowers/specs/2026-10-09-mod-s
 format); this file is the how-to, with the test pack as the worked example.
 
 The test pack, `mods/_test/`, exists only when the dev flag is on (`npm run dev:devpack`, and every root vitest run).
-It never ships.
+It never ships. The one real pack is `mods/siege/` (Treasure Siege, `docs/siege.md`): it ships, off by default.
 
 **Warning:** `npm run dev:devpack` overwrites `public/atlas.png` and `public/atlas.json` with the atlas that holds the test pack's tiles
 (136 core tiles move). `npm run build-atlas`, or any `npm run build` (its `prebuild` rebuilds it), puts the normal atlas back. Never upload
@@ -117,9 +117,10 @@ run can then craft the shooter.
    so without the two files the generator stops with ERR_MODULE_NOT_FOUND. Then `npm run gen-mod-ids` writes both. Commit both.
    Never edit them by hand. Before a pack's first release you may reset both to `{}` and generate them again (the siege did this to
    drop the ids of its stub); after the first release the files only grow.
-3. Import the pack in `src/mods/shipped.ts` and add it to `SHIPPED_PACKS`.
-4. `npm test` must pass: the pack check runs over the new pack, and the nopack tests show what changed (the "Mods" entry, the
-   R row when the pack has a facing block).
+3. Import the pack in `src/mods/shipped.ts` and add it to `SHIPPED_ALL`. (While it is not ready, add it to `src/mods/pending.ts` instead: it is then compiled under the dev flag only.)
+4. `npm test` must pass. It runs three projects: root (test pack on), nopack (shipped list aliased away: the golden must stay UNCHANGED) and shipped (the packs
+   that ship, every one off in the world: still equal to the golden for the core). With a second shipped pack the Esc entry reads "Mods" instead of the pack's name.
+   `npm run build` then runs `check-dist`, which wants every tile of a shipped pack in `dist/atlas.json` and its label in the bundles.
 5. Build the atlas and re-upload it at deploy: a pack adds tiles, and adding tiles moves every tile. See `docs/mods.md`.
 
 ## Commands
@@ -129,8 +130,10 @@ npm run gen-mod-ids                     append the ids of new rows (never edits 
 npx tsx scripts/check-mod-ids.ts --base staging
                                         ids.json and the lock against the merge base; fails closed
 npm run dev:devpack                     build the atlas with the test pack's tiles, then start Vite with the flag on
-npx tsx scripts/check-dist.ts           a production build (and packages/minicraft-bot/dist) must hold no test-pack name
-npm test                                root vitest (test pack on) and the nopack project (no pack)
+npx tsx scripts/check-dist.ts           a production build (and packages/minicraft-bot/dist) must hold no test-pack or pending-pack name, and every shipped pack's tiles and label
+npm test                                root vitest (test pack on), the nopack project (no shipped pack) and the shipped project (flag off)
+npm run capture:golden                  re-capture nopack.golden.json (sets MC_NO_SHIPPED=1; refuses unless the catalog is the 1010-block core)
+npm run e2e:siege                       the siege end to end, three runs (MODS_E2E_SCRATCH=<dir>)
 ```
 
 The pack check (`src/mods/check.ts`) runs in the unit tests over every compiled pack: ranges, ids, names, tiles, recipes,

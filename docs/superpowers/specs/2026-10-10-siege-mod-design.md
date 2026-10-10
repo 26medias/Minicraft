@@ -1,6 +1,6 @@
 # The Treasure Siege mod, single player (spec B)
 
-Status: v2, after gate 1 (four reviewers: rigour, engine, boundaries, the child). 2026-10-10. Branch `mobs`.
+Status: v3, after gate 1 and gate 2 (four reviewers each: rigour, engine, boundaries, the child). 2026-10-10. Branch `mobs`.
 Parents: `2026-10-09-siege-overview-design.md` (decisions D1–D9, rules, numbers; this spec **supersedes its numbers and
 its mob and defence list**) and `2026-10-09-mod-system-design.md` (spec A, built: packs, Mod API v1, hosts, tracked index,
 solo treasure, Mods panel; `docs/mods.md`). Scope: single player. Multiplayer is spec C.
@@ -28,12 +28,12 @@ format and Mod API keep room for them (move kinds `digger`/`flyer` are reserved 
 | B1 | Mobs are **drawn by the engine, driven by rules code**. The engine keeps only a pose to draw. |
 | B2 | Mob skins and defence icons are **drawn by code** (no imported art). Names and looks are original. |
 | B3 | Sounds are **synthesized** from data rows (tone, glide, noise) by a new `src/audio/synth.ts`; the blast reuses the `tnt` file. |
-| B4 | A wave **begins only while the player is within 50 blocks of the treasure**. Gates are 35–50 blocks from the treasure, so a gate is at most ~100 blocks from the player (inside the data ring of 128; the gate is a **tall beam** seen from home). Until then the line reads "A wave is waiting at your treasure." (no countdown, no repeat toast). |
+| B4 | **Distance rule (horizontal, x and z only).** A wave **starts only while the player is within 50 blocks of the treasure**, and **a running wave holds** (mobs freeze, the attack timer holds, no damage) **while he is farther than 50 blocks, and resumes when he is back within 40**. So the base is never lost while he is away, and a child who digs 55 blocks down can still play. Gates are 35–50 blocks from the treasure, so a gate is at most ~100 blocks from the player (inside the data ring of 128); the gate is a **tall beam** (24 blocks) seen from home. While held the row reads "A wave is waiting at your treasure." (no countdown, no repeat toast). |
 | B5 | A mob whose own cell or next cell reads −1 **holds still**. If the treasure's cell reads −1 the wave holds. |
-| B6 | **A wave in progress is dropped when the game closes**: mobs are not saved; on load the director is `idle` with a fresh countdown and the treasure is safe. |
+| B6 | **A wave in progress is dropped when the game closes**: mobs are not saved; on load `warn`/`active`/`won` become `idle` (a reload keeps `armed`), with a fresh countdown (halved once, `idleAfterLoadFactor`); the treasure is safe. |
 | B7 | Mobs never hurt, collide with or block players; players cannot hit mobs. |
 | B8 | **Caps: 20 live mobs, 3 gates, 260 drawn boxes in total** (the renderer refuses past it). No gore: a beaten mob puffs. |
-| B9 | **The treasure blast breaks blocks only from wave 3** (tuning `blastBreaksFromWave`). In waves 1–2 the treasure still "falls" (visual and sound, the block returns to the inventory, the zone ends) but **no block is removed**. From wave 3 it is the radius-3 TNT sphere. *Julien asked for a dynamite blast; this softens the first waves for a seven-year-old. One number, `blastBreaksFromWave`, restores the original behaviour (set it to 1).* |
+| B9 | The treasure blast **breaks blocks only from wave `blastBreaksFromWave` (3) AND only after he has won at least one wave** (`director.flags.won ≥ 1`). Before that the treasure still "falls" (visual and sound, the block returns, the zone ends) but **no block is removed**. After it, it is the radius-3 TNT sphere. A soft fall that is followed by a hard one says so: the lost toast ends "Next time it can break blocks near it." when `won ≥ 1 && wave + 1 ≥ blastBreaksFromWave`. *Julien asked for a dynamite blast; this softens the first waves for a seven-year-old. Setting `blastBreaksFromWave` to 1 and `blastNeedsWin` to false restores the original behaviour.* |
 | B10 | `siege` is added to `SHIPPED_PACKS`, **off by default in every world**. The Esc entry is named after the pack ("Treasure Siege") while exactly one pack ships; with two or more it reads "Mods". |
 | B11 | All numbers live in `mods/siege/tuning.ts`; the pack storage key `tuning` may override them (validated and clamped; a bad value falls back to the default). |
 | B12 | **Persisted formats are frozen at release** and carry `v: 1`: the storage keys `director`, `ammo`, `tuning`, the research ids. An unknown or malformed value reads as defaults/`off`. |
@@ -54,7 +54,7 @@ format and Mod API keep room for them (move kinds `digger`/`flyer` are reserved 
 |---|---|---|
 | Shooters (1) | Pebble Shooter, Berry Turret, Pop Mine | `iron_ore` 8, `stone` 24 |
 | Cannons (2) | Arc Cannon | `iron_ore` 16, `gold_ore` 4, `bone` 6 |
-| Big Berries (3) | Big Berry Turret | `copper_ore` 16, `gold_ore` 8, `string` 6 |
+| Big Berries (3) | Big Berry Turret | `copper_ore` 16, `gold_ore` 8, `string` 3 |
 
 | Mob | Move | From level | Drop |
 |---|---|---|---|
@@ -64,11 +64,9 @@ format and Mod API keep room for them (move kinds `digger`/`flyer` are reserved 
 
 **Reachability rule (tested):** a drop is available at a level strictly lower than the research that needs it
 (`bone` at L1 for Cannons; `string` at L2 for Big Berries). A unit test walks the whole tree using only drops that can
-already appear and asserts that L3 is reachable.
+already appear and asserts that L3 is reachable **within 4 expected waves per tier** (expected drops per wave from the weights and sizes; the v1 tables stop at L2).
 
-Story, in Noah's words: put down your Treasure Block (the toast says "Mobs will walk to this block. Build a safe home
-around it!" the first time); learn "Shooters"; the research toast shows the new things ("You can make a Pebble Shooter,
-a Berry Turret and a Pop Mine!"); craft a Berry Turret; the first defence craft says "Waves are coming! Keep your
+Story, in Noah's words: put down your Treasure Block (the engine toast "Your treasure is here. Keep it safe."); learn "Shooters"; the research toast shows the new things (`learnedText`, six seconds: "New: Pebble Shooter, Berry Turret, Pop Mine!"; likewise "New: Arc Cannon!", "New: Big Berry Turret!"); craft a Berry Turret (the Defence tab lists the Berry Turret first); the first defence craft says "Waves are coming! Keep your
 Treasure Block safe."; a horn, a tall purple beam appears where the gate is, "A wave is coming!" in big letters; zombies
 walk out; your turrets pop them into smoke and they drop bones; the next research brings bigger defences and meaner mobs.
 
@@ -108,25 +106,24 @@ type SoundDef = { name: string; segments: readonly { wave: 'sine'|'square'|'sawt
   program: measured 9 → 10 programs, a 75–89 ms first frame, bend error up to 4 blocks); the hurt texture is a second
   red-shifted `DataTexture` (a colour tint would turn green to brown); `wirePlanet(m, { squash: true })`;
   `frustumCulled = false`; `RENDER_SPACE.renderX` applied every frame; the texture nets are **packed by the engine** in a
-  power-of-two `DataTexture` (equal-size equal-colour boxes share a rect), `NearestFilter`, no mipmaps, `SRGBColorSpace`,
-  `flipY` false; pose interpolation by wall clock, frozen while the game is paused; role animation (legs and arms swing in
-  opposition from displacement speed, `leg0..5` alternate tripod gait, `static` none); `warm()` on first build (when the
-  pack is switched on): one probe per model/texture/geometry, plus a spark, puff and flash mesh, at y −1000, 30 ticks.
+  power-of-two `DataTexture` (equal-size equal-colour boxes share a rect; **a box with no marks and no accent uses one texel, and static boxes get no hurt texture**, so the 24-block gate beam does not make a 2 MiB texture), `NearestFilter`, no mipmaps, `SRGBColorSpace`,
+  `flipY` false; **a model option `fog: false`** keeps the beam visible through the scene fog (near 40, far 88; one more program, warmed); pose interpolation by the renderer's **own game clock, which advances only when not paused**: each `mobs.move` starts from the currently rendered pose and runs 100 ms (a late tick only slows the mob for a frame); role animation (legs and arms swing in
+  opposition from displacement speed, `leg0..5` alternate tripod gait, `static` none); `warm()` on first build: one probe **per model and per material (normal and hurt)**, plus a spark, puff and flash mesh, at y −1000, 30 ticks. **The renderer is built lazily** in the Mods-panel switch-on handler and once after load when an enabled pack declares `mobModels` (never on the first `mobs.spawn`, which would put the 25–30 ms first-draw hitch into the first zombie); the audio, HUD and marker ports are closures that read `gameAudio`/`modHost` at call time.
   It does not use `RemotePlayers`, `SkinTextures` or `SKINS`.
-- Effects: `ParticleSystem.spawnPuff/spawnBlast` over the shared spark geometry; a shot-mesh pool (≤ 24);
+- Effects: `ParticleSystem.spawnPuff/spawnBlast` over the shared spark geometry (**blast sparks ≤ 30, puffs ≤ 24, shots ≤ 24**; worst frame = 168 baseline + 260 boxes + 78 = 506 calls); `spawnShot` takes resolved parameters (size, colour, glow, arc, speed; the host resolves `look`); a shot-mesh pool (≤ 24);
   `CrackOverlay` gets `clearPrefix(prefix)` and `retain` skips `mod:` keys (the host calls `clearPrefix` on pack-off and
   dispose); effects tick in the unpaused branch of `tickBody`.
 - Sound: `src/audio/synth.ts` (a frequency glide with `exponentialRampToValueAtTime`, one lazily built 1 s white-noise
   buffer, `sawtooth`), `GameAudio.at(name, x, y, z, range = 32)` without the +0.5 block-centre offset, names pushed to
   `window.__soundLog` for e2e.
-- Map: `WorldMap.draw` gets a `modMarkers` argument and `drawModMarker`; `main.ts` passes `modHost.markers()`.
-- HUD: `ModHud` rows with colour and `big`.
-- Host cleanup: on `markStopped`, pack-off and dispose the **host** clears the pack's mobs, markers, `mod:<pack>:` cracks
-  and **every** HUD row (not only the main line), so a crashed pack leaves nothing frozen on screen.
+- Map: `WorldMap.draw(me, others, tags, kingdoms, modMarkers = [])` (a 5th parameter with a default, so every caller compiles) and `drawModMarker`; the type is named `ModMarker` (`MapMarker` is taken by friend dots); `main.ts` passes `modHost.markers()`. The map is flat and finite: no seam work.
+- HUD: `ModHud` rows with colour and `big`; the existing `setLine(mod, text)` and `setBar(mod, f)` stay as the `main` row so B2e and the unchanged `main.ts` compile together.
+- Host cleanup: on `markStopped`, pack-off and dispose the **host** first runs the rules' `onLeave`/`dispose` (they flush ammo), then clears the pack's mobs, markers, `mod:<pack>:` cracks (`clearPrefix`) and **every** HUD row, and only then sets the "stopped" line; `MobRenderer.dispose()` on world exit. A crashed pack leaves nothing frozen on screen.
+- Treasure texts (`src/game/treasure-grant.ts`, owned by B2h): the engine keeps its placed toast; its lost toast becomes one short text, "Your treasure fell! It is on your bar (or in your bag). Put it down again.", and `loseTreasure(playerId, cells, { note? })` appends the optional note. The siege adds no second toast.
 
 ## 5. The `siege` pack content (mods/siege)
 
-`usesTreasure: true`. `trackedBlocks`: all five defence rows (incl. `pop_mine`). `mods/siege/ids.json` and `ids.lock.json`
+`usesTreasure: true`. `trackedBlocks`: all five defence rows (incl. `pop_mine`). Pack check: `20 × (max boxes of any mob model) + 3 × (gate boxes) ≤ 260` (gate ≤ 10 boxes). `mods/siege/ids.json` and `ids.lock.json`
 start as `{}` (the generator fails with ERR_MODULE_NOT_FOUND without them; documented in `mods/README.md`).
 
 ### 5.1 Blocks
@@ -154,7 +151,7 @@ type DefenceDef = { block: string; label: string;
 |---|---|---|---|---|---|
 | Pebble Shooter | sight, range 12, **cone 35°** (yaw; ±2 blocks vertical) | fixed (R turns it) | projectile 3 dmg, speed 18, `pebble` | 60 | 120 |
 | Berry Turret | distance 8, line | auto | projectile 2, speed 22, `berry` | 50 | 100 |
-| Pop Mine | touch | none | blast radius 2.5, dmg 20, selfDestruct | 0 | 1 |
+| Pop Mine | touch (a ground mob on top of it or orthogonally next to it) | none | blast radius 2.5, dmg 20, selfDestruct | 0 | 1 |
 | Arc Cannon | distance 16, **no line needed** (lobbed) | auto | projectile 6, splash 2, arc 4, `ball` | 15 | 40 |
 | Big Berry Turret | distance 12, line | auto | projectile 4, speed 24, `berry` | 90 | 200 |
 
@@ -184,42 +181,44 @@ Projectiles: `pebble` (grey 0.12), `berry` (red 0.14), `ball` (dark 0.22), none 
 State in storage key `director` = `{ v:1, state, wave, sessions, flags }`, **written only at state changes** (and at
 pack-off/dispose), never on a timer: B6 restarts a reload at `idle` anyway, so a lost countdown costs nothing, and a timer
 write would make the autosave a permanent saver (a measured 222 ms hitch per save with 300 modified chunks).
-`sessions` increments once per load; wave seeds are `hash(sessions, wave)` (`random()` alone repeats each session).
+`sessions` increments once per load (that one write is a dirty event; the zero-write test excludes it); wave seeds are `hash(first random() draw, sessions, wave)` (`random()` alone repeats each session and each world).
+**"Treasure gone" is checked every tick** (one cheap `treasure(0)` read) in `armed`, `idle`, `warn` and `active`.
 
 | State | Meaning | Exit |
 |---|---|---|
 | `off` | no treasure placed, or no defence ever crafted | **polled once a second**: treasure placed (`treasure(0)` non-null) AND flag `crafted` → `armed` (flag set by `onCraft` of a siege defence recipe; covers craft-before-place) |
-| `armed` | first countdown 2–4 min of play | 0 → `warn`; treasure gone → `off` |
-| `idle` | countdown 6–12 min of play (a fresh one after every wave and every load) | 0 → `warn`; treasure gone → `off` |
-| `warn` | horn, `big` HUD "A wave is coming!", gates appear (beam + `Gate` marker), countdown 90 s (waves 1–3) / 45 s | 0 and player within 50 blocks → `active`; else the row reads "A wave is waiting at your treasure."; **gate search failing for 30 s → drop the wave** (`idle`, fresh countdown, no toast) |
-| `active` | mobs leave the gates over ~20 s and march | all mobs gone → `won`; treasure falls → `lost`; **treasure mined back or moved → wave ends in puffs → `off`** |
+| `armed` | first countdown 2–4 min of play (**a reload keeps `armed` and restarts its countdown**) | 0 → `warn` (same near rule as `idle`); treasure gone → `off` |
+| `idle` | countdown 6–12 min of play (a fresh one after every wave; **the first countdown after a load is `idleAfterLoadFactor` = 0.5 × fresh**) | 0 → `warn` **only while the player is within 50 blocks** (else the row reads "A wave is waiting at your treasure." and `warn` begins when he is back); treasure gone → `off` |
+| `warn` | horn, `big` HUD "A wave is coming!" for 5 s then a small row with a draining bar, gates appear (beam + `Gate` marker), countdown 90 s (waves 1–3) / 45 s | 0 → `active` (the spawn starts only while the player is within 50 blocks; else the row reads "A wave is waiting at your treasure."); **gate search failing for 30 s → drop the wave** (`idle`, fresh countdown, no toast); treasure gone → gates cleared, `off` |
+| `active` | mobs leave the gates over ~20 s and march; **holds while the player is farther than 50 blocks (resumes within 40)** | all mobs gone → `won` (`flags.won++`); treasure falls → `lost`; **treasure mined back or moved → wave ends in puffs → `off`** |
 | `won`/`lost` | toast, `siege_fanfare` or `treasure_lost`, mobs/gates/markers/cracks cleared | `won` → `idle`; `lost` → `off` (the block is in his bag; nothing runs until he places it again) |
 
 Pack switched OFF at any time: mobs, gates, markers, cracks and every HUD row are cleared (host cleanup, §4), state
 → `off`, ammo flushed. Timers run only while ticks run (the Esc menu, the craft screen, a hidden tab pause them).
 
-- **Level** L = `researchLevel(me)` (0 → nothing starts).
+- **Level** L = `researchLevel(me)` (0 → nothing starts). The 1 Hz poll and the near-test use `players()[0]` (solo).
 - **Size** = `2 + L + floor((wave − 1) / 2)`, at most 20 alive (wave 1 = 3 zombies). Spawned one per `20 s / size` at a gate.
 - **Kinds** by weight among rows with `fromLevel ≤ L`, seeded per wave.
 - **Gates:** 1 at L1–2, 2 at L3. Site 35–50 blocks from the treasure at a seeded angle: loaded (`isLoaded`), standable,
   not liquid, and a **walker search from the site toward the goal returns a path or a best node within 10 blocks**; up to
   12 tries per second, sharing the expansion pool (§7). The first-ever treasure toast and the first-defence toast are
   once-only flags in `director.flags`.
-- **Won:** no live mob and an empty queue. A mob stuck 4 min is removed, counted as beaten, and drops **nothing**.
+- **Won:** no live mob and an empty queue. A mob is **stuck** when its distance to the goal has not shrunk by 0.5 block in 240 s of mod time; it is removed, counted as beaten, and drops **nothing**. (A separate rule, in §7, puffs a mob with no outgoing edge for 5 s.)
+- **Spawn at the box cap:** `mobs.spawn` returning −1 re-queues the mob after 1 s and does not count it live.
 - **Treasure placement** changes during `warn`/`active` end the wave (above); there is one treasure.
 - **Storage failure:** if `storage.set` returns false (the 64 KiB cap) the `director` write is retried first, ammo is
   pruned (orphan keys for removed defences) and written compactly.
 
 ## 7. Mob AI and path-finding (`nav.ts`, `mobs-ai.ts`)
 
-Pure module over a `Reader` (`block`, `isSolid`, `blockInfo`, `canonX`, `dx`, `height`). **Measured on real v3 terrain
+Pure module over a `Reader = Pick<ModApi, 'block'|'isSolid'|'blockInfo'|'canonX'|'dx'|'height'>` (so `blockInfo(id).liquid` is `'none'|'water'|'lava'`; the navigator caches a per-id class table, `Int8Array(65536)`, because `blockInfo` allocates). **Measured on real v3 terrain
 (engine review):** `block()` ≈ 52 ns, ~35 reads per expansion with diagonals → ~390 expansions/ms; a 50-block walker path
 on rolling hills: median 859 expansions (2.2 ms), p95 5584 (14.5 ms); a window of `bbox + 24` is the right size (+48 finds 3
 more of 60 at 5–6× the cost); weight 1.5 on the heuristic cuts the median to 235 with a path 1 block longer; the climber finds
 11 of 11 steep goals where the walker finds 5 of 11; ~25 % of random 50-block pairs have no walker path (cliffs ≥ 2, lakes).
 
-- **Algorithm:** 3D A*, octile heuristic ×1.5, binary heap, **pooled stamped typed arrays** (no per-search allocation; ≤ 2
-  searches in flight, others queue), `canonX` neighbour keys and `dx` in the heuristic (the window is built on **unwrapped
+- **Algorithm:** 3D A*, octile heuristic ×1.5, binary heap, **pooled stamped typed arrays** (two slots of 1M cells = 12 MB each for g/parent/stamp plus a heap of ~262k entries, allocated on the first request; no per-search allocation; if a window exceeds the slot **shrink the margin, not the dimensions**; ≤ 2
+  searches in flight, others queue; gate-site tries use keys `gate:<n>` and free their slot when they fail), `canonX` neighbour keys and `dx` in the heuristic (the window is built on **unwrapped
   x**), node cap 20 000 per search, **resumable across ticks**; the tick spends at most **800 expansions** (tunable, B13).
   When the cap is reached it returns the best-h node ("walk to the closest point and wait"); exhaustion marks the goal
   **unreachable** for 6 s.
@@ -227,12 +226,11 @@ more of 60 at 5–6× the cost); weight 1.5 on the heuristic cuts the median to 
   is 1.33); drop ≤ 3; standable = solid below, free feet and head cells (2 for humanoids, 1 for the Crawler); shallow
   water costs ×3 with the head free; **lava and deep water are walls**. **Climber** = walker + vertical edges where a solid
   neighbour exists (cost 1.5/block); leaves and glass are climbable walls. Bedrock and the treasure id are never edges.
-- **Goal and attack use ONE predicate** `nearTreasure(cell)`: the feet cell is within the 26-neighbourhood of the treasure
-  cell (|dx|,|dy|,|dz| ≤ 1). The goal is any standable cell with `nearTreasure`.
+- **Goal and attack use ONE predicate** `nearTreasure(mob)`: the mob's **feet or head cell is face-adjacent (6-neighbourhood) to the treasure cell**. The goal is any standable cell for which it holds. (A 26-neighbourhood left the 4 corners and the tops of the side blocks open even with all six faces covered; with face-adjacency a fully covered treasure is unreachable, which §11 accepts.)
 - **Replans are event-driven**, not every 2 s: when the path becomes invalid (the next 3 cells are re-read each tick,
   liquids included), on an `onBlockEdit` of kind `place|mine|blast|replace|world` within 3 cells of the path, on `overflow`
   (all), and when the goal moves. After a failed or best-node result a mob **backs off 6 s**. Mobs of one gate and kind **share a
-  path** (followers walk the leader's path with up to 1 block of offset) until it is invalid. (Measured: ten stuck mobs
+  path** (followers walk the leader's exact path, offset 0, spawn times staggered) until it is invalid. (Measured: ten stuck mobs
   replanning every 2 s would need 3× the pool.)
 - **Gravity and unsticking:** a mob whose cell below is not solid falls up to 3 cells per tick and replans; a mob with no
   outgoing edge for 5 s **puffs** (counted as beaten, no drop); a mob whose feet cell is lava puffs.
@@ -240,10 +238,11 @@ more of 60 at 5–6× the cost); weight 1.5 on the heuristic cuts the median to 
 - **Treasure attack:** a mob with `nearTreasure(feet)` mines for **10 s** of mod time (one at a time; others wait around):
   `fx.cracks('treasure', [cell], stage)`, HUD `attack` row "Your treasure is under attack!" with a red bar; if that mob
   dies the progress resets.
-- **Treasure falls:** from wave `blastBreaksFromWave` the cells are the radius-3 sphere (solid, hardness > 0, not bedrock,
-  `block() ≥ 0`) plus the treasure cell; before it, **only the treasure cell**. `loseTreasure(0, cells)`; `fx.blast`;
-  `mobs.clear()` with puffs; `lost`; toast "Your treasure fell! Put it down again." (the engine's own toast is suppressed
-  by the loseTreasure path so only one shows).
+- **Treasure falls:** from wave `blastBreaksFromWave` **and after a won wave** (B9) the cells are the radius-3 sphere (solid,
+  hardness > 0, not bedrock, `block() ≥ 0`) plus the treasure cell; before that, **only the treasure cell**. `loseTreasure(0, cells, { note })`
+  (the note is B9's "Next time…" text when it applies); `fx.blast`; `mobs.clear()` with puffs; `lost`. The engine's single lost toast shows (§4); the siege adds none.
+- **Held while away (B4):** while the player is farther than 50 blocks the mobs freeze, spawning pauses and the attack
+  timer holds; the row is "A wave is waiting at your treasure."
 
 ## 8. Defences, projectiles, damage (`defences.ts`)
 
@@ -253,7 +252,7 @@ more of 60 at 5–6× the cost); weight 1.5 on the heuristic cuts the median to 
 - **Line of sight** steps `block()`/`isSolid` along the segment at 0.5 blocks, **skipping the defence's own cell and the
   target's cell**, aimed at the target body centre (y + 0.9); unloaded = blocked. `distance` with `needLine: false` (the Arc
   Cannon) does not test it. `sight`: horizontal angle between the facing and the target within `coneDeg`, vertical ±2 blocks.
-  `touch`: a ground mob whose feet cell is the mine's cell, an orthogonal neighbour, or on top of it. `auto` aims at the
+  `touch`: a ground mob whose feet cell is an orthogonal neighbour of the mine's cell or on top of it. `auto` aims at the
   target; `fixed` shoots along the facing.
 - **Shot:** damage applies after `distance / speed` seconds to the target if alive; `splash` damages every mob within the
   radius of the target's position at fire time; `fx.shot`, `sound.play('shot')`; hit: `mobs.hurt`, `mob_hit`.
@@ -269,10 +268,10 @@ more of 60 at 5–6× the cost); weight 1.5 on the heuristic cuts the median to 
 
 ## 9. Words, map, HUD (kid-facing)
 
-HUD rows: `wave` ("Wave 3: 7 left", `big` for "A wave is coming!"), `attack` (red bar). M map markers: `Gate` (purple, per live gate)
-and `Treasure` (gold). Toasts in order of the story: treasure placed (first time), research learned (names the new things),
-first defence, wave won, treasure fell, "+1 Bone". The Esc entry and the panel title read "Treasure Siege" (B10); the blurb:
-"Monsters walk to your Treasure Block. Build things that pop them." Reading level: short words, no "ammo", no "mod".
+HUD rows: `wave` ("Wave 3: 7 left"; `big` "A wave is coming!" for 5 s then a small row with a draining bar), `attack` (red bar). M map markers: `Gate` (purple, per live gate)
+and `Treasure` (gold; **removed while no treasure is placed**). Toasts in order of the story: treasure placed (the engine's), research learned (names the new things),
+first defence, wave won, treasure fell (the engine's, one text), "+1 Bone". A **string lint test** runs over every kid-facing string (toast, HUD, panel, label): at most 12 words per sentence and a ban list (ammo, mod, mods, damage, health, kill, die, dead, blood, gore). The `treasure_lost` sound is a short neutral low note. The Esc entry and the panel title read "Treasure Siege" (B10); the blurb:
+"Monsters walk to your Treasure Block. Build things that pop them." Reading level: short words, "dig it up" not "pick it up".
 
 ## 10. Shipping, goldens, tests, release
 
@@ -280,63 +279,62 @@ first defence, wave won, treasure fell, "+1 Bone". The Esc entry and the panel t
 
 | Slice | Content |
 |---|---|
-| **B0** (serial) | the contract: `types.ts` (PackDef rows, `MobModelDef`…, ModApi v2), `definePack`/`check.ts` rules for the rows, fake-host recording ports + `FakeOpts.mods`, test-pack selection helper by name; generalise `mods/_test/pack.test.ts` ("only the pack module imports its ids.json"); fix the ~19 root tests that assume the test pack is the only compiled pack (select `ACTIVE_PACKS.find(p => p.name === 'probe')`; "off in the world" = every compiled pack off) |
+| **B0** (serial) | the contract and the build plumbing: `types.ts` (PackDef rows, `MobModelDef`…, ModApi v2), `definePack`/`check.ts` rules for the rows, fake-host recording ports + `FakeOpts.mods` + `FakeHost.reader()` + `tools` on the fake player (so the sim can call the real `applyCraft`), **the pending-pack mechanism** (§10.2), a stub `mods/siege` so the tests run with **two compiled packs**, test-pack selection by name, generalised `mods/_test/pack.test.ts`; fix the ~19 root tests that assume the test pack is the only compiled pack |
 | B1 | `mob-renderer.ts` + skin/net packer + role animation + hurt + warm (new files; the puff by injected callback) |
-| B2e | engine fx: `particles.ts`, `crack-overlay.ts`, `game-audio.ts`, `synth.ts`, `mod-hud.ts`, `world-map*.ts` |
+| B2e | engine fx: `particles.ts`, `crack-overlay.ts`, `game-audio.ts`, `synth.ts`, `mod-hud.ts`, `world-map.ts` |
 | B3 | `mods/siege/*` content: blocks, tiles, ids, research, recipes, models, sounds, `tuning.ts`, stub rules |
 | B4a | `nav.ts` + tests (needs only the `Reader`) |
-| **B2h** (serial) | host wiring: `api.ts`, `host-browser.ts`, `host-fake.ts`, `api-suite.ts`, `main.ts` (incl. B1's wiring), `docs/mods.md`, host cleanup |
+| **B2h** (serial) | host wiring: `api.ts`, `host-browser.ts`, `host-fake.ts`, `api-suite.ts`, `main.ts` (incl. B1's lazy wiring), `treasure-grant.ts` texts, `docs/mods.md`, host cleanup |
 | B4b | `director.ts`, `defences.ts`, `mobs-ai.ts`, `rules/index.ts` + unit tests + `siege.sim.test.ts` |
-| B5 | ship: flip `SHIPPED_PACKS`, goldens, atlas, check-dist positives, e2e, perf, docs, final review |
+| B5 | ship: move `siege` from pending to shipped, guard restructure, atlas, check-dist positives, e2e, perf, docs, final review |
 
-Waves: B0 → {B1, B2e, B3, B4a} parallel → B2h → B4b → B5. The pack is **not** in `ACTIVE_PACKS` until B5, so waves stay green.
+Waves: B0 → {B1, B2e, B3, B4a} parallel → B2h → B4b → B5. Playtest checkpoints (a person reads the screenshots, muted headless): after B2h (the **look**: each model, the gate beam from 35 and 50 blocks, shot, puff, blast, big text, marker on the M map, with a debug spawn) and after B4b (the **first three waves** with fast `tuning`: treasure placed, research toast, the horn moment with the beam visible from home, mid wave 1 with a turret firing, a soft fall and where the block lands, the wave-3 hard fall with a hut around the treasure, him 70 blocks away during `active`, pack off mid wave).
 
-### 10.2 Goldens (the guard stays honest)
+### 10.2 Compiling the pack before it ships, and the no-pack guard
 
-Recapturing the golden from the changed tree would prove nothing about the core. Instead: (1) `vitest.nopack.config.ts` aliases
-`src/mods/shipped` to an empty list, so the existing nopack suite keeps its **unchanged** golden (measured: 33 red → 1 red, the atlas hash);
-(2) the atlas golden becomes a **per-core-tile pixel hash by name** from a `build-atlas` run with no shipped packs (`MC_NO_SHIPPED=1`), because every siege
-icon edit moves 472 of 480 core tile positions; (3) a **third project** "shipped, flag off" asserts: the core part equals the golden (ids 0–1009 hash, core derived
-textures, core recipes, rows, tabs) and an explicit **allow-list of siege additions** (blocks ≥ 1100, recipes, tabs, the R row, the Esc entry name, SDK
-`blockNames`/`CRAFTED_ONLY`). `check-dist` gains positive checks (dist/atlas.json holds `siege_*` tiles; the bundle holds the pack) and still fails for the test pack.
-`npm run dev` and `npm test` get a `predev`/`pretest` that builds the atlas if missing (a stale or absent `public/atlas.*` crashes with
-"Atlas missing tile siege_…"); the SDK `CRAFTED_ONLY` stays the effective set (core + compiled packs) and its parity test computes it.
+- **Pending packs.** `src/mods/pending.ts` lists packs that exist but do not ship yet. `ACTIVE_PACKS = SHIPPED_PACKS` plus, **when `DEVPACK`**, the test pack and the pending packs; `isDevPack` covers pending names too, so `buildUvTable` tolerates their missing tiles on the normal atlas, and `build-atlas --devpack` includes their tiles. So from B0 on the root vitest project (flag true) has the real pack in `BLOCKS`, `COUNTED`, `RECIPES`, the tracked index and the fake host (`idOf`, `give`, `tracked()` work), and the production shape (flag false) has none. B5 moves `siege` from pending to shipped.
+- **Nopack project** (`vitest.nopack.config.ts`): `src/mods/shipped` is aliased to an empty list, so the existing suite keeps its **unchanged golden** (measured: once a shipped pack exists the nopack suite goes 33 red → 1 red with the alias; the one red is the on-disk atlas hash).
+- **Atlas golden unchanged.** `shipped.ts` reads a guarded flag `__MC_NO_SHIPPED__` (a `typeof` guard like `devpack.ts`); `build-atlas` sets `globalThis.__MC_NO_SHIPPED__` before its dynamic imports when `MC_NO_SHIPPED=1`. Measured: that atlas is **byte-identical** to the committed golden (sha256 of the json and the png). Tests build the no-ship atlas into a temp directory (0.6 s) and compare to the golden (`blocks.nopack.test` stops reading `public/atlas.*`); "core pixels survive the flip" compares the shipped atlas with the no-ship atlas **by tile name** (480 of 480 identical, the 16×16 rect and the 32×32 cell). `capture-nopack-golden.ts` sets `MC_NO_SHIPPED=1` and refuses to run otherwise (a golden captured with a shipped pack would be poisoned).
+- **Third project** (`vitest.shipped.config.ts`, flag false, no alias, include `src/**/*.shipped.test.ts`): reuses `parityTests(label, packsOn, isPackOn)` with every compiled pack off, and asserts: `ACTIVE_PACKS` names equal the shipped list; the first 1010 `BLOCKS` equal `golden.blocks.hash`; core recipes, tabs, rows equal the golden; the Esc buttons minus the Mods entry equal the golden; `blockNames()` equals the golden; `CRAFTED_ONLY` starts with the golden 10. The allow-list of siege additions is **derived, not typed**: ids ≥ the pack's range start, `packOf(id)` names, `siege:` tab/recipe prefixes; only the real extras are explicit (the Esc entry name, the R row, the extra `CRAFTED_ONLY` names). The root config excludes `**/*.nopack.test.ts` and `**/*.shipped.test.ts`; `tsconfig.json` includes the new config; `package-scripts.test.ts` and `pause-menu.test.ts` pins are updated in B5.
+- **Atlas hooks.** `pretest` and `predev` **always rebuild** the atlas (0.64 s); `pretest` runs for `npm test` only, so slice instructions say `npm run build-atlas` before `npx vitest`; every script that starts a dev server (e2e, perf, smoke) calls `build-atlas` itself, and the e2e scripts rebuild the normal atlas when they finish.
+- `check-dist` gains positive checks with literal needles that survive minification: `dist/atlas.json` holds `"siege_pebble_shooter_front"`; the site and SDK bundles hold the label `Treasure Siege`; it still fails for the test pack.
 
 ### 10.3 Tests (each shown red on a broken build)
 
-- Nav on the fake host: each kind; wrap seam (unwrapped window); −1 holds; cap returns the best node; unreachable backoff; lava/deep water walls; walker 1-wide holes; climber glass/leaves; bedrock/treasure never an edge; pooled arrays (no per-search allocation); expansions per tick ≤ 800; shared path for followers; **ten sealed-goal mobs stay within the pool**.
-- Director with `step()` (not `clock.advance`, which does not move mod time): every transition above incl. craft-before-place, treasure mined back during `active`, `lost` → `off`, pack-off mid-wave clearing everything, gate-search 30 s fallback, B4 hold text, B6 reload → `idle`, seeds differ per session, **10 idle minutes make zero `out.dirty` writes except transitions**.
-- Defences: each trigger/aim/payload on a scripted world; LOS skipping own and target cells; cone yaw and vertical; cooldown; ammo to 0 → gray → refill on re-place; rotate does not refill; flushes only at the listed moments; `rate 0`.
-- Treasure attack: 10 s, one miner, reset on death, blast cells (soft before `blastBreaksFromWave`, sphere after, keeps bedrock), `loseTreasure` result, the single toast, state `lost`.
-- **Reachability test** of the research tree with drops.
-- Renderer: model → boxes/nets/texture, role animation phase, hurt = swap not clone (program count unchanged), cap 260 boxes, dispose frees, `warm` draws.
-- Verbs: a shared-suite case each on both hosts; host cleanup clears everything on `markStopped`.
-- No-pack parity (§10.2) and the zero-cost promise: with the pack off no mob renderer, listener, index or marker is built (a counter).
-- **Simulation** `siege.sim.test.ts` (vitest, not only a script): real rules on `createFakeHost({ packs: [siege] })` with a real `World` of `loadFlat` chunks, a scripted player; the bot crafts through the real `applyCraft`/`give`; asserts: wave 1 (3 zombies) vs 1 Berry Turret is won with the treasure intact; wave 1 with a crafted-but-not-placed defence is lost within 60 s of arrival and the early crater is **soft**; **a bot reaches L3 using only wave drops**; no wave over 6 min of mod time; wall time per `fake.step` (measured by the test with `performance.now()`) stays under 8 ms median.
-- **E2E** (Playwright, headless, muted, own port, API blank): the pack is shipped, so no devpack atlas. `tuning` (fast timers) is injected with `page.addInitScript` patching the world's meta record `mods.storage.siege.tuning` **before** load (patching after load would be overwritten by the pagehide flush). Switch on, place the treasure, research, craft and place a Berry Turret, see the gate marker on the M map, a zombie appear, die, drop a bone; a second run with no defence placed: the treasure falls softly and the block returns. Screenshots read.
+- **Two-pack dry run in B0:** with the stub `siege` pending, root and nopack (alias) and the new third project are all green; the result is recorded in the wave log (the edits to ~19 tests cannot be proved red with one pack).
+- Nav on the fake host (via `FakeHost.reader()`; a 7×7 generated chunk set, ~1.3 s, for the suite; the large set only for `nav.bench.ts`): each kind; wrap seam (gate x=500, treasure x=10: the window is not 490 wide); −1 holds; cap returns the best node; unreachable backoff; lava and deep water are walls, shallow water costs ×3; 1-wide holes; the climber on glass/leaves; the navigator's per-id class cache; **pooled arrays** (no per-search allocation); `step(budget)` never spends more than the budget; ten sealed-goal mobs share one request and the **queue latency / searches completed per second stay inside a bound** (a test that can fail).
+- Director with `step()` (not `clock.advance`, which does not move mod time): every transition above; craft-before-place; treasure mined back during `active` → `off`; `warn` → `off` when the treasure goes; `lost` → `off`; pack-off mid wave clears everything; the 30 s gate fallback; **the hold while the player is farther than 50 blocks (resume at 40; horizontal only; a player 55 blocks down still plays)**; the crater needs a won wave; B6 reload (`armed` kept, others → `idle`, halved countdown); seeds differ per session and per world; **10 idle minutes make zero `out.dirty` writes except transitions and the one `sessions` write**.
+- Defences: each trigger/aim/payload on a scripted world; LOS skipping own and target cells; cone yaw and vertical; cooldown (`rate 0` none); ammo to 0 → gray → refill on re-place; rotate does not refill; flushes only at the listed moments; mines never change blocks.
+- Treasure attack and fall: 10 s, one miner, reset on death, blast cells (soft before the rule, sphere after, keeps bedrock), the single toast with the note, `lost`, the block back.
+- **Reachability** of the research tree with drops, and **expected waves per tier ≤ 4** (B3).
+- Renderer: model → boxes/nets/texture (a humanoid + runner + crawler fit one 32×64 texture), unmarked boxes use one texel, static boxes get no hurt texture, role animation phase, **hurt = swap between two prebuilt materials, both with `customProgramCacheKey().endsWith('|planet')`, and `clone` is never called** (a node test has no GL program count), cap 260 boxes, dispose frees.
+- Verbs: a shared-suite case each on both hosts; host cleanup clears everything on `markStopped`, in the stated order.
+- No-pack parity (§10.2) and the zero-cost promise: with the pack off no `MobRenderer`, listener, index or marker is built (a counter); effects and shots do not advance while paused (a `GameLoop`-level test).
+- A **string lint** over every kid-facing string; a **world test** on the CI seeds: moss within 64 blocks of spawn and iron within 45; the first defence costs ≤ 10 iron and ≤ 10 moss.
+- **Simulation** `siege.sim.test.ts` (vitest, in the root project because the pack is pending-compiled): real rules on `createFakeHost({ packs: [siege] })` with a real `World` of `loadFlat` chunks and a movable `fake.player` with `tools`; the bot crafts through the real `applyCraft`/`give`; asserts: wave 1 (3 zombies) vs 1 Berry Turret is won with the treasure intact; **a naive child's placement** (two Pebble Shooters 4–8 blocks from the treasure at each of the 4 facings, the player standing between) wins or loses softly in ≥ 3 of 4 facings, and the same test with the cone set back to 10° is **red**; a crafted-but-unplaced defence loses within 60 s of arrival and the fall is soft; a bot reaches L3 using only wave drops; no wave over 6 min of mod time; wall time per `fake.step` (measured by the test with `performance.now()`) is under 8 ms at p95 over the steps that ran a search.
+- **E2E** (`npm run e2e:siege`; Playwright, headless, muted, own port, API blank; the pack is shipped by then so no devpack atlas): `MODS_E2E_SCRATCH` is set by the script; `tuning` (fast timers, inside the clamp ranges) is injected with `page.addInitScript` that **merges idempotently** into the world's meta record `minicraft:v3:world:<uuid>:meta` (`mods.storage.siege.tuning`) before load, after waiting until the record shows `mods.enabled` containing `siege` (the autosave debounce is 5 s; patching after load is wiped by the pagehide save). Switch on, place the treasure, research, craft and place a Berry Turret, see the gate marker on the M map, a zombie appear, die, drop a bone; a second run with no defence placed: the treasure falls softly and the block returns; a third run with a hut around the treasure after a won wave: at most the sphere is removed. Screenshots read.
 
 ### 10.4 Performance gate
 
-`perf:bench` headless with a scripted 20-mob wave: the added draw calls ≤ 260 (measured baseline 168; 20 mixed mobs + 3 gates measured +162; the cap is by boxes), p95 frame time within +10 % of the same phase without a wave (informational column; software GL is noisy, so compare only against a baseline taken the same way).
+`perf:bench` headless with a scripted 20-mob wave (B5 owns `scripts/perf-bench.ts` and adds a `--wave` phase and the draw-call metric `render.info.render.calls`): the added draw calls ≤ 260 (baseline 168; measured 142 boxes → 310 total for 20 mixed mobs + 3 gates; the worst frame with sparks, puffs and shots is 506), p95 frame time within +10 % of the same phase without a wave (informational column; software GL is noisy, so compare only against a baseline taken the same way). `funnel-bench` A/B alternating.
 
 ### 10.5 Release (docs/siege.md; nothing is done by this spec)
 
-`mobs` branched from staging and also carries spec A, kingdoms, geotags and roads (none live): merging ships all of them. Steps:
-1. Merge to staging; `npx tsx scripts/check-mod-ids.ts --base staging`, `npm run build-atlas`, `npm test`, `test:bot`, `bots:test`.
+`mobs` branched from staging and also carries spec A, kingdoms, geotags and roads (none live): merging ships all of them, and `server/README.md` gives **different orders** for them (geotags: server, bots, site; kingdoms: site, bots, server with `MC_MIN_CLIENT=3`). **The combined order is Julien's decision**; the siege adds no step of its own (CatalogMax stays 1009; no wire change; packs are off in multiplayer). The siege's own steps:
+1. Merge to staging; before the merge run `npx tsx scripts/check-mod-ids.ts --base <last deployed commit or tag>` (after the merge `--base staging` is vacuous; for the first release nothing has shipped ids, so it is a no-op); then `npm run build-atlas`, `npm test`, `test:bot`, `bots:test`.
 2. **API first**: `./deploy.sh` then `./deploy.sh --verify` (must print `modsField 1`).
 3. Site: build in a clean worktree as in `server/README.md` "Kingdoms rollout" step 1; `check-dist`.
-4. Upload assets, **then `atlas.png` and `atlas.json`** (no-cache), **then `index.html`**; purge `/minicraft/`. (New bundle + old atlas crashes every world: "Atlas missing tile siege_…". Old bundle + new atlas works: tiles are by name.)
-5. Verify: `curl …/atlas.json | grep -c siege_pebble_shooter_front` prints 1.
-6. Bots and server: no new step (CatalogMax stays 1009; no wire change; packs are off in multiplayer).
-7. The siege is OFF by default; "Treasure Siege" appears in the Esc menu of every solo world.
+4. Upload assets, **then `atlas.png` and `atlas.json`** (no-cache), **then `index.html`**; purge `/minicraft/`. (New bundle + old atlas crashes every world: "Atlas missing tile siege_…". Old bundle + new atlas works: tiles are looked up by name.)
+5. Verify: `curl …/atlas.json | grep -c '"siege_pebble_shooter_front"'` prints 1 (the unquoted word also matches the `_empty` key and prints 2).
+6. The siege is OFF by default; "Treasure Siege" appears in the Esc menu of every solo world.
 Rollback is safe for terrain; pop mines and shooters turn invisible and walk-through in an old build.
 
 ## 11. Risks and accepted limits
 
 - **Balance** needs Noah: first values in `tuning.ts` (B11); a sealed box around the treasure beats every walker wave (stuck mobs are "beaten", no drop) — accepted, and a fine child strategy.
-- **Soft early blast** (B9) differs from the request; one number restores it.
+- **Soft early blast** (B9) differs from the request; two tuning values restore it. **Questions for Julien:** should Noah lose blocks at all on his first loss (radius 3, or smaller for waves 3–5)? should broken blocks come back as items? is the treasure usually inside his main house?
 - **Path cost** is bounded by the pool (B13) and measured by the simulation; weak tablets may need a smaller pool (tunable).
 - **Draw cost** is bounded by the 260-box cap.
 - **Persisted formats** freeze at release (B12).
-- **Mobs vanish on reload** (B6); ammo refills on reload (§8).
+- **Mobs vanish on reload** (B6); ammo refills on reload (§8); a reload restarts the between-waves countdown (halved once), so a very short session may not see the next wave.
 - **Seams**: planet worlds wrap east–west; all positions canonical, windows unwrapped; tested.

@@ -28,3 +28,9 @@ export function researchDef(id: string): { def: ResearchDef; pack: PackDef } | u
 export function researchLabel(id: string): string {
 	return researchDef(id)?.def.label ?? id;
 }
+
+/** The toast when a research is learned: the pack's `learnedText` (e.g. "New: Pebble Shooter!"), else "You learned <label>!". */
+export function learnedToast(id: string): string {
+	const text = researchDef(id)?.def.learnedText;
+	return text !== undefined && text !== '' ? text : `You learned ${researchLabel(id)}!`;
+}

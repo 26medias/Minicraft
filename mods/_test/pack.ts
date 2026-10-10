@@ -33,13 +33,13 @@ function buildPack() {
 		ids,
 		usesTreasure: true,
 		blocks: [
-			{ name: 'probe_shooter', label: 'Probe Shooter', hardness: 1, form: 'facing', tiles: shooter.tiles },
+			{ name: 'probe_shooter', label: 'Probe Shooter', hardness: 1, form: 'facing', needsTurn: true, tiles: shooter.tiles },
 			{ name: 'probe_mine', label: 'Probe Mine', hardness: 0.5, form: 'empty-only', tiles: mine.tiles },
 			{ name: 'probe_ingredient', label: 'Probe Ingredient', form: 'plain', itemOnly: true, tiles: ingredient.tiles },
 		],
 		derivedTextures: { ...shooter.rows, ...mine.rows, ...ingredient.rows },
 		research: [
-			{ id: 'probe_research', label: 'Probe Research', tier: 1, needs: [{ anyOf: ['dirt'], count: 4 }], iconBlock: 'probe_ingredient' },
+			{ id: 'probe_research', label: 'Probe Research', tier: 1, needs: [{ anyOf: ['dirt'], count: 4 }], iconBlock: 'probe_ingredient', learnedText: 'New: Probe Shooter!' },
 		],
 		recipes: [
 			// The shooter needs the research and uses the item as an input; dirt is cheap to mine, so an end-to-end run can afford it.

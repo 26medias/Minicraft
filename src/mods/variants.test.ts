@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { BLOCK_BY_NAME, BLOCKS } from '../data/blocks.data';
 import { yawDir } from '../game/blast-shapes';
-import { baseIdOf, facingFromYaw, isItemOnly, itemNameOf, nextFacingId, variantId, variantInfo } from './variants';
+import { baseIdOf, facingFromYaw, isItemOnly, itemNameOf, needsTurn, nextFacingId, variantId, variantInfo } from './variants';
 
 // The test pack (root vitest has it): probe_shooter 65000 facing (8 ids), probe_mine 65008 empty-only (2), probe_ingredient 65010 plain itemOnly.
 const SHOOTER = 65000, MINE = 65008, INGREDIENT = 65010;
@@ -31,6 +31,16 @@ describe('baseIdOf / itemNameOf (spec §4: one base-item rule)', () => {
 		expect(BLOCKS[65500]).toBeUndefined();
 		expect(baseIdOf(65500)).toBe(65500);
 		expect(itemNameOf(65500)).toBe('');
+	});
+});
+
+describe('needsTurn (the "Press R" flag of a pack row)', () => {
+	it('is true for every id of a row whose pack sets it (the probe shooter), false for the mine, a plain block and a core block', () => {
+		for (let i = 0; i < 8; i++) expect(needsTurn(SHOOTER + i), `shooter +${i}`).toBe(true);
+		for (const id of [MINE, MINE + 1, INGREDIENT, stone, 0, 65500]) expect(needsTurn(id), String(id)).toBe(false);
+		// the siege: the Pebble Shooter must be turned, the turrets and the cannon aim themselves
+		expect(needsTurn(BLOCK_BY_NAME['pebble_shooter'].id)).toBe(true);
+		for (const name of ['berry_turret', 'arc_cannon', 'big_berry_turret', 'pop_mine']) expect(needsTurn(BLOCK_BY_NAME[name].id), name).toBe(false);
 	});
 });
 

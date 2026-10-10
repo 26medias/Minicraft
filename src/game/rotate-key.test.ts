@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { LETTER_ACTIONS, actionForKey, bindingFromEvent, buildKeyToAction, needsRotateHint, rotateKeyAction, shouldHandleKey } from './input-gate';
 import { ACTIONS, ACTION_LABEL, DEFAULT_KEYBINDINGS, visibleActions } from '../data/keybindings.data';
 import { hasFacingBlocks } from '../mods/registry';
+import { BLOCK_BY_NAME } from '../data/blocks.data';
 
 const free = { frozen: false, inventoryOpen: false, pickerOpen: false, hasFacing: true };
 const ev = (o: Partial<{ repeat: boolean; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({
@@ -125,7 +126,8 @@ describe('rotate is a letter action (AZERTY and other layouts)', () => {
 });
 
 describe('needsRotateHint (the "Press R to turn it." toast)', () => {
-	it('is true for the first facing block placed, false for every other id and once shown', () => {
+	const id = (name: string) => BLOCK_BY_NAME[name].id;
+	it('is true for the first block that NEEDS turning, false for every other id and once shown', () => {
 		expect(needsRotateHint(SHOOTER, false)).toBe(true);
 		expect(needsRotateHint(SHOOTER + 5, false)).toBe(true); // any id of the row
 		expect(needsRotateHint(SHOOTER, true)).toBe(false);
@@ -133,5 +135,15 @@ describe('needsRotateHint (the "Press R to turn it." toast)', () => {
 		expect(needsRotateHint(INGREDIENT, false)).toBe(false);
 		expect(needsRotateHint(1, false)).toBe(false);
 		expect(needsRotateHint(0, false)).toBe(false);
+	});
+
+	it('a facing block that aims itself does not show it: the Berry Turret never, the Pebble Shooter does (a pack flag, `needsTurn`)', () => {
+		for (const name of ['berry_turret', 'arc_cannon', 'big_berry_turret']) {
+			expect(BLOCK_BY_NAME[name]?.variant?.facing, name).not.toBeNull(); // they are facing rows ...
+			expect(needsRotateHint(id(name), false), name).toBe(false);          // ... and still show nothing
+		}
+		expect(needsRotateHint(id('pebble_shooter'), false)).toBe(true);
+		expect(needsRotateHint(id('pebble_shooter') + 6, false)).toBe(true);
+		expect(needsRotateHint(id('pebble_shooter'), true)).toBe(false);
 	});
 });

@@ -409,6 +409,7 @@ async function main(): Promise<void> {
 		check(!(await page.locator('.craft-card[data-output="research:probe_research"] .craft-button').isDisabled()), 'the research card is enabled with the dirt');
 		await page.click('.craft-card[data-output="research:probe_research"] .craft-button');
 		check((await research(page)).includes('probe_research'), 'the research is learned');
+		check((await page.locator('#mp-toasts').innerText()).includes('New: Probe Shooter!'), 'the learned toast is the pack\'s learnedText');
 		check((await inv(page)).probe_ingredient === 8, `the pack's rule gave 8 probe_ingredient (${(await inv(page)).probe_ingredient})`);
 		check(await page.locator('.craft-card[data-output="research:probe_research"] .craft-owned').count() === 1, 'the research card shows the check mark');
 		await page.click('.craft-tab[data-craft-tab="probe:defence"]');

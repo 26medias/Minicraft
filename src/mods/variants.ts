@@ -59,3 +59,10 @@ const ITEM_ONLY: ReadonlySet<string> = new Set(ACTIVE_PACKS.flatMap((p) => p.blo
 export function isItemOnly(id: number): boolean {
 	return ITEM_ONLY.has(itemNameOf(id));
 }
+
+const NEEDS_TURN: ReadonlySet<string> = new Set(ACTIVE_PACKS.flatMap((p) => p.blocks.filter((b) => b.needsTurn === true).map((b) => b.name)));
+
+/** True for a facing block whose pack says the player must turn it with R to aim it (`PackBlock.needsTurn`). Any id of the row counts. */
+export function needsTurn(id: number): boolean {
+	return NEEDS_TURN.has(itemNameOf(id));
+}

@@ -20,6 +20,15 @@ describe('definePack (spec §3.1)', () => {
 		expect(free.blocks.every((b) => b.craftedOnly === false)).toBe(true);
 	});
 
+	it('needsTurn is a boolean and only a facing row can have it; it is kept', () => {
+		const withFlag = (name: string, v: unknown) => base().blocks.map((b) => (b.name === name ? { ...b, needsTurn: v as boolean } : b));
+		expect(definePack(mutated({ blocks: withFlag('fix_gun', true) })).blocks.find((b) => b.name === 'fix_gun')!.needsTurn).toBe(true);
+		expect(definePack(base()).blocks.every((b) => b.needsTurn === undefined)).toBe(true);
+		expect(() => definePack(mutated({ blocks: withFlag('fix_mine', true) }))).toThrow(/needsTurn is a boolean and only a facing row/);
+		expect(() => definePack(mutated({ blocks: withFlag('fix_plain', false) }))).toThrow(/needsTurn/);
+		expect(() => definePack(mutated({ blocks: withFlag('fix_gun', 'yes') }))).toThrow(/needsTurn/);
+	});
+
 	it('defaults the v2 rows (mobModels, projectiles, sounds) to empty lists, keeps given ones, and freezes them', () => {
 		// Catches a pack that omits the rows reaching the engine with `undefined` (the renderer would loop over it).
 		const bare = definePack({ ...base(), mobModels: undefined, projectiles: undefined, sounds: undefined });

@@ -61,6 +61,7 @@ import { countOf } from './game/inventory';
 import { RECIPES } from './data/recipes.data';
 import { MpLink } from './game/mp-link';
 import { applyCraft, applyModGive, craftedBlockSlot } from './game/craft-apply';
+import { learnedToast } from './game/research';
 import { hotbarBadges, keycapLabel } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
@@ -687,7 +688,7 @@ async function main() {
 			const out = applyCraft(player, recipe, mustMine, () => autosave.markDirty());
 			if (!out.ok) return false;
 			if (out.kind === 'pickaxe') loop.onPickaxeChanged(); // a crafted pickaxe is equipped: re-arm the floor
-			if (out.kind === 'research') toasts.show(`You learned ${out.label}!`, CHEAT_TOAST_COLOR); // mod system spec §5; the craft sound plays below
+			if (out.kind === 'research') toasts.show(learnedToast(out.id), CHEAT_TOAST_COLOR); // mod system spec §5: the pack's learnedText, else "You learned …!"; the craft sound plays below
 			modHost?.notifyCraft(0, recipeId, out.kind); // mod system spec §7.4: the packs on hear every craft
 			playCraft();
 			syncHotbar(out.kind === 'block' ? out.slot : undefined);

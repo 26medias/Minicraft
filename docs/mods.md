@@ -161,6 +161,9 @@ The engine does these things for a pack. Each one has a test.
 - **Facing and R (spec §4).** `tryPlace` gets the camera yaw. A base id with variants places the variant that faces away from
   the player. The R key (`rotate`) turns the aimed facing block one step: N, E, S, W, N. Mining any variant gives the base
   item. With no facing block compiled in, the R row is hidden in Controls and Options, and the key does nothing.
+  The "Press R to turn it." toast shows once per game start, for the first placed block whose row sets `needsTurn: true`
+  (a facing row the player must aim, like the Pebble Shooter). A facing block that aims itself (a turret) leaves `needsTurn` out and shows no hint.
+- **Learned toast.** Learning a research shows the pack's `learnedText` ("New: Arc Cannon!"), else "You learned <label>!" (`learnedToast`).
 - **Event funnel (spec §7.3).** Every write of the engine carries a kind (`place`, `mine`, `replace`, `rotate`, `blast`, `mod`,
   `world`). `World` has edit listeners. With no listener, `World.setBlock` does no extra work. The host listens only when a
   pack is on.

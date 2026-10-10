@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { BLOCKS } from '../data/blocks.data';
 import golden from './nopack.golden.json';
-import { baseIdOf, facingFromYaw, isItemOnly, itemNameOf, nextFacingId, variantId, variantInfo } from './variants';
+import { baseIdOf, facingFromYaw, isItemOnly, itemNameOf, needsTurn, nextFacingId, variantId, variantInfo } from './variants';
 
 describe('no-pack parity: variants', () => {
 	it('BLOCKS holds the golden 1010 rows, none a variant, and nothing at 65000', () => {
@@ -20,6 +20,7 @@ describe('no-pack parity: variants', () => {
 			expect(variantInfo(b.id), b.name).toBeNull();
 			expect(nextFacingId(b.id), b.name).toBeNull();
 			expect(isItemOnly(b.id), b.name).toBe(false);
+			expect(needsTurn(b.id), b.name).toBe(false);
 			for (const f of [0, 1, 2, 3] as const) for (const empty of [false, true]) expect(variantId(b.id, f, empty), b.name).toBe(b.id);
 		}
 	});

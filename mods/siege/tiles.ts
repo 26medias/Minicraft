@@ -48,7 +48,7 @@ export function siegeBlocks(): { blocks: PackBlock[]; derivedTextures: Record<st
 	const string = plainTile('siege_string', 'smooth_basalt', [0x50, 0x60, 0x90], ICON_STRING);
 	return {
 		blocks: [
-			{ name: 'pebble_shooter', label: 'Pebble Shooter', hardness: 1, form: 'facing', tiles: shooter.tiles },
+			{ name: 'pebble_shooter', label: 'Pebble Shooter', hardness: 1, form: 'facing', needsTurn: true, tiles: shooter.tiles },
 			{ name: 'berry_turret', label: 'Berry Turret', hardness: 1, form: 'facing', tiles: turret.tiles },
 			{ name: 'pop_mine', label: 'Pop Mine', hardness: 0.5, form: 'empty-only', tiles: mine.tiles },
 			{ name: 'arc_cannon', label: 'Arc Cannon', hardness: 1, form: 'facing', tiles: cannon.tiles },

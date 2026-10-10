@@ -177,7 +177,7 @@ in a world where the pack is on.
   (the pack goes off), the screen falls back to the first tab. `Inventory.setPacks` does this.
 - **The Research tab.** A pack that has research declares a tab with the local id `research`. Each research is one card on
   that tab. Its button spends the ingredients and adds the research id to `player.research`. It gives no block and
-  does not touch the hotbar. It plays the same chime and shows the toast "You learned <label>!". An owned research shows
+  does not touch the hotbar. It plays the same chime and shows the pack's `learnedText` toast ("New: Arc Cannon!"), else "You learned <label>!". An owned research shows
   a check, like an owned pickaxe.
 - **Locked cards.** A recipe (or research) can say `requires: [research ids]`. Until the player owns all of them, the card
   is **locked**. It shows a lock and the picture of the first research that is missing. It shows no ingredient bars.

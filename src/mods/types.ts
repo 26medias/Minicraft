@@ -20,6 +20,7 @@ export type PackBlock = {
 	form: 'plain' | 'empty-only' | 'facing';
 	craftedOnly?: boolean;                                 // default true: needs a count to place
 	itemOnly?: boolean;                                    // an inventory item that is never placed (mob drops)
+	needsTurn?: boolean;                                   // facing rows only: the player must turn it with R to aim it; its first placement shows "Press R to turn it."
 	tiles: PlainTiles | EmptyOnlyTiles | FacingTiles;
 };
 
@@ -113,6 +114,7 @@ export function definePack(def: PackInput): PackDef {
 			const t = b.tiles as FacingTiles;
 			must(Array.isArray(t.top) && t.top.length === 4 && Array.isArray(t.topEmpty) && t.topEmpty.length === 4, n, `block ${b.name}: top and topEmpty need four tiles (N, E, S, W)`);
 		}
+		must(b.needsTurn === undefined || (typeof b.needsTurn === 'boolean' && b.form === 'facing'), n, `block ${b.name}: needsTurn is a boolean and only a facing row can have it`);
 	}
 	const blocks = def.blocks.map((b) => ({ ...b, craftedOnly: b.craftedOnly ?? true, itemOnly: b.itemOnly ?? false }));
 	for (const k of ['mobModels', 'projectiles', 'sounds'] as const) must(def[k] === undefined || Array.isArray(def[k]), n, `${k} must be an array`);

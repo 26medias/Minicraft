@@ -1,5 +1,5 @@
 import { type Action, visibleActions } from '../data/keybindings.data';
-import { variantInfo } from '../mods/variants';
+import { needsTurn, variantInfo } from '../mods/variants';
 
 export type GateState = { frozen: boolean; inventoryOpen: boolean; pickerOpen: boolean; pauseOpen?: boolean; mapOpen?: boolean };
 
@@ -106,7 +106,10 @@ export function rotateKeyAction(e: RotateKeyEvent, s: GateState & { hasFacing: b
 	return shouldHandleKey(true, 'rotate', s);
 }
 
-/** The "Press R to turn it." toast: the first facing block placed (any id of its row) while it has not been shown yet. */
+/**
+ * The "Press R to turn it." toast: the first placed block that NEEDS turning (a facing row whose pack sets `needsTurn`, any id of its row)
+ * while it has not been shown yet. A facing block that aims itself (a turret) does not show it.
+ */
 export function needsRotateHint(placedId: number, alreadyShown: boolean): boolean {
-	return !alreadyShown && variantInfo(placedId)?.facing != null;
+	return !alreadyShown && variantInfo(placedId)?.facing != null && needsTurn(placedId);
 }

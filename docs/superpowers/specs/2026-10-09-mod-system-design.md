@@ -207,7 +207,7 @@ export type ResearchDef = { id: string; label: string; tier: number; needs: Ingr
 - **Owning.** `PlayerSave.research?: string[]`; `Player.research: Set<string>`; at most 512 ids, each ≤ 64.
 - **`canCraft`** refuses a research that is owned, short, or whose `requires` are not all owned, and any recipe whose
   `requires` are not owned. `craft` of a research spends the ingredients and adds the id; it never touches the hotbar or
-  the inventory. `applyCraft` returns a `research` outcome: the existing craft sound (`playCraft`), toast "You learned <label>!", the card shows a check.
+  the inventory. `applyCraft` returns a `research` outcome: the existing craft sound (`playCraft`), toast = the pack's `learnedText` when it has one, else "You learned <label>!" (`learnedToast`), the card shows a check.
 - **Cards.** `craftCards` gets the state `locked`: a lock and the picture (`iconBlock`) of the **first unmet** research, no
   ingredient bars. Tapping it jumps to the Research tab and highlights the needed card. A card that becomes available
   gets the existing dot (a test pins this).

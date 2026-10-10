@@ -6,7 +6,7 @@ import { ACTIVE_PACKS, packByName, packRecipes } from '../mods/registry';
 import { fixturePack } from '../mods/pack-fixture';
 import { canCraft, craft, craftState, missingResearch } from './crafting';
 import { applyCraft } from './craft-apply';
-import { researchDef, researchLabel, researchLevel, researchTab } from './research';
+import { learnedToast, researchDef, researchLabel, researchLevel, researchTab } from './research';
 import { Player } from './player';
 import { playerSave, resolvePlayerExtras } from './player-extras';
 import type { PlayerSave } from '../persistence/adapter';
@@ -163,6 +163,16 @@ describe('research lookups and researchLevel (spec §5)', () => {
 		expect(researchDef('nope')).toBeUndefined();
 		expect(researchLabel('nope')).toBe('nope');
 		expect(researchDef('constructor')).toBeUndefined();
+	});
+
+	it('the toast when a research is learned is the pack\'s learnedText, else "You learned <label>!"', () => {
+		// The probe pack has a learnedText, and so does the siege: the new blocks, in the pack's words. An id no pack has reads "You learned …!".
+		expect(researchDef('probe_research')?.def.learnedText).toBe('New: Probe Shooter!');
+		expect(learnedToast('probe_research')).toBe('New: Probe Shooter!');
+		expect(researchDef('siege_shooters')?.def.learnedText).toBe('New: Pebble Shooter, Berry Turret, Pop Mine!');
+		expect(learnedToast('siege_shooters')).toBe('New: Pebble Shooter, Berry Turret, Pop Mine!');
+		expect(learnedToast('siege_cannons')).toBe('New: Arc Cannon!');
+		expect(learnedToast('nope')).toBe('You learned nope!');
 	});
 
 	it('researchLevel is the highest tier owned among the given definitions, 0 when none, tiers need not be consecutive', () => {

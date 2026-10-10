@@ -13,7 +13,7 @@ Treasure Siege: monsters walk to the Treasure Block and the child builds defence
 | `tuning.ts` | every number; `resolveTuning(storage.get('tuning'))` validates and clamps an override |
 | `defences.ts`, `mobs.ts` | `defenceDefs(tuning)` and `mobDefs(tuning)`: the rule tables, built from the tuning |
 | `refs.ts` | the model, look and sound names the rules data uses (the pack check proves each has a row) |
-| `rules/` | the rules code (a stub until slice B4b) |
+| `rules/` | the rules code: `index.ts` composes the director and mob AI (`siege.ts`), the defences (`defence-ai.ts`), the navigator and the mob book; `siege.sim.test.ts` plays whole waves on a generated world |
 
 Rules code imports only `src/mods/types`, `src/mods/tiles` and type-only `src/data/*`. Keep top-level code free of calls in every
 file the rules reach, so a production build can drop the pack.

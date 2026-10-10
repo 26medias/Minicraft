@@ -7,7 +7,7 @@ import { atlasMargin, checkPack, checkPacks, defaultContext } from '../../src/mo
 import { PENDING_PACKS } from '../../src/mods/pending';
 import { ACTIVE_PACKS, packBlocks, packRecipes } from '../../src/mods/registry';
 import { SHIPPED_PACKS } from '../../src/mods/shipped';
-import { definePack, type ModApi } from '../../src/mods/types';
+import { definePack } from '../../src/mods/types';
 
 const ctx = defaultContext();
 const json = (f: string): Record<string, number> => JSON.parse(readFileSync(`mods/siege/${f}`, 'utf8'));
@@ -170,12 +170,11 @@ describe('the recipes and the craft tabs (spec 5.2)', () => {
 	});
 });
 
-describe('the stub rules', () => {
-	it('init gives an instance with no behaviour and touches the API not at all', () => {
-		// The director arrives in B4b; until then the pack must not do anything to a world.
-		const api = new Proxy({}, { get: (_t, k) => { throw new Error(`the stub touched api.${String(k)}`); } }) as unknown as ModApi;
-		const inst = siegeRules().init(api);
-		expect(Object.keys(inst)).toEqual([]);
+describe('the rules', () => {
+	it('the pack\'s rules are the composer of rules/index.ts, and asking for them builds nothing (init does the work)', () => {
+		// The B3 stub pin ("init touches the API not at all") retired with the real rules in B4b: the siege is in rules/index.test.ts and the
+		// simulation. What stays: the pack points at the composer, and `siegeRules()` itself is a plain object with an `init`.
 		expect(pack.rules).toBe(siegeRules);
+		expect(Object.keys(siegeRules())).toEqual(['init']);
 	});
 });

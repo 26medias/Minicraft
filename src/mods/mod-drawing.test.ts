@@ -90,6 +90,22 @@ describe('createModDrawing: the lazy build (spec B §4)', () => {
 		expect(t.calls.map((c) => c[0]).filter((o) => o === 'makeMobs' || o === 'registerModel' || o === 'warm').slice(0, 4)).toEqual(['makeMobs', 'registerModel', 'registerModel', 'warm']);
 	});
 
+	it('main.ts calls prepare twice at load: once before the packs start (no audio yet), once after the audio exists. The renderer is built once and the sounds are registered by the second call', () => {
+		const s = spies();
+		let audio: SoundDraw | null = null;
+		let built = 0;
+		const d = createModDrawing({ packs: [mobPack('siege')], makeMobs: () => { built++; return s.mobs; }, warm: (m) => m.warm(null as never, null as never), particles: s.particles, cracks: s.cracks, audio: () => audio });
+		d.prepare(['siege']); // before the host: a pack's init can spawn now
+		expect(d.built()).toBe(true);
+		expect(d.ports.mobs.spawn('siege', 'zed', 1, 2, 3, 0)).toBeGreaterThanOrEqual(0);
+		expect(names(s.calls, 'registerSynths')).toEqual([]);
+		audio = s.audio;
+		d.prepare(['siege']); // after the audio is built
+		expect(built).toBe(1);
+		expect(names(s.calls, 'warm')).toHaveLength(1);
+		expect(names(s.calls, 'registerSynths')).toEqual([['registerSynths', ['siege:pop', 'siege:horn']]]);
+	});
+
 	it('switching a pack off later keeps the renderer (a switch back on needs no new build) and builds no second one', () => {
 		const t = drawing([mobPack('siege')]);
 		t.d.prepare(['siege']);

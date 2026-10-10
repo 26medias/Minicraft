@@ -136,6 +136,8 @@ export function createModDrawing(env: DrawingEnv) {
 		/**
 		 * Gets ready for the packs named: their sounds are registered (and only theirs), and when one declares `mobModels` the mob
 		 * renderer is built, once, with every model registered. Call it BEFORE a pack starts, so its `init` can already spawn.
+		 * main.ts calls it twice at load: before `createHostFor` (the audio does not exist yet, so only the renderer is built) and again once
+		 * the audio is built (the sounds are registered; the renderer part is a no-op: `registerModel` skips a model it holds, the warm-up runs once).
 		 * With no such pack on nothing is built.
 		 */
 		prepare(enabled: readonly string[]): void {

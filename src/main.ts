@@ -67,7 +67,7 @@ import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
 import { playerSave, resolvePlayerExtras } from './game/player-extras';
 import { shouldHandleKey, buildKeyToAction, sneakKeyChange, actionForKey, rotateKeyAction, needsRotateHint } from './game/input-gate';
-import { ACTIVE_PACKS, hasFacingBlocks } from './mods/registry';
+import { ACTIVE_PACKS, activePackNames, hasFacingBlocks } from './mods/registry';
 import { isMultiBlock, nextOwnedTier } from './game/tools';
 import { isHandEdit } from './game/hand-edit';
 import type { MenuAction } from './ui/menu';
@@ -985,6 +985,9 @@ async function main() {
 			cracks,
 			audio: () => gameAudio,
 		});
+		// Before the packs start (they start inside createHostFor), so a pack's init can already spawn: the mob renderer of the packs that
+		// load on. The audio does not exist yet; the call after it is built registers the sounds (repeating the renderer part is safe).
+		drawing.prepare(activePackNames({ mods: modsStore.get() }, !!mp));
 		const modHost = createHostFor(
 			{
 				world, loop, seed: world.seed, player,

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { BlockId } from '../../data/blocks.data';
 import type { LoadedAtlas } from './atlas';
+import { wrapDeltaX } from '../world/coords';
 import { RENDER_SPACE } from './render-space';
 import { wirePlanet } from './planet-bend';
 
@@ -44,9 +45,48 @@ const EMBER_LATERAL = 0.4;
 const EMBER_GRAVITY = 1.5;
 const EMBER_TTL_MIN = 0.7;
 const EMBER_TTL_MAX = 1.4;
+/**
+ * Mod effects (siege spec B §4). Live caps, so the worst frame adds at most 24 + 30 + 24 meshes (plus the one flash):
+ * puffs, blast sparks and shots each have their own pool; a spawn past a cap is dropped, never queued.
+ */
+export const PUFF_MAX = 24;
+export const BLAST_SPARKS_MAX = 30;
+export const SHOT_MAX = 24;
+const PUFF_SIZE = 0.2;
+const PUFF_COLOUR = 0xd8d8d8;
+const PUFF_DEFAULT_N = 8;
+const PUFF_LATERAL = 0.8;
+const PUFF_UP_MIN = 0.6;
+const PUFF_UP_MAX = 1.6;
+const PUFF_GRAVITY = -0.5; // smoke drifts up a little
+const PUFF_TTL_MIN = 0.5;
+const PUFF_TTL_MAX = 0.9;
+const BLAST_COLOURS = [0xffa030, 0xffe060, 0xff6020];
+const BLAST_SPEED_MIN = 4;
+const BLAST_SPEED_MAX = 9;
+const BLAST_TTL_MIN = 0.4;
+const BLAST_TTL_MAX = 0.8;
+const BLAST_FLASH_S = 0.3;
+const BLAST_FLASH_COLOUR = 0xfff0b0;
+const SHOT_MIN_S = 0.05;
+/** Where the warm probes sit: far below the world, like PrimedOverlay's. */
+const PROBE_Y = -1000;
 const FIREWORK_COLOURS = [0xff3b3b, 0xffd93b, 0x3bff6b, 0x3bc8ff, 0xc83bff, 0xff3bc8, 0xffffff];
 
 type Burst = { rocket: THREE.Mesh | null; x: number; y: number; z: number; age: number; sparks: number; alive: number };
+
+/** A visual projectile, already resolved by the host: `look` became size, colour and glow; speed is blocks per second. */
+export type ShotParams = {
+	size: number; color: number; glow: boolean; arc: number; speed: number;
+	from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number };
+};
+
+type Shot = {
+	mesh: THREE.Mesh;
+	/** Game-space start x, and the x travel (the short way round on a wrap world); drawn at the image nearest the camera. */
+	x0: number; dx: number; y0: number; dy: number; z0: number; dz: number;
+	arc: number; age: number; dur: number;
+};
 
 type Particle = {
 	mesh: THREE.Mesh;
@@ -63,6 +103,9 @@ type Particle = {
 	shared?: true;
 	burst?: Burst;
 	ember?: true;
+	/** Mod effects: which live cap the particle counts against, and whether it shrinks to nothing as it ages. */
+	pool?: 'puff' | 'blast';
+	shrink?: true;
 };
 
 export class ParticleSystem {
@@ -72,6 +115,18 @@ export class ParticleSystem {
 	private sparkMaterials = new Map<number, THREE.MeshBasicMaterial>();
 	private emberGeometry: THREE.BoxGeometry | null = null;
 	private embers = 0;
+	private puffs = 0;
+	private blastSparks = 0;
+	private puffGeometry: THREE.BoxGeometry | null = null;
+	private flashGeometry: THREE.SphereGeometry | null = null;
+	private flashMaterial: THREE.MeshBasicMaterial | null = null;
+	private flash: { mesh: THREE.Mesh; age: number; radius: number } | null = null;
+	private shotGeometries = new Map<number, THREE.BoxGeometry>();
+	private shotMaterials = new Map<string, THREE.MeshBasicMaterial>();
+	private shots: Shot[] = [];
+	private idleShots: THREE.Mesh[] = [];
+	private probes: THREE.Mesh[] = [];
+	private probeTicks = 0;
 
 	constructor(
 		private scene: THREE.Scene,
@@ -160,6 +215,171 @@ export class ParticleSystem {
 		this.embers++;
 	}
 
+	/**
+	 * A little smoke at (x, y, z): up to `n` cubes in `color` that drift up and shrink away. At most PUFF_MAX are alive at
+	 * once; the rest of a spawn is dropped. Smoke is shrunk, not faded, so every puff of a colour shares one material.
+	 */
+	spawnPuff(x: number, y: number, z: number, color: number = PUFF_COLOUR, n: number = PUFF_DEFAULT_N): void {
+		x = RENDER_SPACE.renderX(x);
+		const count = Math.min(Math.max(0, Math.floor(Number.isFinite(n) ? n : PUFF_DEFAULT_N)), PUFF_MAX - this.puffs);
+		if (count <= 0) return;
+		const geo = (this.puffGeometry ??= new THREE.BoxGeometry(PUFF_SIZE, PUFF_SIZE, PUFF_SIZE));
+		const material = this.sparkMaterial(color);
+		for (let i = 0; i < count; i++) {
+			const mesh = new THREE.Mesh(geo, material);
+			mesh.position.set(x + (Math.random() - 0.5) * 0.3, y + (Math.random() - 0.5) * 0.3, z + (Math.random() - 0.5) * 0.3);
+			this.scene.add(mesh);
+			this.particles.push({
+				mesh,
+				vx: (Math.random() - 0.5) * 2 * PUFF_LATERAL,
+				vy: PUFF_UP_MIN + Math.random() * (PUFF_UP_MAX - PUFF_UP_MIN),
+				vz: (Math.random() - 0.5) * 2 * PUFF_LATERAL,
+				rx: 0, ry: 0, rz: 0,
+				age: 0,
+				ttl: PUFF_TTL_MIN + Math.random() * (PUFF_TTL_MAX - PUFF_TTL_MIN),
+				gravity: PUFF_GRAVITY,
+				shared: true,
+				pool: 'puff',
+				shrink: true,
+			});
+			this.puffs++;
+		}
+	}
+
+	/**
+	 * The look of a treasure blast (visual only): sparks flying out from (x, y, z), at most BLAST_SPARKS_MAX alive in all, and
+	 * one flash sphere that swells to `radius` and fades. A second blast restarts the flash (there is one flash mesh).
+	 */
+	spawnBlast(x: number, y: number, z: number, radius = 3): void {
+		x = RENDER_SPACE.renderX(x);
+		const r = Number.isFinite(radius) && radius > 0 ? radius : 3;
+		const count = Math.min(Math.round(8 + r * 8), BLAST_SPARKS_MAX - this.blastSparks);
+		for (let i = 0; i < count; i++) {
+			const mesh = new THREE.Mesh(this.sparks(), this.sparkMaterial(BLAST_COLOURS[i % BLAST_COLOURS.length]));
+			mesh.position.set(x, y, z);
+			this.scene.add(mesh);
+			const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, rr = Math.sqrt(1 - u * u);
+			const speed = (BLAST_SPEED_MIN + Math.random() * (BLAST_SPEED_MAX - BLAST_SPEED_MIN)) * Math.min(1.5, 0.6 + r / 5);
+			this.particles.push({
+				mesh, vx: rr * Math.cos(a) * speed, vy: u * speed, vz: rr * Math.sin(a) * speed, rx: 0, ry: 0, rz: 0,
+				age: 0, ttl: BLAST_TTL_MIN + Math.random() * (BLAST_TTL_MAX - BLAST_TTL_MIN), gravity: SPARK_GRAVITY,
+				shared: true, pool: 'blast', shrink: true,
+			});
+			this.blastSparks++;
+		}
+		const geo = (this.flashGeometry ??= new THREE.SphereGeometry(1, 12, 8));
+		const mat = this.flashMat();
+		if (!this.flash) {
+			const mesh = new THREE.Mesh(geo, mat);
+			mesh.frustumCulled = false;
+			this.scene.add(mesh);
+			this.flash = { mesh, age: 0, radius: r };
+		}
+		this.flash.age = 0;
+		this.flash.radius = r;
+		this.flash.mesh.position.set(x, y, z);
+		this.updateFlash();
+	}
+
+	/**
+	 * A visual projectile from `from` to `to` at `speed` blocks per second, along a parabola `arc` blocks high at the middle
+	 * (0 = straight). It lives for distance / speed seconds and then is gone; damage is rules code. At most SHOT_MAX are in
+	 * flight; a shot past the cap is dropped. The meshes are pooled, and geometry and materials are shared by size and look.
+	 */
+	spawnShot(p: ShotParams): void {
+		if (this.shots.length >= SHOT_MAX) return;
+		const wraps = RENDER_SPACE.wraps;
+		const rawDx = p.to.x - p.from.x;
+		const dx = wraps ? wrapDeltaX(rawDx) : rawDx;
+		const dy = p.to.y - p.from.y, dz = p.to.z - p.from.z;
+		const dist = Math.hypot(dx, dy, dz);
+		const dur = Math.max(SHOT_MIN_S, p.speed > 0 ? dist / p.speed : SHOT_MIN_S);
+		const mesh = this.idleShots.pop() ?? new THREE.Mesh();
+		mesh.geometry = this.shotGeometry(p.size);
+		mesh.material = this.shotMaterial(p.color, p.glow);
+		mesh.frustumCulled = false;
+		this.scene.add(mesh);
+		const shot: Shot = { mesh, x0: p.from.x, dx, y0: p.from.y, dy, z0: p.from.z, dz, arc: p.arc > 0 ? p.arc : 0, age: 0, dur };
+		this.placeShot(shot);
+		this.shots.push(shot);
+	}
+
+	/**
+	 * Draw every effect mesh once, far below the world, for `ticks` ticks (the tick runs only while the game is unpaused), so the
+	 * first puff, blast or shot does not pay the first-draw cost (see PrimedOverlay.warm). Call it once after the scene is built.
+	 */
+	warm(ticks = 30): void {
+		if (this.probes.length > 0) return;
+		const meshes = [
+			new THREE.Mesh(this.sparks(), this.sparkMaterial(PUFF_COLOUR)),
+			new THREE.Mesh((this.puffGeometry ??= new THREE.BoxGeometry(PUFF_SIZE, PUFF_SIZE, PUFF_SIZE)), this.sparkMaterial(PUFF_COLOUR)),
+			new THREE.Mesh((this.flashGeometry ??= new THREE.SphereGeometry(1, 12, 8)), this.flashMat()),
+			new THREE.Mesh(this.shotGeometry(0.12), this.shotMaterial(0xffffff, false)),
+			new THREE.Mesh(this.shotGeometry(0.12), this.shotMaterial(0xffffff, true)),
+		];
+		for (const m of meshes) {
+			m.position.set(0, PROBE_Y, 0);
+			m.frustumCulled = false;
+			this.scene.add(m);
+		}
+		this.probes = meshes;
+		this.probeTicks = ticks;
+	}
+
+	/** Live counts, for tests and the dev oracle. */
+	counts(): { puffs: number; blastSparks: number; shots: number; flash: boolean } {
+		return { puffs: this.puffs, blastSparks: this.blastSparks, shots: this.shots.length, flash: this.flash !== null };
+	}
+
+	private flashMat(): THREE.MeshBasicMaterial {
+		if (!this.flashMaterial) {
+			this.flashMaterial = new THREE.MeshBasicMaterial({ color: BLAST_FLASH_COLOUR, transparent: true, depthWrite: false, opacity: 0.9 });
+			wirePlanet(this.flashMaterial, { squash: true });
+		}
+		return this.flashMaterial;
+	}
+
+	private updateFlash(): void {
+		const f = this.flash;
+		if (!f) return;
+		const t = Math.min(1, f.age / BLAST_FLASH_S);
+		const s = Math.max(0.01, f.radius * (0.3 + 0.7 * (1 - (1 - t) * (1 - t))));
+		f.mesh.scale.setScalar(s);
+		this.flashMat().opacity = 0.9 * (1 - t);
+	}
+
+	private shotGeometry(size: number): THREE.BoxGeometry {
+		let g = this.shotGeometries.get(size);
+		if (!g) {
+			g = new THREE.BoxGeometry(size, size, size);
+			this.shotGeometries.set(size, g);
+		}
+		return g;
+	}
+
+	private shotMaterial(color: number, glow: boolean): THREE.MeshBasicMaterial {
+		const key = `${color}|${glow ? 1 : 0}`;
+		let m = this.shotMaterials.get(key);
+		if (!m) {
+			// A glowing shot is added to what is behind it and writes no depth, so it reads as light.
+			m = glow
+				? new THREE.MeshBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+				: new THREE.MeshBasicMaterial({ color });
+			wirePlanet(m, { squash: true });
+			this.shotMaterials.set(key, m);
+		}
+		return m;
+	}
+
+	private placeShot(s: Shot): void {
+		const t = Math.min(1, s.age / s.dur);
+		s.mesh.position.set(
+			RENDER_SPACE.renderX(s.x0 + s.dx * t),
+			s.y0 + s.dy * t + s.arc * 4 * t * (1 - t),
+			s.z0 + s.dz * t,
+		);
+	}
+
 	private sparks(): THREE.BoxGeometry {
 		return (this.sparkGeometry ??= new THREE.BoxGeometry(SPARK_SIZE, SPARK_SIZE, SPARK_SIZE));
 	}
@@ -200,6 +420,8 @@ export class ParticleSystem {
 				if (!p.shared) p.mesh.geometry.dispose();
 				if (p.burst) p.burst.alive--;
 				if (p.ember) this.embers--;
+				if (p.pool === 'puff') this.puffs--;
+				else if (p.pool === 'blast') this.blastSparks--;
 				this.particles.splice(i, 1);
 				continue;
 			}
@@ -210,6 +432,29 @@ export class ParticleSystem {
 			p.mesh.rotation.x += p.rx * dt;
 			p.mesh.rotation.y += p.ry * dt;
 			p.mesh.rotation.z += p.rz * dt;
+			if (p.shrink) p.mesh.scale.setScalar(Math.max(0.01, 1 - p.age / p.ttl));
+		}
+		for (let i = this.shots.length - 1; i >= 0; i--) {
+			const s = this.shots[i];
+			s.age += dt;
+			if (s.age >= s.dur) {
+				this.scene.remove(s.mesh);
+				this.idleShots.push(s.mesh);
+				this.shots.splice(i, 1);
+				continue;
+			}
+			this.placeShot(s);
+		}
+		if (this.flash) {
+			this.flash.age += dt;
+			if (this.flash.age >= BLAST_FLASH_S) {
+				this.scene.remove(this.flash.mesh);
+				this.flash = null;
+			} else this.updateFlash();
+		}
+		if (this.probes.length > 0 && --this.probeTicks <= 0) {
+			for (const m of this.probes) this.scene.remove(m);
+			this.probes = [];
 		}
 		// Rockets after the particles, so a burst's sparkles first move on the next tick.
 		for (const b of this.bursts) {

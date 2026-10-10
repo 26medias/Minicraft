@@ -91,6 +91,43 @@ describe('CrackOverlay', () => {
 	});
 });
 
+describe('mod cracks (siege spec B §4): clearPrefix and the retain skip', () => {
+	const cell = (x: number) => ({ x, y: 5, z: 5 });
+
+	it('clearPrefix removes the pack\'s single keys and groups, and nothing else (catches a prefix that matches too much or too little)', () => {
+		const scene = new THREE.Scene();
+		const o = new CrackOverlay(scene, stubLoad);
+		o.set('mod:siege:a', 0, 0, 0, 1);
+		o.setGroup('mod:siege:treasure', [cell(1), cell(2)], 3);
+		o.set('mod:siege2:a', 0, 0, 0, 1);
+		o.set('mod:other:a', 0, 0, 0, 1);
+		o.setGroup('local', [cell(7)], 0);
+		o.set('p:3', 9, 9, 9, 1);
+		o.clearPrefix('mod:siege:');
+		expect(o.keys().sort()).toEqual(['local#0', 'mod:other:a', 'mod:siege2:a', 'p:3']);
+		expect(scene.children).toHaveLength(4);
+		o.clearPrefix('mod:siege:'); // again: a no-op
+		expect(scene.children).toHaveLength(4);
+	});
+
+	it('retain never drops a mod key (the multiplayer sweep keeps only local and the miners), but still drops a stopped miner', () => {
+		const scene = new THREE.Scene();
+		const o = new CrackOverlay(scene, stubLoad);
+		o.setGroup('mod:siege:treasure', [cell(1), cell(2)], 3);
+		o.set('mod:siege:attack', 0, 0, 0, 1);
+		o.setGroup('p:7', [cell(3)], 2);
+		o.set('p:8', 4, 4, 4, 1);
+		o.setGroup('local', [cell(9)], 0);
+		// What main.ts passes each frame while a friend mines: 'local' and 'p:<id>' only.
+		o.retain(new Set(['local', 'p:7']));
+		expect(o.keys().sort()).toEqual(['local#0', 'mod:siege:attack', 'mod:siege:treasure#0', 'mod:siege:treasure#1', 'p:7#0']);
+		o.retain(new Set()); // nobody mining: only the pack's cracks are left
+		expect(o.keys().sort()).toEqual(['mod:siege:attack', 'mod:siege:treasure#0', 'mod:siege:treasure#1']);
+		o.clearPrefix('mod:siege:');
+		expect(scene.children).toHaveLength(0);
+	});
+});
+
 describe('crack overlay on a wrap world', () => {
 	it('draws a crack across the seam at its image next to the camera', () => {
 		RENDER_SPACE.reset(true);

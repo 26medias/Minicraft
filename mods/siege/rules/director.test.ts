@@ -394,7 +394,7 @@ describe('a wave holds while he is away (ruling B4, review focus 5)', () => {
 		const first = r.book.all()[0].id;
 		r.fake.player.x = 264.5 + 90;
 		r.run(1);
-		r.run(3000); // five minutes held, longer than stuckMs (240 s)
+		r.run(3000); // five minutes held, longer than stuckMs (75 s)
 		expect(r.book.get(first)).toBeDefined();
 	});
 

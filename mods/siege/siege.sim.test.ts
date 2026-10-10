@@ -396,8 +396,8 @@ describe('a lone Pebble Shooter two blocks from the treasure on the gate side, p
 
 // ---- (b3) a Berry Turret behind a wall ----
 
-describe('a Berry Turret 6 blocks from the treasure inside a wall three blocks high', () => {
-	it('still shoots: the berry is lobbed, so the wall hides nothing from it (and pops the zombies it hits)', () => {
+describe('a Berry Turret 6 blocks from the treasure inside a stone bunker (walls three blocks high, a roof)', () => {
+	it('still shoots: the berry is lobbed, so the walls hide nothing from it (and it hits the zombies)', () => {
 		const s = makeSim({ tuning: fast() });
 		learnShooters(s);
 		s.stock({ moss_block: 6, iron_ore: 4 });
@@ -406,10 +406,14 @@ describe('a Berry Turret 6 blocks from the treasure inside a wall three blocks h
 		s.run(5);
 		const { ux, uz } = lane(s), T = s.treasure;
 		const turret = s.place('berry_turret', Math.round(T.x + ux * 6), Math.round(T.z + uz * 6));
-		// A ring of stone, three high, round it (radius 2): from inside no zombie can be seen in a straight line.
+		// A bunker: a ring of stone three high round it (radius 2) and a roof over it. From inside no zombie can be seen in a straight
+		// line, on any slope.
 		for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
-			if (Math.max(Math.abs(dx), Math.abs(dz)) !== 2) continue;
-			for (let h = 0; h < 3; h++) s.fake.edit(turret.x + dx, turret.y + h, turret.z + dz, BLOCK_BY_NAME['stone'].id, 'place');
+			const edge = Math.max(Math.abs(dx), Math.abs(dz)) === 2;
+			for (let h = 0; h <= 3; h++) {
+				if (h < 3 && !edge) continue;   // the inside stays open, the roof (h 3) covers it
+				s.fake.edit(turret.x + dx, turret.y + h, turret.z + dz, BLOCK_BY_NAME['stone'].id, 'place');
+			}
 		}
 		const shots = () => s.fake.rec.fx.filter((f) => f.op === 'shot').length;
 		s.until(() => shots() > 0, 3000, 'the first shot');
@@ -624,6 +628,8 @@ describe('how long a wave lasts', () => {
 		const t = s.waveTicks(1);
 		console.log(`sim (f): a sealed treasure: the wave lasted ${t / 10} s, state ${JSON.stringify(s.dir())}`);
 		expect(t).toBeLessThanOrEqual(SIX_MIN);
+		// The stuck limit is 75 s: with the old 240 s this wave lasted about 290 s.
+		expect(t).toBeLessThanOrEqual(180 * 10);
 		// The stuck mobs were removed (counted as beaten, no drop), so the treasure still stands and no bone was dropped.
 		expect(s.fake.treasureCell).toEqual(T);
 		expect(s.fake.player.inventory.bone ?? 0).toBe(0);

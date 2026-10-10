@@ -470,7 +470,8 @@ export class MobAi {
 
 	/**
 	 * The treasure cell and every solid, breakable block within `radius` of it at the treasure's own level or ABOVE (a hemisphere: the ground
-	 * under it stays flat). Bedrock, unloaded cells and every defence block of the pack (all five, any facing, full or gray) stay.
+	 * under it stays flat). Bedrock, unloaded cells and every defence block of the pack (all five, any facing, full or gray) stay, and so
+	 * does the block directly under each of them (a defence never floats over a hole). The treasure cell goes whatever stands on it.
 	 */
 	private hemisphere(t: Cell, radius: number): Cell[] {
 		const out: Cell[] = [{ x: t.x, y: t.y, z: t.z }];
@@ -481,6 +482,8 @@ export class MobAi {
 			const x = this.api.canonX(t.x + dx), y = t.y + dy, z = t.z + dz;
 			const id = this.api.block(x, y, z);
 			if (id < 0 || keep.has(id)) continue;
+			// The support of a kept defence (also one just outside the radius): the cell above holds one.
+			if (keep.has(this.api.block(x, y + 1, z))) continue;
 			const info = this.api.blockInfo(id);
 			if (info.solid && info.hardness > 0 && info.name !== 'bedrock') out.push({ x, y, z });
 		}

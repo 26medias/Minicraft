@@ -48,6 +48,9 @@ export const TREASURE_TEXT = {
 	pickedUpPlain: 'Treasure picked up.',
 } as const;
 
+/** The toast limit of a mod's toast (`api.toast` cuts at 120); the lost toast with its note follows it. */
+const TOAST_LIMIT = 120;
+
 /**
  * The one toast when a mod takes the treasure (spec B §4), after the block is back with the player: where it is and what to do, then the
  * optional `note` of `loseTreasure(..., { note })`. On the bar it says "on your bar"; in the bag it names the live key like `bagText`.
@@ -56,7 +59,7 @@ export function lostText(onBar: boolean, key: string, note?: string): string {
 	const base = onBar
 		? 'Your treasure fell! It is on your bar. Put it down again.'
 		: `Your treasure fell! It is in your bag. ${key === '' ? 'Open your bag' : `Open it with ${key}`} and put it on your bar.`;
-	return note === undefined || note === '' ? base : `${base} ${note}`;
+	return note === undefined || note === '' ? base : `${base} ${note}`.slice(0, TOAST_LIMIT);
 }
 
 /** The bag words, built from the live key of the inventory action (`inventoryKeyText`). With no key they still say where it is. */

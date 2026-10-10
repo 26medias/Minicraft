@@ -19,7 +19,7 @@
  * Seeds: `hash(first api.random() draw, sessions, wave number)`, so a wave differs per world and per session.
  */
 import type { BlockEdit, Cell, CraftKind, ModApi } from '../../../src/mods/types';
-import { DEFENCE_BLOCKS } from '../defences';
+import { DEFENCE_BLOCKS, defenceDefs } from '../defences';
 import { mobDefs, type MobDef } from '../mobs';
 import { GATE } from '../models';
 import { SOUND } from '../sounds';
@@ -38,9 +38,10 @@ export const STORAGE_KEY = 'director';
 export const WARN_TEXT = 'A wave is coming!';
 export const WAITING_TEXT = 'A wave is waiting at your treasure.';
 export const WON_TEXT = 'You beat the wave! Well done.';
-/** Said once, in the toast of the first won wave: from then on a big wave breaks blocks near the treasure (ruling B9). */
-export const BLAST_WARNING_TEXT = 'Be ready! A big wave can now break blocks near your treasure.';
-export const FIRST_DEFENCE_TEXT = 'Waves are coming! Put your turret next to your treasure.';
+/** Said once, in the toast of the first won wave: LATER (from wave `blastBreaksFromWave`) a big wave breaks blocks near the treasure (ruling B9). */
+export const BLAST_WARNING_TEXT = 'Be ready! Later, a big wave can break blocks near your treasure.';
+/** The first-defence toast names the block that was crafted ("turret" was wrong for a Pebble Shooter or a Pop Mine). */
+export const firstDefenceText = (label: string): string => `Waves are coming! Put your ${label} next to your treasure.`;
 export const GATE_COLOR = '#a050f0', TREASURE_COLOR = '#ffd24a';
 
 const STATES: readonly DirectorState[] = ['off', 'armed', 'idle', 'warn', 'active', 'won', 'lost'];
@@ -233,7 +234,8 @@ export class Director {
 		}
 		if (!this.flags.defenceToast) {
 			this.flags.defenceToast = true;
-			this.api.toast(0, FIRST_DEFENCE_TEXT);
+			const block = e.recipeId.slice('siege_'.length);
+			this.api.toast(0, firstDefenceText(defenceDefs(this.tuning).find((d) => d.block === block)?.label ?? 'defence'));
 			changed = true;
 		}
 		if (changed) this.persist();

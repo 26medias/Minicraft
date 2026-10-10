@@ -187,7 +187,7 @@ export const DEFAULT_TUNING: Tuning = {
 		crawler: { hp: 12, speed: 2.0, fromLevel: 2, weight: 5, height: 1 },
 	},
 	defences: {
-		pebble_shooter: { range: 12, coneDeg: 130, vertical: 2, damage: 3, shotSpeed: 13.5, rate: 60, ammo: 120 },
+		pebble_shooter: { range: 12, coneDeg: 150, vertical: 2, damage: 3, shotSpeed: 13.5, rate: 60, ammo: 120 },
 		berry_turret: { range: 10, damage: 2, shotSpeed: 16.5, rate: 50, ammo: 100 },
 		pop_mine: { radius: 2.5, damage: 20, ammo: 1 },
 		arc_cannon: { range: 16, damage: 6, splash: 2, arc: 4, shotSpeed: 10.5, rate: 15, ammo: 40 },

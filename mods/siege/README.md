@@ -28,4 +28,4 @@ the front looks toward -z. A `pivot` is a point in the same frame.
   A lost wave refills nothing. See `Defences.refill()` in `rules/defence-ai.ts`.
 - **The blast is a hemisphere** (the treasure's level and above) and never breaks a defence block of the pack.
 - **Line of sight** sees through the Treasure Block and the pack's own defence blocks. Walls and ground block it.
-- The **Pebble Shooter** fires inside a 130 degree cone each side of its facing, and its shot is drawn toward the mob.
+- The **Pebble Shooter** fires inside a 150 degree cone each side of its facing, and its shot is drawn toward the mob.

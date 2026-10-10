@@ -1102,7 +1102,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.rec.hud.has('probe:wave')).toBe(false);
 		});
 
-		it('loseTreasure with a note: the engine\'s one toast ends with the note (cut at 120 characters); no note, no extra text', () => {
+		it('loseTreasure with a note: the engine\'s one toast ends with the note (the whole toast is cut at 120 characters); no note, no extra text', () => {
 			const rig = makeRig(), api = rig.api();
 			const cell = { x: 264, y: 22, z: 264 };
 			rig.placeTreasure(cell.x, cell.y, cell.z);
@@ -1110,7 +1110,9 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.treasureToasts().at(-1)).toBe('Your treasure fell! It is on your bar. Put it down again. Next time it can break blocks near it.');
 			rig.placeTreasure(cell.x, cell.y, cell.z);
 			api.loseTreasure(0, [cell], { note: 'x'.repeat(300) });
-			expect(rig.treasureToasts().at(-1)).toBe(`Your treasure fell! It is on your bar. Put it down again. ${'x'.repeat(120)}`);
+			// The note is cut at 120 and the whole toast too (the toast limit): the base text is 57 characters, so 62 of the note fit.
+			const base = 'Your treasure fell! It is on your bar. Put it down again.';
+			expect(rig.treasureToasts().at(-1)).toBe(`${base} ${'x'.repeat(120 - base.length - 1)}`);
 			rig.placeTreasure(cell.x, cell.y, cell.z);
 			api.loseTreasure(0, [cell]);
 			expect(rig.treasureToasts().at(-1)).toBe('Your treasure fell! It is on your bar. Put it down again.');

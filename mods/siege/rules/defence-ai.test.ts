@@ -215,8 +215,8 @@ describe('the cone of the Pebble Shooter (yaw, +-vertical)', () => {
 		expect(fires(f, -160)).toBe(false);
 	});
 
-	it('the cone is wide: 130 degrees each side of the facing', () => {
-		expect(cone).toBe(130);
+	it('the cone is wide: 150 degrees each side of the facing', () => {
+		expect(cone).toBe(150);
 	});
 
 	it('the cone comes from the tuning: 10 degrees leaves a mob at 20 degrees alone, 35 shoots it', () => {

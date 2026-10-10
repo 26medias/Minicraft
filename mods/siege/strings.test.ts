@@ -3,7 +3,7 @@ import pack from './pack';
 import { defenceDefs } from './defences';
 import { mobDefs } from './mobs';
 import { DEFAULT_TUNING } from './tuning';
-import { BLAST_WARNING_TEXT, FIRST_DEFENCE_TEXT, WAITING_TEXT, WARN_TEXT, WON_TEXT } from './rules/director';
+import { BLAST_WARNING_TEXT, firstDefenceText, WAITING_TEXT, WARN_TEXT, WON_TEXT } from './rules/director';
 import { ATTACK_TEXT, SOFT_NOTE } from './rules/mobs-ai';
 
 /** Words a seven-year-old's screen must not hold (spec B section 9). */
@@ -31,7 +31,7 @@ function kidStrings(): string[] {
 		...mobDefs(DEFAULT_TUNING).flatMap((m) => [m.label, m.drop.label]),
 		...defenceDefs(DEFAULT_TUNING).map((d) => d.label),
 		// The words the rules show: the toasts and the HUD rows of the wave.
-		FIRST_DEFENCE_TEXT, BLAST_WARNING_TEXT, `${WON_TEXT} ${BLAST_WARNING_TEXT}`, WON_TEXT, WARN_TEXT, WAITING_TEXT, ATTACK_TEXT, SOFT_NOTE,
+		...defenceDefs(DEFAULT_TUNING).map((d) => firstDefenceText(d.label)), BLAST_WARNING_TEXT, `${WON_TEXT} ${BLAST_WARNING_TEXT}`, WON_TEXT, WARN_TEXT, WAITING_TEXT, ATTACK_TEXT, SOFT_NOTE,
 	];
 }
 
@@ -60,8 +60,16 @@ describe('the string lint (spec B section 9)', () => {
 	});
 
 	it('the words of the rules: the first-defence text says what to do, the win warning names the blast', () => {
-		expect(FIRST_DEFENCE_TEXT).toBe('Waves are coming! Put your turret next to your treasure.');
-		expect(BLAST_WARNING_TEXT).toBe('Be ready! A big wave can now break blocks near your treasure.');
+		// The playtest: the text said "turret" even when the child had crafted a Pebble Shooter or a Pop Mine. It names the block.
+		expect(firstDefenceText('Berry Turret')).toBe('Waves are coming! Put your Berry Turret next to your treasure.');
+		expect(firstDefenceText('Pebble Shooter')).toBe('Waves are coming! Put your Pebble Shooter next to your treasure.');
+		for (const d of defenceDefs(DEFAULT_TUNING)) {
+			expect(firstDefenceText(d.label).length, d.label).toBeLessThanOrEqual(120);
+			if (!/turret/i.test(d.label)) expect(firstDefenceText(d.label), d.label).not.toMatch(/turret/i);
+		}
+		// "now" was wrong: the blast starts at wave 3 (and after a win), so the first win says "later".
+		expect(BLAST_WARNING_TEXT).toBe('Be ready! Later, a big wave can break blocks near your treasure.');
+		expect(BLAST_WARNING_TEXT).not.toMatch(/\bnow\b/i);
 		expect(`${WON_TEXT} ${BLAST_WARNING_TEXT}`.length).toBeLessThanOrEqual(120);
 	});
 

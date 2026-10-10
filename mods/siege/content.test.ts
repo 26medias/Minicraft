@@ -216,7 +216,7 @@ describe('mobs.ts and defences.ts as data (spec B 5.2 and 5.3)', () => {
 	it('the defences are the table of 5.2 and each is a tracked block of the pack', () => {
 		const d = Object.fromEntries(defenceDefs(DEFAULT_TUNING).map((x) => [x.block, x]));
 		expect([...DEFENCE_BLOCKS].sort()).toEqual([...pack.trackedBlocks!].sort());
-		expect(d.pebble_shooter).toMatchObject({ trigger: { kind: 'sight', range: 12, coneDeg: 130, vertical: 2 }, aim: { kind: 'fixed' }, payload: { kind: 'projectile', damage: 3, speed: 13.5, look: 'pebble' }, rate: 60, ammo: 120 });
+		expect(d.pebble_shooter).toMatchObject({ trigger: { kind: 'sight', range: 12, coneDeg: 150, vertical: 2 }, aim: { kind: 'fixed' }, payload: { kind: 'projectile', damage: 3, speed: 13.5, look: 'pebble' }, rate: 60, ammo: 120 });
 		expect(d.berry_turret).toMatchObject({ trigger: { kind: 'distance', range: 10, needLine: false }, aim: { kind: 'auto' }, payload: { damage: 2, speed: 16.5, look: 'berry' }, rate: 50, ammo: 100 });
 		expect(d.pop_mine).toMatchObject({ trigger: { kind: 'touch' }, aim: { kind: 'none' }, payload: { kind: 'blast', radius: 2.5, damage: 20, selfDestruct: true }, rate: 0, ammo: 1 });
 		expect(d.arc_cannon).toMatchObject({ trigger: { kind: 'distance', range: 16, needLine: false }, aim: { kind: 'auto' }, payload: { damage: 6, splash: 2, arc: 4, look: 'ball' }, rate: 15, ammo: 40 });

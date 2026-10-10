@@ -242,14 +242,15 @@ describe('api.hud rows', () => {
 });
 
 describe('api.loseTreasure with a note', () => {
-	it('passes the note (cut at 120 characters) to the port; no note, no extra argument', () => {
+	it('passes the note (the whole toast is cut at 120 characters) to the port; no note, no extra argument', () => {
 		const { fake, api } = rig();
 		fake.placeTreasure(264, 22, 264);
 		expect(api().loseTreasure(0, [{ x: 264, y: 22, z: 264 }], { note: 'Next time it can break blocks near it.' })).toBe(true);
 		expect(fake.treasureToasts.at(-1)).toBe('Your treasure fell! It is on your bar. Put it down again. Next time it can break blocks near it.');
 		fake.placeTreasure(264, 22, 264);
 		api().loseTreasure(0, [{ x: 264, y: 22, z: 264 }], { note: 'x'.repeat(300) });
-		expect(fake.treasureToasts.at(-1)).toBe(`Your treasure fell! It is on your bar. Put it down again. ${'x'.repeat(120)}`);
+		// The note is cut at 120, and so is the whole toast (the toast limit): the 57-character base leaves 62 for the note.
+		expect(fake.treasureToasts.at(-1)).toBe(`Your treasure fell! It is on your bar. Put it down again. ${'x'.repeat(62)}`);
 		fake.placeTreasure(264, 22, 264);
 		api().loseTreasure(0, [{ x: 264, y: 22, z: 264 }]);
 		expect(fake.treasureToasts.at(-1)).toBe('Your treasure fell! It is on your bar. Put it down again.');

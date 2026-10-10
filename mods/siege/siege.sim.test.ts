@@ -372,7 +372,7 @@ function levelShooter(s: Sim, x: number, z: number, facing: Facing): void {
 }
 
 describe('a lone Pebble Shooter two blocks from the treasure, put down any of the four ways', () => {
-	// The playtest: a child puts it down as it comes and it did nothing (cone 35). With the wide cone (130 degrees each side) the
+	// The playtest: a child puts it down as it comes and it did nothing (cone 35). With the wide cone (150 degrees each side) the
 	// four ways are lost only when the lane is right behind the way it points, so at least 3 of the 4 facings win. The lane is the
 	// gate's bearing; each of the four worlds (sessions 0 to 3) has another one. `side` 1: on the gate side of the treasure; -1: on
 	// the far side, with the treasure block between the shooter and the mobs (the line of sight sees through it).
@@ -521,6 +521,9 @@ describe('the crater (spec 7, ruling B9)', () => {
 		const gray = variantId(BLOCK_BY_NAME['berry_turret'].id, 1, true);
 		const empty: Cell = { x: T.x + 2, y: T.y, z: T.z + 2 };
 		s.fake.edit(empty.x, empty.y, empty.z, gray, 'place');
+		// A second gray turret perched on top of the wall: the wall block under it must survive the blast (a defence never floats over a hole).
+		const perch: Cell = { x: T.x - 2, y: T.y + 3, z: T.z }, support: Cell = { x: perch.x, y: perch.y - 1, z: perch.z };
+		s.fake.edit(perch.x, perch.y, perch.z, gray, 'place');
 		const read = () => {
 			const out = new Map<string, number>();
 			for (let x = -3; x <= 3; x++) for (let y = -3; y <= 3; y++) for (let z = -3; z <= 3; z++) out.set(`${x},${y},${z}`, s.fake.cell(T.x + x, T.y + y, T.z + z));
@@ -533,7 +536,11 @@ describe('the crater (spec 7, ruling B9)', () => {
 		const gone = [...before3].filter(([k, b]) => after3.get(k) !== b).map(([k]) => k);
 		console.log(`sim (d): the wave-3 fall removed ${gone.length} of ${solid3} solid cells in the 7x7x7 cube`);
 		// The base above the ground went, all of it that the blast reaches (a wall cell is at most 2.83 blocks from the treasure).
+		expect(s.fake.cell(perch.x, perch.y, perch.z)).toBe(gray);
+		expect(Math.hypot(support.x - T.x, support.y - T.y, support.z - T.z), 'the support is inside the blast').toBeLessThanOrEqual(3);
+		expect(s.fake.cell(support.x, support.y, support.z), 'the block under the perched turret stays').toBe(wall);
 		for (const c of base) {
+			if (c.x === support.x && c.y === support.y && c.z === support.z) continue;
 			const inside = Math.hypot(c.x - T.x, c.y - T.y, c.z - T.z) <= 3;
 			expect(s.fake.cell(c.x, c.y, c.z), `base cell ${c.x - T.x},${c.y - T.y},${c.z - T.z}`).toBe(inside ? 0 : wall);   // beyond 3 blocks it stays
 		}

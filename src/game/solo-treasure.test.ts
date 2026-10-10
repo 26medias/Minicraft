@@ -71,6 +71,15 @@ describe('inventoryKeyText: the live binding of the inventory action', () => {
 });
 
 describe('lostText: the one toast when a mod takes the treasure (spec B §4)', () => {
+	it('the whole toast with a note is cut at the toast limit of 120 characters', () => {
+		// Catches a long note (or a long key name in the bag text) running past what a toast shows.
+		const long = lostText(true, 'I', 'x'.repeat(300));
+		expect(long).toHaveLength(120);
+		expect(long.startsWith('Your treasure fell! It is on your bar. Put it down again. x')).toBe(true);
+		expect(lostText(false, 'Shift+Tab', 'Next time it can break blocks near it.').length).toBeLessThanOrEqual(120);
+		expect(lostText(true, 'I', 'Next time it can break blocks near it.')).toBe('Your treasure fell! It is on your bar. Put it down again. Next time it can break blocks near it.');
+	});
+
 	it('on the bar it says so; in the bag it names the live key; unbound it still says where', () => {
 		expect(lostText(true, 'I')).toBe('Your treasure fell! It is on your bar. Put it down again.');
 		expect(lostText(false, 'B')).toBe('Your treasure fell! It is in your bag. Open it with B and put it on your bar.');

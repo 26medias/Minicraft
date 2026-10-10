@@ -664,6 +664,23 @@ describe('the treasure falls (ruling B9)', () => {
 		expect(r.fake.treasureToasts).toHaveLength(1);
 	});
 
+	it('the blast keeps the block under each kept defence, so a defence never floats over a hole (the treasure cell itself must go)', () => {
+		// The playtest: a turret on a block of the hemisphere was left in the air over the crater.
+		const { r, t } = rock();
+		const turret = r.api.idOf('berry_turret'), shooter = r.api.idOf('pebble_shooter');
+		const kept: [number, number, number, number][] = [[-2, 2, 0, turret], [1, 1, 1, shooter], [0, 1, 0, turret], [2, 4, 0, shooter]]; // the last stands outside the radius, on the edge of the hemisphere
+		for (const [dx, dy, dz, b] of kept) r.fake.world.setBlock(t.x + dx, t.y + dy, t.z + dz, b);
+		const { before, after } = fall(r, t, 3, 1);
+		for (const [dx, dy, dz, b] of kept) {
+			expect(r.fake.cell(t.x + dx, t.y + dy, t.z + dz), `defence ${dx},${dy},${dz}`).toBe(b);
+			if (dx === 0 && dy === 1 && dz === 0) continue; // on top of the treasure: its support is the treasure cell, which falls
+			const k = `${dx},${dy - 1},${dz}`;
+			expect(before.get(k), `support ${k} was a block`).not.toBe(0);
+			expect(after.get(k), `support ${k} is still there`).toBe(before.get(k));
+		}
+		expect(changed(before, after).length).toBeGreaterThan(10); // the rest of the hemisphere still goes
+	});
+
 	it('a defence outside the blast, and a hard fall with no defence near, are as before', () => {
 		const { r, t } = rock();
 		const turret = r.api.idOf('berry_turret');

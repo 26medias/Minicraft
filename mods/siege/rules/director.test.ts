@@ -7,7 +7,7 @@ import { GATE } from '../models';
 import { SOUND } from '../sounds';
 import { Cells } from './cells';
 import {
-	BLAST_WARNING_TEXT, FIRST_DEFENCE_TEXT, GATE_COLOR, WAITING_TEXT, WARN_TEXT, WON_TEXT, parseRecord,
+	BLAST_WARNING_TEXT, GATE_COLOR, firstDefenceText, WAITING_TEXT, WARN_TEXT, WON_TEXT, parseRecord,
 } from './director';
 import { GOLD, WHITE } from './rows';
 import { armedRecord, fastTuning, killAll, makeRig, T0, type Rig } from './rig.test';
@@ -143,7 +143,7 @@ describe('states and transitions', () => {
 	it('the first defence craft shows its toast once, writes the flags, and a later craft adds nothing', () => {
 		const r = makeRig({ tuning: fastTuning(), director: { v: 1, state: 'off', wave: 0, sessions: 0, flags: { won: 0, crafted: false, defenceToast: false } }, chunks: 'near' });
 		r.fake.notifyCraft(0, 'siege_berry_turret', 'block');
-		expect(r.fake.out.toasts.map((t) => t.text)).toEqual([FIRST_DEFENCE_TEXT]);
+		expect(r.fake.out.toasts.map((t) => t.text)).toEqual([firstDefenceText('Berry Turret')]);
 		expect(stored(r)).toMatchObject({ flags: { crafted: true, defenceToast: true } });
 		const dirty = r.fake.out.dirty;
 		r.fake.notifyCraft(0, 'siege_pebble_shooter', 'block');
@@ -151,6 +151,16 @@ describe('states and transitions', () => {
 		expect(r.fake.out.dirty).toBe(dirty);
 		r.fake.notifyCraft(0, 'siege_unknown', 'block'); // not a defence recipe
 		expect(r.fake.out.toasts).toHaveLength(1);
+	});
+
+	it('the first-defence toast names the block that was crafted (a Pebble Shooter is not a turret)', () => {
+		const mk = () => makeRig({ tuning: fastTuning(), director: { v: 1, state: 'off', wave: 0, sessions: 0, flags: { won: 0, crafted: false, defenceToast: false } }, chunks: 'near' });
+		const a = mk();
+		a.fake.notifyCraft(0, 'siege_pebble_shooter', 'block');
+		expect(a.fake.out.toasts.map((t) => t.text)).toEqual(['Waves are coming! Put your Pebble Shooter next to your treasure.']);
+		const b = mk();
+		b.fake.notifyCraft(0, 'siege_pop_mine', 'block');
+		expect(b.fake.out.toasts.map((t) => t.text)).toEqual(['Waves are coming! Put your Pop Mine next to your treasure.']);
 	});
 
 	it('research level 0 starts nothing: the countdown ends and the siege waits for the first research', () => {

@@ -63,13 +63,14 @@ import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
 import { playerSave, resolvePlayerExtras } from './game/player-extras';
 import { shouldHandleKey, buildKeyToAction, sneakKeyChange, actionForKey, rotateKeyAction, needsRotateHint } from './game/input-gate';
-import { hasFacingBlocks } from './mods/registry';
+import { ACTIVE_PACKS, hasFacingBlocks } from './mods/registry';
 import { isMultiBlock, nextOwnedTier } from './game/tools';
 import { isHandEdit } from './game/hand-edit';
 import type { MenuAction } from './ui/menu';
 import { escapeAction, shouldOpenOnUnlock, type PauseState } from './game/pause-model';
 import { controlRows } from './ui/controls-model';
 import { PauseMenu } from './ui/pause-menu';
+import { buildModsPanel, createCraftView, packGateAllows, paintTile, switchPack } from './ui/mods-panel';
 import { clampDuration } from './game/session-policy';
 import { beginSolo, boot, clearAutojoin, failRejoin, setAutojoin, type AutojoinArgs } from './game/boot';
 import { onFatalClose, type FatalDeps } from './game/mp-exit';
@@ -77,7 +78,7 @@ import { Reconnector } from './game/mp-reconnect';
 import { LeavingCountdown, leavingText } from './game/leaving';
 import { resolveMpSpawn } from './game/mp-spawn';
 import { safeSpawn, surfaceFinder } from './game/kingdom-exit';
-import { createSoloTreasure, inventoryKeyText, treasureGrant } from './game/treasure-grant';
+import { createSoloTreasure, inventoryKeyText, treasureGrant, treasurePackOn } from './game/treasure-grant';
 import { tntKey } from './game/tnt';
 import { MpClient } from './net/mp-client';
 import { GeotagStore } from './net/geotags';
@@ -559,6 +560,8 @@ async function main() {
 		};
 		// Multiplayer: no recipe for a block the server would reject (spec §5 catalogMax).
 		const recipes = mp ? catalogRecipes(RECIPES, mp.welcome.catalogMax) : RECIPES;
+		/** The recipes the Craft button resolves: the core ones plus those of the packs on in this world (refreshPacks keeps it right). */
+		const craftView = createCraftView(recipes, ACTIVE_PACKS);
 		const inventory = new Inventory(app, atlas, blocks, recipes);
 		/** Every HUD + I-screen view of hotbar, counts and tools. Call after ANY change to them. */
 		const syncHotbar = (flashSlot?: number) => {
@@ -676,7 +679,7 @@ async function main() {
 		};
 		// The Craft button (spec §9). applyCraft owns the rules and the markDirty; here: sound, refresh.
 		inventory.onCraft = (recipeId) => {
-			const recipe = recipes.find((r) => r.id === recipeId);
+			const recipe = craftView.recipe(recipeId);
 			if (!recipe) return false;
 			const out = applyCraft(player, recipe, mustMine, () => autosave.markDirty());
 			if (!out.ok) return false;
@@ -997,6 +1000,36 @@ async function main() {
 		if (soloTreasure) {
 			loop.onTreasure = (ev) => soloTreasure.onEvent(ev);
 			soloTreasure.grant(); // at load: a world with a pack on and no treasure yet gets one (the Mods panel calls grant at switch-on)
+		}
+		// Mod system spec §4, §5, §9: the Craft screen shows the recipes, tabs and rows of the packs that are on in THIS world (none in
+		// multiplayer, ruling A2). Run at load and after every switch of the Mods panel. With no pack compiled in (production today) the
+		// inventory is left exactly as it was built.
+		const refreshPacks = () => {
+			const set = craftView.set(modHost?.enabledPacks() ?? []);
+			inventory.setPacks(blocks, set.recipes, set.tabs, set.isPackOn);
+		};
+		if (ACTIVE_PACKS.length > 0) refreshPacks();
+		if (modHost) {
+			// The Mods panel in the Esc menu (spec §9). Switching on records the pack, starts it, grants the treasure once, and rebuilds
+			// the Craft screen; switching off stops it and removes only its recipes, tabs and rows (blocks, counts and the treasure stay).
+			const setPackOn = (name: string, on: boolean) => switchPack({ setPackEnabled: (n, o) => modHost.setPackEnabled(n, o), grant: soloTreasure ? () => soloTreasure.grant() : null, refresh: refreshPacks }, name, on);
+			pauseMenu.modsPanel = (card) => buildModsPanel(card, {
+				packs: ACTIVE_PACKS,
+				enabled: () => modsStore.enabled(),
+				setPackOn,
+				treasure: () => ({
+					packOn: soloTreasure !== null && treasurePackOn(modHost.enabledPacks()),
+					treasure: player.treasure,
+					onBar: player.hotbar.includes(TREASURE_ID),
+					inBag: countOf(player.inventory, BLOCKS[TREASURE_ID].name) >= 1,
+					key: inventoryKeyText(opts.keybindings, hasFacingBlocks()),
+				}),
+				gate: () => packGateAllows(apiUrl, (url, init) => fetch(url, init)),
+				paintPicture: (el, blockName) => {
+					const id = BLOCK_BY_NAME[blockName]?.id;
+					paintTile(el, atlas, id === undefined ? null : atlas.tileRect(id, 'nz'), 40);
+				},
+			});
 		}
 		loop.setGraphics(getGraphicsSettings());
 		onGraphicsSettings((g) => loop.setGraphics(g));

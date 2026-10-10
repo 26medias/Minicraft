@@ -1,6 +1,27 @@
 import type { ControlLine } from './controls-model';
 import { buildAudioPanel } from './audio-panel';
 import { buildGraphicsPanel } from './graphics-panel';
+import { ACTIVE_PACKS } from '../mods/registry';
+
+export type PauseMenuButton = { id: string; text: string; disabled: boolean };
+export type PauseMenuLink = { id: string; text: string; href: string };
+
+/**
+ * The Esc menu's items for solo play, as a pure function of "is any pack compiled in" (mod system ruling A8, spec §10). With no pack
+ * it is exactly what the Playwright capture in `src/mods/nopack.golden.json` holds (no "Mods"); with packs a Mods entry follows Graphics.
+ * Multiplayer's extras (Leave this kingdom, the voice switch) are placed by `PauseMenu.render`, not here.
+ */
+export function pauseMenuItems(hasPacks: boolean): { buttons: PauseMenuButton[]; links: PauseMenuLink[] } {
+	const buttons: PauseMenuButton[] = [
+		{ id: 'pause-resume', text: 'Return to Game', disabled: false },
+		{ id: 'pause-controls', text: 'Controls', disabled: false },
+		{ id: 'pause-audio', text: 'Audio', disabled: false },
+		{ id: 'pause-graphics', text: 'Graphics', disabled: false },
+	];
+	if (hasPacks) buttons.push({ id: 'pause-mods', text: 'Mods', disabled: false });
+	buttons.push({ id: 'pause-quit', text: 'Quit to Menu', disabled: false });
+	return { buttons, links: [{ id: 'pause-credits', text: 'Texture credits', href: 'CREDITS.txt' }] };
+}
 
 /**
  * The Esc menu over the running game (pause menu spec §3.3–§3.5): one .menu-card, like the main
@@ -10,7 +31,7 @@ import { buildGraphicsPanel } from './graphics-panel';
 export class PauseMenu {
 	private root: HTMLDivElement;
 	private title = '';
-	private view: 'card' | 'controls' | 'audio' | 'graphics' = 'card';
+	private view: 'card' | 'controls' | 'audio' | 'graphics' | 'mods' = 'card';
 	private quitting = false;
 	onResume: (() => void) | null = null;
 	onQuit: (() => void) | null = null;
@@ -24,6 +45,11 @@ export class PauseMenu {
 	leaveKingdomItem: (() => boolean) | null = null;
 	/** "Leave this kingdom": main.ts puts the player just outside the box and closes the menu. */
 	onLeaveKingdom: (() => void) | null = null;
+	/**
+	 * Solo with a pack host: draws the Mods panel into the card (mods-panel.ts). null in multiplayer and wherever there is no host, which
+	 * leaves the Mods entry out. The entry also needs a compiled pack (`pauseMenuItems(hasPacks)`).
+	 */
+	modsPanel: ((card: HTMLElement) => void) | null = null;
 
 	constructor(container: HTMLElement, private rows: () => ControlLine[]) {
 		this.root = document.createElement('div');
@@ -36,7 +62,7 @@ export class PauseMenu {
 		return !this.root.classList.contains('hidden');
 	}
 
-	/** A sub-view (Controls, Audio or Graphics) is up: Esc goes back to the card, not to the game. */
+	/** A sub-view (Controls, Audio, Graphics or Mods) is up: Esc goes back to the card, not to the game. */
 	get controlsShown(): boolean {
 		return this.isOpen && this.view !== 'card';
 	}
@@ -80,6 +106,12 @@ export class PauseMenu {
 		this.root.querySelector<HTMLInputElement>('#graphics-tufts')?.focus();
 	}
 
+	showMods(): void {
+		this.view = 'mods';
+		this.render();
+		this.root.querySelector<HTMLButtonElement>('#pause-back')?.focus();
+	}
+
 	setQuitting(): void {
 		this.quitting = true;
 		this.view = 'card';
@@ -94,6 +126,18 @@ export class PauseMenu {
 		b.disabled = this.quitting;
 		b.onclick = onClick;
 		parent.appendChild(b);
+	}
+
+	/** Multiplayer only: the "Talk to friends" switch, just above Quit to Menu. */
+	private voiceButton(card: HTMLElement): void {
+		const voice = this.voiceItem?.();
+		if (!voice) return;
+		this.button(card, 'pause-voice', voice.label, () => {
+			this.onVoiceToggle?.();
+			this.render();
+			this.root.querySelector<HTMLButtonElement>('#pause-voice')?.focus();
+		});
+		if (voice.disabled) card.querySelector<HTMLButtonElement>('#pause-voice')!.disabled = true;
 	}
 
 	private render(): void {
@@ -126,23 +170,27 @@ export class PauseMenu {
 			h.textContent = 'Graphics';
 			buildGraphicsPanel(card);
 			this.button(card, 'pause-back', 'Back', () => this.showCard(), 'menu-back');
+		} else if (this.view === 'mods') {
+			h.textContent = 'Mods';
+			this.modsPanel?.(card);
+			this.button(card, 'pause-back', 'Back', () => this.showCard(), 'menu-back');
 		} else {
 			h.textContent = this.title;
-			this.button(card, 'pause-resume', 'Return to Game', () => this.onResume?.(), 'home-button');
-			if (this.leaveKingdomItem?.()) this.button(card, 'pause-leave-kingdom', 'Leave this kingdom', () => this.onLeaveKingdom?.());
-			this.button(card, 'pause-controls', 'Controls', () => this.showControls());
-			this.button(card, 'pause-audio', 'Audio', () => this.showAudio());
-			this.button(card, 'pause-graphics', 'Graphics', () => this.showGraphics());
-			const voice = this.voiceItem?.();
-			if (voice) {
-				this.button(card, 'pause-voice', voice.label, () => {
-					this.onVoiceToggle?.();
-					this.render();
-					this.root.querySelector<HTMLButtonElement>('#pause-voice')?.focus();
-				});
-				if (voice.disabled) card.querySelector<HTMLButtonElement>('#pause-voice')!.disabled = true;
+			const actions: Record<string, () => void> = {
+				'pause-resume': () => this.onResume?.(),
+				'pause-controls': () => this.showControls(),
+				'pause-audio': () => this.showAudio(),
+				'pause-graphics': () => this.showGraphics(),
+				'pause-mods': () => this.showMods(),
+				'pause-quit': () => this.onQuit?.(),
+			};
+			for (const item of pauseMenuItems(ACTIVE_PACKS.length > 0 && this.modsPanel !== null).buttons) {
+				if (item.id === 'pause-quit') this.voiceButton(card);
+				const text = item.id === 'pause-quit' && this.quitting ? 'Saving…' : item.text;
+				const className = item.id === 'pause-resume' ? 'home-button' : item.id === 'pause-quit' ? 'pause-quit' : undefined;
+				this.button(card, item.id, text, actions[item.id], className);
+				if (item.id === 'pause-resume' && this.leaveKingdomItem?.()) this.button(card, 'pause-leave-kingdom', 'Leave this kingdom', () => this.onLeaveKingdom?.());
 			}
-			this.button(card, 'pause-quit', this.quitting ? 'Saving…' : 'Quit to Menu', () => this.onQuit?.(), 'pause-quit');
 			if (!this.quitting) {
 				const credits = document.createElement('a');
 				credits.id = 'pause-credits';

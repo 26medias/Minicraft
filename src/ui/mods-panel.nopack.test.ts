@@ -28,8 +28,8 @@ describe('no-pack parity: the Esc menu', () => {
 		expect(ACTIVE_PACKS).toHaveLength(0);
 	});
 
-	it('pauseMenuItems(ACTIVE_PACKS.length > 0) is the golden', () => {
-		const items = pauseMenuItems(ACTIVE_PACKS.length > 0);
+	it('pauseMenuItems(ACTIVE_PACKS) is the golden', () => {
+		const items = pauseMenuItems(ACTIVE_PACKS);
 		expect(items.buttons).toEqual(golden.pauseMenuItems.buttons);
 		expect(items.links).toEqual(golden.pauseMenuItems.links);
 	});

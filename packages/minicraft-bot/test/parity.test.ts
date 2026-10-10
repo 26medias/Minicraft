@@ -6,6 +6,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PKG_ROOT } from '../vite.config';
+import { CRAFTED_ONLY as CORE_CRAFTED_ONLY } from '../../../src/data/crafting.data';
+import { SHIPPED_ALL } from '../../../src/mods/shipped';
 
 type Sdk = typeof import('../src/index');
 
@@ -71,10 +73,14 @@ describe('worldgen parity through dist/index.js', () => {
 		expect(sdk.blockNames()).toContain('stone');
 	});
 
-	it('the bundle (no pack) lists the core names and the 10 core crafted-only names, and takes a catalog max', async () => {
+	it('the bundle (shipped packs, no test pack) lists the core names, the 10 core crafted-only names then the shipped packs\' rows, and takes a catalog max', async () => {
 		// Catches CRAFTED_ONLY or blockNames losing the registry in the bundle, or the define letting the test pack in.
+		// CRAFTED_ONLY is computed from core + packs: the core 10 first, then the crafted-only rows of every shipped pack (derived, not typed).
 		const sdk = await loadDist();
-		expect(sdk.CRAFTED_ONLY).toHaveLength(10);
+		expect(sdk.CRAFTED_ONLY.slice(0, 10)).toEqual([...CORE_CRAFTED_ONLY]);
+		expect(CORE_CRAFTED_ONLY).toHaveLength(10);
+		expect(new Set(sdk.CRAFTED_ONLY.slice(10))).toEqual(new Set(SHIPPED_ALL.flatMap((p) => p.blocks.filter((b) => b.craftedOnly).map((b) => b.name))));
+		expect(sdk.CRAFTED_ONLY.slice(10).length).toBeGreaterThan(0);
 		expect(sdk.CRAFTED_ONLY).toContain('big_tnt');
 		expect(sdk.blockNames(sdk.CORE_CATALOG_MAX)).toEqual(sdk.blockNames());
 		expect(sdk.blockNames(5)).not.toContain('lamp');

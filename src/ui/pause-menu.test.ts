@@ -1,7 +1,7 @@
 // Mod system S8.4: the Esc menu's items are a pure function of "are packs compiled in" (ruling A8). With none the items equal the
 // Playwright-captured golden; with packs a "Mods" entry follows Graphics. The DOM class uses the same function (fake DOM below).
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
-import { PauseMenu, pauseMenuItems } from './pause-menu';
+import { modsEntryName, PauseMenu, pauseMenuItems } from './pause-menu';
 import { FakeEl, installFakeDom } from './fake-dom.test-utils';
 import golden from '../mods/nopack.golden.json';
 
@@ -30,31 +30,45 @@ function renderCard(setup: (m: PauseMenu) => void = () => {}) {
 	return { menu, card, buttons: card.find((e) => e.tag === 'button').map((b) => b.id), links: card.find((e) => e.tag === 'a').map((a) => a.id) };
 }
 
+const ONE = [{ label: 'Treasure Siege' }];
+const TWO = [{ label: 'Treasure Siege' }, { label: 'Probe' }];
+
 describe('pauseMenuItems (pure)', () => {
 	it('with no pack it is the golden: five buttons, one link, no Mods', () => {
-		const items = pauseMenuItems(false);
+		const items = pauseMenuItems([]);
 		expect(items.buttons).toEqual(golden.pauseMenuItems.buttons);
 		expect(items.links).toEqual(golden.pauseMenuItems.links);
 		expect(items.buttons.some((b) => /mods/i.test(b.text) || b.id === 'pause-mods')).toBe(false);
 	});
 
-	it('with packs it is the golden plus a Mods entry right after Graphics', () => {
-		const items = pauseMenuItems(true);
+	it('with two packs it is the golden plus a "Mods" entry right after Graphics', () => {
+		const items = pauseMenuItems(TWO);
 		expect(items.buttons.map((b) => b.id)).toEqual(['pause-resume', 'pause-controls', 'pause-audio', 'pause-graphics', 'pause-mods', 'pause-quit']);
 		expect(items.buttons.find((b) => b.id === 'pause-mods')).toEqual({ id: 'pause-mods', text: 'Mods', disabled: false });
 		expect(items.buttons.filter((b) => b.id !== 'pause-mods')).toEqual(golden.pauseMenuItems.buttons);
 		expect(items.links).toEqual(golden.pauseMenuItems.links);
 	});
 
+	it('with exactly one pack the entry is named after the pack and keeps the id pause-mods (siege B10)', () => {
+		// Catches the name hard-coded as "Mods" (the kid would see a word he does not know) or the id renamed (the e2e and the golden use it).
+		const items = pauseMenuItems(ONE);
+		expect(items.buttons.find((b) => b.id === 'pause-mods')).toEqual({ id: 'pause-mods', text: 'Treasure Siege', disabled: false });
+		expect(items.buttons.map((b) => b.id)).toEqual(['pause-resume', 'pause-controls', 'pause-audio', 'pause-graphics', 'pause-mods', 'pause-quit']);
+		expect(items.buttons.filter((b) => b.id !== 'pause-mods')).toEqual(golden.pauseMenuItems.buttons);
+		expect(modsEntryName(ONE)).toBe('Treasure Siege');
+		expect(modsEntryName(TWO)).toBe('Mods');
+		expect(modsEntryName([])).toBe('Mods');
+	});
+
 	it('a call does not share state with the next one', () => {
-		pauseMenuItems(true).buttons.pop();
-		expect(pauseMenuItems(true).buttons).toHaveLength(6);
-		expect(pauseMenuItems(false).buttons).toHaveLength(5);
+		pauseMenuItems(TWO).buttons.pop();
+		expect(pauseMenuItems(TWO).buttons).toHaveLength(6);
+		expect(pauseMenuItems([]).buttons).toHaveLength(5);
 	});
 });
 
 describe('PauseMenu draws the items of pauseMenuItems', () => {
-	it('solo with the Mods panel wired (a pack is compiled in the root project): Mods sits after Graphics', () => {
+	it('solo with the Mods panel wired (two packs are compiled in the root project): Mods sits after Graphics', () => {
 		const { buttons } = renderCard((m) => { m.modsPanel = () => {}; });
 		expect(buttons).toEqual(['pause-resume', 'pause-controls', 'pause-audio', 'pause-graphics', 'pause-mods', 'pause-quit']);
 	});

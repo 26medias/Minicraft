@@ -6,23 +6,23 @@ import { siegeRules } from './rules';
 import { atlasMargin, checkPack, checkPacks, defaultContext } from '../../src/mods/check';
 import { PENDING_PACKS } from '../../src/mods/pending';
 import { ACTIVE_PACKS, packBlocks, packRecipes } from '../../src/mods/registry';
-import { SHIPPED_PACKS } from '../../src/mods/shipped';
+import { SHIPPED_ALL } from '../../src/mods/shipped';
 import { definePack } from '../../src/mods/types';
 
 const ctx = defaultContext();
 const json = (f: string): Record<string, number> => JSON.parse(readFileSync(`mods/siege/${f}`, 'utf8'));
 
 describe('the siege pack (spec B section 5)', () => {
-	it('is the pack named siege: label, blurb, ids inside the shipped range, treasure on, pending and not shipped', () => {
-		// Catches a pack that lost its name, its blurb, its range or the pending mechanism (B5 alone moves it to shipped).
+	it('is the pack named siege: label, blurb, ids inside the shipped range, treasure on, shipped and not pending', () => {
+		// Catches a pack that lost its name, its blurb, its range or its place in the shipped list (B5.2 moved it from pending to shipped).
 		expect(pack.name).toBe('siege');
 		expect(pack.label).toBe('Treasure Siege');
 		expect(pack.blurb).toBe('Monsters walk to your Treasure Block. Build things that pop them.');
 		expect(pack.idRange[0]).toBeGreaterThanOrEqual(1100);
 		expect(pack.idRange[1]).toBeLessThanOrEqual(64999);
 		expect(pack.usesTreasure).toBe(true);
-		expect(PENDING_PACKS).toContain(pack);
-		expect(SHIPPED_PACKS).not.toContain(pack);
+		expect(SHIPPED_ALL).toContain(pack);
+		expect(PENDING_PACKS).not.toContain(pack);
 		expect(ACTIVE_PACKS).toContain(pack);
 	});
 

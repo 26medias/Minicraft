@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { checkDist, checkShipped, pendingNeedles, tileNames } from '../../scripts/check-dist';
 import { PENDING_PACKS } from './pending';
+import { SHIPPED_ALL } from './shipped';
 import type { PackDef } from './types';
 
 const made: string[] = [];
@@ -89,9 +90,15 @@ describe('check-dist (spec §3.1)', () => {
 	const runIn = (cwd: string, ...args: string[]) => spawnSync(resolve('node_modules/.bin/tsx'), [resolve('scripts/check-dist.ts'), ...args], { cwd, encoding: 'utf8' });
 	const siteWith = (dist: string): string => { const cwd = temp('cwd'); symlinkSync(dist, join(cwd, 'dist')); return cwd; };
 
+	/** What a good site folder holds for the shipped packs: every tile as an atlas key and every label in a bundle (nothing when none ships). */
+	const goodSite = (dir: string): void => {
+		writeFileSync(join(dir, 'a.js'), `const x = "shooter"; const labels = ${JSON.stringify(SHIPPED_ALL.map((p) => p.label))};`);
+		writeFileSync(join(dir, 'atlas.json'), JSON.stringify({ tiles: Object.fromEntries(SHIPPED_ALL.flatMap((p) => Object.keys(p.derivedTextures)).map((t) => [t, {}])) }));
+	};
+
 	it('--site-only checks dist/ alone (the postbuild step); with no flag the SDK dist is required too and a missing one fails closed', () => {
 		const clean = temp('site-clean');
-		writeFileSync(join(clean, 'a.js'), 'const x = "shooter";');
+		goodSite(clean);
 		const cwd = siteWith(clean);
 		const site = runIn(cwd, '--site-only');
 		expect(site.status, site.stderr).toBe(0);
@@ -99,6 +106,27 @@ describe('check-dist (spec §3.1)', () => {
 		const both = runIn(cwd);
 		expect(both.status).toBe(1);
 		expect(both.stderr).toMatch(/packages\/minicraft-bot\/dist: does not exist/);
+	});
+
+	it('--site-only fails when a shipped pack\'s tile or label is missing from dist/ (the positive check), and passes when all are there', () => {
+		// Catches a site built from the wrong tree (siege not shipped) or deployed with an old atlas: the CLI must say which.
+		expect(SHIPPED_ALL.length, 'a pack ships').toBeGreaterThan(0);
+		const label = SHIPPED_ALL[0].label, tile = Object.keys(SHIPPED_ALL[0].derivedTextures)[0];
+		const noTile = temp('site-no-tile');
+		goodSite(noTile);
+		writeFileSync(join(noTile, 'atlas.json'), '{"tiles":{}}');
+		const r1 = runIn(siteWith(noTile), '--site-only');
+		expect(r1.status).toBe(1);
+		expect(r1.stderr).toContain(`has no tile "${tile}"`);
+		const noLabel = temp('site-no-label');
+		goodSite(noLabel);
+		writeFileSync(join(noLabel, 'a.js'), 'const x = "shooter";');
+		const r2 = runIn(siteWith(noLabel), '--site-only');
+		expect(r2.status).toBe(1);
+		expect(r2.stderr).toContain(`does not hold the label "${label}"`);
+		const good = temp('site-good');
+		goodSite(good);
+		expect(runIn(siteWith(good), '--site-only').status).toBe(0);
 	});
 
 	it('--site-only still fails on a dirty dist/ and when dist/ is missing', () => {

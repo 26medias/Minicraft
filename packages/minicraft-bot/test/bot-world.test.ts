@@ -10,6 +10,7 @@ import { spawnV3 } from '../../../src/engine/world/v3/spawn';
 import { AIR, BLOCKS, BLOCK_BY_NAME, isLiquid, isSolid } from '../../../src/data/blocks.data';
 import { colorToInt, type EditMsg, type EditOut, type Op } from '../../../src/net/protocol';
 import { SEED, snapshot, welcome } from './fixtures';
+import golden from '../../../src/mods/nopack.golden.json';
 
 const STONE = BLOCK_BY_NAME['stone'].id;
 const DIRT = BLOCK_BY_NAME['dirt'].id;
@@ -244,10 +245,11 @@ describe('blockNames', () => {
 		expect(names).toContain('stone');
 		expect(names).toContain('lamp');
 		expect(names.some((n) => n.startsWith('retired_'))).toBe(false);
-		// The SDK suites run with no pack, so no block is a variant or item-only here: the count is the non-retired count.
-		// With a pack compiled in the count is smaller; that case is src/mods/sdk-names.test.ts (root project).
+		// The shipped packs sit above CORE_CATALOG_MAX (siege ships since B5), so the default list is the CORE count: no variant and no
+		// item-only block is in it. The pack rows are listed only for a bigger catalog max (src/mods/sdk-names.test.ts, root project).
 		expect(names.length).toBe(BLOCKS.filter((b) => !b.retired && b.id <= CORE_CATALOG_MAX && b.variantOf === undefined).length);
-		expect(names.length).toBe(BLOCKS.filter((b) => !b.retired).length);
+		expect(names.length).toBe(BLOCKS.filter((b) => !b.retired && b.id <= CORE_CATALOG_MAX).length);
+		expect(names).toEqual(golden.blockNames);
 	});
 
 	it('takes an optional catalog max and lists no id above it', () => {

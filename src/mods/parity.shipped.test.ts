@@ -77,9 +77,19 @@ describe('shipped, flag off: the core as the SDK and the bots see it', () => {
 	});
 });
 
+describe('shipped, flag off: the real extras (typed on purpose; everything above is derived)', () => {
+	it('the siege is the one shipped pack: it brings the R row and seven crafted-only names, and nothing else reaches the core', () => {
+		// A change here is a release decision (a second shipped pack, a new crafted-only block): it must be made by hand.
+		expect(ACTIVE_PACKS.map((p) => p.name)).toEqual(['siege']);
+		expect(hasFacingBlocks()).toBe(true);
+		expect(visibleActions(true)).toContain('rotate');
+		expect([...CRAFTED_ONLY].slice(golden.craftedOnly.length).sort()).toEqual(['arc_cannon', 'berry_turret', 'big_berry_turret', 'bone', 'pebble_shooter', 'pop_mine', 'string']);
+	});
+});
+
 describe('shipped, flag off: screens', () => {
 	it('the Esc buttons minus the Mods entry are the golden ones; the entry follows Graphics and is named after the pack', () => {
-		const items = pauseMenuItems(ACTIVE_PACKS.length > 0);
+		const items = pauseMenuItems(ACTIVE_PACKS);
 		expect(items.buttons.filter((b) => b.id !== 'pause-mods')).toEqual(golden.pauseMenuItems.buttons);
 		expect(items.links).toEqual(golden.pauseMenuItems.links);
 		const mods = items.buttons.find((b) => b.id === 'pause-mods');

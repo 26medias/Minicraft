@@ -6,10 +6,10 @@
  *   - `isDevPack` (= not shipped) is true for them, so a missing tile on the normal atlas is tolerated.
  *   - The pack check treats them as SHIPPED packs: ids inside 1100-64999. The dev range 65000-65099 is the test pack's alone.
  *
- * Each pack keeps the one-pure-function shape of the test pack's file, so a production build drops it (`scripts/check-dist.ts`).
- * Slice B5 moves `siege` from this list to `shipped.ts`.
+ * Each pack keeps the one-pure-function shape of the test pack's file, so a production build drops it (`scripts/check-dist.ts`
+ * fails when a pending pack's tile name is in a bundle). Empty since slice B5 shipped `siege` (`shipped.ts`); the mechanism stays for
+ * the next pack:  import next from '../../mods/next/pack';  export const PENDING_PACKS = [next];
  */
-import siege from '../../mods/siege/pack';
 import type { PackDef } from './types';
 
-export const PENDING_PACKS: readonly PackDef[] = [siege];
+export const PENDING_PACKS: readonly PackDef[] = [];

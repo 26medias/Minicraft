@@ -7,18 +7,26 @@ export type PauseMenuButton = { id: string; text: string; disabled: boolean };
 export type PauseMenuLink = { id: string; text: string; href: string };
 
 /**
- * The Esc menu's items for solo play, as a pure function of "is any pack compiled in" (mod system ruling A8, spec §10). With no pack
- * it is exactly what the Playwright capture in `src/mods/nopack.golden.json` holds (no "Mods"); with packs a Mods entry follows Graphics.
- * Multiplayer's extras (Leave this kingdom, the voice switch) are placed by `PauseMenu.render`, not here.
+ * The name of the Esc entry (and the title of its panel) for these packs (siege spec B10): the pack's own label while exactly ONE
+ * pack is compiled in ("Treasure Siege"), "Mods" for two or more. The element id stays `pause-mods` for any number.
  */
-export function pauseMenuItems(hasPacks: boolean): { buttons: PauseMenuButton[]; links: PauseMenuLink[] } {
+export function modsEntryName(packs: readonly { label: string }[]): string {
+	return packs.length === 1 ? packs[0].label : 'Mods';
+}
+
+/**
+ * The Esc menu's items for solo play, as a pure function of the packs compiled in (mod system ruling A8, spec §10). With no pack
+ * it is exactly what the Playwright capture in `src/mods/nopack.golden.json` holds (no Mods entry); with packs an entry follows
+ * Graphics, named by `modsEntryName`. Multiplayer's extras (Leave this kingdom, the voice switch) are placed by `PauseMenu.render`.
+ */
+export function pauseMenuItems(packs: readonly { label: string }[]): { buttons: PauseMenuButton[]; links: PauseMenuLink[] } {
 	const buttons: PauseMenuButton[] = [
 		{ id: 'pause-resume', text: 'Return to Game', disabled: false },
 		{ id: 'pause-controls', text: 'Controls', disabled: false },
 		{ id: 'pause-audio', text: 'Audio', disabled: false },
 		{ id: 'pause-graphics', text: 'Graphics', disabled: false },
 	];
-	if (hasPacks) buttons.push({ id: 'pause-mods', text: 'Mods', disabled: false });
+	if (packs.length > 0) buttons.push({ id: 'pause-mods', text: modsEntryName(packs), disabled: false });
 	buttons.push({ id: 'pause-quit', text: 'Quit to Menu', disabled: false });
 	return { buttons, links: [{ id: 'pause-credits', text: 'Texture credits', href: 'CREDITS.txt' }] };
 }
@@ -47,7 +55,7 @@ export class PauseMenu {
 	onLeaveKingdom: (() => void) | null = null;
 	/**
 	 * Solo with a pack host: draws the Mods panel into the card (mods-panel.ts). null in multiplayer and wherever there is no host, which
-	 * leaves the Mods entry out. The entry also needs a compiled pack (`pauseMenuItems(hasPacks)`).
+	 * leaves the Mods entry out. The entry also needs a compiled pack (`pauseMenuItems(packs)`).
 	 */
 	modsPanel: ((card: HTMLElement) => void) | null = null;
 
@@ -171,7 +179,7 @@ export class PauseMenu {
 			buildGraphicsPanel(card);
 			this.button(card, 'pause-back', 'Back', () => this.showCard(), 'menu-back');
 		} else if (this.view === 'mods') {
-			h.textContent = 'Mods';
+			h.textContent = modsEntryName(ACTIVE_PACKS);
 			this.modsPanel?.(card);
 			this.button(card, 'pause-back', 'Back', () => this.showCard(), 'menu-back');
 		} else {
@@ -184,7 +192,7 @@ export class PauseMenu {
 				'pause-mods': () => this.showMods(),
 				'pause-quit': () => this.onQuit?.(),
 			};
-			for (const item of pauseMenuItems(ACTIVE_PACKS.length > 0 && this.modsPanel !== null).buttons) {
+			for (const item of pauseMenuItems(this.modsPanel !== null ? ACTIVE_PACKS : []).buttons) {
 				if (item.id === 'pause-quit') this.voiceButton(card);
 				const text = item.id === 'pause-quit' && this.quitting ? 'Saving…' : item.text;
 				const className = item.id === 'pause-resume' ? 'home-button' : item.id === 'pause-quit' ? 'pause-quit' : undefined;

@@ -8,6 +8,7 @@
  * the env variable is the way to ask for "the game as it was before any pack shipped". Three callers use it: `build-atlas` (the
  * atlas golden), `capture-nopack-golden` and the tests that compare with `nopack.golden.json`.
  */
+import siege from '../../mods/siege/pack';
 import type { PackDef } from './types';
 
 // Local declarations on purpose (like devpack.ts): the root tsconfig has no node types, and a browser has no `process`.
@@ -21,6 +22,6 @@ function noShipped(): boolean {
 }
 
 /** The hand-edited list of shipped packs. Nothing else reads it: use `SHIPPED_PACKS`. */
-export const SHIPPED_ALL: readonly PackDef[] = [];
+export const SHIPPED_ALL: readonly PackDef[] = [siege];
 
 export const SHIPPED_PACKS: readonly PackDef[] = noShipped() ? [] : SHIPPED_ALL;

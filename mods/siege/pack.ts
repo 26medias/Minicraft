@@ -1,7 +1,7 @@
 /**
  * The Treasure Siege pack (spec B): monsters walk to your Treasure Block and you build things that pop them.
- * Folder `siege`, `PackDef.name` `siege`, ids from 1100, tiles `siege_*`. PENDING (`src/mods/pending.ts`): compiled in under
- * the dev flag only until slice B5 ships it.
+ * Folder `siege`, `PackDef.name` `siege`, ids from 1100, tiles `siege_*`. SHIPPED (`src/mods/shipped.ts`): compiled into the
+ * production bundle, off by default in every world (a kill switch: remove it from `SHIPPED_ALL`).
  *
  * Bundler rule: the whole pack is built inside ONE function, and the module's only top-level statement is `export default`
  * of a pure call of it. A pure call that has spread or property arguments is NOT dropped by Rollup, so every spread and

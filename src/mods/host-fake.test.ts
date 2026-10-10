@@ -116,18 +116,18 @@ describe('fake host: what slice B (the siege simulation) leans on', () => {
 		let dirty = 0;
 		const mark = () => { dirty++; };
 		expect(fake.player.tools).toEqual({ owned: [0], equipped: 0 });
-		fake.player.inventory = { dirt: 10, siege_stub_bone: 2, oak_log: 8 };
+		fake.player.inventory = { iron_ore: 12, stone: 24, moss_block: 6, oak_log: 8 };
 		// A gated recipe is refused until the research is owned.
-		expect(applyCraft(fake.player, R('siege_stub_shooter'), false, mark)).toEqual({ ok: false });
-		const learned = applyCraft(fake.player, R('siege_stub_research'), false, mark);
-		expect(learned).toMatchObject({ ok: true, kind: 'research', id: 'siege_stub_research' });
-		fake.notifyCraft(0, 'siege_stub_research', 'research');
-		expect(fake.player.inventory.dirt).toBe(6);
+		expect(applyCraft(fake.player, R('siege_berry_turret'), false, mark)).toEqual({ ok: false });
+		const learned = applyCraft(fake.player, R('siege_shooters'), false, mark);
+		expect(learned).toMatchObject({ ok: true, kind: 'research', id: 'siege_shooters' });
+		fake.notifyCraft(0, 'siege_shooters', 'research');
+		expect(fake.player.inventory).toMatchObject({ iron_ore: 4, stone: 0 });
 		expect(fake.core.enabledPacks()).toEqual(['siege']);
-		const made = applyCraft(fake.player, R('siege_stub_shooter'), false, mark);
+		const made = applyCraft(fake.player, R('siege_berry_turret'), false, mark);
 		expect(made).toMatchObject({ ok: true, kind: 'block' });
-		expect(fake.player.hotbar).toContain(BLOCK_BY_NAME['siege_stub_shooter'].id);
-		expect(fake.player.inventory.siege_stub_bone).toBe(0);
+		expect(fake.player.hotbar).toContain(BLOCK_BY_NAME['berry_turret'].id);
+		expect(fake.player.inventory).toMatchObject({ moss_block: 0, iron_ore: 0 });
 		const pick = applyCraft(fake.player, R('wood_pickaxe'), false, mark);
 		expect(pick).toEqual({ ok: true, kind: 'pickaxe', tier: 1 });
 		expect(fake.player.tools).toEqual({ owned: [0, 1], equipped: 1 });
@@ -138,11 +138,11 @@ describe('fake host: what slice B (the siege simulation) leans on', () => {
 		let api: ModApi | undefined;
 		const siege = { ...packByName('siege'), rules: () => ({ init: (a: ModApi) => { api = a; return {}; } }) } as PackDef;
 		const fake = createFakeHost({ packs: [siege], active: ['siege'] });
-		fake.player.inventory = { dirt: 4 };
-		expect(api!.hasResearch(0, 'siege_stub_research')).toBe(false);
+		fake.player.inventory = { iron_ore: 8, stone: 24 };
+		expect(api!.hasResearch(0, 'siege_shooters')).toBe(false);
 		expect(api!.researchLevel(0)).toBe(0);
-		applyCraft(fake.player, packRecipes([siege]).find((r) => r.id === 'siege_stub_research')!, false, () => undefined);
-		expect(api!.hasResearch(0, 'siege_stub_research')).toBe(true);
+		applyCraft(fake.player, packRecipes([siege]).find((r) => r.id === 'siege_shooters')!, false, () => undefined);
+		expect(api!.hasResearch(0, 'siege_shooters')).toBe(true);
 		expect(api!.researchLevel(0)).toBe(1);
 	});
 

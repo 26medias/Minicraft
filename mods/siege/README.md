@@ -1,0 +1,22 @@
+# The siege pack (mods/siege)
+
+Treasure Siege: monsters walk to the Treasure Block and the child builds defences that pop them. Spec:
+`docs/superpowers/specs/2026-10-10-siege-mod-design.md`. The pack is PENDING (`src/mods/pending.ts`) until slice B5 ships it.
+
+| File | What it holds |
+|---|---|
+| `pack.ts` | the one pure call that builds the pack (read the header before you edit it) |
+| `tiles.ts` | the 7 blocks and their 56 code-drawn tiles |
+| `research.ts`, `recipes.ts` | the three research tiers, the five defence recipes, the two craft tabs |
+| `models.ts` | mob models (`zombie`, `runner`, `crawler`, `gate`) and projectile looks (`pebble`, `berry`, `ball`) |
+| `sounds.ts` | the synthesized sounds; `SOUND` lists the names the rules play |
+| `tuning.ts` | every number; `resolveTuning(storage.get('tuning'))` validates and clamps an override |
+| `defences.ts`, `mobs.ts` | `defenceDefs(tuning)` and `mobDefs(tuning)`: the rule tables, built from the tuning |
+| `refs.ts` | the model, look and sound names the rules data uses (the pack check proves each has a row) |
+| `rules/` | the rules code (a stub until slice B4b) |
+
+Rules code imports only `src/mods/types`, `src/mods/tiles` and type-only `src/data/*`. Keep top-level code free of calls in every
+file the rules reach, so a production build can drop the pack.
+
+A model box is written by the bottom-centre of the box (`pos`), in whole units of 1/16 block, from the middle of the mob's feet;
+the front looks toward -z. A `pivot` is a point in the same frame.

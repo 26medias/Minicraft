@@ -149,7 +149,7 @@ A facing row costs 12 tiles, an empty-only row 6, a plain row 1. Helpers in `src
 top arrows and the grey empty mark are built in. `emptyOnlyTiles(prefix, source, tint, icon)` makes the 6 names and `plainTile(name,
 source, tint, icon?)` the single row. For the test pack the **folder** is `mods/_test` and `PackDef.name` is `probe`; `name` is the key
 for saves, storage and tile prefixes (`probe_…`); `ids.json` is found by folder through the pack's own module. The atlas has 1024 tiles and 480 are used, so the pack
-check enforces `core + all compiled packs ≤ 1024` and prints the margin. Adding tiles moves every tile: **an atlas change
+check enforces `core + all compiled packs ≤ 1024` and returns the margin (`atlasMargin`); a test asserts it is positive. Adding tiles moves every tile: **an atlas change
 needs the atlas re-upload at deploy** (spec B).
 
 ### 3.4 Pack check (`src/mods/check.ts`; runs for every shipped pack and the test pack)
@@ -191,7 +191,7 @@ needs the atlas re-upload at deploy** (spec B).
   `variant.facing !== null`, writes `facing = (facing + 1) % 4` keeping `empty`, using `world.setBlock` and
   `markChunkDirtyAround` (variants share light, so no relight), cancels `mining` if the aimed cell is the mine target,
   plays the existing stone-place sound (no new asset), and runs inside the kind scope `rotate` (§7.3). Anything else (a non-variant, an empty-only block,
-  nothing aimed): nothing happens, no sound. First facing block placed in a world: toast "Press R to turn it."
+  nothing aimed): nothing happens, no sound. First facing block placed in a page session: toast "Press R to turn it." (once per page session, not per world: a per-world flag would need a save field)
 - **Mining a variant** gives the base item (single, area pickaxe, TNT).
 - **Inventory UI.** Rows skip blocks with `variantOf`, `itemOnly` blocks, and blocks of packs that are off in this world.
 - **First empty block** per world: the mod's toast "<label> is empty. Pick it up and put it down to fill it."
@@ -483,7 +483,7 @@ labels), `world.ts` (listeners, kind field), `uv-table.ts` (dev-pack tolerance),
 
 ## 12. Risks and accepted limits
 
-- **Atlas tiles** are the real limit, not the dense array (§3.3); the pack check prints the margin.
+- **Atlas tiles** are the real limit, not the dense array (§3.3); the pack check returns the margin (`atlasMargin`) and a test asserts it is positive.
 - **Mod write cost.** Even on the bulk lane a big blast remeshes several chunks; spec B measures it with the F3 tick readout.
 - **Old client + new save** (A9): safe to load; may lose the new fields locally; the cloud keeps them through the guard.
 - **Far defences stay active** in solo (modified chunks are pinned) while their surroundings read −1: spec B pauses what

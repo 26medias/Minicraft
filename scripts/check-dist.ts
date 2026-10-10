@@ -1,6 +1,7 @@
 /**
  * Fails when a production build carries the test pack (mod system spec §3.1):
  *   npx tsx scripts/check-dist.ts [dir ...]        (default: dist and packages/minicraft-bot/dist)
+ *   npx tsx scripts/check-dist.ts --site-only      (dist only: the `postbuild` step of `npm run build`, which does not build the SDK)
  * Scans every text file (js, map, json, html, css, d.ts) for the test pack's names (`probe_` covers its blocks, tiles
  * and research), its module paths (`_test/pack.ts`, `_test/ids.json`, `_test/rules`) and a dev-pack atlas (atlas.json
  * holds `probe_` tiles). It FAILS CLOSED: a folder that is missing or holds no file is an error, so the gate cannot
@@ -38,8 +39,10 @@ export function checkDist(dirs: readonly string[]): string[] {
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-	const given = process.argv.slice(2);
-	const dirs = given.length ? given : ['dist', 'packages/minicraft-bot/dist'];
+	const args = process.argv.slice(2);
+	const siteOnly = args.includes('--site-only');
+	const given = args.filter((a) => a !== '--site-only');
+	const dirs = given.length ? given : siteOnly ? ['dist'] : ['dist', 'packages/minicraft-bot/dist'];
 	const errs = checkDist(dirs);
 	if (errs.length) { console.error(errs.slice(0, 20).join('\n')); process.exit(1); }
 	console.log(`check-dist: ok (${dirs.join(', ')})`);

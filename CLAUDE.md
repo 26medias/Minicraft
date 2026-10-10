@@ -16,9 +16,9 @@ Minicraft is a **deliberately minimal** Minecraft-style voxel sandbox for a 7-ye
 - Mod loading by players, custom resource packs
 - Achievements, quests
 
-**Mobs exist only through mods** (today: the Treasure Siege, `docs/superpowers/specs/2026-10-09-siege-overview-design.md`).
-They never hurt players; players cannot hit them; only defence blocks do. Mods are folders in the repo, built into the
-site and the mod host. The siege's research tree is the one progression system.
+**Mobs will exist only through mods.** The Treasure Siege is PLANNED, not built (specs in `docs/superpowers/specs/2026-10-09-siege-overview-design.md`).
+So far only the mod system for single player exists (`docs/mods.md`), and no pack is shipped. Mobs will never hurt players; players cannot hit them; only defence blocks do. Mods are folders in the repo,
+built into the site. The siege's research tree will be the one progression system.
 
 **Multiplayer exists as a private two-family feature** (Noah and a friend in the same world, on a server Julien starts by hand). It is not a platform: keep it that small. See `docs/multiplayer.md` (design and UX) and `docs/protocol.md` (the wire protocol).
 

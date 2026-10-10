@@ -24,6 +24,10 @@ describe('package.json scripts (mod system plan S1.1, S1.9)', () => {
 		expect(pkg.scripts['gen-mod-ids']).toBe('tsx scripts/gen-mod-ids.ts');
 	});
 
+	it('postbuild checks dist/ for the test pack, so an exported MC_DEVPACK=test cannot ship through `npm run build`', () => {
+		expect(pkg.scripts.postbuild).toBe('tsx scripts/check-dist.ts --site-only');
+	});
+
 	it('the production build never passes the dev flag', () => {
 		// The test pack must not reach dist/: prebuild, build and build-atlas have no --devpack and no MC_DEVPACK.
 		for (const k of ['prebuild', 'build', 'build-atlas', 'build:bot']) expect(pkg.scripts[k], k).not.toMatch(/devpack|MC_DEVPACK/i);

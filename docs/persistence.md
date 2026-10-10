@@ -121,8 +121,8 @@ The cloud wire carries the same fields unchanged.
 
 ### Mod fields (both namespaces)
 
-Three more optional fields (mod system spec §6; design in `docs/mods.md` once S9
-lands). All are absent from every save that predates the mod system.
+Three more optional fields (mod system spec §6; the mod system is described in
+`docs/mods.md`). All are absent from every save that predates the mod system.
 
 | Field | Where | Meaning |
 |---|---|---|

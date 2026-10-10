@@ -8,6 +8,10 @@ format); this file is the how-to, with the test pack as the worked example.
 The test pack, `mods/_test/`, exists only when the dev flag is on (`npm run dev:devpack`, and every root vitest run).
 It never ships.
 
+**Warning:** `npm run dev:devpack` overwrites `public/atlas.png` and `public/atlas.json` with the atlas that holds the test pack's tiles
+(136 core tiles move). `npm run build-atlas`, or any `npm run build` (its `prebuild` rebuilds it), puts the normal atlas back. Never upload
+`public/atlas.*` from a dev run.
+
 ## Layout
 
 ```

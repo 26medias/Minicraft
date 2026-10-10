@@ -103,8 +103,15 @@ npm run dev:devpack     build the atlas with the test pack's tiles, then start V
 npm test                root vitest (flag on, test pack compiled in) and the nopack project (flag off, production's shape)
 npm run test:bot        the bot SDK build and its suites (no test pack)
 npm run bots:test       the bots' suites
-npx tsx scripts/check-dist.ts   a production build must hold no test-pack name
+npx tsx scripts/check-dist.ts   a production build must hold no test-pack name (dist/ and the SDK dist)
 ```
+
+`npm run build` runs `scripts/check-dist.ts --site-only` as its `postbuild` step, so a shell with `MC_DEVPACK=test` exported cannot ship the test pack in `dist/`. The
+step checks `dist/` only: the SDK dist (`npm run build:bot`, then `npx tsx scripts/check-dist.ts` with no flag) and `npx tsx scripts/check-mod-ids.ts --base staging` are **manual steps
+before a merge**.
+
+**Warning: `npm run dev:devpack` overwrites `public/atlas.png` and `public/atlas.json`** with the atlas that holds the test pack's tiles (136 core tiles move). Run
+`npm run build-atlas` (or any `npm run build`, whose `prebuild` rebuilds it) to get the normal atlas back. Never upload `public/atlas.*` after a dev run.
 
 `npm run dev:devpack` blanks `VITE_MINICRAFT_API_URL`, `VITE_MINICRAFT_MP_URL` and `VITE_MINICRAFT_MP_TOKEN`. The dev
 server then never talks to the real cloud save API or the live server. In the game, open a single player world, press Esc,
@@ -248,7 +255,7 @@ ticks while unpaused, none paused, the kind of every real write site). Pure part
 ## At deploy: the atlas
 
 A pack adds tiles to the block atlas (`public/atlas.json` and `public/atlas.png`). The atlas holds 1024 tiles and the core
-uses about 480. The pack check prints the margin.
+uses about 480. The pack check returns the margin (`atlasMargin`) and a test asserts it is positive.
 
 **Adding tiles moves every tile.** So a release that adds a pack needs the atlas re-upload. Upload `atlas.json` and the
 atlas image **before or with** the bundle. A new bundle with an old atlas fails to start with `Atlas missing tile`. The

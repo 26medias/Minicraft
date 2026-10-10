@@ -471,7 +471,7 @@ async function startRun(browser: Browser, base: string, name: string, t: unknown
 	await rightClick(page);
 	check(await waitBlock(page, treasure, `id === ${TREASURE}`), `${name}: a right click put the treasure down at ${treasure.join(',')}`);
 	check(await mcEval(page, (m) => m.player.treasure !== null && m.player.treasure !== undefined), `${name}: the player's treasure is placed`);
-	check(await waitToast(page, 'Your treasure is here'), `${name}: the engine toast "Your treasure is here. Keep it safe."`);
+	check(await waitToast(page, 'Your treasure is here. Open I, then Craft, to make shooters.'), `${name}: the engine toast names the next step ("Your treasure is here. Open I, then Craft, to make shooters.")`);
 	await lookDown(page, 0);
 
 	// Research and craft with real clicks.
@@ -542,7 +542,7 @@ async function run1(browser: Browser, base: string): Promise<Rig> {
 	check(await mobCount(page) === 0, `${name}: no mob is left`);
 	check(await blockAt(page, treasure) === TREASURE, `${name}: the treasure is still where it was`);
 	check(await waitToast(page, 'You beat the wave'), `${name}: the won toast`);
-	check(await waitToast(page, 'big wave can break blocks near your treasure'), `${name}: the first win says a big wave can break blocks later`);
+	check(await waitToast(page, 'Big waves can break blocks near your treasure.'), `${name}: the first win says big waves can break blocks near the treasure`);
 	check(await waitToast(page, '+1 Bone', 2_000) || (await toasts(page)).includes('Bone'), `${name}: the "+1 Bone" toast`);
 	await page.screenshot({ path: join(SCRATCH, `${name}-6-won.png`) });
 	return rig;

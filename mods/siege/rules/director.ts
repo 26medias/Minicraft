@@ -1,0 +1,610 @@
+/**
+ * The director of the Treasure Siege (spec B section 6, rulings B4, B6, B9, B11, B12, B13, B14): when a wave comes, how big it is,
+ * where its gates stand, and when it is won or lost. It owns the state machine; the mob AI (`mobs-ai.ts`) moves the mobs, mines the
+ * treasure and lets it fall.
+ *
+ * States: `off` (no treasure placed, or no defence ever crafted), `armed` (the first countdown), `idle` (the countdown after a wave),
+ * `warn` (horn, gates, the warning), `active` (mobs march), then `won` / `lost` (they last one tick and leave only a line in
+ * `state().history`). The treasure is read EVERY tick in every state but `off`; `off` is polled once a second.
+ *
+ * Time. Rules have no clock (B13): `dt` is the step of `api.now()`. Countdowns are deadlines on mod time. The spawn schedule runs on
+ * the RUN clock, which stands still while the wave is held (the player is farther than `nearDistance` from the treasure; it resumes
+ * within `resumeDistance`). The search for gate sites spends expansions only (`nav.step(pool)` once per tick).
+ *
+ * Persistence (B12): storage key `director` = `{ v: 1, state, wave, sessions, flags }`, written at transitions ONLY, plus the one
+ * `sessions` write at load. `wave` is the number of waves FINISHED (won or lost); the wave being played is `wave + 1`. `flags` =
+ * `{ won, crafted, defenceToast }`. A malformed record reads as the defaults. B6: on load `armed` is kept (its countdown starts again)
+ * and every other state but `off` becomes `idle`, with the first countdown halved (`idleAfterLoadFactor`). Mobs are never saved.
+ *
+ * Seeds: `hash(first api.random() draw, sessions, wave number)`, so a wave differs per world and per session.
+ */
+import type { BlockEdit, Cell, CraftKind, ModApi } from '../../../src/mods/types';
+import { DEFENCE_BLOCKS } from '../defences';
+import { mobDefs, type MobDef } from '../mobs';
+import { GATE } from '../models';
+import { SOUND } from '../sounds';
+import type { Tuning } from '../tuning';
+import { FREE, type Cells } from './cells';
+import type { MobBook } from './mob-book';
+import type { MobAi } from './mobs-ai';
+import type { Navigator } from './nav';
+import { GOLD, Rows, WHITE } from './rows';
+
+export type DirectorState = 'off' | 'armed' | 'idle' | 'warn' | 'active' | 'won' | 'lost';
+export type Flags = { won: number; crafted: boolean; defenceToast: boolean };
+export type DirectorRecord = { v: 1; state: DirectorState; wave: number; sessions: number; flags: Flags };
+
+export const STORAGE_KEY = 'director';
+export const WARN_TEXT = 'A wave is coming!';
+export const WAITING_TEXT = 'A wave is waiting at your treasure.';
+export const WON_TEXT = 'You beat the wave! Well done.';
+export const FIRST_DEFENCE_TEXT = 'Waves are coming! Keep your Treasure Block safe.';
+export const GATE_COLOR = '#a050f0', TREASURE_COLOR = '#ffd24a';
+
+const STATES: readonly DirectorState[] = ['off', 'armed', 'idle', 'warn', 'active', 'won', 'lost'];
+/** The recipe ids of the defences: crafting one arms the siege. */
+const DEFENCE_RECIPES: ReadonlySet<string> = new Set(DEFENCE_BLOCKS.map((b) => `siege_${b}`));
+/** Two gates stand at least this far apart. */
+const GATE_SEPARATION = 12;
+/** A failed storage write is tried again this often. */
+const RETRY_MS = 1_000;
+const HISTORY_MAX = 64;
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const count = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0);
+const sameCell = (a: Cell, b: Cell): boolean => a.x === b.x && a.y === b.y && a.z === b.z;
+
+/** A malformed or unknown record reads as the defaults (ruling B12). */
+export function parseRecord(raw: unknown): DirectorRecord {
+	const out: DirectorRecord = { v: 1, state: 'off', wave: 0, sessions: 0, flags: { won: 0, crafted: false, defenceToast: false } };
+	if (!isObj(raw) || raw.v !== 1) return out;
+	if (typeof raw.state === 'string' && STATES.includes(raw.state as DirectorState)) out.state = raw.state as DirectorState;
+	out.wave = count(raw.wave);
+	out.sessions = count(raw.sessions);
+	if (isObj(raw.flags)) {
+		out.flags.won = count(raw.flags.won);
+		out.flags.crafted = raw.flags.crafted === true;
+		out.flags.defenceToast = raw.flags.defenceToast === true;
+	}
+	return out;
+}
+
+function hash3(a: number, b: number, c: number): number {
+	let h = 0x811c9dc5;
+	for (const v of [a, b, c]) {
+		h ^= v >>> 0;
+		h = Math.imul(h, 0x01000193);
+		h ^= h >>> 15;
+		h = Math.imul(h, 0x2c1b3c6d);
+	}
+	return h >>> 0;
+}
+
+function mulberry(seed: number): () => number {
+	let a = seed >>> 0;
+	return () => {
+		a = (a + 0x6d2b79f5) >>> 0;
+		let t = a;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+type Warn = {
+	wave: number;
+	size: number;
+	kinds: MobDef[];
+	gateCount: number;
+	startT: number;
+	endT: number;
+	total: number;
+	rng: () => number;
+	/** Gate sites found, by gate number. */
+	found: (Cell | null)[];
+	/** The site whose path search runs under key `gate:<n>`. */
+	trying: (Cell | null)[];
+	budget: number;
+};
+type Run = { wave: number; size: number; kinds: MobDef[]; spawned: number; startR: number; nextAt: number; held: boolean; gates: Cell[] };
+
+export type DirectorSnapshot = {
+	state: DirectorState;
+	/** Waves finished (won or lost). The wave being played is `completed + 1`. */
+	completed: number;
+	/** The number of the wave in `warn` / `active`; `completed + 1` otherwise. */
+	wave: number;
+	sessions: number;
+	flags: Flags;
+	/** Gate sites of the wave in `warn` / `active`. */
+	gates: Cell[];
+	size: number;
+	spawned: number;
+	live: number;
+	held: boolean;
+	/** Gate-site tries made in the wave in `warn`. */
+	tries: number;
+	/** Ms of mod time until the countdown ends (armed, idle, warn); null when none runs. */
+	countdownMs: number | null;
+	/** The seed of wave number `wave`. */
+	seed: number;
+	/** Every state entered, in order (including the one-tick `won` and `lost`). The last 64. */
+	history: DirectorState[];
+};
+
+export class Director {
+	private t = 0;
+	/** The step of mod time of the tick being run. */
+	private dt = 0;
+	private last: number;
+	/** The run clock: mod time that did not pass while the wave was held. */
+	private r = 0;
+	private state: DirectorState = 'off';
+	private completed: number;
+	private readonly sessions: number;
+	private readonly flags: Flags;
+	private readonly seed0: number;
+	private readonly cdRng: () => number;
+	private deadline = 0;
+	private afterLoad = false;
+	private tcell: Cell | null = null;
+	/** A world that loads in armed or idle takes its treasure cell at the first tick (the host may place it after the rules start). */
+	private needCell = false;
+	private warn: Warn | null = null;
+	private run: Run | null = null;
+	private gateIds: number[] = [];
+	private tries = 0;
+	private pollAt = 0;
+	private lastWritten = '';
+	private retryAt: number | null = null;
+	private down = false;
+	private readonly history: DirectorState[] = [];
+	private readonly rows: Rows;
+	private readonly markers = new Map<string, string>();
+
+	constructor(
+		private readonly api: ModApi,
+		private readonly tuning: Tuning,
+		private readonly book: MobBook,
+		private readonly nav: Navigator,
+		private readonly ai: MobAi,
+		private readonly cells: Cells,
+	) {
+		this.rows = new Rows(api);
+		this.last = api.now();
+		this.t = this.last;
+		const rec = parseRecord(api.storage.get(STORAGE_KEY));
+		this.completed = rec.wave;
+		this.sessions = rec.sessions + 1;
+		this.flags = rec.flags;
+		this.seed0 = Math.floor(api.random() * 4294967296) >>> 0;
+		this.cdRng = mulberry(hash3(this.seed0, this.sessions, 0x5eed));
+		// B6: a reload keeps `armed` and `off`; everything else (a wave in progress, `idle`) comes back as `idle`, with a halved countdown.
+		if (rec.state === 'armed') this.startArmed();
+		else if (rec.state !== 'off') {
+			this.afterLoad = true;
+			this.startIdle();
+		}
+		this.needCell = this.state !== 'off';
+		this.history.push(this.state);
+		this.persist(); // the one `sessions` write of the load
+	}
+
+	// ---- reads for the composer and the tests ----
+
+	snapshot(): DirectorSnapshot {
+		const inWave = this.state === 'warn' || this.state === 'active';
+		const wave = inWave ? (this.warn?.wave ?? this.run?.wave ?? this.completed + 1) : this.completed + 1;
+		return {
+			state: this.state,
+			completed: this.completed,
+			wave,
+			sessions: this.sessions,
+			flags: { ...this.flags },
+			gates: this.run !== null ? [...this.run.gates] : this.warn !== null ? this.warn.found.filter((c): c is Cell => c !== null) : [],
+			size: this.run?.size ?? this.warn?.size ?? 0,
+			spawned: this.run?.spawned ?? 0,
+			live: this.book.count(),
+			held: this.run?.held ?? false,
+			tries: this.tries,
+			countdownMs: this.state === 'armed' || this.state === 'idle' || this.state === 'warn' ? Math.max(0, this.deadline - this.t) : null,
+			seed: this.waveSeed(wave),
+			history: [...this.history],
+		};
+	}
+
+	/** The seed of wave number `wave` in this session of this world. */
+	waveSeed(wave: number): number {
+		return hash3(this.seed0, this.sessions, wave);
+	}
+
+	// ---- hooks ----
+
+	onCraft(e: { playerId: number; recipeId: string; kind: CraftKind }): void {
+		if (this.down || e.kind !== 'block' || !DEFENCE_RECIPES.has(e.recipeId)) return;
+		let changed = false;
+		if (!this.flags.crafted) {
+			this.flags.crafted = true;
+			changed = true;
+		}
+		if (!this.flags.defenceToast) {
+			this.flags.defenceToast = true;
+			this.api.toast(0, FIRST_DEFENCE_TEXT);
+			changed = true;
+		}
+		if (changed) this.persist();
+	}
+
+	onBlockEdit(e: BlockEdit): void {
+		if (!this.down) this.ai.onBlockEdit(e);
+	}
+
+	/** Writes the director record again if a write failed (the 64 KiB cap). Nothing else is pending. */
+	flush(): void {
+		if (this.retryAt !== null) this.persist();
+	}
+
+	/** The pack goes off or the world is left: take everything down, state -> off. Safe to call twice. */
+	shutdown(): void {
+		if (this.down) return;
+		this.flush();
+		this.abortWave('silent');
+		this.setMarker('treasure', null);
+		for (let i = 0; i < this.tuning.director.gateMax; i++) this.setMarker(`gate${i}`, null);
+		this.down = true;
+		if (this.state !== 'off') {
+			this.state = 'off';
+			this.history.push('off');
+			this.persist();
+		}
+	}
+
+	// ---- the tick ----
+
+	tick(): void {
+		if (this.down) return;
+		const now = this.api.now();
+		const dt = (this.dt = Math.max(0, now - this.last));
+		this.last = now;
+		this.t = now;
+		if (this.retryAt !== null && this.t >= this.retryAt) this.persist();
+		if (this.state === 'off') {
+			this.poll();
+			return;
+		}
+		// "Treasure gone" is read every tick in every state but `off`.
+		const tr = this.api.treasure(0);
+		if (this.needCell) {
+			this.tcell = tr;
+			this.needCell = false;
+		}
+		this.syncTreasure(tr);
+		if (tr === null || this.tcell === null || !sameCell(tr, this.tcell)) {
+			this.treasureGone();
+			return;
+		}
+		switch (this.state) {
+			case 'armed':
+			case 'idle':
+				if (this.t >= this.deadline) this.tryWarn();
+				break;
+			case 'warn':
+				this.tickWarn();
+				break;
+			case 'active':
+				this.tickActive(dt);
+				break;
+			default:
+				break;
+		}
+	}
+
+	// ---- off -> armed ----
+
+	private poll(): void {
+		if (this.t < this.pollAt) return;
+		this.pollAt = this.t + this.tuning.director.pollMs;
+		const tr = this.api.treasure(0);
+		this.syncTreasure(tr);
+		if (tr !== null && this.flags.crafted) {
+			this.tcell = tr;
+			this.startArmed();
+			this.enter('armed');
+		}
+	}
+
+	private range(p: readonly [number, number]): number {
+		return p[0] + this.cdRng() * (p[1] - p[0]);
+	}
+
+	private startArmed(): void {
+		this.state = 'armed';
+		this.deadline = this.t + this.range(this.tuning.director.armedMs);
+	}
+
+	private startIdle(): void {
+		const d = this.tuning.director;
+		this.state = 'idle';
+		this.deadline = this.t + this.range(d.idleMs) * (this.afterLoad ? d.idleAfterLoadFactor : 1);
+		this.afterLoad = false;
+	}
+
+	private enter(state: DirectorState): void {
+		this.state = state;
+		this.history.push(state);
+		if (this.history.length > HISTORY_MAX) this.history.shift();
+		this.persist();
+	}
+
+	// ---- the countdown ends: warn ----
+
+	/** Horizontal distance (x by `api.dx`) from the player to the treasure. */
+	private distance(): number {
+		const p = this.api.players()[0];
+		const T = this.tcell;
+		if (p === undefined || T === null) return Infinity;
+		return Math.hypot(this.api.dx(T.x + 0.5, p.x), p.z - (T.z + 0.5));
+	}
+
+	private tryWarn(): void {
+		const L = this.api.researchLevel(0);
+		if (L < 1) return; // level 0: nothing starts
+		if (this.distance() > this.tuning.director.nearDistance) {
+			this.rows.line('wave', WAITING_TEXT, { color: WHITE });
+			return;
+		}
+		this.beginWarn(L);
+	}
+
+	private beginWarn(L: number): void {
+		const d = this.tuning.director;
+		const wave = this.completed + 1;
+		const rng = mulberry(this.waveSeed(wave));
+		const size = Math.min(d.liveMax, d.sizeBase + d.sizePerLevel * L + Math.floor((wave - 1) / d.sizeWaveStep));
+		const defs = mobDefs(this.tuning).filter((m) => m.fromLevel <= L);
+		const total = defs.reduce((s, m) => s + m.weight, 0);
+		const kinds: MobDef[] = [];
+		for (let i = 0; i < size; i++) {
+			let x = rng() * total;
+			let pick = defs[defs.length - 1];
+			for (const m of defs) {
+				x -= m.weight;
+				if (x < 0) {
+					pick = m;
+					break;
+				}
+			}
+			kinds.push(pick);
+		}
+		const gateCount = Math.min(d.gateMax, L >= d.gatesHighFromLevel ? d.gatesHigh : d.gatesLow);
+		const warnMs = wave >= d.warnLateFromWave ? d.warnLateMs : d.warnMs;
+		this.warn = {
+			wave, size, kinds, gateCount, startT: this.t, endT: this.t + warnMs, total: warnMs, rng,
+			found: Array<Cell | null>(gateCount).fill(null), trying: Array<Cell | null>(gateCount).fill(null), budget: 1,
+		};
+		this.tries = 0;
+		this.deadline = this.warn.endT;
+		this.api.sound.play(SOUND.horn);
+		this.rows.line('wave', WARN_TEXT, { big: true, color: GOLD });
+		this.enter('warn');
+	}
+
+	private tickWarn(): void {
+		const w = this.warn!, d = this.tuning.director;
+		this.collectGates(w);
+		this.searchGates(w);
+		this.nav.step(this.tuning.nav.pool);
+		this.collectGates(w);
+		const found = w.found.filter((c) => c !== null).length;
+		const searching = this.t - w.startT < d.gateFallbackMs;
+		if (found === 0 && !searching) {
+			// No gate for gateFallbackMs: the wave is dropped, quietly. A fresh countdown.
+			this.abortWave('silent');
+			this.startIdle();
+			this.enter('idle');
+			return;
+		}
+		if (this.t - w.startT < d.bigTextMs) {
+			this.rows.line('wave', WARN_TEXT, { big: true, color: GOLD });
+		} else {
+			this.rows.line('wave', WARN_TEXT, { color: WHITE });
+			this.rows.bar('wave', Math.max(0, w.endT - this.t) / w.total, GOLD);
+		}
+		if (this.t < w.endT) return;
+		if (found === 0 || (found < w.gateCount && searching)) return; // the gates are not up yet
+		if (this.distance() > d.nearDistance) {
+			this.rows.line('wave', WAITING_TEXT, { color: WHITE });
+			this.rows.bar('wave', null);
+			return;
+		}
+		this.beginActive(w);
+	}
+
+	// ---- gates ----
+
+	private collectGates(w: Warn): void {
+		for (let i = 0; i < w.gateCount; i++) {
+			const site = w.trying[i];
+			if (site === null) continue;
+			const res = this.nav.result(`gate:${i}`);
+			if (res === undefined) continue;
+			this.nav.invalidate(`gate:${i}`);
+			w.trying[i] = null;
+			const end = res.path[res.path.length - 1];
+			const T = this.tcell!;
+			const near = res.reached || (end !== undefined && Math.hypot(this.api.dx(end.x, T.x), end.y - T.y, end.z - T.z) <= this.tuning.director.gateBestNodeRadius);
+			if (near) {
+				w.found[i] = site;
+				this.makeGate(i, site);
+			}
+		}
+	}
+
+	/** Up to `gateTriesPerSec` tries a second (a try is a candidate site, cheap checks first, then a path search under key `gate:<n>`). */
+	private searchGates(w: Warn): void {
+		const d = this.tuning.director;
+		if (this.t - w.startT >= d.gateFallbackMs) return;
+		w.budget = Math.min(d.gateTriesPerSec, w.budget + (d.gateTriesPerSec * this.dt) / 1000);
+		for (let i = 0; i < w.gateCount; i++) {
+			if (w.found[i] !== null || w.trying[i] !== null) continue;
+			while (w.budget >= 1) {
+				w.budget--;
+				this.tries++;
+				const site = this.pickSite(w);
+				if (site === null) continue;
+				const T = this.tcell!, cells = this.cells;
+				this.nav.request(`gate:${i}`, 'walker', site, (c) => cells.near(c.x, c.y, c.z, 2, T), { x: T.x, y: T.y, z: T.z }, 2);
+				w.trying[i] = site;
+				break;
+			}
+		}
+	}
+
+	/** A seeded candidate 35 to 50 blocks from the treasure that is loaded, standable on solid non-leaf ground and apart from the other gates; else null. */
+	private pickSite(w: Warn): Cell | null {
+		const d = this.tuning.director, T = this.tcell!, api = this.api;
+		const ang = w.rng() * Math.PI * 2, dist = d.gateDistance[0] + w.rng() * (d.gateDistance[1] - d.gateDistance[0]);
+		const x = api.canonX(Math.floor(T.x + 0.5 + Math.cos(ang) * dist)), z = Math.floor(T.z + 0.5 + Math.sin(ang) * dist);
+		const real = Math.hypot(api.dx(T.x, x), z - T.z);
+		if (real < d.gateDistance[0] || real > d.gateDistance[1]) return null;
+		if (!api.isLoaded(x, z)) return null;
+		const top = api.surfaceY(x, z);
+		if (top < 0) return null;
+		const y = top + 1;
+		if (this.cells.stand(x, y, z, 2, false) !== 'ok' || this.cells.cls(x, y, z) !== FREE) return null; // standable, dry feet
+		if (api.blockInfo(api.block(x, top, z)).name.includes('leaves')) return null;
+		for (const g of w.found) if (g !== null && Math.hypot(api.dx(g.x, x), z - g.z) < GATE_SEPARATION) return null;
+		for (const g of w.trying) if (g !== null && Math.hypot(api.dx(g.x, x), z - g.z) < GATE_SEPARATION) return null;
+		return { x, y, z };
+	}
+
+	private makeGate(i: number, site: Cell): void {
+		const id = this.api.mobs.spawn(GATE, site.x + 0.5, site.y, site.z + 0.5);
+		if (id >= 0) this.gateIds.push(id);
+		this.setMarker(`gate${i}`, { x: site.x + 0.5, z: site.z + 0.5, label: 'Gate', color: GATE_COLOR });
+	}
+
+	// ---- active ----
+
+	private beginActive(w: Warn): void {
+		const gates = w.found.filter((c): c is Cell => c !== null);
+		this.ai.setTreasure(this.tcell!);
+		this.run = { wave: w.wave, size: w.size, kinds: w.kinds, spawned: 0, startR: this.r, nextAt: this.r, held: false, gates };
+		this.warn = null;
+		this.rows.bar('wave', null);
+		this.enter('active');
+	}
+
+	private tickActive(dt: number): void {
+		const run = this.run!, d = this.tuning.director;
+		const T = this.tcell!;
+		// Held while he is farther than `nearDistance` (resumes within `resumeDistance`), or while the treasure's cell is not loaded.
+		const dist = this.distance(), unknown = this.api.block(T.x, T.y, T.z) < 0;
+		if (!run.held) run.held = dist > d.nearDistance || unknown;
+		else if (dist <= d.resumeDistance && !unknown) run.held = false;
+		if (run.held) {
+			this.rows.line('wave', WAITING_TEXT, { color: WHITE });
+			this.rows.bar('wave', null);
+			return;
+		}
+		this.r += dt;
+		this.spawnDue(run);
+		const out = this.ai.tick(dt, { wave: run.wave, won: this.flags.won, treasure: T });
+		this.nav.step(this.tuning.nav.pool);
+		if (out === 'fell') {
+			this.lost();
+			return;
+		}
+		if (out === 'failed') {
+			this.treasureGone();
+			return;
+		}
+		if (run.spawned >= run.size && this.book.count() === 0) {
+			this.won();
+			return;
+		}
+		this.rows.line('wave', `Wave ${run.wave}: ${run.size - run.spawned + this.book.count()} left`, { color: WHITE });
+	}
+
+	/** One mob per `spawnWindowMs / size`. A refused spawn (-1) is asked again after `respawnRetryMs` and is not counted live. */
+	private spawnDue(run: Run): void {
+		const d = this.tuning.director;
+		if (run.spawned >= run.size || this.r < run.nextAt || this.book.count() >= d.liveMax) return;
+		const def = run.kinds[run.spawned];
+		const gateIdx = run.spawned % run.gates.length;
+		if (!this.ai.spawn(def, gateIdx, run.gates[gateIdx], run.wave)) {
+			run.nextAt = this.r + d.respawnRetryMs;
+			return;
+		}
+		run.spawned++;
+		run.nextAt = run.startR + run.spawned * (d.spawnWindowMs / run.size);
+	}
+
+	private won(): void {
+		this.flags.won++;
+		this.completed++;
+		this.history.push('won');
+		this.abortWave('silent');
+		this.api.sound.play(SOUND.fanfare);
+		this.api.toast(0, WON_TEXT);
+		this.startIdle();
+		this.enter('idle');
+	}
+
+	private lost(): void {
+		this.completed++;
+		this.history.push('lost');
+		this.abortWave('silent'); // the AI already puffed the mobs
+		this.syncTreasure(null);
+		this.tcell = null;
+		this.state = 'off';
+		this.enter('off');
+	}
+
+	/** The treasure was mined back or moved (any state but `off`): a wave ends in puffs, gates and rows go, the state is `off`. */
+	private treasureGone(): void {
+		this.abortWave('puff');
+		this.tcell = null;
+		this.enter('off');
+	}
+
+	/** Takes down a wave: mobs (`how`), gate models, gate markers, cracks and the HUD rows. */
+	private abortWave(how: 'puff' | 'silent'): void {
+		this.ai.endWave(how);
+		this.ai.clearDrawn();
+		for (const id of this.gateIds) this.api.mobs.remove(id, 'silent');
+		this.gateIds = [];
+		for (let i = 0; i < this.tuning.director.gateMax; i++) this.setMarker(`gate${i}`, null);
+		this.warn?.trying.forEach((g, i) => { if (g !== null) this.nav.invalidate(`gate:${i}`); });
+		this.warn = null;
+		this.run = null;
+		this.rows.force('wave');
+		this.rows.force('attack');
+	}
+
+	// ---- markers, storage ----
+
+	private syncTreasure(tr: Cell | null): void {
+		this.setMarker('treasure', tr === null ? null : { x: tr.x + 0.5, z: tr.z + 0.5, label: 'Treasure', color: TREASURE_COLOR });
+	}
+
+	private setMarker(key: string, m: { x: number; z: number; label: string; color: string } | null): void {
+		const sig = m === null ? '' : `${m.x}|${m.z}|${m.label}|${m.color}`;
+		if ((this.markers.get(key) ?? '') === sig) return;
+		if (sig === '') this.markers.delete(key);
+		else this.markers.set(key, sig);
+		this.api.markers.set(key, m);
+	}
+
+	private persist(): void {
+		const state: DirectorState = this.state === 'won' || this.state === 'lost' ? 'idle' : this.state;
+		const rec: DirectorRecord = { v: 1, state, wave: this.completed, sessions: this.sessions, flags: { ...this.flags } };
+		const text = JSON.stringify(rec);
+		if (text === this.lastWritten && this.retryAt === null) return;
+		if (this.api.storage.set(STORAGE_KEY, rec)) {
+			this.lastWritten = text;
+			this.retryAt = null;
+		} else this.retryAt = this.t + RETRY_MS; // the 64 KiB cap: tried again
+	}
+}

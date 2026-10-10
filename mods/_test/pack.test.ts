@@ -127,6 +127,7 @@ describe('every pack file keeps the bundler rules (spec §3.1)', () => {
 				const ok = !spec.startsWith('.')
 					|| /^(\.\.\/)+src\/mods\/(types|tiles)$/.test(spec)
 					|| /^\.\/[\w/.-]*$/.test(spec)
+					|| (p.includes('/rules/') && /^\.\.\/[\w-]+$/.test(spec))
 					|| (typeOnly && /^(\.\.\/)+src\/data\//.test(spec));
 				expect(ok, `${p}: import from '${spec}'`).toBe(true);
 			}

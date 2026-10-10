@@ -22,7 +22,10 @@ import { PENDING_PACKS } from '../src/mods/pending';
 import { SHIPPED_ALL } from '../src/mods/shipped';
 import type { PackDef } from '../src/mods/types';
 
-export const NEEDLES = ['probe_', '_test/pack.ts', '_test/ids.json', '_test/rules'] as const;
+// `probe_` covers the test pack's blocks, tiles and research. The quoted labels ("Probe", "Probe Shooter") cover what `probe_` does not;
+// quoted, so a library word such as numLightProbes does not match. The bare pack name "probe" is NOT a needle: a source map's `names`
+// list holds an identifier called `probe` (the real game), so it would fail every build.
+export const NEEDLES = ['probe_', '"Probe"', '"Probe Shooter"', '_test/pack.ts', '_test/ids.json', '_test/rules'] as const;
 const TEXT = /\.(js|mjs|cjs|map|json|html|css|txt|webmanifest|ts)$/;
 
 function files(dir: string): string[] {
@@ -54,14 +57,20 @@ export function checkDist(dirs: readonly string[], absent: readonly string[] = p
 	return errs;
 }
 
-/** True when some text file under `dir` contains `needle`. */
+/**
+ * True when a CODE file under `dir` holds `needle`. A worker does not count (the three workers also carry the whole siege pack, so a label
+ * lost from the main bundle would still be found there) and a source map does not count (it quotes the sources).
+ */
 function anyFileHolds(dir: string, needle: string): boolean {
-	return files(dir).some((f) => TEXT.test(f) && readFileSync(f, 'utf8').includes(needle));
+	return files(dir).some((f) => {
+		const name = f.slice(f.lastIndexOf('/') + 1);
+		return /\.(js|mjs|cjs|html)$/.test(name) && !/\.worker[-.]/.test(name) && readFileSync(f, 'utf8').includes(needle);
+	});
 }
 
 /**
  * The positive checks for shipped packs: the site's atlas holds every tile (as a quoted key), and the site bundle and the SDK bundle (when
- * given) hold each label. A dir that does not exist is reported by `checkDist`, not here.
+ * given) hold each label (in a code file that is not a worker and not a source map: the main bundle). A dir that does not exist is reported by `checkDist`, not here.
  */
 export function checkShipped(packs: readonly PackDef[], site: string, sdk: string | null): string[] {
 	const errs: string[] = [];

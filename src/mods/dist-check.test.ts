@@ -67,6 +67,36 @@ describe('check-dist (spec §3.1)', () => {
 		expect(checkShipped([pack], site, null).join('\n')).toMatch(/atlas\.json: does not exist/);
 	});
 
+	it('the label must be in the MAIN bundle: a worker or a source map that holds it does not count (final review 2, N6)', () => {
+		// The three workers also carry the whole siege pack, so "any file holds the label" passed with the label gone from index-*.js.
+		const pack = { name: 'siege', label: 'Treasure Siege', derivedTextures: { siege_a: {} } } as unknown as PackDef;
+		const site = temp('label-main');
+		writeFileSync(join(site, 'atlas.json'), '{"tiles":{"siege_a":{}}}');
+		writeFileSync(join(site, 'index-ABC.js'), 'x="Mods"');
+		writeFileSync(join(site, 'chunk.worker-ABC.js'), 'w="Treasure Siege"');
+		writeFileSync(join(site, 'map.worker-ABC.js'), 'w="Treasure Siege"');
+		writeFileSync(join(site, 'index-ABC.js.map'), '{"sourcesContent":["Treasure Siege"]}');
+		expect(checkShipped([pack], site, null).join('\n')).toMatch(/site bundle does not hold the label "Treasure Siege"/);
+		writeFileSync(join(site, 'index-ABC.js'), 'x="Treasure Siege"');
+		expect(checkShipped([pack], site, null)).toEqual([]);
+		// the SDK folder: a map does not count there either
+		const sdk = temp('label-sdk');
+		writeFileSync(join(sdk, 'index.js.map'), '{"sourcesContent":["Treasure Siege"]}');
+		writeFileSync(join(sdk, 'index.js'), 'y="Mods"');
+		expect(checkShipped([pack], site, sdk).join('\n')).toMatch(/SDK bundle does not hold the label/);
+	});
+
+	it('the quoted labels of the test pack are needles too: "Probe" and "Probe Shooter" (D2); a library word such as numLightProbes, and the identifier probe, are not', () => {
+		for (const bad of ['x="Probe"', 'x="Probe Shooter"']) {
+			const d = temp('bare');
+			writeFileSync(join(d, 'a.js'), bad);
+			expect(checkDist([d]).length, bad).toBeGreaterThan(0);
+		}
+		const ok = temp('bare-ok');
+		writeFileSync(join(ok, 'a.js'), 'const n = ",t.numLightProbes>0?"; const p = "probes"; const q = "Probe-free"; const names = ["PrimedOverlay","probe","pulse"];');
+		expect(checkDist([ok])).toEqual([]);
+	});
+
 	it('fails closed on a missing or empty folder (the SDK was not built)', () => {
 		// Catches a gate that passes because there was nothing to scan.
 		const empty = temp('empty');

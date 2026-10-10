@@ -1,0 +1,215 @@
+/**
+ * The pack lifecycle both hosts share (mod system spec §7.4): which packs run, the fixed step, the event queue, error
+ * isolation, the HUD and toast plumbing, `notifyCraft`. A host (host-browser.ts over a real World and GameLoop, host-fake.ts over
+ * an in-memory World) gives it a `CoreEnv`: how to build a pack's `ModApi`, how to listen to the world, where storage lives.
+ *
+ * Zero cost with no pack: until a pack is switched on there is no EditQueue, no world listener and no tracked index (`attach` is
+ * not called), and `step` only returns. The last pack going off undoes all of it.
+ *
+ * A mod's own `mod` edits are not delivered back (spec §7.3, the host's rule); tracked add/remove go only to the pack that tracks that row.
+ */
+import { EditQueue, type QueueItem } from './edit-queue';
+import { Stepper, STEP_MS, createModStorage, seededRandom, type ApiCtx } from './api';
+import type { Cell, ModApi, ModInstance, ModPlayer, PackDef } from './types';
+import type { ModHost } from './host-browser';
+
+/** How a host listens to its world. */
+export interface WorldBinding {
+	/** The first pack is on: start feeding `queue` from the world and build the tracked index (empty until `setRows`). */
+	attach(queue: EditQueue): void;
+	/** The last pack is off: unregister everything. */
+	detach(): void;
+	/** The union of the tracked rows of the packs that are on (base block names). */
+	setRows(rows: readonly string[]): void;
+	tracked(rows: readonly string[]): Iterable<Cell & { id: number }>;
+}
+
+export interface CoreEnv {
+	/** The compiled packs. */
+	packs: readonly PackDef[];
+	seed: number;
+	nowMs(): number;
+	markDirty(): void;
+	/** The one live store of the mods record (read by autosave through getMods). */
+	store: { load(pack: string): Record<string, unknown>; save(pack: string, rec: Record<string, unknown>): void; setEnabled(pack: string, on: boolean): void };
+	hud: { setLine(mod: string, text: string | null): void; setBar(mod: string, f: number | null): void };
+	toast(text: string, opts?: { merge?: string }): void;
+	/** Drop the merge toasts whose key starts with `<mod>:`. */
+	clearToasts(mod: string): void;
+	/** The mod write budget starts again (loop.beginModTick). */
+	beginTick(): void;
+	me(): ModPlayer;
+	world: WorldBinding;
+	createApi(ctx: ApiCtx): ModApi;
+}
+
+/** After this many throws in a row a hook is disabled until the pack is switched off and on. */
+const HOOK_FAILS_MAX = 5;
+/** A tick longer than this logs a warning, at most once a second. */
+const SLOW_TICK_MS = 8;
+
+class HookGuard {
+	private hooks = new Map<string, { fails: number; logged: boolean; off: boolean }>();
+
+	constructor(private readonly pack: string, private readonly onStopped: () => void) {}
+
+	/** Runs `fn`; a throw is counted, logged (once per hook) and swallowed. A disabled hook is not run. */
+	run<T>(hook: string, fn: () => T): T | undefined {
+		let s = this.hooks.get(hook);
+		if (s === undefined) this.hooks.set(hook, (s = { fails: 0, logged: false, off: false }));
+		if (s.off) return undefined;
+		try {
+			const r = fn();
+			s.fails = 0;
+			return r;
+		} catch (e) {
+			s.fails++;
+			if (!s.logged) {
+				s.logged = true;
+				console.error(`[mod ${this.pack}] ${hook} threw`, e);
+			}
+			if (s.fails >= HOOK_FAILS_MAX) {
+				s.off = true;
+				this.onStopped();
+			}
+			return undefined;
+		}
+	}
+}
+
+type Running = { pack: PackDef; instance: ModInstance; guard: HookGuard; stopped: boolean };
+
+export class HostCore implements ModHost {
+	readonly stats = { lastTickMs: 0 };
+	private running: Running[] = [];
+	private queue: EditQueue | null = null;
+	private ticks = 0;
+	private lastSlowWarn = -Infinity;
+	private readonly stepper = new Stepper(() => this.tick());
+
+	constructor(private readonly env: CoreEnv, activeNames: readonly string[]) {
+		for (const name of activeNames) {
+			const pack = env.packs.find((p) => p.name === name);
+			if (pack !== undefined && !this.isOn(name)) this.start(pack);
+		}
+	}
+
+	step(dtSeconds: number): void {
+		if (this.running.length === 0) return;
+		this.stepper.step(dtSeconds);
+	}
+
+	setPackEnabled(name: string, on: boolean): void {
+		const pack = this.env.packs.find((p) => p.name === name);
+		if (on) {
+			if (pack === undefined || this.isOn(name)) return;
+			this.env.store.setEnabled(name, true);
+			this.start(pack);
+		} else {
+			this.env.store.setEnabled(name, false);
+			this.stop(name);
+		}
+		this.env.markDirty();
+	}
+
+	notifyCraft(playerId: number, recipeId: string, kind: 'block' | 'pickaxe' | 'research'): void {
+		for (const r of [...this.running]) r.guard.run('onCraft', () => r.instance.onCraft?.({ playerId, recipeId, kind }));
+	}
+
+	/** Ends every pack; the enabled list is left alone (leaving a world is not a switch-off). */
+	dispose(): void {
+		for (const r of [...this.running]) this.stop(r.pack.name);
+	}
+
+	enabledPacks(): string[] {
+		return this.running.map((r) => r.pack.name);
+	}
+
+	/** For tests: what the host holds right now. */
+	inspect(): { queue: boolean; running: string[] } {
+		return { queue: this.queue !== null, running: this.enabledPacks() };
+	}
+
+	private isOn(name: string): boolean {
+		return this.running.some((r) => r.pack.name === name);
+	}
+
+	private start(pack: PackDef): void {
+		if (this.queue === null) {
+			this.queue = new EditQueue();
+			this.env.world.attach(this.queue);
+		}
+		const run: Running = { pack, instance: {}, guard: new HookGuard(pack.name, () => this.markStopped(run)), stopped: false };
+		this.running.push(run);
+		this.env.world.setRows(this.rows());
+		let rec = this.env.store.load(pack.name);
+		const { env } = this;
+		const ctx: ApiCtx = {
+			pack,
+			isPackOn: (name) => this.isOn(name),
+			tracked: () => env.world.tracked(pack.trackedBlocks ?? []),
+			now: () => this.ticks * STEP_MS,
+			random: seededRandom(env.seed, pack.name),
+			hud: {
+				line: (text) => { if (!run.stopped) env.hud.setLine(pack.name, text); },
+				bar: (f) => { if (!run.stopped) env.hud.setBar(pack.name, f); },
+				toast: (text, merge) => { if (!run.stopped) env.toast(text, merge === undefined ? undefined : { merge: `${pack.name}:${merge}` }); },
+			},
+			storage: createModStorage({ get: () => rec, set: (next) => { rec = next; env.store.save(pack.name, next); } }, () => env.markDirty()),
+		};
+		const api = env.createApi(ctx);
+		const inst = run.guard.run('init', () => pack.rules?.().init(api));
+		run.instance = inst ?? {};
+		if (inst === undefined && pack.rules !== undefined) this.markStopped(run); // init threw
+		const me = env.me();
+		run.guard.run('onJoin', () => run.instance.onJoin?.(me));
+	}
+
+	private stop(name: string): void {
+		const run = this.running.find((r) => r.pack.name === name);
+		if (run === undefined) return;
+		const me = this.env.me();
+		run.guard.run('onLeave', () => run.instance.onLeave?.(me));
+		run.guard.run('dispose', () => run.instance.dispose?.());
+		this.env.hud.setLine(name, null);
+		this.env.hud.setBar(name, null);
+		this.env.clearToasts(name);
+		this.running = this.running.filter((r) => r !== run);
+		if (this.running.length === 0) {
+			this.env.world.detach();
+			this.queue = null;
+			this.stepper.reset();
+		} else this.env.world.setRows(this.rows());
+	}
+
+	private markStopped(run: Running): void {
+		run.stopped = true;
+		this.env.hud.setBar(run.pack.name, null);
+		this.env.hud.setLine(run.pack.name, `${run.pack.label} stopped. Switch it off and on.`);
+	}
+
+	private rows(): string[] {
+		return [...new Set(this.running.flatMap((r) => r.pack.trackedBlocks ?? []))];
+	}
+
+	private tick(): void {
+		const t0 = this.env.nowMs();
+		this.env.beginTick();
+		const items: QueueItem[] = this.queue === null ? [] : this.queue.drain();
+		for (const r of [...this.running]) {
+			for (const e of items) {
+				if (e.kind === 'tracked') {
+					if (r.pack.trackedBlocks?.includes(e.row)) r.guard.run('onTracked', () => r.instance.onTracked?.({ x: e.x, y: e.y, z: e.z, id: e.id, added: e.added }));
+				} else if (e.kind !== 'mod') r.guard.run('onBlockEdit', () => r.instance.onBlockEdit?.(e));
+			}
+			r.guard.run('tick', () => r.instance.tick?.(STEP_MS));
+		}
+		this.ticks++;
+		const dur = this.env.nowMs() - t0;
+		this.stats.lastTickMs = dur;
+		if (dur > SLOW_TICK_MS && t0 - this.lastSlowWarn >= 1000) {
+			this.lastSlowWarn = t0;
+			console.warn(`[mods] a tick took ${dur.toFixed(1)} ms (more than ${SLOW_TICK_MS} ms)`);
+		}
+	}
+}

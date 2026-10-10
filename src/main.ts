@@ -52,6 +52,9 @@ import { planAllows, planDayEnd, planKey, playStatus, resolveSession } from './g
 import { PlaytimeOverlay } from './ui/playtime-overlay';
 import { TICK_MS } from './data/playtime.data';
 import { Inventory } from './ui/inventory';
+import { ModHud } from './ui/mod-hud';
+import { createHostFor, ModsStore } from './mods/host-browser';
+import { countOf } from './game/inventory';
 import { RECIPES } from './data/recipes.data';
 import { MpLink } from './game/mp-link';
 import { applyCraft, craftedBlockSlot } from './game/craft-apply';
@@ -679,6 +682,7 @@ async function main() {
 			if (!out.ok) return false;
 			if (out.kind === 'pickaxe') loop.onPickaxeChanged(); // a crafted pickaxe is equipped: re-arm the floor
 			if (out.kind === 'research') toasts.show(`You learned ${out.label}!`, CHEAT_TOAST_COLOR); // mod system spec §5; the craft sound plays below
+			modHost?.notifyCraft(0, recipeId, out.kind); // mod system spec §7.4: the packs on hear every craft
 			playCraft();
 			syncHotbar(out.kind === 'block' ? out.slot : undefined);
 			return true;
@@ -865,6 +869,9 @@ async function main() {
 		// markDirty/flush below works unchanged; nothing is saved to this device or the cloud.
 		let autosave: { markDirty(): void; flush(): Promise<void> };
 		let mpSync: MpSync | null = null;
+		// Mod system spec §6, §7.4: the one live copy of the world's `mods` record. AutoSave reads it through getMods (undefined
+		// until the world has ever had a pack on, so a world with no pack saves exactly what it did before).
+		const modsStore = new ModsStore(save?.mods);
 		if (mp) {
 			const extrasNow = (): ExtrasData => ({
 				inventory: { ...player.inventory },
@@ -886,6 +893,7 @@ async function main() {
 					saveStatus.textContent = 'Storage on this device is full';
 				},
 				() => [...lights.entries()],
+				() => modsStore.get(),
 			);
 			// Upload the kept local copy even if he only looks around and closes the tab.
 			if (localWon) soloSave.markDirty();
@@ -941,7 +949,36 @@ async function main() {
 				atlas.uvTable,
 			),
 		);
-		// One loop per page (quitting reloads), so one listener.
+		// Mod system (spec §7.4): one host per solo world; none in multiplayer (ruling A2) and none when no pack is compiled in.
+		// `give` is the only way a mod touches the inventory: counts, the bar when asked, the HUD and the save.
+		const modHud = new ModHud(app);
+		const modHost = createHostFor(
+			{
+				world, loop, seed: world.seed, player,
+				give: (itemName, count, o) => {
+					const id = BLOCK_BY_NAME[itemName]?.id;
+					if (id === undefined) return false;
+					player.inventory = { ...player.inventory, [itemName]: countOf(player.inventory, itemName) + count };
+					if (o.hotbar) {
+						const slot = craftedBlockSlot(player.hotbar, player.selected, id, player.inventory, mustMine);
+						player.hotbar = player.hotbar.map((b, i) => (i === slot ? id : b));
+					}
+					syncHotbar();
+					autosave.markDirty();
+					return true;
+				},
+				toast: (text, o) => toasts.showMod(text, o?.merge),
+				clearToasts: (mod) => toasts.clearMod(mod),
+				hud: { setLine: (mod, text) => modHud.setLine(mod, text), setBar: (mod, f) => modHud.setBar(mod, f) },
+				storage: modsStore.io,
+				markDirty: () => autosave.markDirty(),
+				nowMs: () => performance.now(),
+				playerName: loadMpPrefs().name?.trim() || 'Player',
+			},
+			save ?? {},
+			!!mp,
+		);
+		loop.modHost = modHost;
 		loop.setGraphics(getGraphicsSettings());
 		onGraphicsSettings((g) => loop.setGraphics(g));
 		const applyPlanet = (g: GraphicsSettings) => {
@@ -981,6 +1018,8 @@ async function main() {
 					...loop.stats,
 					...renderer.info(),
 					heapMB: mem ? Math.round(mem.usedJSHeapSize / 1048576) : 'n/a',
+					// Mod system spec §7.4: the mods' tick time, only while a pack is active.
+					...(modHost !== null && modHost.enabledPacks().length > 0 ? { modTickMs: modHost.stats.lastTickMs, modPacks: modHost.enabledPacks().join(', ') } : {}),
 				};
 			});
 		};

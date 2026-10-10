@@ -53,6 +53,8 @@ export class PerfOverlay {
 			`dpr ${v.pixelRatio ?? 'n/a'}  ${v.width ?? '?'}x${v.height ?? '?'}`,
 			`gpu ${v.gpu ?? 'n/a'}`,
 		];
+		// Mod system spec §7.4: the mods' tick time, only when a pack is active (the caller passes modTickMs then).
+		if (typeof v.modTickMs === 'number') lines.push(`mods ${v.modPacks ?? ''}  tick ${v.modTickMs.toFixed(2)} ms`);
 		this.el.textContent = lines.join('\n');
 	}
 }

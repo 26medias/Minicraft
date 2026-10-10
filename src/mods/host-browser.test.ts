@@ -1,0 +1,365 @@
+// Mod system S6.2/S6.3 (spec §7.4, §7.6, ruling A2): the browser host over a real World and GameLoop. It runs the shared API suite,
+// and pins the GameLoop wiring (ticks unpaused, none paused), A2, the zero-cost rule, and the kind of each real write site.
+import { describe, it, expect, vi } from 'vitest';
+import { makeLoop } from '../game/test-loop';
+import { createBrowserHost, createHostFor, ModsStore, type HostDeps } from './host-browser';
+import { runApiSuite, type RigOpts, type SuiteRig } from './api-suite';
+import { ACTIVE_PACKS, activePackNames } from './registry';
+import { probeCalls, resetProbeCalls } from '../../mods/_test/rules';
+import type { BlockEdit, ModApi, ModInstance, PackDef } from './types';
+import { BLOCK_BY_NAME } from '../data/blocks.data';
+
+const probe = ACTIVE_PACKS.find((p) => p.name === 'probe')!;
+const STONE = BLOCK_BY_NAME['stone'].id, BEDROCK = BLOCK_BY_NAME['bedrock'].id, GLASS = BLOCK_BY_NAME['glass'].id, SHOOTER = BLOCK_BY_NAME['probe_shooter'].id;
+
+type Harness = ReturnType<typeof makeLoop>;
+
+/** The deps over a harness. `out` records what the host asked of main.ts. */
+function depsFor(h: Harness, seed = 1) {
+	const out: SuiteRig['out'] = { given: [], toasts: [], clearedToasts: [], lines: new Map(), bars: new Map(), saves: 0, dirty: 0, enabled: [] };
+	const clock = { ms: 0 };
+	const mods = new ModsStore();
+	const deps: HostDeps = {
+		world: h.world, loop: h.loop, seed, player: h.player,
+		give: (name, count, o) => {
+			out.given.push({ item: name, count, hotbar: o.hotbar });
+			h.player.inventory = { ...h.player.inventory, [name]: (h.player.inventory[name] ?? 0) + count };
+			return true;
+		},
+		toast: (text, o) => { out.toasts.push(o?.merge === undefined ? { text } : { text, merge: o.merge }); },
+		clearToasts: (m) => { out.clearedToasts.push(m); },
+		hud: { setLine: (m, t) => { out.lines.set(m, t); }, setBar: (m, f) => { out.bars.set(m, f); } },
+		storage: {
+			load: (p) => mods.load(p),
+			save: (p, r) => { out.saves++; mods.save(p, r); },
+			setEnabled: (p, on) => { out.enabled.push([p, on]); mods.setEnabled(p, on); },
+		},
+		markDirty: () => { out.dirty++; },
+		nowMs: () => clock.ms,
+		playerName: 'Player',
+	};
+	return { deps, out, clock, mods };
+}
+
+/** Counts the live edit listeners of a world. */
+function countListeners(h: Harness): () => number {
+	let live = 0;
+	const add = h.world.addEditListener.bind(h.world);
+	h.world.addEditListener = (fn) => {
+		live++;
+		const off = add(fn);
+		let done = false;
+		return () => { if (!done) { done = true; live--; off(); } };
+	};
+	return () => live;
+}
+
+/** The arena the suite expects, on makeLoop's world: chunk (16,16) = x, z 256..271, bedrock, stone to y 19, air above. */
+export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
+	const h = opts.wraps ? makeLoop({ seed: opts.seed ?? 5, genVersion: 3 }) : makeLoop();
+	const listeners = countListeners(h);
+	if (!opts.wraps) {
+		const c = h.world.getChunk(16, 16)!;
+		c.blocks.fill(0);
+		c.blocks.fill(STONE, 256, 20 * 256);
+		c.blocks.fill(BEDROCK, 0, 256);
+	}
+	h.player.flying = true;
+	h.player.position = [260.5, 20, 260.5];
+	const { deps, out, clock, mods } = depsFor(h, opts.seed ?? 1);
+	const hooks: ModInstance = {};
+	let api: ModApi | undefined, inits = 0;
+	const instance: ModInstance = {
+		tick: (d) => hooks.tick?.(d), onBlockEdit: (e) => hooks.onBlockEdit?.(e), onTracked: (e) => hooks.onTracked?.(e),
+		onCraft: (e) => hooks.onCraft?.(e), onJoin: (p) => hooks.onJoin?.(p), onLeave: (p) => hooks.onLeave?.(p), dispose: () => hooks.dispose?.(),
+	};
+	const pack: PackDef = extra.pack ?? { ...probe, name: opts.packName ?? 'probe', rules: () => ({ init: (a) => { api = a; inits++; return instance; } }) };
+	const host = createBrowserHost(deps, opts.on === false ? [] : [pack.name], [pack]);
+	const rig: SuiteRig & { h: Harness; deps: HostDeps; clock: { ms: number }; mods: ModsStore } = {
+		h, deps, clock, mods,
+		host, core: host,
+		api: () => api!,
+		height: h.world.height,
+		hooks,
+		inits: () => inits,
+		edit: (x, y, z, id, kind) => { if (kind === null) h.world.setBlock(x, y, z, id); else h.world.withKind(kind, () => h.world.setBlock(x, y, z, id)); },
+		flow: (x, y, z, id) => h.world.setBlockFlow(x, y, z, id, 1),
+		get: (x, y, z) => h.world.getBlock(x, y, z),
+		chunks: () => { let n = 0; for (const _ of h.world.allChunks()) n++; return n; },
+		listeners,
+		movePlayer: (x, y, z) => { h.player.position = [x, y, z]; },
+		setCount: (item, n) => { h.player.inventory = { ...h.player.inventory, [item]: n }; },
+		setResearch: (ids) => { h.player.research = new Set(ids); },
+		setAim: (cell) => { (h.loop as unknown as { aim: unknown }).aim = cell === null ? null : { ...cell, face: 'py', distance: 1 }; },
+		guard: (fn) => { h.world.editGuard = fn; },
+		out,
+	};
+	return rig;
+}
+
+runApiSuite('browser host', browserRig);
+
+describe('browser host: the GameLoop wiring (S6.3)', () => {
+	function wired(on = true) {
+		const rig = browserRig({ on });
+		rig.h.loop.modHost = rig.host;
+		let ticks = 0;
+		rig.hooks.tick = () => { ticks++; };
+		return { rig, ticks: () => ticks };
+	}
+
+	it('ticks once per 100 ms frame while the game runs', () => {
+		const { rig, ticks } = wired();
+		for (let i = 0; i < 10; i++) rig.h.tick(0.1);
+		expect(ticks()).toBe(10);
+	});
+
+	it('does not tick while the loop is paused (the inventory, the Esc menu and the map set loop.paused)', () => {
+		const { rig, ticks } = wired();
+		rig.h.loop.paused = true;
+		for (let i = 0; i < 10; i++) rig.h.tick(0.1);
+		expect(ticks()).toBe(0);
+		rig.h.loop.paused = false;
+		rig.h.tick(0.1);
+		expect(ticks()).toBe(1);
+	});
+
+	it('simulate() is where it runs: after the liquids and TNT of the same tick', () => {
+		const { rig } = wired();
+		const order: string[] = [];
+		const loop = rig.h.loop as unknown as { scheduler: { tick(dt: number): boolean } };
+		const tick = loop.scheduler.tick.bind(loop.scheduler);
+		loop.scheduler.tick = (dt) => { order.push('liquids'); return tick(dt); };
+		rig.hooks.tick = () => { order.push('mods'); };
+		rig.h.loop.simulate(0.1);
+		expect(order).toEqual(['liquids', 'mods']);
+	});
+
+	it('with no host (null, as in multiplayer and with no pack) the loop simply simulates', () => {
+		const h = makeLoop();
+		expect(h.loop.modHost).toBeNull();
+		expect(() => h.tick(0.1)).not.toThrow();
+	});
+
+	it('aimedCell() reports the aimed block, and nothing while paused or with nothing aimed', () => {
+		const { rig } = wired();
+		const loop = rig.h.loop;
+		expect(loop.aimedCell()).toBeNull();
+		rig.setAim({ x: 264, y: 19, z: 264 });
+		expect(loop.aimedCell()).toEqual({ x: 264, y: 19, z: 264, id: STONE });
+		loop.paused = true; // while paused the aim is the last live tick's: a mod must not see it
+		expect(loop.aimedCell()).toBeNull();
+	});
+
+	it('a mod write made inside the tick marks the autosave dirty', () => {
+		const { rig } = wired();
+		let mutated = 0;
+		rig.h.loop.onWorldMutated = () => { mutated++; };
+		rig.hooks.tick = () => { rig.api().setBlock(264, 22, 264, STONE); };
+		rig.h.loop.simulate(0.1);
+		expect(mutated).toBeGreaterThan(0);
+		expect(rig.get(264, 22, 264)).toBe(STONE);
+	});
+
+	it('the mod write budget starts again at every tick (beginModTick)', () => {
+		const { rig } = wired();
+		const layer = (y: number) => Array.from({ length: 256 }, (_, k) => ({ x: 256 + (k & 15), y, z: 256 + (k >> 4), id: STONE }));
+		const writes: number[] = [];
+		let y = 30;
+		rig.hooks.tick = () => { let n = 0; for (let k = 0; k < 5; k++) { n += rig.api().setBlocks([...layer(y), ...layer(y + 1)]); y += 2; } writes.push(n); };
+		rig.h.loop.simulate(0.1);
+		rig.h.loop.simulate(0.1);
+		expect(writes).toEqual([2048, 2048]);
+	});
+});
+
+describe('browser host: ruling A2 and the zero-cost rule', () => {
+	it('activePackNames is [] in multiplayer even with a pack on in the save, and no host is created', () => {
+		const save = { mods: { enabled: ['probe'] } };
+		expect(activePackNames(save, true)).toEqual([]);
+		expect(activePackNames(save, false)).toEqual(['probe']);
+		const h = makeLoop();
+		expect(createHostFor(depsFor(h).deps, save, true)).toBeNull();
+		const host = createHostFor(depsFor(h).deps, save, false);
+		expect(host).not.toBeNull();
+		expect(host!.enabledPacks()).toEqual(['probe']);
+		host!.dispose();
+	});
+
+	it('no host at all when no pack is compiled in (production today)', () => {
+		const h = makeLoop();
+		expect(createHostFor(depsFor(h).deps, { mods: { enabled: ['probe'] } }, false, [])).toBeNull();
+	});
+
+	it('a save that names a pack this build lacks starts nothing and does not throw', () => {
+		const h = makeLoop();
+		const host = createHostFor(depsFor(h).deps, { mods: { enabled: ['ghost'] } }, false)!;
+		expect(host.enabledPacks()).toEqual([]);
+		expect(() => host.step(1)).not.toThrow();
+	});
+
+	it('a host with no pack on registers no listener, builds no queue or index, and does no work per frame', () => {
+		const h = makeLoop();
+		const live = countListeners(h);
+		const { deps } = depsFor(h);
+		const host = createHostFor(deps, {}, false)!;
+		h.loop.modHost = host;
+		const begin = vi.spyOn(h.loop, 'beginModTick');
+		for (let i = 0; i < 50; i++) h.tick(0.1);
+		expect(live()).toBe(0);
+		expect(host.inspect()).toEqual({ queue: false, running: [] });
+		expect(begin).not.toHaveBeenCalled();
+		h.world.withKind('place', () => h.world.setBlock(264, 30, 264, STONE));
+		host.setPackEnabled('probe', true);
+		expect(live()).toBeGreaterThan(0);
+		host.setPackEnabled('probe', false);
+		expect(live()).toBe(0);
+	});
+
+	it('a toggle changes only the pack that changed, keeps the enabled list and never re-reads the load-time record', () => {
+		const h = makeLoop();
+		const { deps, mods } = depsFor(h);
+		const host = createBrowserHost(deps, [], [probe]);
+		expect(mods.get()).toBeUndefined();
+		host.setPackEnabled('probe', true);
+		expect(mods.get()).toEqual({ enabled: ['probe'], storage: {} });
+		host.setPackEnabled('probe', false);
+		expect(mods.get()).toEqual({ enabled: [], storage: {} });
+	});
+});
+
+describe('browser host: the kind of each real write site reaches the mod (S6.6)', () => {
+	/** Chunk (16,16) cleared air; the player flies at (264.5, 40, 270.5) looking -z, as in loop.kinds.test.ts. */
+	function rigAt() {
+		const rig = browserRig();
+		const c = rig.h.world.getChunk(16, 16)!;
+		c.blocks.fill(0);
+		rig.h.player.position = [264.5, 40, 270.5];
+		const seen: BlockEdit[] = [];
+		rig.hooks.onBlockEdit = (e) => { seen.push(e); };
+		return { rig, seen };
+	}
+	const kinds = (seen: BlockEdit[]) => seen.map((e) => ('kind' in e ? e.kind : ''));
+	const hit = (x: number, y: number, z: number) => ({ x, y, z, face: 'py' as const, distance: 0 });
+
+	it('placeBlock is place', () => {
+		const { rig, seen } = rigAt();
+		rig.h.world.setBlock(262, 35, 262, STONE);
+		expect(rig.h.loop.placeBlock(hit(262, 35, 262), GLASS, '#ffffff')).toBe(true);
+		rig.host.step(0.1);
+		expect(seen).toEqual([{ x: 262, y: 36, z: 262, oldId: 0, newId: GLASS, kind: 'place' }]);
+	});
+
+	it('replaceBlock is replace', () => {
+		const { rig, seen } = rigAt();
+		rig.h.world.setBlock(262, 35, 262, STONE);
+		expect(rig.h.loop.replaceBlock(hit(262, 35, 262), GLASS, '#ffffff')).toBe(true);
+		rig.host.step(0.1);
+		expect(kinds(seen)).toEqual(['replace']);
+	});
+
+	it('removeBlocks is blast by default and mine for an area tool', () => {
+		const { rig, seen } = rigAt();
+		for (let x = 260; x <= 262; x++) rig.h.world.setBlock(x, 40, 260, STONE);
+		rig.h.loop.removeBlocks([{ x: 260, y: 40, z: 260 }], { x: 260, y: 40, z: 260 });
+		rig.h.loop.removeBlocks([{ x: 261, y: 40, z: 260 }], { x: 261, y: 40, z: 260 }, 'mine');
+		rig.host.step(0.1);
+		expect(kinds(seen)).toEqual(['blast', 'mine']);
+	});
+
+	it('mining by hand is mine', () => {
+		const { rig, seen } = rigAt();
+		rig.h.world.setBlock(264, 41, 267, GLASS);
+		rig.h.loop.modHost = rig.host;
+		rig.h.loop.setLeftMouseDown(true);
+		for (let i = 0; i < 80 && rig.h.world.getBlock(264, 41, 267) !== 0; i++) rig.h.tick(0.05);
+		expect(rig.h.world.getBlock(264, 41, 267)).toBe(0);
+		rig.host.step(0.1); // the mod hears it at the start of its next tick
+		expect(kinds(seen)).toEqual(['mine']);
+	}, 30_000);
+
+	it('R (rotateAimed) is rotate, and a tracked shooter keeps its position', () => {
+		const { rig, seen } = rigAt();
+		const tracked: unknown[] = [];
+		rig.hooks.onTracked = (e) => { tracked.push(e); };
+		rig.h.world.withKind('place', () => rig.h.world.setBlock(264, 41, 267, SHOOTER));
+		rig.host.step(0.1);
+		seen.length = 0; tracked.length = 0;
+		rig.setAim({ x: 264, y: 41, z: 267 });
+		expect(rig.h.loop.rotateAimed()).toBe(true);
+		rig.host.step(0.1);
+		expect(kinds(seen)).toEqual(['rotate']);
+		expect(tracked).toEqual([]);
+	});
+
+	it('setCell (a mod write) is kind mod: the world hears it, the mod does not', () => {
+		const { rig, seen } = rigAt();
+		const world: string[] = [];
+		rig.h.world.addEditListener((_x, _y, _z, _o, _n, kind) => world.push(kind));
+		expect(rig.h.loop.setCell(264, 30, 264, STONE)).toBe(true);
+		rig.host.step(0.1);
+		expect(world).toEqual(['mod']);
+		expect(seen).toEqual([]);
+	});
+});
+
+describe('browser host: the test pack\'s own rules', () => {
+	it('research gives 8 ingredients through deps.give (not on the bar); onJoin runs once; the calls are recorded', () => {
+		const h = makeLoop();
+		resetProbeCalls();
+		const { deps, out } = depsFor(h);
+		const host = createBrowserHost(deps, ['probe'], ACTIVE_PACKS);
+		expect(probeCalls.map((c) => c.hook)).toEqual(['init', 'onJoin']);
+		host.notifyCraft(0, 'probe_research', 'research');
+		expect(out.given).toEqual([{ item: 'probe_ingredient', count: 8, hotbar: false }]);
+		host.notifyCraft(0, 'probe_shooter', 'block');
+		expect(out.given).toHaveLength(1);
+		host.step(0.1);
+		expect(probeCalls.some((c) => c.hook === 'tick' && c.args[0] === 100)).toBe(true);
+		host.dispose();
+		expect(probeCalls.slice(-2).map((c) => c.hook)).toEqual(['onLeave', 'dispose']);
+	});
+});
+
+describe('ModsStore', () => {
+	it('is undefined until a pack has ever been on, so a world with no pack saves no key', () => {
+		expect(new ModsStore().get()).toBeUndefined();
+		expect(new ModsStore().enabled()).toEqual([]);
+		expect(new ModsStore().load('probe')).toEqual({});
+	});
+
+	it('keeps the save\'s record, names of packs this build lacks, and storage of packs that are off', () => {
+		const s = new ModsStore({ enabled: ['probe', 'ghost'], storage: { probe: { wave: 3 }, ghost: { x: 1 } } });
+		expect(s.get()).toEqual({ enabled: ['probe', 'ghost'], storage: { probe: { wave: 3 }, ghost: { x: 1 } } });
+		s.setEnabled('probe', false);
+		expect(s.get()).toEqual({ enabled: ['ghost'], storage: { probe: { wave: 3 }, ghost: { x: 1 } } });
+		s.setEnabled('probe', true);
+		s.setEnabled('probe', true);
+		expect(s.enabled()).toEqual(['ghost', 'probe']);
+	});
+
+	it('after the last pack goes off it is `{ enabled: [], storage }`, never undefined (the old value must be replaced)', () => {
+		const s = new ModsStore();
+		s.setEnabled('probe', true);
+		s.save('probe', { a: 1 });
+		s.setEnabled('probe', false);
+		expect(s.get()).toEqual({ enabled: [], storage: { probe: { a: 1 } } });
+	});
+
+	it('does not alias the record it was given or the one it hands out', () => {
+		const init = { enabled: ['probe'], storage: { probe: { list: [1] } } };
+		const s = new ModsStore(init);
+		init.storage.probe.list.push(2);
+		const loaded = s.load('probe') as { list: number[] };
+		loaded.list.push(3);
+		expect(s.get()!.storage.probe).toEqual({ list: [1] });
+	});
+
+	it('io is the HostDeps.storage object', () => {
+		const s = new ModsStore();
+		s.io.setEnabled('probe', true);
+		s.io.save('probe', { k: 1 });
+		expect(s.io.load('probe')).toEqual({ k: 1 });
+		expect(s.get()).toEqual({ enabled: ['probe'], storage: { probe: { k: 1 } } });
+	});
+});

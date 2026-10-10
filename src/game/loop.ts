@@ -125,6 +125,8 @@ export class GameLoop {
 	private moving = false;
 	private editStartedAt = 0;
 	private mining: MiningState | null = null;
+	/** The mod host (mod system spec §7.4), set by main.ts; null when no pack is compiled in, in multiplayer and in tests. */
+	modHost: { step(dtSeconds: number): void } | null = null;
 	/** Cells written by setCell/setCells since the last beginModTick (cap MOD_WRITE_TICK_MAX). */
 	private modWrites = 0;
 	private aim: VoxelHit | null = null;
@@ -723,6 +725,13 @@ export class GameLoop {
 		return true;
 	}
 
+	/** The aimed cell and its block (mod system spec §7.2 `aim`), or null: nothing aimed, or paused (the aim is the last live tick's). */
+	aimedCell(): { x: number; y: number; z: number; id: number } | null {
+		const hit = this.aim;
+		if (!hit || this.paused) return null;
+		return { x: hit.x, y: hit.y, z: hit.z, id: this.world.getBlock(hit.x, hit.y, hit.z) };
+	}
+
 	/**
 	 * The R key (mod system spec §4): turn the aimed facing block one step (N→E→S→W→N, `empty` kept). Acts only on a block with a
 	 * facing; an empty-only block, a plain block, air and nothing aimed return false and touch nothing (main.ts then plays no
@@ -1103,6 +1112,7 @@ export class GameLoop {
 		const liquidsChanged = this.scheduler.tick(dt);
 		const tntChanged = this.updatePrimedTnt(dt);
 		if (liquidsChanged || tntChanged) this.onWorldMutated?.();
+		this.modHost?.step(dt); // mod system spec §7.4: the mods tick after liquids and TNT (never while paused in solo; null with no pack)
 	}
 
 	private updatePrimedTnt(dt: number): boolean {

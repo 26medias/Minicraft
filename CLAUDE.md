@@ -18,7 +18,7 @@ Minicraft is a **deliberately minimal** Minecraft-style voxel sandbox for a 7-ye
 
 **Mobs exist only as the optional, default-off Treasure Siege mod.** Treasure Siege exists in solo; multiplayer planned (spec C). It ships in the bundle and is off in every world until
 the child switches it on (Esc menu, "Treasure Siege"). Overview and release steps: `docs/siege.md`; the mod system: `docs/mods.md`. Mobs never hurt players; players cannot hit them; only defence blocks do.
-Mods are folders in the repo (`mods/`), built into the site. The siege's research tree is the one progression system. Do not add other mobs, combat or progression outside a pack.
+Mods are folders in the repo (`mods/`), built into the site. The siege's research tree is the one progression system. Do not add other mobs, combat or progression outside the Treasure Siege pack.
 
 **Multiplayer exists as a private two-family feature** (Noah and a friend in the same world, on a server Julien starts by hand). It is not a platform: keep it that small. See `docs/multiplayer.md` (design and UX) and `docs/protocol.md` (the wire protocol).
 

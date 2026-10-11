@@ -1,6 +1,7 @@
 package net
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -251,4 +252,57 @@ func TestModWorldsRoute(t *testing.T) {
 	h2.srv.reg.tickHosts()
 	hm.until(proto.TModHost, 3*time.Second, nil)
 	_ = human
+}
+
+// The mod storage end to end (spec C §4.4): a write reaches the disk with the cells, survives an unload and a
+// reload, and comes back to the host as one forced mod-store frame per scope, after the snapshot.
+func TestModStore(t *testing.T) {
+	unloadDelayRestore := unloadDelay
+	unloadDelay = 50 * time.Millisecond
+	t.Cleanup(func() { unloadDelay = unloadDelayRestore })
+	h := newHarnessCfg(t, config.Config{ModToken: testModToken})
+	w := h.world("store")
+	h.switchOn(w)
+	noah, _ := h.joinHuman(w, "Noah")
+	host := h.dialMod()
+	host.join(modHello(w.UUID, "host"))
+	host.send(proto.ModSet{T: proto.TModSet, Mod: "siege", Scope: "", Key: "ammo", Value: json.RawMessage(`{"v":9}`), Rid: 1})
+	host.send(proto.ModSet{T: proto.TModSet, Mod: "siege", Scope: "noah", Key: "director", Value: json.RawMessage(`{"wave":4}`), Rid: 2})
+	host.send(proto.ModSet{T: proto.TModSet, Mod: "siege", Scope: "stranger", Key: "k", Value: json.RawMessage(`1`), Rid: 3})
+	ack := host.until(proto.TModAck, 3*time.Second, nil) // the only ack is the refusal
+	if !bytes.Contains(ack.data, []byte(`"rid":3,`)) || !bytes.Contains(ack.data, []byte(`"err":"bad-scope"`)) {
+		t.Fatalf("ack = %s, want the bad-scope refusal of rid 3", ack.data)
+	}
+	// Reload: everybody leaves, the world unloads (its final flush reaches the store), and it loads again.
+	noah.c.CloseNow()
+	eventually(t, "unload", func() bool { _, ok := h.srv.reg.LoadedMods(w.UUID); return !ok })
+	rows, err := h.st.LoadModStore(w.WID)
+	if err != nil || rows["siege"][""]["ammo"] != `{"v":9}` || rows["siege"]["noah"]["director"] != `{"wave":4}` || len(rows["siege"]) != 2 {
+		t.Fatalf("the store holds %v (%v), want both writes", rows, err)
+	}
+	noah2, _ := h.joinHuman(w, "Noah")
+	_ = noah2
+	host2 := h.dialMod()
+	host2.send(modHello(w.UUID, "host"))
+	host2.until(proto.TWelcome, 3*time.Second, nil)
+	bin, ok := host2.next(3 * time.Second)
+	if !ok || !bin.bin {
+		t.Fatal("the snapshot must follow the welcome")
+	}
+	var pages []proto.ModStore
+	for len(pages) < 2 {
+		m := host2.until(proto.TModStore, 3*time.Second, nil)
+		var p proto.ModStore
+		json.Unmarshal(m.data, &p)
+		pages = append(pages, p)
+	}
+	if pages[0].Scope != "" || string(pages[0].Data) != `{"ammo":{"v":9}}` || pages[1].Scope != "noah" || string(pages[1].Data) != `{"director":{"wave":4}}` {
+		t.Fatalf("pages = %+v, want the world scope and noah", pages)
+	}
+	// A delete reaches the disk too.
+	host2.send(proto.ModSet{T: proto.TModSet, Mod: "siege", Scope: "", Key: "ammo", Value: json.RawMessage(`null`), Rid: 4})
+	eventually(t, "the delete on disk", func() bool {
+		r, _ := h.st.LoadModStore(w.WID)
+		return len(r["siege"][""]) == 0
+	})
 }

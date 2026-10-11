@@ -171,6 +171,10 @@ func (r *Registry) getLocked(uuid string) (*entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	modRows, err := r.st.LoadModStore(row.WID)
+	if err != nil {
+		return nil, err
+	}
 	if !r.idsSeeded {
 		seed, err := r.st.TagIDSeed()
 		if err != nil {
@@ -184,6 +188,7 @@ func (r *Registry) getLocked(uuid string) (*entry, error) {
 		hub.WithTags(tags, &r.tagIDs),
 		hub.WithKingdoms(kingdoms),
 		hub.WithMods(mods),
+		hub.WithModStore(modRows),
 		hub.WithClock(r.now),
 		hub.WithHosts(r.seen.published),
 		hub.WithOnIdle(unloadDelay, func() { r.tryUnload(uuid, e) }))

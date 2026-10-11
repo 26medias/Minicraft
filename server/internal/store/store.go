@@ -126,6 +126,22 @@ type FlushBatch struct {
 	TagDel     []int64
 	Kingdoms   []KingdomRow
 	KingdomDel []string
+	// ModSet and ModDel are the mod storage rows (spec C §4.4) written and deleted in the same transaction.
+	ModSet []ModRow
+	ModDel []ModKey
+}
+
+// ModRow is one row of the mod_store table: a mod's value (JSON text) for a key in a scope ("" is the world
+// scope, else a player's NameKey).
+type ModRow struct {
+	WID                    int64
+	Mod, Scope, Key, Value string
+}
+
+// ModKey names a mod_store row to delete.
+type ModKey struct {
+	WID             int64
+	Mod, Scope, Key string
 }
 
 // Store is an open SQLite database.
@@ -495,6 +511,9 @@ func (s *Store) Flush(b FlushBatch) (int, error) {
 	if err := flushKingdoms(tx, b); err != nil {
 		return 0, err
 	}
+	if err := flushModStore(tx, b); err != nil {
+		return 0, err
+	}
 	res, err := tx.Exec(`UPDATE worlds SET last_seq = ? WHERE wid = ?`, int64(b.LastSeq), b.WID)
 	if err != nil {
 		return 0, fmt.Errorf("store: flush last_seq: %w", err)
@@ -577,6 +596,54 @@ func flushKingdoms(tx *sql.Tx, b FlushBatch) error {
 	for _, k := range b.Kingdoms {
 		if _, err := up.Exec(b.WID, k.Owner, k.Name, k.Skin, k.X, k.Y, k.Z, k.Created); err != nil {
 			return fmt.Errorf("store: flush kingdom: %w", err)
+		}
+	}
+	return nil
+}
+
+// LoadModStore returns every mod storage row of a world as mod -> scope -> key -> JSON text.
+func (s *Store) LoadModStore(wid int64) (map[string]map[string]map[string]string, error) {
+	rows, err := s.db.Query(`SELECT mod, scope, key, value FROM mod_store WHERE wid = ?`, wid)
+	if err != nil {
+		return nil, fmt.Errorf("store: load mod store: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]map[string]map[string]string{}
+	for rows.Next() {
+		var mod, scope, key, value string
+		if err := rows.Scan(&mod, &scope, &key, &value); err != nil {
+			return nil, fmt.Errorf("store: load mod store: %w", err)
+		}
+		if out[mod] == nil {
+			out[mod] = map[string]map[string]string{}
+		}
+		if out[mod][scope] == nil {
+			out[mod][scope] = map[string]string{}
+		}
+		out[mod][scope][key] = value
+	}
+	return out, rows.Err()
+}
+
+// flushModStore applies a batch's mod storage deletions, then its upserts.
+func flushModStore(tx *sql.Tx, b FlushBatch) error {
+	for _, k := range b.ModDel {
+		if _, err := tx.Exec(`DELETE FROM mod_store WHERE wid = ? AND mod = ? AND scope = ? AND key = ?`, k.WID, k.Mod, k.Scope, k.Key); err != nil {
+			return fmt.Errorf("store: flush mod delete: %w", err)
+		}
+	}
+	if len(b.ModSet) == 0 {
+		return nil
+	}
+	up, err := tx.Prepare(`INSERT INTO mod_store (wid, mod, scope, key, value) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(wid, mod, scope, key) DO UPDATE SET value = excluded.value`)
+	if err != nil {
+		return fmt.Errorf("store: flush mod store: %w", err)
+	}
+	defer up.Close()
+	for _, r := range b.ModSet {
+		if _, err := up.Exec(r.WID, r.Mod, r.Scope, r.Key, r.Value); err != nil {
+			return fmt.Errorf("store: flush mod row: %w", err)
 		}
 	}
 	return nil

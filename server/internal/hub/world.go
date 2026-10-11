@@ -266,10 +266,12 @@ type World struct {
 	mods     map[string]*modConn
 	hosts    func() []string
 	now      func() time.Time
-	modOps   *bucket              // the mod edit budget of the world, in ops
-	modBytes *bucket              // the `mod` frame rate of the world, in bytes
-	reserved map[string]reserve   // fallen treasure boxes kept for their owner (reserve.go)
-	loseAt   map[string]time.Time // the last accepted mod-lose per owner
+	modOps   *bucket                          // the mod edit budget of the world, in ops
+	modBytes *bucket                          // the `mod` frame rate of the world, in bytes
+	modStore map[string]map[string]*scopeData // mod -> scope -> keys (modstore.go)
+	modDirty map[modKey]struct{}              // keys to write at the next flush
+	reserved map[string]reserve               // fallen treasure boxes kept for their owner (reserve.go)
+	loseAt   map[string]time.Time             // the last accepted mod-lose per owner
 
 	// options
 	onIdle    func()
@@ -331,6 +333,8 @@ func NewWorld(row store.WorldRow, cells map[store.CellKey]proto.Cell, st PlayerL
 		kingdomDirty: map[string]*proto.Kingdom{},
 		mods:         map[string]*modConn{},
 		reserved:     map[string]reserve{},
+		modStore:     map[string]map[string]*scopeData{},
+		modDirty:     map[modKey]struct{}{},
 		loseAt:       map[string]time.Time{},
 		now:          time.Now,
 		modOps:       newBucket(proto.ModEditOpsPerSec, proto.ModEditOpsPerSec),
@@ -512,6 +516,8 @@ func (w *World) handle(cmd any) {
 		w.modFrame(c)
 	case CmdModLose:
 		w.modLose(c)
+	case CmdModSet:
+		w.modSet(c)
 	case CmdModHost:
 		w.toHumans(enc(proto.ModHost{T: proto.TModHost, Mod: c.Mod, Up: c.Up}))
 	case cmdHasHost:
@@ -944,7 +950,7 @@ func (w *World) batch() (store.FlushBatch, bool) {
 	for k := range w.leftDirty {
 		players = append(players, w.known[k])
 	}
-	if len(w.dirty) == 0 && len(players) == 0 && len(w.tagDirty) == 0 && len(w.kingdomDirty) == 0 && w.seq == w.flushedSeq {
+	if len(w.dirty) == 0 && len(players) == 0 && len(w.tagDirty) == 0 && len(w.kingdomDirty) == 0 && len(w.modDirty) == 0 && w.seq == w.flushedSeq {
 		return store.FlushBatch{}, false
 	}
 	cells := make([]proto.Cell, 0, len(w.dirty))
@@ -961,8 +967,9 @@ func (w *World) batch() (store.FlushBatch, bool) {
 		}
 	}
 	kingdoms, kingdomDel := w.kingdomFlush()
+	modSet, modDel := w.modFlush()
 	return store.FlushBatch{WID: w.row.WID, LastSeq: w.seq, Cells: cells, Players: players, Tags: tags, TagDel: tagDel,
-		Kingdoms: kingdoms, KingdomDel: kingdomDel}, true
+		Kingdoms: kingdoms, KingdomDel: kingdomDel, ModSet: modSet, ModDel: modDel}, true
 }
 
 func (w *World) flushed(b store.FlushBatch) {
@@ -970,6 +977,7 @@ func (w *World) flushed(b store.FlushBatch) {
 	w.leftDirty = map[string]struct{}{}
 	w.tagDirty = map[int64]bool{}
 	w.kingdomDirty = map[string]*proto.Kingdom{}
+	w.modDirty = map[modKey]struct{}{}
 	for _, p := range w.players {
 		p.dirty = false
 	}

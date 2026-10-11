@@ -357,3 +357,67 @@ func TestWorldModsStore(t *testing.T) {
 		}
 	}
 }
+
+// ── mod storage (spec C §4.4) ──
+
+func TestModStoreRoundTripAndAtomicFlush(t *testing.T) {
+	s, _ := openTemp(t)
+	defer s.Close()
+	w := mustCreate(t, s, "Home")
+	b := FlushBatch{WID: w.WID, LastSeq: 1, Cells: cellsBox(2, 2), ModSet: []ModRow{
+		{WID: w.WID, Mod: "siege", Scope: "", Key: "ammo", Value: `{"v":1}`},
+		{WID: w.WID, Mod: "siege", Scope: "noah", Key: "director", Value: `{"wave":3}`},
+		{WID: w.WID, Mod: "siege", Scope: "noah", Key: "gone", Value: `1`},
+	}}
+	if _, err := s.Flush(b); err != nil {
+		t.Fatal(err)
+	}
+	// An update of one key and a delete of another, in a later batch.
+	if _, err := s.Flush(FlushBatch{WID: w.WID, LastSeq: 2,
+		ModSet: []ModRow{{WID: w.WID, Mod: "siege", Scope: "", Key: "ammo", Value: `{"v":2}`}},
+		ModDel: []ModKey{{WID: w.WID, Mod: "siege", Scope: "noah", Key: "gone"}}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.LoadModStore(w.WID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[string]map[string]string{"siege": {"": {"ammo": `{"v":2}`}, "noah": {"director": `{"wave":3}`}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("LoadModStore = %v, want %v", got, want)
+	}
+	if other, _ := s.LoadModStore(w.WID + 99); len(other) != 0 {
+		t.Fatalf("another world: %v", other)
+	}
+
+	// The rows are written in the transaction of the cells: a batch that fails at the end leaves neither.
+	before, _ := s.LoadModStore(w.WID)
+	if _, err := s.Flush(FlushBatch{WID: 9999, LastSeq: 1, Cells: cellsBox(1, 1),
+		ModSet: []ModRow{{WID: 9999, Mod: "siege", Scope: "", Key: "x", Value: `1`}}}); err == nil {
+		t.Fatal("a flush for a world that does not exist succeeded")
+	}
+	var n int
+	s.db.QueryRow(`SELECT count(*) FROM mod_store WHERE wid = 9999`).Scan(&n)
+	var c int
+	s.db.QueryRow(`SELECT count(*) FROM cells WHERE wid = 9999`).Scan(&c)
+	if n != 0 || c != 0 {
+		t.Fatalf("a failed flush left %d mod_store rows and %d cells", n, c)
+	}
+	if after, _ := s.LoadModStore(w.WID); !reflect.DeepEqual(after, before) {
+		t.Fatal("a failed flush changed another world's rows")
+	}
+
+	// And the other way round: a mod row that fails to write takes the cells of the same batch with it.
+	w2 := mustCreate(t, s, "Other")
+	if _, err := s.db.Exec(`CREATE TRIGGER boom BEFORE INSERT ON mod_store BEGIN SELECT RAISE(ABORT, 'boom'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Flush(FlushBatch{WID: w2.WID, LastSeq: 5, Cells: cellsBox(2, 2),
+		ModSet: []ModRow{{WID: w2.WID, Mod: "siege", Scope: "", Key: "x", Value: `1`}}}); err == nil {
+		t.Fatal("a failing mod row did not fail the flush")
+	}
+	s.db.QueryRow(`SELECT count(*) FROM cells WHERE wid = ?`, w2.WID).Scan(&c)
+	if c != 0 {
+		t.Fatalf("the cells of a batch whose mod row failed were committed (%d rows): the rows are not in the same transaction", c)
+	}
+}

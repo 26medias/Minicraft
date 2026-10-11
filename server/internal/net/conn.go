@@ -474,5 +474,7 @@ func (c *Conn) routeMod(w *hub.World, b []byte) {
 		w.Submit(hub.CmdModFrame{S: c, Raw: b})
 	case proto.TModLose:
 		w.Submit(hub.CmdModLose{S: c, Raw: b})
+	case proto.TModSet:
+		w.Submit(hub.CmdModSet{S: c, Raw: b})
 	}
 }

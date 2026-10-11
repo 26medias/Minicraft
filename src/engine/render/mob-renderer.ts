@@ -3,6 +3,7 @@ import type { MobBox, MobBoxRole, MobModelDef } from '../../mods/types';
 import { nearImageX, wrapX } from '../world/coords';
 import { wirePlanet } from './planet-bend';
 import { packModel, mobTexture, type PackedModel } from './mob-skin';
+import { faceRects } from './skin-uv';
 import { newMobAnim, stepMobAnim, limbAngle, bodyBob, type MobAnim } from './mob-anim';
 
 /**
@@ -18,6 +19,11 @@ import { newMobAnim, stepMobAnim, limbAngle, bodyBob, type MobAnim } from './mob
  * planet-wired materials per model (normal, hurt). A hurt flash swaps `mesh.material`. Never clone a material:
  * a clone drops onBeforeCompile and costs a second shader program.
  *
+ * Owner colour (siege spec C section 8): spawn() may take a `#rrggbb` tint. The mob then uses a VARIANT of its model, built on
+ * demand for (model, colour), at most MAX_TINTS per model. A variant is its own runtime texture (a copy of the model texture
+ * with a band of the exact colour on the body box) and its own two materials from the same factory as the plain ones. It never
+ * clones, so the shader program is shared. A fifth colour, or a bad tint, draws plain.
+ *
  * Time: the renderer has its own game clock, which advances only in update() calls that are not paused. Each
  * move() starts from the pose drawn now and runs MOVE_MS, so a late rules tick only slows a mob for a frame.
  */
@@ -29,6 +35,9 @@ export const HURT_MS = 200;
 /** A move longer than this (blocks) is a jump: the mob is put there, not slid. */
 export const SNAP_BLOCKS = 8;
 export const WARM_TICKS = 30;
+/** The most colour variants one model builds. */
+export const MAX_TINTS = 4;
+const TINT_RE = /^#[0-9a-f]{6}$/;
 /** A pop (the mob is beaten) throws this many specks (the default puff is 8): two pops together still fit the particle cap (PUFF_MAX 24) in part, and the cap trims the rest. */
 export const POP_SPECKS = 16;
 /** A pop is the mob colour moved this far toward white: a light, happy puff that reads on dark grass. */
@@ -44,6 +53,16 @@ export type MobRendererOptions = {
 
 type Pose = { x: number; y: number; z: number; yaw: number };
 
+/** One look of a model: the plain one (tint null) or one owner colour. */
+type Variant = {
+	tint: string | null;
+	map: THREE.DataTexture;
+	hurtMap: THREE.DataTexture | null;
+	normal: THREE.MeshBasicMaterial;
+	/** The same object as `normal` when the model has no hurt texture (every box static). */
+	hurt: THREE.MeshBasicMaterial;
+};
+
 type Part = { role: MobBoxRole; mesh: THREE.Mesh; pivot: THREE.Object3D | null; baseY: number };
 
 type ModelRes = {
@@ -56,6 +75,12 @@ type ModelRes = {
 	normal: THREE.MeshBasicMaterial;
 	/** The same object as `normal` when the model has no hurt texture (every box static). */
 	hurt: THREE.MeshBasicMaterial;
+	/** The plain look, as a Variant (the same textures and materials as above). */
+	plain: Variant;
+	/** The colour variants by lowercase `#rrggbb`, in build order. */
+	tinted: Map<string, Variant>;
+	/** The materials of every variant came from this factory. */
+	make: (m: THREE.DataTexture) => THREE.MeshBasicMaterial;
 	/** Height of the top of the highest box, blocks (the puff rises from the middle). */
 	height: number;
 	color: number;
@@ -63,6 +88,7 @@ type ModelRes = {
 
 type Entity = {
 	model: ModelRes;
+	variant: Variant;
 	group: THREE.Group;
 	parts: Part[];
 	from: Pose;
@@ -88,6 +114,35 @@ function lerpAngle(a: number, b: number, f: number): number {
 export function popColor(color: number): number {
 	const w = (v: number): number => Math.round(v + (255 - v) * POP_WHITE);
 	return (w((color >> 16) & 255) << 16) | (w((color >> 8) & 255) << 8) | w(color & 255);
+}
+
+/**
+ * Paints the owner band into a copy of a model texture. The band sits on the BODY box (the first box when the model has none, and
+ * then on the whole box): the rows from 40 to 60 percent of the height of each of the four side faces. A flat box has one texel,
+ * so there the band is that texel. The colour is exact (the material is unlit), never a product with the body colour.
+ */
+function paintBand(m: ModelRes, data: Uint8Array, rgb: readonly [number, number, number]): void {
+	const W = m.packed.width;
+	const put = (x: number, y: number): void => {
+		const k = (y * W + x) * 4;
+		data[k] = rgb[0]; data[k + 1] = rgb[1]; data[k + 2] = rgb[2]; data[k + 3] = 255;
+	};
+	const bodyAt = m.def.boxes.findIndex((b) => b.role === 'body');
+	const i = bodyAt >= 0 ? bodyAt : 0;
+	if (i >= m.def.boxes.length) return;
+	const rect = m.packed.rects[m.packed.rectOf[i]];
+	if (m.packed.flat[m.packed.rectOf[i]]) { put(rect.x, rect.y); return; }
+	if (bodyAt < 0) {
+		for (let y = rect.y; y < rect.y + rect.h; y++) for (let x = rect.x; x < rect.x + rect.w; x++) put(x, y);
+		return;
+	}
+	const [w, h, d] = m.def.boxes[i].size;
+	const f = faceRects(rect.x, rect.y, w, h, d);
+	for (const face of [f.front, f.back, f.left, f.right]) {
+		const y0 = Math.floor(0.4 * face.h);
+		const y1 = Math.max(y0 + 1, Math.ceil(0.6 * face.h));
+		for (let y = face.y + y0; y < face.y + y1; y++) for (let x = face.x; x < face.x + face.w; x++) put(x, y);
+	}
 }
 
 export class MobRenderer {
@@ -130,26 +185,28 @@ export class MobRenderer {
 		});
 		const body = def.boxes.find((b) => b.role === 'body') ?? def.boxes[0];
 		this.models.set(def.name, {
-			def, packed, geometries: [...byKey.values()], boxGeo, map, hurtMap, normal, hurt,
+			def, packed, geometries: [...byKey.values()], boxGeo, map, hurtMap, normal, hurt, make,
+			plain: { tint: null, map, hurtMap, normal, hurt }, tinted: new Map(),
 			height: def.boxes.reduce((m, b) => Math.max(m, (b.pos[1] + b.size[1]) * k), 0),
 			color: body ? body.color : 0xffffff,
 		});
 	}
 
-	/** Returns the entity id, or -1 over the box cap (or for an unknown model). */
-	spawn(model: string, x: number, y: number, z: number, yaw: number): number {
+	/** Returns the entity id, or -1 over the box cap (or for an unknown model). `tint` is the owner colour, `#rrggbb`. */
+	spawn(model: string, x: number, y: number, z: number, yaw: number, tint?: string): number {
 		const m = this.models.get(model);
 		if (!m || this.disposed) return -1;
 		if (this.boxes + m.def.boxes.length > MOB_BOX_CAP) return -1;
+		const variant = this.variantFor(m, tint);
 		const id = this.nextId++;
 		const group = new THREE.Group();
 		group.name = `mob-${model}-${id}`;
 		const k = m.def.scale / 16;
-		const parts: Part[] = m.def.boxes.map((b, i) => this.buildPart(group, m, b, i, k));
+		const parts: Part[] = m.def.boxes.map((b, i) => this.buildPart(group, m, variant, b, i, k));
 		const at = this.canon(x);
 		const pose: Pose = { x: at, y, z, yaw };
 		const e: Entity = {
-			model: m, group, parts, from: pose, to: { ...pose }, t0: this.clock - MOVE_MS,
+			model: m, variant, group, parts, from: pose, to: { ...pose }, t0: this.clock - MOVE_MS,
 			hurtUntil: -1, hurting: false, anim: newMobAnim(), lastX: at, lastZ: z,
 		};
 		this.entities.set(id, e);
@@ -198,6 +255,22 @@ export class MobRenderer {
 		return this.boxes;
 	}
 
+	/** Test accessor: the plain look first, then the colour variants in build order. [] for an unknown model. */
+	variantsOf(model: string): { tint: string | null; texture: THREE.DataTexture; hurtTexture: THREE.DataTexture | null }[] {
+		const m = this.models.get(model);
+		if (!m) return [];
+		return [m.plain, ...m.tinted.values()].map((v) => ({ tint: v.tint, texture: v.map, hurtTexture: v.hurtMap }));
+	}
+
+	/** Test accessor: every distinct material of every model and variant. */
+	allMaterials(): THREE.MeshBasicMaterial[] {
+		const out = new Set<THREE.MeshBasicMaterial>();
+		for (const m of this.models.values()) {
+			for (const v of [m.plain, ...m.tinted.values()]) { out.add(v.normal); out.add(v.hurt); }
+		}
+		return [...out];
+	}
+
 	/**
 	 * Advances the game clock (not while paused), then draws every mob at its pose, at the image of its x that
 	 * `renderX` gives. Drawing and the warm-up countdown run on paused frames too: the camera may still move.
@@ -216,7 +289,7 @@ export class MobRenderer {
 			const hurting = this.clock < e.hurtUntil;
 			if (hurting !== e.hurting) {
 				e.hurting = hurting;
-				const mat = hurting ? e.model.hurt : e.model.normal;
+				const mat = hurting ? e.variant.hurt : e.variant.normal;
 				for (const part of e.parts) part.mesh.material = mat;
 			}
 			const k = e.model.def.scale;
@@ -262,9 +335,40 @@ export class MobRenderer {
 			if (m.hurt !== m.normal) m.hurt.dispose();
 			m.map.dispose();
 			m.hurtMap?.dispose();
+			for (const v of m.tinted.values()) {
+				v.normal.dispose();
+				if (v.hurt !== v.normal) v.hurt.dispose();
+				v.map.dispose();
+				v.hurtMap?.dispose();
+			}
+			m.tinted.clear();
 		}
 		this.models.clear();
 		this.disposed = true;
+	}
+
+	/** The look for `tint`: the plain one for none, a bad tint or a fifth colour; else the variant, built on first use. */
+	private variantFor(m: ModelRes, tint: string | undefined): Variant {
+		if (typeof tint !== 'string') return m.plain;
+		const key = tint.toLowerCase();
+		if (!TINT_RE.test(key)) return m.plain;
+		const have = m.tinted.get(key);
+		if (have) return have;
+		if (m.tinted.size >= MAX_TINTS) return m.plain;
+		const rgb: [number, number, number] = [parseInt(key.slice(1, 3), 16), parseInt(key.slice(3, 5), 16), parseInt(key.slice(5, 7), 16)];
+		const data = m.packed.data.slice();
+		paintBand(m, data, rgb);
+		let hurtData: Uint8Array | null = null;
+		if (m.packed.hurtData) {
+			hurtData = m.packed.hurtData.slice();
+			paintBand(m, hurtData, rgb);   // painted again after the flash colours, so the flash keeps the owner colour
+		}
+		const map = mobTexture(data, m.packed.width, m.packed.height);
+		const hurtMap = hurtData ? mobTexture(hurtData, m.packed.width, m.packed.height) : null;
+		const normal = m.make(map);
+		const v: Variant = { tint: key, map, hurtMap, normal, hurt: hurtMap ? m.make(hurtMap) : normal };
+		m.tinted.set(key, v);
+		return v;
 	}
 
 	private canon(x: number): number {
@@ -292,8 +396,8 @@ export class MobRenderer {
 		e.group.rotation.y = p.yaw;
 	}
 
-	private buildPart(group: THREE.Group, m: ModelRes, b: MobBox, i: number, k: number): Part {
-		const mesh = new THREE.Mesh(m.boxGeo[i], m.normal);
+	private buildPart(group: THREE.Group, m: ModelRes, v: Variant, b: MobBox, i: number, k: number): Part {
+		const mesh = new THREE.Mesh(m.boxGeo[i], v.normal);
 		mesh.frustumCulled = false;
 		mesh.name = b.role;
 		if (!LIMB_ROLES.has(b.role)) {

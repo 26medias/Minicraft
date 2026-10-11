@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ACTIVE_PACKS, activePackNames, hasFacingBlocks, packBlocks, packByName, packRecipes, packTabs } from './registry';
+import { ACTIVE_PACKS, activePackNames, mpActivePacks, hasFacingBlocks, packBlocks, packByName, packRecipes, packTabs } from './registry';
 import { fixturePack } from './pack-fixture';
 import { definePack } from './types';
 
@@ -139,6 +139,43 @@ describe('hasFacingBlocks', () => {
 		expect(packByName('probe').blocks.some((b) => b.form === 'facing')).toBe(true);
 		expect(ACTIVE_PACKS.length).toBeGreaterThanOrEqual(2);
 		expect(hasFacingBlocks()).toBe(true);
+	});
+});
+
+describe('mpActivePacks (spec C section 8)', () => {
+	const siege = packByName('siege'), probe = packByName('probe');
+	const both = [siege, probe];
+
+	it('a pack is on when the world lists it, this build knows it and the player switched it on', () => {
+		expect(mpActivePacks(['siege'], { on: ['siege'] }, both)).toEqual(['siege']);
+		expect(mpActivePacks(['siege', 'probe'], { on: ['probe', 'siege'] }, both)).toEqual(['siege', 'probe']);   // in pack order
+	});
+
+	it('the player switch off gives []: the world list alone turns nothing on', () => {
+		// Catches packs taken from welcome.mods alone: a child who never switched it on would get the recipes and the rows.
+		expect(mpActivePacks(['siege'], { on: [] }, both)).toEqual([]);
+		expect(mpActivePacks(['siege'], undefined, both)).toEqual([]);
+		expect(mpActivePacks(['siege'], { on: ['probe'] }, both)).toEqual([]);   // switched on, but not listed here
+	});
+
+	it('an old server (no welcome.mods) or an empty list gives []', () => {
+		expect(mpActivePacks(undefined, { on: ['siege'] }, both)).toEqual([]);
+		expect(mpActivePacks([], { on: ['siege'] }, both)).toEqual([]);
+	});
+
+	it('a name this build does not know is dropped, and a malformed switch reads as off', () => {
+		expect(mpActivePacks(['nope'], { on: ['nope'] }, both)).toEqual([]);
+		expect(mpActivePacks(['siege'], { on: 'siege' as unknown as string[] }, both)).toEqual([]);
+		expect(mpActivePacks(['siege'], { on: null as unknown as string[] }, both)).toEqual([]);
+	});
+
+	it('defaults to the compiled packs', () => {
+		expect(mpActivePacks(['siege'], { on: ['siege'] })).toEqual(['siege']);
+	});
+
+	it('activePackNames(save, true) stays [] for a solo save that lists packs, in multiplayer', () => {
+		expect(activePackNames({ mods: { enabled: ['siege'] } }, true)).toEqual([]);
+		expect(activePackNames({ mods: { enabled: ['siege'] } }, false)).toEqual(['siege']);
 	});
 });
 

@@ -458,7 +458,7 @@ describe('MpModLink', () => {
 			{ mod: 'siege', text: 'Hi', opts: { row: 'info' } },
 		]);
 		expect(r.hudBars).toEqual([{ mod: 'siege', f: 0.5, opts: { row: 'wave' } }]);
-		expect(r.toasts).toEqual([{ text: 'Wave 1!', merge: 'wave' }, { text: 'Plain' }]);
+		expect(r.toasts).toEqual([{ text: 'Wave 1!', merge: 'siege:wave' }, { text: 'Plain' }]);   // the merge key carries the pack, like the host core makes it
 		expect(r.link.debugState().hud.sort()).toEqual(['info', 'wave']);
 		r.link.onFrame(frame(2, [['hl', 'info', null, null, false]], ME));
 		expect(r.link.debugState().hud).toEqual(['wave']);

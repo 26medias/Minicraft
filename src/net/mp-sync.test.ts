@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { World } from '../engine/world/world';
 import { AIR } from '../data/blocks.data';
 import { BLOCK_BY_NAME } from '../data/blocks.data';
-import { MpSync, type StorageLike } from './mp-sync';
+import { MpSync, cleanExtras, extrasModsOn, extrasResearch, EXTRAS_STASH_KEY, type StorageLike } from './mp-sync';
 import { colorToInt, MAX_OPS_PER_EDIT, type EditMsg, type EditOut, type Op } from './protocol';
 
 const STONE = BLOCK_BY_NAME['stone'].id;
@@ -283,5 +283,48 @@ describe('kingdoms: deny support (kingdoms spec §6.3)', () => {
 		sync.flushFrame();
 		expect(seen).toEqual([[1, 1], [2, MAX_OPS_PER_EDIT], [3, 3]]);
 		expect(first[0]).toEqual([[1, Y, 2]]);
+	});
+});
+
+// Spec C section 8: the extras carry the player's research and his own mod switch. An old stash without them still parses.
+describe('MpSync: research and mods in the extras', () => {
+	const siegeExtras = { inventory: { 1: 3 }, research: ['siege_shooters'], mods: { on: ['siege'] } };
+
+	it('the extras message and the stash carry research and mods', async () => {
+		const { sync, sent, storage, setExtras } = setup();
+		setExtras(siegeExtras);
+		await sync.flush();
+		expect(sent.at(-1)).toEqual({ t: 'extras', data: siegeExtras });
+		expect(MpSync.readStash(storage, 'world-a')).toEqual(siegeExtras);
+	});
+
+	it('a stash from before this build (no research, no mods) still parses, and reads as no research and no packs on', () => {
+		const { storage } = setup();
+		storage.setItem(EXTRAS_STASH_KEY, JSON.stringify({ tag: 'world-a', data: { inventory: { 1: 3 }, hotbar: [1, 2, 3] } }));
+		const old = MpSync.readStash(storage, 'world-a');
+		expect(old).toEqual({ inventory: { 1: 3 }, hotbar: [1, 2, 3] });
+		expect(extrasResearch(old)).toEqual([]);
+		expect(extrasModsOn(old)).toEqual([]);
+	});
+
+	it('a stash with a malformed research or mods loses just those fields', () => {
+		const { storage } = setup();
+		storage.setItem(EXTRAS_STASH_KEY, JSON.stringify({ tag: 'world-a', data: { inventory: { 1: 3 }, research: 'x', mods: { on: 'siege' } } }));
+		expect(MpSync.readStash(storage, 'world-a')).toEqual({ inventory: { 1: 3 } });
+	});
+
+	it('cleanExtras keeps the strings of a research list and of the switch, and drops the rest', () => {
+		expect(cleanExtras({ research: ['a', 7 as unknown as string, 'b'], mods: { on: ['siege', null as unknown as string] } })).toEqual({ research: ['a', 'b'], mods: { on: ['siege'] } });
+		expect(cleanExtras({ mods: 5 as unknown as { on: string[] } })).toEqual({});
+		expect(cleanExtras({ inventory: { 1: 2 } })).toEqual({ inventory: { 1: 2 } });
+	});
+
+	it('extrasResearch and extrasModsOn read a welcome extras the same way, and undefined or null as empty', () => {
+		expect(extrasResearch(siegeExtras)).toEqual(['siege_shooters']);
+		expect(extrasModsOn(siegeExtras)).toEqual(['siege']);
+		for (const none of [undefined, null, {}]) {
+			expect(extrasResearch(none)).toEqual([]);
+			expect(extrasModsOn(none)).toEqual([]);
+		}
 	});
 });

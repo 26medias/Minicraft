@@ -106,6 +106,16 @@ export class DrawnState {
 		if (rows.size === 0) this.hud.delete(playerId);
 	}
 
+	/** For the heartbeat: the text of the player's `wave` row, else of his first row with text, else null. */
+	hudText(playerId: number): string | null {
+		const rows = this.hud.get(playerId);
+		if (rows === undefined) return null;
+		const wave = rows.get('wave')?.text;
+		if (wave !== undefined && wave !== null) return wave;
+		for (const r of rows.values()) if (r.text !== null) return r.text;
+		return null;
+	}
+
 	/** A player left the roster: his HUD rows are forgotten. */
 	dropPlayer(playerId: number): void {
 		this.hud.delete(playerId);

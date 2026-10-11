@@ -159,6 +159,18 @@ describe('DrawnState: the baseline', () => {
 		expect(codes(d.baseline(1))).toEqual(['mc', 'fk', 'fk', 'hc', 'mk', 'fc', 'fc', 'hl', 'hb']);
 	});
 
+	it('hudText gives the wave row, else the first row with text, else null (the heartbeat)', () => {
+		const d = new DrawnState();
+		expect(d.hudText(1)).toBeNull();
+		d.setHud(1, { c: 'hb', row: 'a', fraction: 0.5, color: null });
+		expect(d.hudText(1)).toBeNull();
+		d.setHud(1, { c: 'hl', row: 'b', text: 'Berries: 3', color: null, big: false });
+		expect(d.hudText(1)).toBe('Berries: 3');
+		d.setHud(1, { c: 'hl', row: 'wave', text: 'Wave 2', color: null, big: false });
+		expect(d.hudText(1)).toBe('Wave 2');
+		expect(d.hudText(2)).toBeNull();
+	});
+
 	it('forgetAll() empties everything', () => {
 		const { d } = scripted();
 		d.forgetAll();

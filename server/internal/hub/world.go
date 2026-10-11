@@ -262,11 +262,12 @@ type World struct {
 
 	// mods (mods.go): the enabled names live in an atomic pointer (read by Registry.Join under its own lock),
 	// the live host connections in run()'s map. now is the clock of the budgets, the gap and the reserve.
-	modList atomic.Pointer[[]string]
-	mods    map[string]*modConn
-	hosts   func() []string
-	now     func() time.Time
-	modOps  *bucket // the mod edit budget of the world, in ops
+	modList  atomic.Pointer[[]string]
+	mods     map[string]*modConn
+	hosts    func() []string
+	now      func() time.Time
+	modOps   *bucket // the mod edit budget of the world, in ops
+	modBytes *bucket // the `mod` frame rate of the world, in bytes
 
 	// options
 	onIdle    func()
@@ -329,6 +330,7 @@ func NewWorld(row store.WorldRow, cells map[store.CellKey]proto.Cell, st PlayerL
 		mods:         map[string]*modConn{},
 		now:          time.Now,
 		modOps:       newBucket(proto.ModEditOpsPerSec, proto.ModEditOpsPerSec),
+		modBytes:     newBucket(proto.ModFrameBytesPerSec, proto.ModFrameBurstBytes),
 		nextID:       proto.FirstPlayerID,
 		rnd:          rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), uint64(row.WID))),
 		idleDelay:    UnloadDelay,
@@ -502,6 +504,12 @@ func (w *World) handle(cmd any) {
 		w.modEdit(c)
 	case CmdModUp:
 		w.modUp(c)
+	case CmdModFrame:
+		w.modFrame(c)
+	case CmdModHost:
+		w.toHumans(enc(proto.ModHost{T: proto.TModHost, Mod: c.Mod, Up: c.Up}))
+	case cmdHasHost:
+		c.reply <- w.mods[c.mod] != nil
 	case cmdSetMods:
 		w.setMods(c.names)
 		c.reply <- struct{}{}

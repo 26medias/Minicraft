@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"slices"
 	"sort"
 	"time"
@@ -296,4 +297,85 @@ func (w *World) dropOutdated(p *Player) {
 	p.sender.Kick(proto.CloseProto, "outdated")
 	w.remove(p)
 	w.broadcastAll(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
+}
+
+// ── `mod` frames (spec C §4.2, §5) ──
+
+// CmdModFrame is a `mod` frame from the mod connection, as the reader got it. The world checks it.
+type CmdModFrame struct {
+	S   Sender
+	Raw []byte
+}
+
+// CmdModHost tells the humans that a mod's host process was seen again or not seen for 15 s (the registry sends it).
+type CmdModHost struct {
+	Mod string
+	Up  bool
+}
+
+type cmdHasHost struct {
+	mod   string
+	reply chan bool
+}
+
+// HasHost reports whether a host connection of the mod is registered in this world. It asks run(), so it also
+// works as a barrier: every command submitted before it has been handled when it returns.
+func (w *World) HasHost(mod string) bool {
+	c := cmdHasHost{mod: mod, reply: make(chan bool, 1)}
+	if !w.send(c) {
+		return false
+	}
+	v, _ := await(w, c.reply)
+	return v
+}
+
+// Name is the world's display name.
+func (w *World) Name() string { return w.row.Name }
+
+// modFrame relays one `mod` frame. The server reads the envelope and nothing of `ev` (C13) but its shape: a
+// JSON array. The host is closed with 1008, and every human gets mod-reset (so no client keeps a ghost mob),
+// for a frame over 64 KiB, an `ev` that is not an array, or a rate over 256 KiB a second (burst 512 KiB).
+// A frame for another mod name is ignored. `to` must be a human online, else the frame is dropped; a frame with
+// no `to` goes to every human, never to a bot. `to` is cut before the relay.
+func (w *World) modFrame(c CmdModFrame) {
+	m := w.modBySender(c.S)
+	if m == nil {
+		return
+	}
+	if len(c.Raw) > proto.MaxModFrameBytes {
+		w.dropMod(m, 1008, "mod frame too big")
+		return
+	}
+	var f proto.ModFrame
+	if json.Unmarshal(c.Raw, &f) != nil || !isJSONArray(f.Ev) {
+		w.dropMod(m, 1008, "bad mod frame")
+		return
+	}
+	if !w.modBytes.take(w.now(), float64(len(c.Raw))) {
+		w.dropMod(m, 1008, "mod frame rate")
+		return
+	}
+	if f.Mod != m.name {
+		return
+	}
+	out := enc(proto.ModFrame{T: proto.TMod, Mod: m.name, N: f.N, Ev: f.Ev})
+	if f.To != 0 {
+		if p := w.players[f.To]; p != nil && !p.Bot && !p.sender.Send(out) {
+			w.dropAll([]*Player{p})
+		}
+		return
+	}
+	w.toHumans(out)
+}
+
+// isJSONArray reports whether raw is a (valid, since it was decoded) JSON array.
+func isJSONArray(raw json.RawMessage) bool {
+	for _, b := range raw {
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		}
+		return b == '['
+	}
+	return false
 }

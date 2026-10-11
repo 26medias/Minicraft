@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -182,4 +183,72 @@ func TestWorldModsCORS(t *testing.T) {
 			t.Errorf("OPTIONS %s: Allow-Methods = %q", path, got)
 		}
 	}
+}
+
+func TestModWorldsRoute(t *testing.T) {
+	plain := newHarness(t)
+	if code, _ := plain.getWith("/mod/worlds?mod=siege", testModToken); code != 401 {
+		t.Fatalf("with no MC_MOD_TOKEN the route answered %d, want 401", code)
+	}
+
+	h := newHarnessCfg(t, config.Config{ModToken: testModToken})
+	h.srv.reg.setClock(newFakeClock().Now)
+	w1, w2, w3, w4 := h.world("one"), h.world("two"), h.world("three"), h.world("four")
+	h.switchOn(w1)
+	h.switchOn(w2)
+	h.switchOn(w4)
+	human, _ := h.joinHuman(w1, "Noah") // listed, loaded, a human online: the only row
+	gone, _ := h.joinHuman(w2, "Ben")   // listed and loaded, but the human leaves
+	gone.c.CloseNow()
+	eventually(t, "no human in two", func() bool { return h.srv.reg.HumansOnline(w2.UUID) == 0 })
+	h.joinHuman(w3, "Cleo") // a human online, but the switch is off
+	// w4: listed, never loaded.
+	bot := h.dial()
+	bh := humanHello(w1.UUID, "Robo", "b-bot")
+	bh.Bot = true
+	bot.join(bh) // a bot is not a human
+
+	var rows []struct {
+		UUID   string `json:"uuid"`
+		Name   string `json:"name"`
+		Humans int    `json:"humans"`
+	}
+	body := h.getModWorlds(testModToken)
+	if err := json.Unmarshal(body, &rows); err != nil || len(rows) != 1 || rows[0].UUID != w1.UUID || rows[0].Name != "one" || rows[0].Humans != 1 {
+		t.Fatalf("GET /mod/worlds = %s, want only world one with 1 human", body)
+	}
+	if code, _ := h.getWith("/mod/worlds?mod=siege", testToken); code != 401 {
+		t.Fatalf("the player token answered %d, want 401", code)
+	}
+	if code, _ := h.getWith("/mod/worlds?mod=siege", ""); code != 401 {
+		t.Fatalf("no token answered %d, want 401", code)
+	}
+	// The mod token has no other power: it cannot create a world or switch a mod.
+	req, _ := http.NewRequest(http.MethodPut, h.ts.URL+"/worlds/"+w3.UUID+"/mods", strings.NewReader(`{"mods":["siege"]}`))
+	req.Header.Set("Authorization", "Bearer "+testModToken)
+	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != 401 {
+		t.Fatalf("the mod token switched a world: %v %v", res, err)
+	}
+	if code, b := h.getWith("/mod/worlds?mod=nope", testModToken); code != 200 || strings.TrimSpace(string(b)) != "[]" {
+		t.Fatalf("unknown mod: %d %s, want 200 []", code, b)
+	}
+	if code, b := h.getWith("/mod/worlds", testModToken); code != 200 || strings.TrimSpace(string(b)) != "[]" {
+		t.Fatalf("no mod parameter: %d %s, want 200 []", code, b)
+	}
+
+	// A call for an unknown mod does not mark anything seen; one for the siege does.
+	h2 := newHarnessCfg(t, config.Config{ModToken: testModToken})
+	h2.srv.reg.setClock(newFakeClock().Now)
+	w := h2.world("marks")
+	h2.switchOn(w)
+	hm, _ := h2.joinHuman(w, "Noah")
+	h2.getWith("/mod/worlds?mod=nope", testModToken)
+	h2.srv.reg.tickHosts()
+	if m, ok := hm.next(300 * time.Millisecond); ok && m.t == proto.TModHost {
+		t.Fatal("a poll for an unknown mod marked the siege seen")
+	}
+	h2.getModWorlds(testModToken)
+	h2.srv.reg.tickHosts()
+	hm.until(proto.TModHost, 3*time.Second, nil)
+	_ = human
 }

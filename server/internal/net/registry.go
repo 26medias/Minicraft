@@ -57,6 +57,10 @@ type Registry struct {
 	// clock is the one clock of the mod rules (budgets, gaps, reserves, host seen). Tests replace it with
 	// setClock; the 1 s host ticker reads it from its own goroutine, so it is an atomic pointer.
 	clock atomic.Pointer[func() time.Time]
+
+	// seen is the host-seen state of the mods; hostStop ends the 1 s ticker that publishes its changes.
+	seen     *hostSeen
+	hostStop chan struct{}
 }
 
 func newRegistry(st *store.Store) *Registry {
@@ -67,7 +71,10 @@ func newRegistry(st *store.Store) *Registry {
 		wdone:   make(chan struct{}),
 		loaded:  map[string]*entry{},
 	}
+	r.seen = newHostSeen(r.now)
+	r.hostStop = make(chan struct{})
 	go r.writer()
+	go r.hostLoop()
 	return r
 }
 
@@ -178,6 +185,7 @@ func (r *Registry) getLocked(uuid string) (*entry, error) {
 		hub.WithKingdoms(kingdoms),
 		hub.WithMods(mods),
 		hub.WithClock(r.now),
+		hub.WithHosts(r.seen.published),
 		hub.WithOnIdle(unloadDelay, func() { r.tryUnload(uuid, e) }))
 	r.loaded[uuid] = e
 	r.loads.Add(1)
@@ -372,6 +380,7 @@ func (r *Registry) StopAll() {
 		return
 	}
 	r.closed = true
+	close(r.hostStop)
 	var wg sync.WaitGroup
 	for uuid, e := range r.loaded {
 		wg.Add(1)

@@ -70,6 +70,7 @@ func NewServer(cfg config.Config, st *store.Store) *Server {
 	s.mux.HandleFunc("POST /worlds", s.api(s.createWorld))
 	s.mux.HandleFunc("PUT /worlds/{uuid}/mods", s.api(s.putMods))
 	s.mux.HandleFunc("OPTIONS /worlds/{uuid}/mods", s.preflight)
+	s.mux.HandleFunc("GET /mod/worlds", s.apiMod(s.modWorlds))
 	s.mux.HandleFunc("OPTIONS /mod/worlds", s.preflight)
 	s.mux.HandleFunc("GET /ice", s.api(s.iceServers))
 	s.mux.HandleFunc("OPTIONS /ice", s.preflight)
@@ -308,6 +309,20 @@ func (s *Server) putMods(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, row)
 	}
+}
+
+// modWorlds is GET /mod/worlds?mod=siege (the mod token only): the loaded worlds that list the mod and have a
+// human online. A call for a known mod also marks the host process seen. An unknown or missing mod gives [].
+func (s *Server) modWorlds(w http.ResponseWriter, r *http.Request) {
+	mod := r.URL.Query().Get("mod")
+	for _, p := range proto.ModPacks {
+		if p.Name == mod {
+			s.reg.seen.mark(mod)
+			writeJSON(w, s.reg.ModWorlds(mod))
+			return
+		}
+	}
+	writeJSON(w, []modWorldRow{})
 }
 
 // cleanModNames checks the names of a world switch request and returns them sorted, without repeats. False for

@@ -59,6 +59,7 @@ type Conn struct {
 	code        int
 	reason      string
 	name        string
+	mod         string // the mod name of a host connection (set once its hello is accepted)
 }
 
 func newConn(ws *websocket.Conn, srv *Server) *Conn {
@@ -397,6 +398,8 @@ func (c *Conn) serveMod() {
 		return
 	}
 	defer w.Submit(hub.CmdModLeave{S: c})
+	c.srv.reg.seen.connect(c.mod)
+	defer c.srv.reg.seen.disconnect(c.mod)
 	for {
 		typ, b, err := c.read()
 		if err != nil {
@@ -434,6 +437,7 @@ func (c *Conn) helloMod() (*hub.World, bool) {
 	}
 	c.mu.Lock()
 	c.name = "mod:" + h.Mod
+	c.mod = h.Mod
 	c.mu.Unlock()
 	w, err := c.srv.reg.JoinMod(h.World, h, c)
 	if err != nil {
@@ -466,5 +470,7 @@ func (c *Conn) routeMod(w *hub.World, b []byte) {
 			return
 		}
 		w.Submit(hub.CmdModEdit{S: c, Cid: m.Cid, Ops: m.Ops})
+	case proto.TMod:
+		w.Submit(hub.CmdModFrame{S: c, Raw: b})
 	}
 }

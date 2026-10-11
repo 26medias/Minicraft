@@ -3,6 +3,7 @@ package net
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -273,5 +274,71 @@ func TestModRelayScope(t *testing.T) {
 	// Ticks: the host counts them through tickTimes (they never reach msgs). They flow with ONE human online.
 	if n := len(host.tickTimes()); n < 3 {
 		t.Errorf("the host got %d ticks in about a second with one human online, want at least 3", n)
+	}
+}
+
+func TestModOverRate(t *testing.T) {
+	h := newHarnessCfg(t, config.Config{ModToken: testModToken})
+	w := h.world("rate")
+	h.switchOn(w)
+	human, _ := h.joinHuman(w, "Noah")
+	host := h.dialMod()
+	host.join(modHello(w.UUID, "host"))
+	human.until(proto.TModReset, 3*time.Second, nil) // the connection opened
+
+	big := `{"t":"mod","mod":"siege","n":1,"ev":[` + strings.Repeat(`["mh",1],`, 8200) + `["mh",1]]}` // over 64 KiB
+	host.sendRaw([]byte(big))
+	if code := host.closeCode(5 * time.Second); code != 1008 {
+		t.Fatalf("a 65 KiB frame: close %d, want 1008", code)
+	}
+	human.until(proto.TModReset, 3*time.Second, nil) // the connection closed
+
+	host = h.dialMod() // an over-rate burst of valid frames
+	host.join(modHello(w.UUID, "host2"))
+	frame := `{"t":"mod","mod":"siege","n":1,"ev":[` + strings.Repeat(`["mh",1],`, 4000) + `["mh",1]]}` // about 40 KiB
+	for i := 0; i < 40; i++ {
+		host.sendRaw([]byte(frame)) // 1.6 MB at once; burst 512 KiB plus 256 KiB/s refill cannot cover it
+	}
+	if code := host.closeCode(5 * time.Second); code != 1008 {
+		t.Fatalf("an over-rate burst: close %d, want 1008", code)
+	}
+}
+
+// What the browsers get of a `mod` frame: everyone, or the one in `to`, never a bot; a human cannot send one.
+func TestModFrameToHumans(t *testing.T) {
+	h := newHarnessCfg(t, config.Config{ModToken: testModToken})
+	w := h.world("frames")
+	h.switchOn(w)
+	noah, nw := h.joinHuman(w, "Noah")
+	ben, bw := h.joinHuman(w, "Ben")
+	bot := h.dial()
+	bh := humanHello(w.UUID, "Robo", "b-bot")
+	bh.Bot = true
+	rw := bot.join(bh)
+	host := h.dialMod()
+	host.join(modHello(w.UUID, "host"))
+	noah.until(proto.TModReset, 3*time.Second, nil)
+	ben.until(proto.TModReset, 3*time.Second, nil)
+
+	host.sendRaw([]byte(`{"t":"mod","mod":"siege","n":1,"ev":[["mc"]]}`))
+	host.sendRaw([]byte(fmt.Sprintf(`{"t":"mod","mod":"siege","n":2,"to":%d,"ev":[["hc"]]}`, bw.You)))
+	host.sendRaw([]byte(fmt.Sprintf(`{"t":"mod","mod":"siege","n":3,"to":%d,"ev":[["hc"]]}`, rw.You))) // a bot: dropped
+	host.sendRaw([]byte(`{"t":"mod","mod":"siege","n":4,"to":99,"ev":[["hc"]]}`))                      // nobody: dropped
+	noah.send(map[string]any{"t": "mod", "mod": "siege", "n": 5, "ev": [][]any{{"mc"}}})               // a human's: ignored
+	_ = nw
+	nTypes := frameTypes(noah, 400*time.Millisecond)
+	bTypes := frameTypes(ben, 400*time.Millisecond)
+	rTypes := frameTypes(bot, 400*time.Millisecond)
+	if count(nTypes, proto.TMod) != 1 {
+		t.Errorf("Noah got %v, want one mod frame", nTypes)
+	}
+	if count(bTypes, proto.TMod) != 2 {
+		t.Errorf("Ben got %v, want two mod frames", bTypes)
+	}
+	if contains(rTypes, proto.TMod) {
+		t.Errorf("the bot got a mod frame: %v", rTypes)
+	}
+	if contains(frameTypes(host, 300*time.Millisecond), proto.TMod) {
+		t.Error("a human's mod frame reached the host")
 	}
 }

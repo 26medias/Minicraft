@@ -21,6 +21,14 @@ async function joined(over = {}, extra: Partial<ConstructorParameters<typeof Mod
 	return { mc, ws, session: await p };
 }
 
+/** A FakeWS that refuses a close code the way a real WebSocket does. */
+class StrictWS extends FakeWS {
+	override close(code = 1000): void {
+		if (code !== 1000 && !(code >= 3000 && code <= 4999)) throw new DOMException('invalid code', 'InvalidAccessError');
+		super.close(code);
+	}
+}
+
 describe('ModClient: hello and join', () => {
 	it('sends a hello with mod and its bid, the newest gen, the build version, and no bot flag', async () => {
 		const mc = client();
@@ -358,13 +366,20 @@ describe('ModClient: kingdoms and close', () => {
 		expect(closes).toEqual([4001]);
 	});
 
-	it('session.close() closes the socket with 1001 and fires close once; frames after it are dropped', async () => {
+	it('session.close() does not throw on a socket that refuses an illegal close code (a real WebSocket refuses 1001)', async () => {
+		const { session } = await joined({}, { WebSocket: StrictWS as never });
+		expect(() => session.close()).not.toThrow();
+	});
+
+	it('session.close() closes the socket with a code a real WebSocket accepts and fires close(1001) once; frames after it are dropped', async () => {
 		const { mc, ws, session } = await joined();
 		const closes: number[] = [];
 		session.on('close', (code) => closes.push(code));
 		session.close();
 		session.close();
-		expect(ws.closedWith).toBe(1001);
+		// WHATWG WebSocket.close(code): only 1000 and 3000-4999 are legal for a client. Node (undici) and every browser throw InvalidAccessError for 1001.
+		// (found by the C4a smoke: FakeWS accepted any code, so this test once pinned 1001 and the real socket threw on SIGTERM.)
+		expect(ws.closedWith === 1000 || (ws.closedWith !== null && ws.closedWith >= 3000 && ws.closedWith <= 4999)).toBe(true);
 		expect(closes).toEqual([1001]);
 		const before = ws.sent.length;
 		mc.mod(1, [['mc']]);

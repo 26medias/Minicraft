@@ -389,7 +389,9 @@ export class ModClient implements ModLink {
 		this.open = false;
 		const mp = this.mp;
 		this.mp = null;
-		if (mp !== null) mp.close(code === 1001 ? 1001 : 1000);
+		// A client may close with 1000 or 3000-4999 only (WHATWG): WebSocket.close(1001) throws InvalidAccessError in Node and in every browser.
+		// `code` is what the `close` event reports (1001: the host left on purpose); the wire code is always 1000.
+		if (mp !== null) mp.close(1000);
 		const open = [...this.loses.values()];
 		this.loses.clear();
 		for (const cb of open) this.answer(cb, { ok: false, err: 'closed' });

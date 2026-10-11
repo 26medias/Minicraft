@@ -16,6 +16,11 @@
  *   fake.rec.mobs, fake.rec.fx, fake.rec.sounds, fake.rec.markers, fake.rec.hud   // what it drew, played and showed (Mod API v2)
  *   fake.log                                       // the ordered calls a stopping pack makes (see port-recorder.ts)
  *
+ * Multiplayer (Mod API v3, `multi: true`): the same host with a roster. `addPlayer` / `removePlayer` / `setAway` / `movePlayer` / `setCount` /
+ * `setResearch` drive the players; `hudOf`, `toastsOf`, `givenTo` and `soundsFor` read what each one got. Player ids start at 1 (id 0 is the host
+ * itself and is nobody). `treasure(id)` and `zones()` follow the block: when the cell no longer holds the treasure, the record is gone (like the
+ * server's `kingdom-gone`). A kingdom outlives its owner's visit: `zones()` still lists it, with `ownerId` null.
+ *
  * `fake.step(dt)` is the ONLY thing that advances mod time (`api.now()` is ticks x 100). `fake.clock.advance` moves only the clock that
  * times a tick (the slow-tick warning), never mod time.
  */
@@ -26,16 +31,18 @@ import { nearImageX, worldToChunk } from '../engine/world/coords';
 import { cellInBox, playerBox } from '../game/blast-shapes';
 import { applyModGive } from '../game/craft-apply';
 import { lostText } from '../game/treasure-grant';
-import { TREASURE_ID } from '../net/kingdom-box';
+import { TREASURE_ID, kingdomBox } from '../net/kingdom-box';
 import { MOD_WRITE_CALL_MAX, MOD_WRITE_TICK_MAX, TREASURE_LOSE_MAX } from '../game/loop';
-import { clearDrawn, createModApi, createReader, worldReads, type ApiPort } from './api';
-import { createPortRecorder } from './port-recorder';
+import { clearDrawn, createModApi, createReader, worldReads, type AimCell, type ApiPort } from './api';
+import { colorForRosterIndex } from './palette';
+import { boxContains } from '../net/geotag-box';
+import { createPortRecorder, type HudRowState, type SoundCall } from './port-recorder';
 import { HostCore, type WorldBinding } from './host-core';
 import { createTrackedIndex, type TrackedIndex } from './tracked';
 import { feedFromWorld } from './edit-queue';
 import { ModsStore, type ModHost, type ModsState } from './host-browser';
 import { ACTIVE_PACKS } from './registry';
-import type { Cell, ModMarker, PackDef, Reader } from './types';
+import type { Cell, LeaveWhy, ModMarker, ModPlayer, PackDef, Reader, ZoneInfo } from './types';
 
 const BEDROCK = BLOCK_BY_NAME['bedrock'].id, STONE = BLOCK_BY_NAME['stone'].id;
 /** The first y above the flat ground (stone up to GROUND - 1). */
@@ -57,7 +64,21 @@ export type FakeOpts = {
 	/** A planet world: 256 high, wraps east-west. Default: a flat 64-high world. */
 	wraps?: boolean;
 	playerName?: string;
+	/** A multiplayer host: a roster (`addPlayer`), per-player HUD, storage scopes, treasures and zones. Default: solo. */
+	multi?: boolean;
 };
+
+/** What the fake keeps for one player's body: position, bag, research, aim, pickaxes. */
+type FakeBody = {
+	x: number; y: number; z: number; inventory: Record<string, number>; hotbar: number[]; selected: number;
+	research: Set<string>; aim: Cell | null;
+	/** Pickaxe tiers, so the real `applyCraft` works on this object (`owned` always holds 0, the hand). */
+	tools: { owned: number[]; equipped: number };
+};
+/** A player of the multiplayer roster. */
+type FakeRosterPlayer = FakeBody & { id: number; key: string; name: string; color: string; away: boolean };
+const NO_RESEARCH: ReadonlySet<string> = new Set();
+const newBody = (x: number, y: number, z: number): FakeBody => ({ x, y, z, inventory: {}, hotbar: Array<number>(9).fill(0), selected: 0, research: new Set<string>(), aim: null, tools: { owned: [0], equipped: 0 } });
 
 export class FakeHost implements ModHost {
 	readonly world: World;
@@ -65,12 +86,7 @@ export class FakeHost implements ModHost {
 	readonly mods: ModsStore;
 	readonly clock = { ms: 0, advance: (ms: number) => { this.clock.ms += ms; } };
 	/** The one local player. */
-	readonly player = {
-		x: 260.5, y: GROUND, z: 260.5, inventory: {} as Record<string, number>, hotbar: Array<number>(9).fill(0), selected: 0,
-		research: new Set<string>(), aim: null as Cell | null,
-		/** Pickaxe tiers, so the real `applyCraft` works on this object (`owned` always holds 0, the hand). */
-		tools: { owned: [0] as number[], equipped: 0 },
-	};
+	readonly player: FakeBody = newBody(260.5, GROUND, 260.5);
 	readonly out = {
 		given: [] as { item: string; count: number; hotbar: boolean }[],
 		toasts: [] as { text: string; merge?: string }[],
@@ -94,6 +110,17 @@ export class FakeHost implements ModHost {
 	readonly treasureToasts: string[] = [];
 	private modWrites = 0;
 	private listeners = 0;
+	// ---- multiplayer state (empty in solo) ----
+	private readonly multi: boolean;
+	private readonly roster = new Map<number, FakeRosterPlayer>();
+	private nextPlayerId = 1;
+	/** The treasure cell of each owner, by key. Outlives the owner's visit; follows the block (see `liveTreasures`). */
+	private readonly treasureCells = new Map<string, Cell>();
+	private readonly refusedScopes = new Set<string>();
+	private readonly givenBy = new Map<number, { item: string; count: number; hotbar: boolean }[]>();
+	private readonly toastsBy = new Map<number, { text: string; merge?: string }[]>();
+	/** `clearToasts(mod, playerId)` calls: a player left. */
+	readonly clearedPlayerToasts: { mod: string; playerId: number }[] = [];
 	private offFeed: (() => void) | null = null;
 	private index: TrackedIndex | null = null;
 	private readonly name: string;
@@ -101,6 +128,7 @@ export class FakeHost implements ModHost {
 	constructor(opts: FakeOpts = {}) {
 		const { packs = ACTIVE_PACKS, active = [], seed = 1, wraps = false, playerName = 'Player' } = opts;
 		this.name = playerName;
+		this.multi = opts.multi === true;
 		this.recorder = createPortRecorder({ packs, boxCap: opts.boxCap ?? 260 });
 		this.rec = this.recorder.rec;
 		this.liveMobs = this.recorder.liveMobs;
@@ -136,22 +164,34 @@ export class FakeHost implements ModHost {
 			seed,
 			nowMs: () => this.clock.ms,
 			markDirty: () => { this.out.dirty++; },
+			multi: this.multi,
 			store: {
-				load: (p) => store.load(p),
-				save: (p, r) => { this.out.saves++; store.save(p, r); },
+				load: (p, scope) => store.load(p, scope),
+				save: (p, r, scope) => { this.out.saves++; store.save(p, r, scope); },
 				setEnabled: (p, on) => { this.out.enabled.push([p, on]); store.setEnabled(p, on); },
+				refused: (_p, scope) => this.refusedScopes.has(scope),
 			},
 			hud: {
 				setLine: (m, t) => { this.log.push(`hud.setLine:${m}:${t}`); this.out.lines.set(m, t); },
 				setBar: (m, f) => { this.log.push(`hud.setBar:${m}:${f}`); this.out.bars.set(m, f); },
 				...this.recorder.hud,
 			},
-			toast: (text, o) => { this.out.toasts.push(o?.merge === undefined ? { text } : { text, merge: o.merge }); },
-			clearToasts: (m) => { this.out.clearedToasts.push(m); },
+			toast: (text, o) => {
+				const t = o?.merge === undefined ? { text } : { text, merge: o.merge };
+				this.out.toasts.push(t);
+				const id = o?.playerId ?? 0;
+				const mine = this.toastsBy.get(id) ?? [];
+				mine.push(t);
+				this.toastsBy.set(id, mine);
+			},
+			clearToasts: (m, playerId) => {
+				if (playerId === undefined) this.out.clearedToasts.push(m);
+				else this.clearedPlayerToasts.push({ mod: m, playerId });
+			},
 			clearDrawn: (pack) => clearDrawn(pack, port, this.recorder.markers),
 			markers: () => [...this.rec.markers.values()],
 			beginTick: () => { this.modWrites = 0; },
-			me: () => ({ id: 0, key: this.name, name: this.name, x: this.world.canonX(this.player.x), y: this.player.y, z: this.player.z }),
+			me: () => this.meNow(),
 			world: binding,
 			createApi: (ctx) => createModApi(port, ctx),
 		}, active);
@@ -165,6 +205,80 @@ export class FakeHost implements ModHost {
 	enabledPacks(): string[] { return this.core.enabledPacks(); }
 	markers(): readonly ModMarker[] { return this.core.markers(); }
 	get stats(): { lastTickMs: number } { return this.core.stats; }
+
+	// ---- the roster (multiplayer) ----
+	/** A player joins (the roster id from 1; the key defaults to the lowercase name; the colour is by roster order). The host hears `playerJoined`. */
+	addPlayer(o: { name: string; key?: string; x?: number; y?: number; z?: number }): number {
+		if (!this.multi) throw new Error('addPlayer needs createFakeHost({ multi: true })');
+		const id = this.nextPlayerId++;
+		const p: FakeRosterPlayer = { ...newBody(o.x ?? 260.5, o.y ?? GROUND, o.z ?? 260.5), id, key: o.key ?? o.name.toLowerCase(), name: o.name, color: colorForRosterIndex(id - 1), away: false };
+		this.roster.set(id, p);
+		this.core.playerJoined(this.modPlayer(p));
+		return id;
+	}
+
+	/** A player leaves. The host hears `playerLeft` (the packs' `onLeave` runs while he is still on the roster). His kingdom stays. */
+	removePlayer(id: number, why: LeaveWhy = 'exit'): void {
+		const p = this.roster.get(id);
+		if (p === undefined) return;
+		this.core.playerLeft(this.modPlayer(p), why);
+		this.roster.delete(id);
+	}
+
+	setAway(id: number, away: boolean): void {
+		const p = this.roster.get(id);
+		if (p === undefined) return;
+		p.away = away;
+		this.core.setAway(id, away);
+	}
+
+	movePlayer(id: number, x: number, y: number, z: number): void {
+		const b = this.bodyOf(id);
+		if (b !== undefined) Object.assign(b, { x, y, z });
+	}
+
+	setCount(id: number, item: string, n: number): void {
+		const b = this.bodyOf(id);
+		if (b !== undefined) b.inventory[item] = n;
+	}
+
+	setResearch(id: number, ids: string[]): void {
+		const b = this.bodyOf(id);
+		if (b !== undefined) b.research = new Set(ids);
+	}
+
+	/** Makes the server refuse writes of this storage scope (a player key, or '' for the world): `storage.set` returns false from then on. */
+	refuseScope(scope: string): void {
+		this.refusedScopes.add(scope);
+	}
+
+	/** What a player's HUD shows now (id 0, solo and the host: `rec.hud` itself). */
+	hudOf(id: number): Map<string, HudRowState> {
+		return this.recorder.hudOf(id);
+	}
+
+	toastsOf(id: number): { text: string; merge?: string }[] {
+		return this.toastsBy.get(id) ?? [];
+	}
+
+	givenTo(id: number): { item: string; count: number; hotbar: boolean }[] {
+		return this.givenBy.get(id) ?? [];
+	}
+
+	/** The sounds this player heard: the ones with `to` set to him, and the ones with no `to`. */
+	soundsFor(id: number): SoundCall[] {
+		return this.rec.sounds.filter((s) => s.to === undefined || s.to === id);
+	}
+
+	/** The kingdoms now (every owner with a standing treasure; `ownerId` is null while the owner is not on the roster). */
+	get zonesNow(): ZoneInfo[] {
+		return this.zones();
+	}
+
+	/** The server says the owner's kingdom is gone (the treasure was mined, or fell): the record goes. */
+	kingdomGone(ownerKey: string): void {
+		this.treasureCells.delete(ownerKey);
+	}
 
 	// ---- the world, as a test sets it up ----
 	/** Declares chunk (cx, cz) loaded: bedrock at y 0, stone up to y 19, air above. */
@@ -200,11 +314,17 @@ export class FakeHost implements ModHost {
 		else this.world.withKind(kind, () => this.world.setBlock(x, y, z, id));
 	}
 
-	/** The player places his treasure at a cell (what GameLoop.placeBlock does in solo): the block is written and `treasure()` reports it. */
-	placeTreasure(x: number, y: number, z: number): void {
+	/**
+	 * The player places his treasure at a cell (what GameLoop.placeBlock does in solo): the block is written and `treasure()` reports it.
+	 * Multi: `playerId` names the owner (a roster id); his kingdom is the 31-cell box around the cell.
+	 */
+	placeTreasure(x: number, y: number, z: number, playerId = 0): void {
 		this.edit(x, y, z, TREASURE_ID, 'place');
 		const r = this.world.resolve(x, y, z)!;
-		this.treasureCell = { x: r.x, y: r.y, z: r.z };
+		if (!this.multi) { this.treasureCell = { x: r.x, y: r.y, z: r.z }; return; }
+		const owner = this.roster.get(playerId);
+		if (owner === undefined) throw new Error(`placeTreasure: player ${playerId} is not on the roster`);
+		this.treasureCells.set(owner.key, { x: r.x, y: r.y, z: r.z });
 	}
 
 	/** A liquid flow write (setBlockFlow, never labelled). */
@@ -219,25 +339,91 @@ export class FakeHost implements ModHost {
 			...worldReads(world),
 			setCell: (x, y, z, id) => this.writeMany([{ x, y, z, id }]) > 0,
 			setCells: (cells) => this.writeMany(cells.slice(0, MOD_WRITE_CALL_MAX)),
-			aim: () => (this.player.aim === null ? null : { ...this.player.aim, id: this.cell(this.player.aim.x, this.player.aim.y, this.player.aim.z) }),
-			player: () => ({ name: this.name, x: this.player.x, y: this.player.y, z: this.player.z }),
-			count: (item) => this.player.inventory[item] ?? 0,
-			research: () => this.player.research,
-			give: (item, count, hotbar) => {
-				this.out.given.push({ item, count, hotbar });
-				return applyModGive(this.player, item, count, hotbar);
+			aim: (playerId) => {
+				const aim = this.bodyOf(playerId)?.aim;
+				return aim === undefined || aim === null ? null : ({ ...aim, id: this.cell(aim.x, aim.y, aim.z) } satisfies AimCell);
 			},
-			treasure: () => (this.treasureCell === null ? null : { ...this.treasureCell }),
-			loseTreasure: (_playerId, cells, note) => this.loseCells(cells, note),
+			me: () => this.meNow(),
+			players: () => (this.multi ? [...this.roster.values()].map((p) => this.modPlayer(p)) : [this.meNow()]),
+			count: (playerId, item) => this.bodyOf(playerId)?.inventory[item] ?? 0,
+			research: (playerId) => this.bodyOf(playerId)?.research ?? NO_RESEARCH,
+			give: (playerId, item, count, hotbar) => {
+				const body = this.bodyOf(playerId);
+				if (body === undefined) return false;
+				const entry = { item, count, hotbar };
+				this.out.given.push(entry);
+				const mine = this.givenBy.get(playerId) ?? [];
+				mine.push(entry);
+				this.givenBy.set(playerId, mine);
+				return applyModGive(body, item, count, hotbar);
+			},
+			away: (playerId) => this.roster.get(playerId)?.away === true,
+			zones: () => this.zones(),
+			treasure: (playerId) => {
+				const t = this.treasureOf(playerId);
+				return t === null ? null : { ...t };
+			},
+			loseTreasure: (playerId, cells, note) => this.loseCells(playerId, cells, note),
 			...this.recorder.ports,
 			markers: this.recorder.markers,
 		};
 	}
 
-	/** GameLoop.loseTreasure's rules (the suite pins both): the placed treasure must be among the cells; only they are written. */
-	private loseCells(cells: readonly Cell[], note?: string): boolean {
-		const t = this.treasureCell;
-		if (t === null || !Array.isArray(cells) || cells.length > TREASURE_LOSE_MAX) return false;
+	/** The body of a player: solo, id 0 only; multi, a roster id. Undefined for nobody (the host itself, an unknown id). */
+	private bodyOf(playerId: number): FakeBody | undefined {
+		return this.multi ? this.roster.get(playerId) : playerId === 0 ? this.player : undefined;
+	}
+
+	/** Every body that blocks a cell (solo: the one player; multi: the roster). */
+	private bodies(): FakeBody[] {
+		return this.multi ? [...this.roster.values()] : [this.player];
+	}
+
+	/** Solo: the player (id 0). Multi: the host itself, `{ id: 0, key: '', name: <mod> }`. */
+	private meNow(): ModPlayer {
+		if (this.multi) return { id: 0, key: '', name: 'mod', x: 0, y: 0, z: 0 };
+		return { id: 0, key: this.name, name: this.name, x: this.world.canonX(this.player.x), y: this.player.y, z: this.player.z };
+	}
+
+	private modPlayer(p: FakeRosterPlayer): ModPlayer {
+		return { id: p.id, key: p.key, name: p.name, x: this.world.canonX(p.x), y: p.y, z: p.z, color: p.color, ...(p.away ? { away: true } : {}) };
+	}
+
+	/**
+	 * The treasure records that still hold: a record whose chunk is loaded and whose cell is no longer the treasure block is dropped (the
+	 * server's `kingdom-gone`). Reading is where the check runs, so every write path counts: `edit`, `flow`, a mod's `setBlock`, the world itself.
+	 */
+	private liveTreasures(): Map<string, Cell> {
+		for (const [key, c] of [...this.treasureCells]) {
+			const id = this.cell(c.x, c.y, c.z);
+			if (id !== -1 && id !== TREASURE_ID) this.treasureCells.delete(key);
+		}
+		return this.treasureCells;
+	}
+
+	/** The treasure cell of a player now, or null. Solo: the one record (it may be stale, like GameLoop's, until a lose clears it). */
+	private treasureOf(playerId: number): Cell | null {
+		if (!this.multi) return playerId === 0 ? this.treasureCell : null;
+		const p = this.roster.get(playerId);
+		return p === undefined ? null : this.liveTreasures().get(p.key) ?? null;
+	}
+
+	private zones(): ZoneInfo[] {
+		if (!this.multi) return [];
+		const online = new Map([...this.roster.values()].map((p) => [p.key, p.id] as const));
+		return [...this.liveTreasures()].map(([ownerKey, c]) => ({ ownerKey, ownerId: online.get(ownerKey) ?? null, box: kingdomBox(c.x, c.y, c.z, this.world.height) }));
+	}
+
+	/** GameLoop.loseTreasure's rules (the suite pins both): the placed treasure must be among the cells; only they are written. Multi: every cell must lie in the owner's box. */
+	private loseCells(playerId: number, cells: readonly Cell[], note?: string): boolean {
+		const body = this.bodyOf(playerId);
+		const t = this.treasureOf(playerId);
+		if (body === undefined || t === null || !Array.isArray(cells) || cells.length > TREASURE_LOSE_MAX) return false;
+		if (this.multi) {
+			const box = kingdomBox(t.x, t.y, t.z, this.world.height);
+			const inside = (c: Cell | null) => c !== null && typeof c === 'object' && Number.isInteger(c.x) && Number.isInteger(c.y) && Number.isInteger(c.z) && boxContains(box, this.world.canonX(c.x), c.y, c.z);
+			if (!cells.every(inside)) return false;
+		}
 		const listed = (c: Cell | null): boolean => {
 			if (c === null || typeof c !== 'object' || !Number.isInteger(c.x) || !Number.isInteger(c.y) || !Number.isInteger(c.z)) return false;
 			const r = this.world.resolve(c.x, c.y, c.z);
@@ -249,17 +435,23 @@ export class FakeHost implements ModHost {
 			const { cx, cz, lx, lz } = worldToChunk(held.x, held.z);
 			const chunk = this.world.getChunk(cx, cz);
 			if (chunk !== undefined && chunk.get(lx, held.y, lz) !== TREASURE_ID) { // a stale record: nothing is written over whatever stands there
-				this.treasureCell = null;
+				this.dropTreasure(playerId);
 				return false;
 			}
 		}
 		if (this.writeOne(t.x, t.y, t.z, 0, t) === 'refused') return false;
 		for (const c of cells) if (c !== null && typeof c === 'object') this.writeOne(c.x, c.y, c.z, 0, t);
-		this.treasureCell = null;
-		this.player.inventory.treasure_block = 1;
+		this.dropTreasure(playerId);
+		body.inventory.treasure_block = 1;
 		this.treasureToasts.push(lostText(true, '', note)); // the fake has no bar to run out of: the block is simply back
 		this.out.dirty++;
 		return true;
+	}
+
+	private dropTreasure(playerId: number): void {
+		if (!this.multi) { this.treasureCell = null; return; }
+		const p = this.roster.get(playerId);
+		if (p !== undefined) this.treasureCells.delete(p.key);
 	}
 
 	/** GameLoop.setCells' rules: how many cells now hold their id. The suite pins both to the same answers. */
@@ -282,7 +474,7 @@ export class FakeHost implements ModHost {
 		const treasureCell = lose !== undefined && r.x === lose.x && r.y === lose.y && r.z === lose.z;
 		if (id === TREASURE_ID || (oldId === TREASURE_ID && !treasureCell) || id === BEDROCK || oldId === BEDROCK) return 'refused';
 		if (world.editGuard && !world.editGuard(r.x, r.y, r.z)) return 'refused';
-		if (isSolid(id) && cellInBox(nearImageX(r.x, this.player.x, world.wraps), r.y, r.z, playerBox([this.player.x, this.player.y, this.player.z]))) return 'refused';
+		if (isSolid(id) && this.bodies().some((b) => cellInBox(nearImageX(r.x, b.x, world.wraps), r.y, r.z, playerBox([b.x, b.y, b.z])))) return 'refused';
 		if (oldId === id) return 'same';
 		if (lose === undefined) {
 			if (this.modWrites >= MOD_WRITE_TICK_MAX) return 'refused';

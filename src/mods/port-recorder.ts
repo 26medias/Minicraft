@@ -13,7 +13,7 @@ import type { Cell, ModMarker, PackDef, Vec3 } from './types';
 
 /** What a mod asked of the mob port, in order (`rec.mobs`). */
 export type MobCall =
-	| { op: 'spawn'; id: number; pack: string; model: string; x: number; y: number; z: number; yaw: number }
+	| { op: 'spawn'; id: number; pack: string; model: string; x: number; y: number; z: number; yaw: number; tint?: string }
 	| { op: 'move'; id: number; x: number; y: number; z: number; yaw: number }
 	| { op: 'hurt'; id: number }
 	| { op: 'remove'; id: number; how: 'puff' | 'silent' }
@@ -25,11 +25,12 @@ export type FxCall =
 	| { op: 'blast'; x: number; y: number; z: number; radius?: number }
 	| { op: 'cracks'; key: string; cells: readonly Cell[] | null; stage: number }
 	| { op: 'clearCracks'; prefix: string };
-export type SoundCall = { pack: string; name: string; at: Vec3 | null; gain?: number };
+/** `to`: the roster id the sound was limited to (Mod API v3); absent: everybody. */
+export type SoundCall = { pack: string; name: string; at: Vec3 | null; gain?: number; to?: number };
 /** One HUD row as the mod left it: the line and the bar of the row `<mod>:<row>`. */
 export type HudRowState = { text: string | null; bar: number | null; color?: string; barColor?: string; big?: boolean };
 /** A mob that is alive in the recorder (spawned, not removed, not cleared). */
-export type LiveMob = { id: number; pack: string; model: string; x: number; y: number; z: number; yaw: number; hurts: number };
+export type LiveMob = { id: number; pack: string; model: string; x: number; y: number; z: number; yaw: number; hurts: number; tint: string | null };
 
 export type PortRecorderOpts = {
 	packs: readonly PackDef[];
@@ -44,8 +45,17 @@ export function createPortRecorder(opts: PortRecorderOpts) {
 		sounds: [] as SoundCall[],
 		/** Live markers by key `<pack>:<key>`. */
 		markers: new Map<string, ModMarker>(),
-		/** Live HUD rows by key `<mod>:<row>` ('main' too). A row with no text and no bar is removed. */
+		/** Live HUD rows by key `<mod>:<row>` ('main' too) of player 0 (solo, and the host itself). A row with no text and no bar is removed. */
 		hud: new Map<string, HudRowState>(),
+		/** The same for the other players of a multiplayer host, by roster id. */
+		hudBy: new Map<number, Map<string, HudRowState>>(),
+	};
+	/** The HUD rows of one player; id 0 is `rec.hud` itself. */
+	const hudMap = (playerId: number): Map<string, HudRowState> => {
+		if (playerId === 0) return rec.hud;
+		let m = rec.hudBy.get(playerId);
+		if (m === undefined) rec.hudBy.set(playerId, (m = new Map()));
+		return m;
 	};
 	const liveMobs = new Map<number, LiveMob>();
 	const log: string[] = [];
@@ -58,12 +68,12 @@ export function createPortRecorder(opts: PortRecorderOpts) {
 	};
 
 	const mobs: NonNullable<ApiPort['mobs']> = {
-		spawn: (pack, model, x, y, z, yaw) => {
+		spawn: (pack, model, x, y, z, yaw, tint) => {
 			const boxes = opts.packs.find((p) => p.name === pack)?.mobModels.find((d) => d.name === model)?.boxes.length ?? 0;
 			if (liveBoxes() + boxes > opts.boxCap) return -1;
 			const id = nextMob++;
-			liveMobs.set(id, { id, pack, model, x, y, z, yaw, hurts: 0 });
-			rec.mobs.push({ op: 'spawn', id, pack, model, x, y, z, yaw });
+			liveMobs.set(id, { id, pack, model, x, y, z, yaw, hurts: 0, tint: tint ?? null });
+			rec.mobs.push({ op: 'spawn', id, pack, model, x, y, z, yaw, ...(tint !== undefined ? { tint } : {}) });
 			return id;
 		},
 		move: (id, x, y, z, yaw) => {
@@ -99,33 +109,42 @@ export function createPortRecorder(opts: PortRecorderOpts) {
 		},
 	};
 	const sound: NonNullable<ApiPort['sound']> = {
-		play: (pack, name, at, gain) => { rec.sounds.push({ pack, name, at, ...(gain !== undefined ? { gain } : {}) }); },
+		play: (pack, name, at, gain, to) => { rec.sounds.push({ pack, name, at, ...(gain !== undefined ? { gain } : {}), ...(to !== undefined ? { to } : {}) }); },
 	};
 	const markers = markerPort(rec.markers, (key, m) => { log.push(`${m === null ? 'markers.remove' : 'markers.set'}:${key}`); });
 
-	const hudRow = (mod: string, row: string, change: (r: HudRowState) => HudRowState): void => {
+	const hudRow = (playerId: number, mod: string, row: string, change: (r: HudRowState) => HudRowState): void => {
 		const key = `${mod}:${row}`;
-		const next = change(rec.hud.get(key) ?? { text: null, bar: null });
+		const rows = hudMap(playerId);
+		const next = change(rows.get(key) ?? { text: null, bar: null });
 		const clean: HudRowState = { text: next.text, bar: next.bar };
 		if (next.color !== undefined) clean.color = next.color;
 		if (next.barColor !== undefined) clean.barColor = next.barColor;
 		if (next.big === true) clean.big = true;
-		if (clean.text === null && clean.bar === null) rec.hud.delete(key);
-		else rec.hud.set(key, clean);
+		if (clean.text === null && clean.bar === null) rows.delete(key);
+		else rows.set(key, clean);
 	};
-	/** `CoreEnv.hud.row` and `clearRows` over `rec.hud`: a row is what the last call said. */
-	const hud: Pick<CoreEnv['hud'], 'row' | 'clearRows'> = {
+	const dropRows = (rows: Map<string, HudRowState>, m: string): void => {
+		for (const k of [...rows.keys()]) if (k.startsWith(`${m}:`)) rows.delete(k);
+	};
+	/** `CoreEnv.hud.row`, `clearRows` and `clearPlayer` over `rec.hud` and `rec.hudBy`: a row is what the last call said. */
+	const hud: Pick<CoreEnv['hud'], 'row' | 'clearRows' | 'clearPlayer'> = {
 		row: {
-			line: (m, row, text, o) => hudRow(m, row, (r) => ({ ...r, text, color: o.color, big: o.big })),
-			bar: (m, row, f, o) => hudRow(m, row, (r) => ({ ...r, bar: f, barColor: o.color })),
+			line: (m, row, text, o, playerId = 0) => hudRow(playerId, m, row, (r) => ({ ...r, text, color: o.color, big: o.big })),
+			bar: (m, row, f, o, playerId = 0) => hudRow(playerId, m, row, (r) => ({ ...r, bar: f, barColor: o.color })),
 		},
 		clearRows: (m) => {
 			log.push(`hud.clearRows:${m}`);
-			for (const k of [...rec.hud.keys()]) if (k.startsWith(`${m}:`)) rec.hud.delete(k);
+			dropRows(rec.hud, m);
+			for (const rows of rec.hudBy.values()) dropRows(rows, m);
+		},
+		clearPlayer: (m, playerId) => {
+			log.push(`hud.clearPlayer:${m}:${playerId}`);
+			dropRows(hudMap(playerId), m);
 		},
 	};
 
-	return { rec, liveMobs, log, ports: { mobs, fx, sound }, markers, hud };
+	return { rec, liveMobs, log, ports: { mobs, fx, sound }, markers, hud, hudOf: hudMap };
 }
 
 export type PortRecorder = ReturnType<typeof createPortRecorder>;

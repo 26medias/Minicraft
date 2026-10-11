@@ -120,6 +120,40 @@ describe('init and teardown', () => {
 	});
 });
 
+describe('the solo roster (Mod API v3)', () => {
+	it('the roster holds me before init (an init-time HUD line reaches him); one onJoin after init, one onLeave at stop, none extra', () => {
+		const log: string[] = [];
+		const s = spy('solo', [], {});
+		const pack: PackDef = {
+			...s.pack,
+			rules: () => ({
+				init: (api) => {
+					log.push(`init:${api.players().map((p) => p.id).join(',')}`);
+					api.hud.line(0, 'at init', { row: 'r' });
+					return { onJoin: (p) => log.push(`join:${p.id}`), onLeave: (p, why) => log.push(`leave:${p.id}:${why}`) };
+				},
+			}),
+		};
+		const fake = createFakeHost({ packs: [pack], active: ['solo'] });
+		expect(fake.hudOf(0).get('solo:r')?.text).toBe('at init');
+		expect(fake.core.roster().map((p) => p.id)).toEqual([0]);
+		fake.step(1);
+		fake.dispose();
+		expect(log).toEqual(['init:0', 'join:0', 'leave:0:exit']);
+	});
+
+	it('a HUD line or toast for an id that is not on the roster is dropped; a join or leave call in solo changes nothing', () => {
+		const s = spy('solo', []);
+		const fake = createFakeHost({ packs: [s.pack], active: ['solo'] });
+		s.seen.api!.hud.line(7, 'nobody', { row: 'r' });
+		s.seen.api!.toast(7, 'nobody');
+		expect(fake.hudOf(0).size).toBe(0);
+		expect(fake.out.toasts).toEqual([]);
+		fake.core.playerJoined({ id: 7, key: 'x', name: 'X', x: 0, y: 0, z: 0 });
+		expect(fake.core.roster().map((p) => p.id)).toEqual([0]);
+	});
+});
+
 describe('the tick clock', () => {
 	function slowRig(ms: number) {
 		const s = spy('slow', [], { tick: () => { fake.clock.advance(ms); } });

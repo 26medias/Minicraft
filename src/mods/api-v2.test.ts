@@ -33,6 +33,32 @@ function rig(opts: { wraps?: boolean; boxCap?: number; over?: Partial<PackDef> }
 	return { fake, api: () => api!, pack };
 }
 
+describe('Mod API v3 hints: mobs.spawn tint and sound.play to', () => {
+	it('a good tint is kept on the call and on the live mob; a bad tint is dropped and the mob still spawns', () => {
+		const { fake, api } = rig();
+		const a = api().mobs.spawn('zed', 260.5, 21, 260.5, { tint: '#ff8a00' });
+		const b = api().mobs.spawn('zed', 262.5, 21, 260.5, { tint: 'orange' });
+		const c = api().mobs.spawn('zed', 264.5, 21, 260.5);
+		expect([a, b, c]).toEqual([0, 1, 2]);
+		expect(fake.rec.mobs.map((m) => (m.op === 'spawn' ? m.tint : 'x'))).toEqual(['#ff8a00', undefined, undefined]);
+		expect(fake.rec.mobs[1]).not.toHaveProperty('tint');
+		expect([...fake.liveMobs.values()].map((m) => m.tint)).toEqual(['#ff8a00', null, null]);
+	});
+
+	it('`to` limits a sound to one player; a `to` that is not a whole number drops the call; no `to` is for everybody', () => {
+		const { fake, api } = rig();
+		api().sound.play('pop', undefined, undefined, undefined, { to: 3 });
+		api().sound.play('pop', undefined, undefined, undefined, { to: 1.5 });
+		api().sound.play('pop');
+		expect(fake.rec.sounds).toEqual([
+			{ pack: 'fix', name: 'pop', at: null, to: 3 },
+			{ pack: 'fix', name: 'pop', at: null },
+		]);
+		expect(fake.soundsFor(3)).toHaveLength(2);
+		expect(fake.soundsFor(4)).toHaveLength(1);
+	});
+});
+
 describe('api.mobs over the fake host', () => {
 	it('spawn returns a fresh id, records the pose, and move/hurt/remove act on that mob', () => {
 		const { fake, api } = rig();
@@ -269,14 +295,15 @@ describe('a host without the v2 ports answers the harmless defaults', () => {
 	/** The v1 port only: what the browser host builds today (main.ts fills the v2 ports in B2h). */
 	const v1Port = (): ApiPort => ({
 		height: 64, canonX: (x) => x, dx: (a, b) => b - a, read: () => 0, isLoaded: () => true, surfaceY: () => 5,
-		setCell: () => true, setCells: () => 0, aim: () => null, player: () => ({ name: 'N', x: 1, y: 2, z: 3 }), count: () => 0,
-		research: () => new Set(), give: () => true, treasure: () => null, loseTreasure: () => false,
+		setCell: () => true, setCells: () => 0, aim: () => null, me: () => ({ id: 0, key: 'N', name: 'N', x: 1, y: 2, z: 3 }), players: () => [], count: () => 0,
+		research: () => new Set(), give: () => true, away: () => false, zones: () => [], treasure: () => null, loseTreasure: () => false,
 	});
 	const ctx = (): ApiCtx => ({
 		pack: fixturePack({ mobModels: [humanoid], projectiles: [{ name: 'pebble', size: 0.1, color: 1 }], sounds: [{ name: 'pop', segments: [{ wave: 'sine', f0: 200, dur: 0.1, gain: 0.2 }] }] }),
 		isPackOn: () => true, tracked: () => [], now: () => 0, random: () => 0.5,
 		hud: { line: () => undefined, bar: () => undefined, toast: () => undefined },
 		storage: { get: () => undefined, set: () => true, keys: () => [], bytes: () => 0 },
+		playerStorage: () => ({ get: () => undefined, set: () => true, keys: () => [], bytes: () => 0 }),
 	});
 
 	it('spawn gives -1 and every other verb does nothing and throws nothing', () => {
@@ -353,8 +380,8 @@ describe('argument checks of the v2 verbs (final review 1, finding 5)', () => {
 		let next = 0;
 		const port = (): ApiPort => ({
 			height: 64, canonX: (x) => x, dx: (a, b) => b - a, read: () => 0, isLoaded: () => true, surfaceY: () => 5,
-			setCell: () => true, setCells: () => 0, aim: () => null, player: () => ({ name: 'N', x: 1, y: 2, z: 3 }), count: () => 0,
-			research: () => new Set(), give: () => true, treasure: () => null, loseTreasure: () => false,
+			setCell: () => true, setCells: () => 0, aim: () => null, me: () => ({ id: 0, key: 'N', name: 'N', x: 1, y: 2, z: 3 }), players: () => [], count: () => 0,
+			research: () => new Set(), give: () => true, away: () => false, zones: () => [], treasure: () => null, loseTreasure: () => false,
 			mobs: {
 				spawn: () => next++,
 				move: (id) => { calls.push(`move:${id}`); },
@@ -368,6 +395,7 @@ describe('argument checks of the v2 verbs (final review 1, finding 5)', () => {
 			isPackOn: () => true, tracked: () => [], now: () => 0, random: () => 0.5,
 			hud: { line: () => undefined, bar: () => undefined, toast: () => undefined },
 			storage: { get: () => undefined, set: () => true, keys: () => [], bytes: () => 0 },
+			playerStorage: () => ({ get: () => undefined, set: () => true, keys: () => [], bytes: () => 0 }),
 		});
 		const a = createModApi(port(), ctx('fix')), b = createModApi(port(), ctx('fixb'));
 		const idA = a.mobs.spawn('zed', 1, 2, 3), idB = b.mobs.spawn('zed', 1, 2, 3);

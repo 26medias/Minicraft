@@ -21,7 +21,7 @@ import { feedFromWorld } from './edit-queue';
 import { clearDrawn, createModApi, markerPort, worldReads, type ApiPort } from './api';
 import { HostCore, type CoreEnv, type WorldBinding } from './host-core';
 import { ACTIVE_PACKS, activePackNames } from './registry';
-import type { Cell, ModMarker, PackDef } from './types';
+import type { Cell, ModMarker, ModPlayer, PackDef, ZoneInfo } from './types';
 
 export interface ModHost {
 	/** `acc += dt*1000; while (acc >= 100 - 1e-6) { acc -= 100; tick }`, at most 5 ticks per call. */
@@ -50,8 +50,9 @@ export type HostDeps = {
 	/** The mods' HUD. `row`/`clearRows` are the rows of Mod API v2 (`CoreEnv.hud`); without them only the `main` row shows. */
 	hud: CoreEnv['hud'];
 	storage: {
-		load(pack: string): Record<string, unknown>;
-		save(pack: string, rec: Record<string, unknown>): void;
+		/** `scope`: a player's key (multiplayer, Mod API v3); absent or '' is the world's storage. The solo host never passes one. */
+		load(pack: string, scope?: string): Record<string, unknown>;
+		save(pack: string, rec: Record<string, unknown>, scope?: string): void;
 		/** A pack was switched on or off by the player: keep the world's `enabled` list. */
 		setEnabled(pack: string, on: boolean): void;
 	};
@@ -77,20 +78,26 @@ export type HostDeps = {
 	markers?: { set(key: string, marker: ModMarker | null): void };
 };
 
-/** The ApiPort over the real World, GameLoop and Player. `markers` is the host's own store (the M map reads it). */
+const NO_RESEARCH: ReadonlySet<string> = new Set();
+
+/** The ApiPort over the real World, GameLoop and Player. `markers` is the host's own store (the M map reads it). Solo: it answers only player 0; any other id is nobody. */
 function browserPort(deps: HostDeps, markers: ReturnType<typeof markerPort>): ApiPort {
 	const { world, loop, player } = deps;
+	const me = (): ModPlayer => ({ id: 0, key: deps.playerName, name: deps.playerName, x: world.canonX(player.position[0]), y: player.position[1], z: player.position[2] });
 	return {
 		...worldReads(world),
 		setCell: (x, y, z, id) => loop.setCell(x, y, z, id),
 		setCells: (cells) => loop.setCells(cells),
-		aim: () => loop.aimedCell(),
-		player: () => ({ name: deps.playerName, x: player.position[0], y: player.position[1], z: player.position[2] }),
-		count: (item) => countOf(player.inventory, item),
-		research: () => player.research,
-		give: (item, count, hotbar) => deps.give(item, count, { hotbar }),
-		treasure: (playerId) => deps.treasure?.(playerId) ?? null,
-		loseTreasure: (playerId, cells, note) => deps.loseTreasure?.(playerId, cells, note) ?? false,
+		aim: (playerId) => (playerId === 0 ? loop.aimedCell() : null),
+		me,
+		players: () => [me()],
+		count: (playerId, item) => (playerId === 0 ? countOf(player.inventory, item) : 0),
+		research: (playerId) => (playerId === 0 ? player.research : NO_RESEARCH),
+		give: (playerId, item, count, hotbar) => playerId === 0 && deps.give(item, count, { hotbar }),
+		away: () => false,
+		zones: () => NO_ZONES,
+		treasure: (playerId) => (playerId === 0 ? deps.treasure?.(playerId) ?? null : null),
+		loseTreasure: (playerId, cells, note) => (playerId === 0 ? deps.loseTreasure?.(playerId, cells, note) ?? false : false),
 		// Read at call time, so ports that main.ts or a test fills after the host is built still count.
 		get mobs() { return deps.mobs; },
 		get fx() { return deps.fx; },
@@ -100,6 +107,7 @@ function browserPort(deps: HostDeps, markers: ReturnType<typeof markerPort>): Ap
 }
 
 const NO_MARKERS: readonly ModMarker[] = [];
+const NO_ZONES: readonly ZoneInfo[] = [];
 
 /** `packs` is the compiled set (default ACTIVE_PACKS); tests pass their own pack to control its rules. */
 export function createBrowserHost(deps: HostDeps, activeNames: readonly string[], packs: readonly PackDef[] = ACTIVE_PACKS): HostCore {
@@ -134,7 +142,7 @@ export function createBrowserHost(deps: HostDeps, activeNames: readonly string[]
 		clearDrawn: (pack) => clearDrawn(pack, port, markers),
 		markers: () => (markerMap.size === 0 ? NO_MARKERS : [...markerMap.values()]),
 		beginTick: () => deps.loop.beginModTick(),
-		me: () => ({ id: 0, key: deps.playerName, name: deps.playerName, x: deps.world.canonX(deps.player.position[0]), y: deps.player.position[1], z: deps.player.position[2] }),
+		me: port.me,
 		world: binding,
 		createApi: (ctx) => createModApi(port, ctx),
 	}, activeNames);
@@ -151,7 +159,11 @@ export function createHostFor(deps: HostDeps, save: { mods?: { enabled: string[]
 
 // ---- the mods record ------------------------------------------------------------------------------------------------
 
-export type ModsState = { enabled: string[]; storage: Record<string, Record<string, unknown>> };
+export type ModsState = {
+	enabled: string[]; storage: Record<string, Record<string, unknown>>;
+	/** Mod API v3, multiplayer hosts only: one record per (pack, player key). Created on the FIRST scoped write, so a solo save never has the key. */
+	scopes?: Record<string, Record<string, Record<string, unknown>>>;
+};
 
 /**
  * The one live copy of a world's `mods` record (spec §6, §7.4). AutoSave reads it through `getMods`: undefined until the
@@ -163,7 +175,7 @@ export class ModsStore {
 	private state: ModsState | undefined;
 
 	constructor(initial?: ModsState) {
-		this.state = initial === undefined ? undefined : { enabled: [...initial.enabled], storage: structuredClone(initial.storage) };
+		this.state = initial === undefined ? undefined : { enabled: [...initial.enabled], storage: structuredClone(initial.storage), ...(initial.scopes === undefined ? {} : { scopes: structuredClone(initial.scopes) }) };
 	}
 
 	/** For `getMods`. */
@@ -175,12 +187,16 @@ export class ModsStore {
 		return this.state === undefined ? [] : [...this.state.enabled];
 	}
 
-	load(pack: string): Record<string, unknown> {
+	load(pack: string, scope?: string): Record<string, unknown> {
+		if (scope !== undefined && scope !== '') return structuredClone(this.state?.scopes?.[pack]?.[scope] ?? {});
 		return structuredClone(this.state?.storage[pack] ?? {});
 	}
 
-	save(pack: string, rec: Record<string, unknown>): void {
-		this.ensure().storage[pack] = rec;
+	save(pack: string, rec: Record<string, unknown>, scope?: string): void {
+		const s = this.ensure();
+		if (scope === undefined || scope === '') { s.storage[pack] = rec; return; }
+		const scopes = (s.scopes ??= {});
+		(scopes[pack] ??= {})[scope] = rec;
 	}
 
 	setEnabled(pack: string, on: boolean): void {
@@ -192,7 +208,7 @@ export class ModsStore {
 
 	/** The HostDeps.storage object. */
 	get io(): HostDeps['storage'] {
-		return { load: (p) => this.load(p), save: (p, r) => this.save(p, r), setEnabled: (p, on) => this.setEnabled(p, on) };
+		return { load: (p, scope) => this.load(p, scope), save: (p, r, scope) => this.save(p, r, scope), setEnabled: (p, on) => this.setEnabled(p, on) };
 	}
 
 	private ensure(): ModsState {

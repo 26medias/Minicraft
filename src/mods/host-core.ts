@@ -7,6 +7,12 @@
  * not called), and `step` only returns. The last pack going off undoes all of it.
  *
  * A mod's own `mod` edits are not delivered back (spec §7.3, the host's rule); tracked add/remove go only to the pack that tracks that row.
+ *
+ * The roster (Mod API v3, spec C section 6). Solo: the roster is `[env.me()]` and exists before a pack's `init`, so an init-time HUD
+ * line reaches the player; `onJoin(me)` runs after `init`, `stop()` calls `onLeave(me, why)` once. Multi (`env.multi`): the host
+ * calls `playerJoined(p)` and `playerLeft(p, why)`; a player joins the roster BEFORE the `init` of a pack that starts later, and
+ * `onJoin(p)` runs after `init` for every roster player; `stop()` calls `onLeave(p, why)` for EVERY roster player, then `dispose`.
+ * A HUD line or toast for an id that is not on the roster is dropped.
  */
 import { EditQueue, type QueueItem } from './edit-queue';
 import { Stepper, STEP_MS, createModStorage, seededRandom, type ApiCtx } from './api';
@@ -30,20 +36,33 @@ export interface CoreEnv {
 	seed: number;
 	nowMs(): number;
 	markDirty(): void;
-	/** The one live store of the mods record (read by autosave through getMods). */
-	store: { load(pack: string): Record<string, unknown>; save(pack: string, rec: Record<string, unknown>): void; setEnabled(pack: string, on: boolean): void };
+	/** True on a multiplayer host: the roster comes from `playerJoined`/`playerLeft`, not from `me()`. Absent: solo. */
+	multi?: boolean;
+	/**
+	 * The one live store of the mods record (read by autosave through getMods). `scope` is `''` (absent) for the world's storage, or a
+	 * player's key (Mod API v3: one record per player).
+	 */
+	store: {
+		load(pack: string, scope?: string): Record<string, unknown>; save(pack: string, rec: Record<string, unknown>, scope?: string): void; setEnabled(pack: string, on: boolean): void;
+		/** True after the server refused a write of that scope (the node host sets it on a `mod-ack` refusal): `storage.set` on it returns false from then on. */
+		refused?(pack: string, scope: string): boolean;
+	};
 	hud: {
 		setLine(mod: string, text: string | null): void; setBar(mod: string, f: number | null): void;
 		/**
 		 * Mod API v2 rows (spec B §4); optional until the browser host fills them (B2h). Every `hud.line`/`hud.bar` call reaches
-		 * here with its row ('main' included, which setLine/setBar also get); `clearRows` drops every row of the mod.
+		 * here with its row ('main' included, which setLine/setBar also get in solo); `clearRows` drops every row of the mod, of every player.
+		 * `playerId`: the player whose HUD it is (solo and the host: 0).
 		 */
-		row?: { line(mod: string, row: string, text: string | null, opts: HudRowOpts): void; bar(mod: string, row: string, f: number | null, opts: HudBarOpts): void };
+		row?: { line(mod: string, row: string, text: string | null, opts: HudRowOpts, playerId?: number): void; bar(mod: string, row: string, f: number | null, opts: HudBarOpts, playerId?: number): void };
 		clearRows?(mod: string): void;
+		/** A player left: drop every row of `mod` he had. */
+		clearPlayer?(mod: string, playerId: number): void;
 	};
-	toast(text: string, opts?: { merge?: string }): void;
-	/** Drop the merge toasts whose key starts with `<mod>:`. */
-	clearToasts(mod: string): void;
+	/** `playerId`: whose toast it is (given in multi only; solo toasts are the player's). */
+	toast(text: string, opts?: { merge?: string; playerId?: number }): void;
+	/** Drop the merge toasts whose key starts with `<mod>:`; with `playerId`, only that player's. */
+	clearToasts(mod: string, playerId?: number): void;
 	/**
 	 * Takes down what a pack drew (its mobs, markers and `mod:<pack>:` cracks, spec B §4). Called when a pack stops, after the rules'
 	 * `onLeave`/`dispose` and before its HUD rows go. Absent: nothing was drawn.
@@ -103,7 +122,16 @@ class HookGuard {
 }
 
 /** `stopped`: a hook was disabled (the pack shows its "stopped" line). `ended`: onLeave and dispose have run, once. */
-type Running = { pack: PackDef; instance: ModInstance; guard: HookGuard; stopped: boolean; ended: boolean; api: ModApi | null };
+type Running = {
+	pack: PackDef; instance: ModInstance; guard: HookGuard; stopped: boolean; ended: boolean; api: ModApi | null;
+	/** The open player scopes of this run, by player key (multi). A scope is dropped when its player leaves, and loaded again from the store if he returns. */
+	scopes: Map<string, ModApi['storage']>;
+};
+
+/** A storage that reads empty and refuses every write: what `playerStorage` answers for an id that is not on the roster. */
+function closedStorage(): ModApi['storage'] {
+	return createModStorage({ get: () => ({}), set: () => undefined, refused: () => true }, () => undefined);
+}
 
 export class HostCore implements ModHost {
 	readonly stats = { lastTickMs: 0 };
@@ -112,6 +140,8 @@ export class HostCore implements ModHost {
 	private ticks = 0;
 	private lastSlowWarn = -Infinity;
 	private readonly stepper = new Stepper(() => this.tick());
+	/** Multi only: the players on the roster, in join order. Solo has no list: the roster is `[env.me()]`. */
+	private joined: ModPlayer[] = [];
 
 	constructor(private readonly env: CoreEnv, activeNames: readonly string[]) {
 		for (const name of activeNames) {
@@ -140,6 +170,55 @@ export class HostCore implements ModHost {
 
 	notifyCraft(playerId: number, recipeId: string, kind: 'block' | 'pickaxe' | 'research'): void {
 		for (const r of [...this.running]) r.guard.run('onCraft', () => r.instance.onCraft?.({ playerId, recipeId, kind }));
+	}
+
+	// ---- the roster (Mod API v3) ----
+
+	/** The roster now. Solo: `[me()]`, always. Multi: the players the host announced, by `playerJoined`. */
+	roster(): ModPlayer[] {
+		return this.env.multi === true ? [...this.joined] : [this.env.me()];
+	}
+
+	/**
+	 * Multi: `p` joins the roster. A pack that is already running hears `onJoin(p)` now; a pack that starts later finds `p` on the roster
+	 * BEFORE its `init` (so an init-time HUD line reaches him) and hears `onJoin(p)` after it. Solo: nothing (the roster is `[me()]`).
+	 */
+	playerJoined(p: ModPlayer): void {
+		if (this.env.multi !== true) return;
+		const at = this.joined.findIndex((q) => q.id === p.id);
+		if (at >= 0) this.joined[at] = p;
+		else this.joined.push(p);
+		for (const r of [...this.running]) {
+			if (r.ended) continue;
+			r.guard.run('onJoin', () => r.instance.onJoin?.(p));
+		}
+	}
+
+	/**
+	 * Multi: `onLeave(p, why)` on every running pack (while `p` is still on the roster, so the pack can still write his HUD and his
+	 * storage scope), then his HUD rows, his merge toasts and his open scope go, then `p` leaves the roster.
+	 */
+	playerLeft(p: ModPlayer, why: LeaveWhy): void {
+		if (this.env.multi !== true) return;
+		const mine = this.joined.find((q) => q.id === p.id);
+		if (mine === undefined) return;
+		for (const r of [...this.running]) {
+			if (!r.ended) r.guard.run('onLeave', () => r.instance.onLeave?.(mine, why));
+			this.env.hud.clearPlayer?.(r.pack.name, mine.id);
+			this.env.clearToasts(r.pack.name, mine.id);
+			r.scopes.delete(mine.key);
+		}
+		this.joined = this.joined.filter((q) => q.id !== p.id);
+	}
+
+	/** Multi: the player is away from the game (or back). `players()` shows it. */
+	setAway(id: number, away: boolean): void {
+		const at = this.joined.findIndex((q) => q.id === id);
+		if (at >= 0) this.joined[at] = { ...this.joined[at], away };
+	}
+
+	private onRoster(id: number): boolean {
+		return this.env.multi === true ? this.joined.some((q) => q.id === id) : id === 0;
 	}
 
 	/** Ends every pack; the enabled list is left alone (leaving a world is not a switch-off). */
@@ -175,11 +254,12 @@ export class HostCore implements ModHost {
 			this.queue = new EditQueue();
 			this.env.world.attach(this.queue);
 		}
-		const run: Running = { pack, instance: {}, guard: new HookGuard(pack.name, () => this.markStopped(run)), stopped: false, ended: false, api: null };
+		const run: Running = { pack, instance: {}, guard: new HookGuard(pack.name, () => this.markStopped(run)), stopped: false, ended: false, api: null, scopes: new Map() };
 		this.running.push(run);
 		this.env.world.setRows(this.rows());
 		let rec = this.env.store.load(pack.name);
 		const { env } = this;
+		const storage = createModStorage({ get: () => rec, set: (next) => { rec = next; env.store.save(pack.name, next); }, refused: () => env.store.refused?.(pack.name, '') === true }, () => env.markDirty());
 		const ctx: ApiCtx = {
 			pack,
 			isPackOn: (name) => this.isOn(name),
@@ -187,29 +267,49 @@ export class HostCore implements ModHost {
 			now: () => this.ticks * STEP_MS,
 			random: seededRandom(env.seed, pack.name),
 			hud: {
-				line: (text, opts) => {
-					if (run.stopped) return;
+				// A call for a player who is not on the roster is dropped. The `main` row also reaches the one-line HUD (setLine/setBar) in solo only: it has no player.
+				line: (playerId, text, opts) => {
+					if (run.stopped || !this.onRoster(playerId)) return;
 					const row = opts?.row ?? 'main';
-					if (row === 'main') env.hud.setLine(pack.name, text);
-					env.hud.row?.line(pack.name, row, text, { ...opts, row });
+					if (row === 'main' && env.multi !== true) env.hud.setLine(pack.name, text);
+					env.hud.row?.line(pack.name, row, text, { ...opts, row }, playerId);
 				},
-				bar: (f, opts) => {
-					if (run.stopped) return;
+				bar: (playerId, f, opts) => {
+					if (run.stopped || !this.onRoster(playerId)) return;
 					const row = opts?.row ?? 'main';
-					if (row === 'main') env.hud.setBar(pack.name, f);
-					env.hud.row?.bar(pack.name, row, f, { ...opts, row });
+					if (row === 'main' && env.multi !== true) env.hud.setBar(pack.name, f);
+					env.hud.row?.bar(pack.name, row, f, { ...opts, row }, playerId);
 				},
-				toast: (text, merge) => { if (!run.stopped) env.toast(text, merge === undefined ? undefined : { merge: `${pack.name}:${merge}` }); },
+				toast: (playerId, text, merge) => {
+					if (run.stopped || !this.onRoster(playerId)) return;
+					const m = merge === undefined ? undefined : `${pack.name}:${merge}`;
+					if (env.multi === true) env.toast(text, m === undefined ? { playerId } : { merge: m, playerId });
+					else env.toast(text, m === undefined ? undefined : { merge: m });
+				},
 			},
-			storage: createModStorage({ get: () => rec, set: (next) => { rec = next; env.store.save(pack.name, next); } }, () => env.markDirty()),
+			storage,
+			playerStorage: (playerId) => {
+				if (env.multi !== true) return playerId === 0 ? storage : closedStorage();
+				const who = this.joined.find((q) => q.id === playerId);
+				if (who === undefined || who.key === '') return closedStorage();
+				let st = run.scopes.get(who.key);
+				if (st === undefined) {
+					const scope = who.key;
+					let scoped = env.store.load(pack.name, scope);
+					st = createModStorage({
+						get: () => scoped, set: (next) => { scoped = next; env.store.save(pack.name, next, scope); }, refused: () => env.store.refused?.(pack.name, scope) === true,
+					}, () => env.markDirty());
+					run.scopes.set(scope, st);
+				}
+				return st;
+			},
 		};
 		const api = env.createApi(ctx);
 		run.api = api;
 		const inst = run.guard.run('init', () => pack.rules?.().init(api));
 		run.instance = inst ?? {};
 		if (inst === undefined && pack.rules !== undefined) this.markStopped(run); // init threw
-		const me = env.me();
-		run.guard.run('onJoin', () => run.instance.onJoin?.(me));
+		for (const p of this.roster()) run.guard.run('onJoin', () => run.instance.onJoin?.(p));
 	}
 
 	private stop(name: string, why: LeaveWhy = 'off'): void {
@@ -236,8 +336,7 @@ export class HostCore implements ModHost {
 	private end(run: Running, why: LeaveWhy): void {
 		if (run.ended) return;
 		run.ended = true;
-		const me = this.env.me();
-		run.guard.run('onLeave', () => run.instance.onLeave?.(me, why));
+		for (const p of this.roster()) run.guard.run('onLeave', () => run.instance.onLeave?.(p, why));
 		run.guard.run('dispose', () => run.instance.dispose?.());
 		this.env.clearDrawn?.(run.pack.name);
 	}

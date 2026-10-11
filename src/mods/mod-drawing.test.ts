@@ -17,7 +17,7 @@ function spies() {
 	let nextId = 1, cap = Infinity, alive = 0;
 	const mobs: MobDraw = {
 		registerModel: (d) => { calls.push(['registerModel', d.name]); },
-		spawn: (m, x, y, z, yaw) => { calls.push(['spawn', m, x, y, z, yaw]); if (alive >= cap) return -1; alive++; return nextId++; },
+		spawn: (m, x, y, z, yaw, tint) => { calls.push(tint === undefined ? ['spawn', m, x, y, z, yaw] : ['spawn', m, x, y, z, yaw, tint]); if (alive >= cap) return -1; alive++; return nextId++; },
 		move: (...a) => { calls.push(['move', ...a]); },
 		hurt: (id) => { calls.push(['hurt', id]); },
 		remove: (id, how) => { alive--; calls.push(['remove', id, how]); },
@@ -132,6 +132,21 @@ describe('createModDrawing: the lazy build (spec B §4)', () => {
 		t.d.update(16, true, (x) => x);
 		t.d.update(17, false, (x) => x);
 		expect(names(t.calls, 'update')).toEqual([['update', 16, true], ['update', 17, false]]);
+	});
+
+	it('a tint reaches the renderer as the sixth argument; no tint leaves the call as it was (Mod API v3)', () => {
+		const t = drawing([mobPack('siege')]);
+		t.d.prepare(['siege']);
+		t.ports.mobs.spawn('siege', 'zed', 1, 2, 3, 0.5, '#3a5bff');
+		t.ports.mobs.spawn('siege', 'zed', 1, 2, 3, 0.5);
+		expect(names(t.calls, 'spawn')).toEqual([['spawn', 'siege:zed', 1, 2, 3, 0.5, '#3a5bff'], ['spawn', 'siege:zed', 1, 2, 3, 0.5]]);
+	});
+
+	it('a sound with `to` plays like one without: the link has already chosen the player (Mod API v3)', () => {
+		const t = drawing([mobPack('siege')], { audio: true });
+		t.d.prepare(['siege']);
+		t.ports.sound.play('siege', 'pop', null, 0.5, 2);
+		expect(names(t.calls, 'local')).toEqual([['local', 'siege:pop', 0.5]]);
 	});
 
 	it('dispose frees the renderer; a spawn after it is -1', () => {

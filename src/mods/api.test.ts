@@ -80,6 +80,21 @@ describe('seededRandom', () => {
 	});
 });
 
+describe('createModStorage: a refused scope (Mod API v3)', () => {
+	it('set returns false and stores nothing once the scope is refused; get still works; a bad key still throws', () => {
+		let rec: Record<string, unknown> = { kept: 1 }, refused = false, changes = 0;
+		const st = createModStorage({ get: () => rec, set: (n) => { rec = n; }, refused: () => refused }, () => { changes++; });
+		expect(st.set('a', 1)).toBe(true);
+		refused = true;
+		expect(st.set('b', 2)).toBe(false);
+		expect(st.set('a', undefined)).toBe(false);
+		expect(rec).toEqual({ kept: 1, a: 1 });
+		expect(changes).toBe(1);
+		expect(st.get('a')).toBe(1);
+		expect(() => st.set('bad key', 1)).toThrow(TypeError);
+	});
+});
+
 describe('createModStorage', () => {
 	function make() {
 		let rec: Record<string, unknown> = {};

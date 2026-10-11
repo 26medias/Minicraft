@@ -22,7 +22,8 @@ import type { Cell, MobModelDef, PackDef, SoundDef, Vec3 } from './types';
 /** The part of `MobRenderer` this module uses. */
 export interface MobDraw {
 	registerModel(def: MobModelDef): void;
-	spawn(model: string, x: number, y: number, z: number, yaw: number): number;
+	/** `tint`: the `#rrggbb` hint of the mod (multiplayer: the owner's colour); the renderer decides how to use it. */
+	spawn(model: string, x: number, y: number, z: number, yaw: number, tint?: string): number;
 	move(id: number, x: number, y: number, z: number, yaw: number): void;
 	hurt(id: number): void;
 	remove(id: number, how: 'puff' | 'silent'): void;
@@ -83,9 +84,9 @@ export function createModDrawing(env: DrawingEnv) {
 
 	const ports: { mobs: NonNullable<ApiPort['mobs']>; fx: NonNullable<ApiPort['fx']>; sound: NonNullable<ApiPort['sound']> } = {
 		mobs: {
-			spawn: (pack, model, x, y, z, yaw) => {
+			spawn: (pack, model, x, y, z, yaw, tint) => {
 				if (mobs === null) return -1;
-				const id = mobs.spawn(packedName(pack, model), x, y, z, yaw);
+				const id = tint === undefined ? mobs.spawn(packedName(pack, model), x, y, z, yaw) : mobs.spawn(packedName(pack, model), x, y, z, yaw, tint);
 				if (id >= 0) owner.set(id, pack);
 				return id;
 			},
@@ -121,7 +122,9 @@ export function createModDrawing(env: DrawingEnv) {
 			clearCracks: (prefix) => env.cracks.clearPrefix(prefix),
 		},
 		sound: {
-			play: (pack, name, at, gain) => {
+			// `to` is accepted and not used here: this module draws what it is given. In multiplayer the link (MpModLink) has already
+			// kept only the sounds meant for this player (`decodeFrames(..., forPlayer)`); in solo there is one player.
+			play: (pack, name, at, gain, _to) => {
 				const audio = env.audio();
 				if (audio === null) return;
 				const played = name === ENGINE_SOUND ? ENGINE_SOUND : packedName(pack, name);

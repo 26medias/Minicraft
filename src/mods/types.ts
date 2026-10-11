@@ -5,6 +5,7 @@
 import type { BlockSound } from '../data/blocks.base.data';
 import type { DerivedTexture } from '../data/atlas-derive';
 import type { Ingredient, Recipe } from '../data/recipes.data';
+import type { GeoBox } from '../net/geotag-box';
 
 export type PlainTiles = { all: string };
 export type EmptyOnlyTiles = { front: string; side: string; top: string; frontEmpty: string; sideEmpty: string; topEmpty: string };
@@ -132,7 +133,10 @@ export type EditKind = 'place' | 'mine' | 'replace' | 'rotate' | 'blast' | 'mod'
 export type BlockEdit =
 	| { x: number; y: number; z: number; oldId: number; newId: number; kind: EditKind }
 	| { kind: 'overflow' };               // the queue was cut; rescan tracked()
-export type ModPlayer = { id: number; key: string; name: string; x: number; y: number; z: number };  // solo id 0; key = the name
+/** Solo: id 0, key = the name. Multi: the host's roster id (from 1), `key` the player's NameKey, `color` his palette colour (`#rrggbb`), `away` while he is away from the game. */
+export type ModPlayer = { id: number; key: string; name: string; x: number; y: number; z: number; away?: boolean; color?: string };
+/** A kingdom (multiplayer): the owner's key, his roster id while he is online (else null), and the 31-cell box (`x0 > x1` across the east-west seam). */
+export type ZoneInfo = { ownerKey: string; ownerId: number | null; box: GeoBox };
 export type CraftKind = 'block' | 'pickaxe' | 'research';
 
 export type LeaveWhy = 'off' | 'exit';
@@ -192,14 +196,18 @@ export interface ModApi {
 	toast(playerId: number, text: string, opts?: { merge?: string }): void;
 	// Storage (64 KiB per mod per world)
 	storage: { get(key: string): unknown; set(key: string, json: unknown): boolean; keys(): string[]; bytes(): number };
+	/** Mod API v3. A `storage` object for one player (its own scope). Solo, id 0: the same object as `storage`. An unknown id reads empty and `set` returns false. */
+	playerStorage(playerId: number): ModApi['storage'];
+	/** Mod API v3. Every kingdom, online or not. Solo: []. */
+	zones(): readonly ZoneInfo[];
 	// Time, random
 	now(): number;
 	random(): number;
 	// ---- Mod API v2 (spec B §4). Without the matching port in the host these do nothing (spawn gives -1). ----
 	/** Drawn mobs. The engine keeps only a pose to draw; the rules move them. Yaw 0 looks at -z: yaw = atan2(-dx, -dz). */
 	mobs: {
-		/** A new mob of a model of this pack; its id, or -1 over the box cap, for an unknown model or in a host without mobs. x is canonicalised. */
-		spawn(model: string, x: number, y: number, z: number, opts?: { yaw?: number }): number;
+		/** A new mob of a model of this pack; its id, or -1 over the box cap, for an unknown model or in a host without mobs. x is canonicalised. `tint` (`#rrggbb`) is a hint for the colour of the mob (multiplayer: its owner); the renderer keeps at most 4 variants per model. */
+		spawn(model: string, x: number, y: number, z: number, opts?: { yaw?: number; tint?: string }): number;
 		/** The pose at the end of this tick; the renderer interpolates over 100 ms. A jump over 8 blocks snaps. */
 		move(id: number, x: number, y: number, z: number, yaw: number): void;
 		hurt(id: number): void;
@@ -215,8 +223,8 @@ export interface ModApi {
 		cracks(key: string, cells: readonly Cell[] | null, stage: number): void;
 	};
 	sound: {
-		/** A `SoundDef` of this pack, or `tnt`. With x, y, z: positional (range 32, wrap-aware). At most 8 a second per name. */
-		play(name: string, x?: number, y?: number, z?: number, opts?: { gain?: number }): void;
+		/** A `SoundDef` of this pack, or `tnt`. With x, y, z: positional (range 32, wrap-aware). At most 8 a second per name. `to` (a roster id) limits the sound to that one player (multiplayer; solo ignores it). */
+		play(name: string, x?: number, y?: number, z?: number, opts?: { gain?: number; to?: number }): void;
 	};
 	markers: {
 		/** A square and a label on the M map under `<pack>:<key>`; null removes it. */

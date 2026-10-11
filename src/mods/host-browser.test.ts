@@ -423,6 +423,28 @@ describe('ModsStore', () => {
 	});
 });
 
+describe('ModsStore scopes (Mod API v3)', () => {
+	it('a solo save has no `scopes` key, byte for byte: world storage and the enabled list only', () => {
+		const s = new ModsStore();
+		s.setEnabled('siege', true);
+		s.save('siege', { director: { wave: 2 }, ammo: { a: 1 } });
+		s.io.save('siege', { director: { wave: 3 } }, '');
+		expect(JSON.stringify(s.get())).toBe('{"enabled":["siege"],"storage":{"siege":{"director":{"wave":3}}}}');
+	});
+
+	it('the first scoped write creates `scopes`; a scope loads back as a copy; the world storage is a different record', () => {
+		const s = new ModsStore({ enabled: ['siege'], storage: { siege: { ammo: { a: 1 } } } });
+		s.save('siege', { director: { wave: 1 } }, 'noah');
+		expect(s.get()).toEqual({ enabled: ['siege'], storage: { siege: { ammo: { a: 1 } } }, scopes: { siege: { noah: { director: { wave: 1 } } } } });
+		const got = s.load('siege', 'noah') as { director: { wave: number } };
+		got.director.wave = 9;
+		expect(s.load('siege', 'noah')).toEqual({ director: { wave: 1 } });
+		expect(s.load('siege')).toEqual({ ammo: { a: 1 } });
+		expect(s.load('siege', 'ben')).toEqual({});
+		expect(new ModsStore(s.get()).load('siege', 'noah')).toEqual({ director: { wave: 1 } });
+	});
+});
+
 describe('Mod API v2 before the ports are wired (slice B0; the shared suite gets its cases in B2h)', () => {
 	const v2Pack = (grab: (a: ModApi) => void): PackDef => ({
 		...probe,

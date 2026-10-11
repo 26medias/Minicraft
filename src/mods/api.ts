@@ -8,7 +8,9 @@
  * Also here, because both hosts need them: the fixed-step `Stepper`, `seededRandom`, `createModStorage`, `resolveGive`,
  * `scanDown`. All of them are pure (no World, no DOM) and tested in api.test.ts.
  *
- * Positions are canonical (x wrapped on a planet world). Solo has one player, id 0; any other player id reads as "nobody".
+ * Positions are canonical (x wrapped on a planet world). Solo has one player, id 0. Every per-player verb takes a player id and
+ * the PORT answers for it (Mod API v3, spec C section 6): the solo port answers only id 0, so any other id reads as "nobody";
+ * the multiplayer host answers for the roster.
  */
 import { BLOCKS, BLOCK_BY_NAME, AIR } from '../data/blocks.data';
 import { TREASURE_ID } from '../net/kingdom-box';
@@ -18,7 +20,7 @@ import { MOD_STORAGE_MAX_BYTES, storageBytes, validStorageKey } from './storage-
 import { researchLevel } from '../game/research';
 import type { World } from '../engine/world/world';
 import { WORLD_SIZE_X, WORLD_SIZE_Z, worldToChunk, wrapDeltaX } from '../engine/world/coords';
-import type { Cell, HudBarOpts, HudRowOpts, ModApi, ModMarker, ModPlayer, PackDef, Reader, Vec3 } from './types';
+import type { Cell, HudBarOpts, HudRowOpts, ModApi, ModMarker, ModPlayer, PackDef, Reader, Vec3, ZoneInfo } from './types';
 
 // ---- The fixed step (spec §7.4) --------------------------------------------------------------------------------------
 
@@ -75,7 +77,8 @@ export function seededRandom(seed: number, name: string): () => number {
 
 // ---- storage (ruling A6) ---------------------------------------------------------------------------------------------
 
-type StorageIO = { get(): Record<string, unknown>; set(next: Record<string, unknown>): void };
+/** `refused`: true once the server refused a write of this scope (the node host knows from a `mod-ack`); `set` then returns false and stores nothing. */
+type StorageIO = { get(): Record<string, unknown>; set(next: Record<string, unknown>): void; refused?(): boolean };
 
 function checkKey(key: string): void {
 	if (typeof key !== 'string' || !validStorageKey(key)) throw new TypeError(`mod storage: bad key ${JSON.stringify(key)} (use 1 to 64 of A-Z a-z 0-9 _ : . -)`);
@@ -83,7 +86,7 @@ function checkKey(key: string): void {
 
 /**
  * Keyed JSON, at most 64 KiB (UTF-8 bytes of the stringified record). `get` returns a copy; `set` returns false when the
- * record would pass the cap (not an error), true when it stored the value or the key already held it. `onChange` runs only for a
+ * record would pass the cap or the scope was refused by the server (not an error), true when it stored the value or the key already held it. `onChange` runs only for a
  * real change. A bad key, and a value JSON cannot hold (a cycle, a BigInt), throw TypeError: both are mod bugs. `undefined` removes the key.
  */
 export function createModStorage(io: StorageIO, onChange: () => void): ModApi['storage'] {
@@ -97,6 +100,7 @@ export function createModStorage(io: StorageIO, onChange: () => void): ModApi['s
 		set(key, json) {
 			checkKey(key);
 			const text = JSON.stringify(json); // throws TypeError for a cycle or a BigInt
+			if (io.refused?.() === true) return false;
 			const cur = io.get();
 			let next: Record<string, unknown>;
 			if (text === undefined) {
@@ -169,13 +173,20 @@ export interface ApiPort {
 	surfaceY(x: number, z: number): number;
 	setCell(x: number, y: number, z: number, id: number): boolean;
 	setCells(cells: readonly (Cell & { id: number })[]): number;
-	aim(): AimCell | null;
-	/** The one local player. */
-	player(): { name: string; x: number; y: number; z: number };
-	count(item: string): number;
-	research(): ReadonlySet<string>;
-	/** Called after resolveGive accepted: put `count` of the base item `item` in the inventory (and on the bar when `hotbar`). */
-	give(item: string, count: number, hotbar: boolean): boolean;
+	/** Mod API v3: every per-player verb takes the player's id. An unknown id answers nobody: 0, an empty set, null, false. */
+	aim(playerId: number): AimCell | null;
+	/** Solo: the player (id 0, x canonical). Multi: the host itself, `{ id: 0, key: '', name: <mod> }`. */
+	me(): ModPlayer;
+	/** Solo: [me()]. Multi: the roster (bots never appear). Positions are canonical. */
+	players(): ModPlayer[];
+	count(playerId: number, item: string): number;
+	research(playerId: number): ReadonlySet<string>;
+	/** Called after resolveGive accepted: put `count` of the base item `item` in the inventory (and on the bar when `hotbar`). An unknown id: false. */
+	give(playerId: number, item: string, count: number, hotbar: boolean): boolean;
+	/** True while the player is away from the game (multiplayer; solo and unknown ids: false). */
+	away(playerId: number): boolean;
+	/** Every kingdom, online or not. Solo: []. */
+	zones(): readonly ZoneInfo[];
 	/** Spec §7.2 treasure(playerId) / loseTreasure(playerId, cells): S7 fills them; until then null and false. */
 	treasure(playerId: number): Cell | null;
 	/** `note` (already cut) is added to the engine's lost-treasure toast. */
@@ -183,7 +194,8 @@ export interface ApiPort {
 	// ---- Mod API v2 ports (spec B §4). Each is optional: a host without it answers the harmless default (-1, false, nothing). ----
 	/** Drawn mobs. `spawn` gives the id, or -1 over the box cap. `model` is a model of the calling pack; x is canonical. */
 	mobs?: {
-		spawn(pack: string, model: string, x: number, y: number, z: number, yaw: number): number;
+		/** `tint` (`#rrggbb`) is a hint for the colour of the mob (its owner, in multiplayer); absent: the model's own colours. */
+		spawn(pack: string, model: string, x: number, y: number, z: number, yaw: number, tint?: string): number;
 		move(id: number, x: number, y: number, z: number, yaw: number): void;
 		hurt(id: number): void;
 		remove(id: number, how: 'puff' | 'silent'): void;
@@ -200,7 +212,7 @@ export interface ApiPort {
 		clearCracks(prefix: string): void;
 	};
 	/** `pack` resolves the name against that pack's `SoundDef` rows (and `tnt`). */
-	sound?: { play(pack: string, name: string, at: Vec3 | null, gain: number | undefined): void };
+	sound?: { play(pack: string, name: string, at: Vec3 | null, gain: number | undefined, to?: number): void };
 	/** `key` is already `<pack>:<key>`. */
 	markers?: { set(key: string, marker: ModMarker | null): void };
 }
@@ -213,8 +225,11 @@ export interface ApiCtx {
 	tracked(): Iterable<Cell & { id: number }>;
 	now(): number;
 	random(): number;
-	hud: { line(text: string | null, opts?: HudRowOpts): void; bar(fraction: number | null, opts?: HudBarOpts): void; toast(text: string, merge?: string): void };
+	/** A call for a player who is not on the roster is dropped (solo: only id 0). */
+	hud: { line(playerId: number, text: string | null, opts?: HudRowOpts): void; bar(playerId: number, fraction: number | null, opts?: HudBarOpts): void; toast(playerId: number, text: string, merge?: string): void };
 	storage: ModApi['storage'];
+	/** One player's storage scope (solo, id 0: `storage` itself). An unknown id: a storage that reads empty and refuses writes. */
+	playerStorage(playerId: number): ModApi['storage'];
 }
 
 /**
@@ -250,7 +265,6 @@ export function worldReads(world: World): Pick<ApiPort, 'height' | 'canonX' | 'd
 const ENGINE_SOUND = 'tnt';
 /** The most cells one crack group may hold (`fx.cracks`): the overlay draws every cell. */
 export const CRACK_CELLS_MAX = 4096;
-const NOBODY = 0;
 
 const solidId = (id: number) => id >= 0 && BLOCKS[id]?.solid === true;
 
@@ -309,9 +323,10 @@ export function clearDrawn(pack: string, ports: Pick<ApiPort, 'mobs' | 'fx'>, ma
 }
 
 export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
+	/** Solo: the player. Multi: the host itself (key ''), named after the pack that asks. */
 	const me = (): ModPlayer => {
-		const p = port.player();
-		return { id: NOBODY, key: p.name, name: p.name, x: port.canonX(p.x), y: p.y, z: p.z };
+		const p = port.me();
+		return p.key === '' ? { ...p, name: ctx.pack.name } : p;
 	};
 	const reader = createReader(port);
 	/** The ids of the mobs this pack spawned and has not removed. */
@@ -339,40 +354,45 @@ export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
 		setBlock: (x, y, z, id) => port.setCell(x, y, z, id), // a fraction is refused, like setBlocks and GameLoop.setCell
 		setBlocks: (cells) => port.setCells(cells),
 		tracked: () => ctx.tracked(),
-		players: () => [me()],
+		players: () => port.players().map((p) => (port.away(p.id) ? { ...p, away: true } : p)),
 		me,
 		count: (playerId, name) => {
-			if (playerId !== NOBODY || typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(BLOCK_BY_NAME, name)) return 0;
-			return port.count(itemNameOf(BLOCK_BY_NAME[name].id));
+			if (typeof playerId !== 'number' || typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(BLOCK_BY_NAME, name)) return 0;
+			return port.count(playerId, itemNameOf(BLOCK_BY_NAME[name].id));
 		},
-		aim: (playerId) => (playerId === NOBODY ? port.aim() : null),
-		researchLevel: (playerId) => (playerId === NOBODY ? researchLevel(port.research(), ctx.pack.research) : 0),
-		hasResearch: (playerId, id) => playerId === NOBODY && port.research().has(id),
-		treasure: (playerId) => (playerId === NOBODY ? port.treasure(playerId) : null),
+		aim: (playerId) => (typeof playerId === 'number' ? port.aim(playerId) : null),
+		researchLevel: (playerId) => (typeof playerId === 'number' ? researchLevel(port.research(playerId), ctx.pack.research) : 0),
+		hasResearch: (playerId, id) => typeof playerId === 'number' && port.research(playerId).has(id),
+		treasure: (playerId) => (typeof playerId === 'number' ? port.treasure(playerId) : null),
 		loseTreasure: (playerId, cells, opts) => {
-			if (playerId !== NOBODY) return false;
+			if (typeof playerId !== 'number') return false;
 			const note = typeof opts?.note === 'string' && opts.note !== '' ? opts.note.slice(0, 120) : undefined;
 			return note === undefined ? port.loseTreasure(playerId, cells) : port.loseTreasure(playerId, cells, note);
 		},
 		give: (playerId, name, count, opts) => {
-			if (playerId !== NOBODY) return false;
+			if (typeof playerId !== 'number') return false;
 			const g = resolveGive(name, count, opts?.hotbar, { isPackOn: ctx.isPackOn });
-			return g !== null && port.give(g.item, count, g.hotbar);
+			return g !== null && port.give(playerId, g.item, count, g.hotbar);
 		},
 		hud: {
-			line: (_playerId, text, opts) => ctx.hud.line(typeof text === 'string' && text !== '' ? text : null, rowOpts(opts)),
-			bar: (_playerId, fraction, opts) => ctx.hud.bar(typeof fraction === 'number' && fraction === fraction ? Math.min(1, Math.max(0, fraction)) : null, barOpts(opts)),
+			line: (playerId, text, opts) => ctx.hud.line(playerId, typeof text === 'string' && text !== '' ? text : null, rowOpts(opts)),
+			bar: (playerId, fraction, opts) => ctx.hud.bar(playerId, typeof fraction === 'number' && fraction === fraction ? Math.min(1, Math.max(0, fraction)) : null, barOpts(opts)),
 		},
-		toast: (_playerId, text, opts) => {
-			if (typeof text === 'string' && text !== '') ctx.hud.toast(text.slice(0, 120), typeof opts?.merge === 'string' && opts.merge !== '' ? opts.merge : undefined);
+		toast: (playerId, text, opts) => {
+			if (typeof text === 'string' && text !== '') ctx.hud.toast(playerId, text.slice(0, 120), typeof opts?.merge === 'string' && opts.merge !== '' ? opts.merge : undefined);
 		},
 		storage: ctx.storage,
+		playerStorage: (playerId) => ctx.playerStorage(playerId),
+		zones: () => port.zones(),
 		now: () => ctx.now(),
 		random: () => ctx.random(),
 		mobs: {
 			spawn: (model, x, y, z, opts) => {
 				if (port.mobs === undefined || typeof model !== 'string' || !ctx.pack.mobModels.some((m) => m.name === model) || !finite(x, y, z)) return -1;
-				const id = port.mobs.spawn(ctx.pack.name, model, port.canonX(x), y, z, finite(opts?.yaw) ? opts!.yaw! : 0);
+				const tint = typeof opts?.tint === 'string' && COLOR_PATTERN.test(opts.tint) ? opts.tint : undefined;
+				const id = tint === undefined
+					? port.mobs.spawn(ctx.pack.name, model, port.canonX(x), y, z, finite(opts?.yaw) ? opts!.yaw! : 0)
+					: port.mobs.spawn(ctx.pack.name, model, port.canonX(x), y, z, finite(opts?.yaw) ? opts!.yaw! : 0, tint);
 				if (id >= 0) ownMobs.add(id);
 				return id;
 			},
@@ -406,7 +426,10 @@ export function createModApi(port: ApiPort, ctx: ApiCtx): ModApi {
 				// A position is all three finite numbers, or none (a local sound). A half position is a mistake: the call is dropped, not played at full volume.
 				if ((x !== undefined || y !== undefined || z !== undefined) && !finite(x, y, z)) return;
 				const at = x === undefined ? null : { x: port.canonX(x), y: y!, z: z! };
-				port.sound.play(ctx.pack.name, name, at, finite(opts?.gain) ? Math.min(1, Math.max(0, opts!.gain!)) : undefined);
+				const gain = finite(opts?.gain) ? Math.min(1, Math.max(0, opts!.gain!)) : undefined;
+				// `to` is a roster id. A value that is not an integer is a mistake: the call is dropped, not played to everybody.
+				if (opts?.to === undefined) port.sound.play(ctx.pack.name, name, at, gain);
+				else if (Number.isInteger(opts.to)) port.sound.play(ctx.pack.name, name, at, gain, opts.to);
 			},
 		},
 		markers: {

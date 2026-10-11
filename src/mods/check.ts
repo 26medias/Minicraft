@@ -49,7 +49,7 @@ export type PackRefs = { models: readonly string[]; looks: readonly string[]; so
 /** Sounds the engine owns: a pack may play them without a row. */
 export const ENGINE_SOUNDS: ReadonlySet<string> = new Set(['tnt']);
 const ROW_NAME = /^[a-z0-9_]{1,32}$/;
-const MARK_FACES: readonly MobFace[] = ['front', 'top', 'side'];
+const MARK_FACES: readonly MobFace[] = ['front', 'back', 'top', 'side'];
 const WAVES = ['sine', 'square', 'sawtooth', 'noise'];
 const ASSETS = 'src/assets/blocks';
 
@@ -124,7 +124,7 @@ function checkRows(def: PackDef, bad: (msg: string) => void, refs: PackRefs | un
 			if (!isInt(b.color) || b.color < 0 || b.color > 0xffffff) bad(`${box}: color must be a whole number from 0 to 0xffffff`);
 			if (b.accent !== undefined && (!isInt(b.accent) || b.accent < 0 || b.accent > 0xffffff)) bad(`${box}: accent must be a whole number from 0 to 0xffffff`);
 			for (const k of b.marks ?? []) {
-				if (!MARK_FACES.includes(k.face)) bad(`${box}: mark face ${String(k.face)} must be front, top or side`);
+				if (!MARK_FACES.includes(k.face)) bad(`${box}: mark face ${String(k.face)} must be front, back, top or side`);
 				if (!isArr(k.rect) || k.rect.length !== 4 || !k.rect.every((n) => isInt(n) && n >= 0 && n <= 512)) bad(`${box}: a mark rect must be four whole numbers from 0 to 512`);
 				if (!isInt(k.color) || k.color < 0 || k.color > 0xffffff) bad(`${box}: a mark color must be a whole number from 0 to 0xffffff`);
 			}

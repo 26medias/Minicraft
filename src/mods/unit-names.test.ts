@@ -6,15 +6,10 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 
 /** Files the multiplayer siege added that exist on this branch. */
-const NEW_FILES = ['server/systemd/mcmod-siege.service', 'server/scripts/siege-mp-rollout.sh', 'server/scripts/compat-check.sh', 'scripts/modhost.ts', 'scripts/modhost-smoke.ts', 'scripts/lib/mp-harness.ts'];
-/**
- * Files of a slice that merges into `mobs` after this one was cut (the e2e of C4b). It is checked when it exists. After the merge, move it into NEW_FILES:
- * the first test below then fails if a file in NEW_FILES is missing.
- */
-const WHEN_PRESENT = ['scripts/siege-mp-e2e.ts'];
+const NEW_FILES = ['server/systemd/mcmod-siege.service', 'server/scripts/siege-mp-rollout.sh', 'server/scripts/compat-check.sh', 'scripts/modhost.ts', 'scripts/modhost-smoke.ts', 'scripts/lib/mp-harness.ts', 'scripts/siege-mp-e2e.ts'];
 const ROLLOUT = 'server/scripts/siege-mp-rollout.sh';
 
-const present = (): string[] => [...NEW_FILES, ...WHEN_PRESENT.filter((f) => existsSync(f))];
+const present = (): string[] => NEW_FILES;
 
 describe('R6: unit names', () => {
 	it('every file in NEW_FILES exists (a lint over a missing file would pass for nothing)', () => {

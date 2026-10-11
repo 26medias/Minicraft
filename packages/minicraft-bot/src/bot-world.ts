@@ -140,6 +140,14 @@ export class WorldCore {
 		return this.world.seed;
 	}
 
+	/**
+	 * The live `World` that `MpSync` watches (spec C C38). The mod host reads and writes it directly: it writes inside
+	 * `withKind('mod')`, and `flushWrites()` sends what `world.onLocalWrite` recorded. A `reset` makes a new one, so do not keep it across a reset.
+	 */
+	get liveWorld(): World {
+		return this.world;
+	}
+
 	/** The world generator version. */
 	get gen(): number {
 		return this.world.genVersion;

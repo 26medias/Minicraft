@@ -135,7 +135,7 @@ function nodeSide(seed: number, ticks: number, perTick: number): Record<number, 
 			},
 			toast: (text, o) => { toasts.push(o === undefined ? { text } : { text, merge: o.merge }); },
 			give: (item, count, hotbar) => { gives.push({ item, count, hotbar }); return true; },
-			regrantTreasure: () => undefined, onPackOff: () => undefined, research: () => [], nowMs: () => now,
+			regrantTreasure: () => undefined, onPackOff: () => undefined, research: () => [], markCrafted: () => undefined, nowMs: () => now,
 		});
 		l.setSwitch(true);
 		return { id, rec, l, toasts, gives, tick: (t: number) => { now = t; }, update: () => l.update(0) };

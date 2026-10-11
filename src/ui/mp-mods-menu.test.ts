@@ -78,7 +78,7 @@ function mountEsc(o: EscOpts) {
 		hud: { setLine: () => undefined, setBar: () => undefined, clearMod: () => undefined },
 		toast: (text) => { toasts.push(text); },
 		give: () => true,
-		regrantTreasure: () => undefined,
+		regrantTreasure: () => undefined, markCrafted: () => undefined,
 		onPackOff: () => { toasts.push(OFF_TOAST); },
 		research: () => [],
 		nowMs: () => 0,

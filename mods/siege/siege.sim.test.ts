@@ -278,6 +278,27 @@ describe('wave 1 against one Berry Turret', () => {
 	});
 });
 
+// ---- (a2) a defence that runs dry ----
+
+describe('a defence that runs dry (solo, through the real composer)', () => {
+	it('the solo player is told how to fill it, once: the owner of a defence in solo is the player 0, not nobody', () => {
+		const s = makeSim({ tuning: fast({ defences: { berry_turret: { ammo: 1 } } }) });
+		learnShooters(s);
+		s.stock({ moss_block: 6, iron_ore: 4 });
+		expect(s.craft('siege_berry_turret')).toBe(true);
+		s.until(() => s.dir().state === 'warn', 1000, 'the warning');
+		s.run(5);
+		const { ux, uz } = lane(s);
+		const T = s.treasure;
+		const turret = s.place('berry_turret', Math.round(T.x + ux * 3), Math.round(T.z + uz * 3));
+		const told = () => s.fake.out.toasts.map((t) => t.text).filter((t) => t.includes('is empty'));
+		s.until(() => told().length > 0, 3000, 'the one shot is spent');
+		s.run(50);
+		expect(told()).toEqual(['Berry Turret is empty. Dig it up and put it down again.']);
+		expect(s.fake.cell(turret.x, turret.y, turret.z)).toBe(variantId(BLOCK_BY_NAME['berry_turret'].id, turret.facing, true));   // it turned gray
+	});
+});
+
 // ---- (b) the naive child ----
 
 type Lane = { k: number; delta: number; dy: number };

@@ -12,7 +12,7 @@ function stub(cap = 100) {
 	const api: BookApi = {
 		canonX: (x) => ((x % 512) + 512) % 512,
 		mobs: {
-			spawn: (model, x, y, z) => { if (next > cap) return -1; log.push(`spawn ${model} ${x} ${y} ${z}`); return next++; },
+			spawn: (model, x, y, z, opts) => { if (next > cap) return -1; log.push(`spawn ${model} ${x} ${y} ${z}${opts?.tint === undefined ? '' : ` ${opts.tint}`}`); return next++; },
 			move: (id, x, y, z, yaw) => { log.push(`move ${id} ${x} ${y} ${z} ${yaw}`); },
 			hurt: (id) => { log.push(`hurt ${id}`); },
 			remove: (id, how) => { log.push(`remove ${id} ${how}`); },
@@ -80,5 +80,83 @@ describe('MobBook', () => {
 		expect(book.count()).toBe(0);
 		expect(book.all()).toEqual([]);
 		expect(log.at(-1)).toBe('clear');
+	});
+});
+
+describe('MobBook views (spec C section 9: one owner sees only his mobs)', () => {
+	it('a mob added through a view belongs to its owner and wears his colour; a plain add is the solo owner 0 with no colour', () => {
+		const { book, log } = stub();
+		const a = book.view(1, () => '#ff8a00');
+		const m = a.add(zombie, 1, 5, 6, 0, 1, 0)!;
+		expect(m.owner).toBe(1);
+		expect(log.at(-1)).toBe('spawn zombie 1 5 6 #ff8a00');
+		const solo = book.add(zombie, 2, 5, 6, 0, 1, 0)!;
+		expect(solo.owner).toBe(0);
+		expect(log.at(-1)).toBe('spawn zombie 2 5 6');   // no tint: the model's own colours
+		const late = book.view(2, () => undefined).add(zombie, 3, 5, 6, 0, 1, 0)!;
+		expect(late.owner).toBe(2);
+		expect(log.at(-1)).toBe('spawn zombie 3 5 6');
+	});
+
+	it('count, all and get see only the view\'s own mobs; the book itself and worldCount see every mob', () => {
+		const { book } = stub();
+		const a = book.view(1), b = book.view(2);
+		const a1 = a.add(zombie, 1, 0, 0, 0, 1, 0)!, b1 = b.add(runner, 2, 0, 0, 0, 1, 0)!, a2 = a.add(zombie, 3, 0, 0, 0, 1, 0)!;
+		expect(a.count()).toBe(2);
+		expect(b.count()).toBe(1);
+		expect(a.all().map((m) => m.id)).toEqual([a1.id, a2.id]);
+		expect(b.all().map((m) => m.id)).toEqual([b1.id]);
+		expect(a.get(b1.id)).toBeUndefined();
+		expect(a.get(a1.id)).toBe(a1);
+		expect(a.worldCount()).toBe(3);
+		expect(book.count()).toBe(3);
+		expect(book.worldCount()).toBe(3);
+		expect(book.all().map((m) => m.id)).toEqual([a1.id, b1.id, a2.id]);
+	});
+
+	it('the list of a view follows the book (an add or a remove by anyone shows at once)', () => {
+		const { book } = stub();
+		const a = book.view(1), b = book.view(2);
+		const a1 = a.add(zombie, 1, 0, 0, 0, 1, 0)!;
+		expect(a.all()).toHaveLength(1);
+		const a2 = a.add(zombie, 2, 0, 0, 0, 1, 0)!;
+		expect(a.all()).toHaveLength(2);
+		book.remove(a1.id, 'silent');   // removed through the world view
+		expect(a.all().map((m) => m.id)).toEqual([a2.id]);
+		b.add(zombie, 3, 0, 0, 0, 1, 0);
+		expect(a.all().map((m) => m.id)).toEqual([a2.id]);
+		expect(a.count()).toBe(1);
+	});
+
+	it('hurt and remove through a view touch only his own mobs', () => {
+		const { book, log } = stub();
+		const a = book.view(1), b = book.view(2);
+		const mine = a.add(zombie, 1, 0, 0, 0, 1, 0)!, theirs = b.add(zombie, 2, 0, 0, 0, 1, 0)!;
+		const before = log.length;
+		expect(a.hurt(theirs.id, 1000)).toBeNull();
+		a.remove(theirs.id, 'puff');
+		expect(log.length).toBe(before);
+		expect(b.get(theirs.id)).toBe(theirs);
+		expect(a.hurt(mine.id, 1000)?.killed).toBe(true);
+		expect(a.count()).toBe(0);
+		expect(b.count()).toBe(1);
+		// The world view (the defences) hurts any mob.
+		expect(book.hurt(theirs.id, 1)?.killed).toBe(false);
+	});
+
+	it('clear through a view removes his mobs silently and leaves the others; the book clear takes every mob', () => {
+		const { book, log } = stub();
+		const a = book.view(1), b = book.view(2);
+		a.add(zombie, 1, 0, 0, 0, 1, 0);
+		a.add(zombie, 2, 0, 0, 0, 1, 0);
+		const other = b.add(zombie, 3, 0, 0, 0, 1, 0)!;
+		a.clear();
+		expect(a.count()).toBe(0);
+		expect(b.all().map((m) => m.id)).toEqual([other.id]);
+		expect(log.filter((l) => l.startsWith('remove') && l.endsWith('silent'))).toHaveLength(2);
+		expect(log).not.toContain('clear');   // the pack-wide clear of the engine would take his friend's mobs too
+		book.clear();
+		expect(b.count()).toBe(0);
+		expect(book.worldCount()).toBe(0);
 	});
 });

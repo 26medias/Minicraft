@@ -2,9 +2,13 @@
  * The mob AI of the Treasure Siege (spec B section 7, rulings B4, B5, B9, B13): spawn at a gate, find a path through the
  * navigator, walk it, mine the treasure for 10 s, and let it fall.
  *
- * Rules code. It reads and writes only through the Mod API (`api`), the shared `MobBook` and the `Navigator`; it has no clock
- * (`dt` comes from the director, which takes it from `api.now()`) and spends no search time of its own (the director calls
+ * Rules code. It reads and writes only through the Mod API (`api`), its `MobView` and the shared `Navigator`; it has no clock
+ * (`dt` comes from the director, which takes it from `api.now()`) and spends no search time of its own (the composer calls
  * `nav.step(pool)` once per tick; this module only asks and reads).
+ *
+ * Multiplayer (spec C section 9): one `MobAi` serves one owner. Its mobs are the mobs of its view, its navigator keys carry the owner's tag
+ * (`path:<tag>:<gate>:<kind>`; solo has no tag), its crack group is `treasure:<tag>`, and the treasure that falls is his. A fall in
+ * multiplayer takes its blast radius from `mp.blastRadius` (0: the treasure alone), and the other players hear that it fell.
  *
  * How a mob lives:
  * - A mob is born at a gate cell and asks for a path from there (`path:<gate>:<kind>`). All mobs of one gate and kind share ONE
@@ -27,13 +31,17 @@ import type { MobDef } from '../mobs';
 import { SOUND } from '../sounds';
 import type { Tuning } from '../tuning';
 import { Cells, LAVA, SOLID } from './cells';
-import type { Mob, MobBook } from './mob-book';
+import type { Mob, MobView } from './mob-book';
 import type { MoveKind, Navigator } from './nav';
+import { crackKey, pathKeyHead, SOLO_OWNER, type Owner } from './owner';
 import { RED, Rows } from './rows';
+import { playOwnerOnly } from './sound-policy';
 
 export const ATTACK_TEXT = 'Your treasure is under attack!';
 /** Added to the engine's one "treasure fell" toast when a soft fall comes right before a hard one (ruling B9). */
 export const SOFT_NOTE = 'Next time it can break blocks near it.';
+/** What the other players of the world read when an owner's treasure falls (multiplayer). The name is cut at 16 characters. */
+export const friendFellText = (name: string): string => `${name.slice(0, 16)}'s treasure fell.`;
 
 /** What the AI needs to know of the wave it is in. `treasure` is the placed cell (canonical x). */
 export type AiCtx = { wave: number; won: number; treasure: Cell };
@@ -64,7 +72,7 @@ const EDIT_STORM = 32;
 /** The fall is tried this many times, then given up (a stale record the engine refuses for good). */
 const FALL_TRIES = 5;
 
-const routeKey = (gate: number, def: MobDef): string => `path:${gate}:${def.move === 'climber' ? 'climber' : 'walker'}${def.height === 2 ? '' : `:${def.height}`}`;
+const routeKey = (tag: string, gate: number, def: MobDef): string => `${pathKeyHead(tag, gate)}:${def.move === 'climber' ? 'climber' : 'walker'}${def.height === 2 ? '' : `:${def.height}`}`;
 const kindOf = (def: MobDef): MoveKind => (def.move === 'climber' ? 'climber' : 'walker');
 const sameCell = (a: Cell, b: Cell): boolean => a.x === b.x && a.y === b.y && a.z === b.z;
 
@@ -87,11 +95,13 @@ export class MobAi {
 	constructor(
 		private readonly api: ModApi,
 		private readonly tuning: Tuning,
-		private readonly book: MobBook,
+		private readonly book: MobView,
 		private readonly nav: Navigator,
 		private readonly cells: Cells,
+		/** The player whose treasure these mobs walk to (default: the solo player). */
+		private readonly owner: Owner = SOLO_OWNER,
 	) {
-		this.rows = new Rows(api);
+		this.rows = new Rows(api, owner.id);
 	}
 
 	/** Mobs of the book the AI is driving. */
@@ -181,7 +191,7 @@ export class MobAi {
 
 	/** Takes the attack down: the cracks on the treasure and its HUD row. `force` also clears what the host may still hold. */
 	clearDrawn(): void {
-		if (this.stage >= 0) this.api.fx.cracks('treasure', null, 0);
+		if (this.stage >= 0) this.api.fx.cracks(crackKey(this.owner.tag), null, 0);
 		this.stage = -1;
 		this.rows.force('attack');
 	}
@@ -335,7 +345,7 @@ export class MobAi {
 		const m = st.mob, def = m.def;
 		const from: Cell = { x: Math.floor(m.x), y: Math.floor(m.y + 1e-6), z: Math.floor(m.z) };
 		const gate = this.gateCells[m.gate];
-		const base = routeKey(m.gate, def);
+		const base = routeKey(this.owner.tag, m.gate, def);
 		const atGate = gate !== undefined && sameCell(from, gate);
 		if (atGate) {
 			const shared = this.gateRoutes.get(base);
@@ -425,7 +435,7 @@ export class MobAi {
 		const { attackMs } = this.tuning.director;
 		const stage = Math.min(9, Math.floor((this.progress / attackMs) * 10));
 		if (stage !== this.stage) {
-			this.api.fx.cracks('treasure', [{ x: ctx.treasure.x, y: ctx.treasure.y, z: ctx.treasure.z }], stage);
+			this.api.fx.cracks(crackKey(this.owner.tag), [{ x: ctx.treasure.x, y: ctx.treasure.y, z: ctx.treasure.z }], stage);
 			this.stage = stage;
 		}
 		this.rows.line('attack', ATTACK_TEXT, { color: RED });
@@ -442,7 +452,7 @@ export class MobAi {
 		this.attacker = null;
 		this.progress = 0;
 		if (this.stage >= 0) {
-			this.api.fx.cracks('treasure', null, 0);
+			this.api.fx.cracks(crackKey(this.owner.tag), null, 0);
 			this.stage = -1;
 		}
 		this.rows.clear('attack');
@@ -451,19 +461,26 @@ export class MobAi {
 	/**
 	 * The treasure falls. SOFT (only the treasure cell, no blast) unless this is wave `blastBreaksFromWave` or later AND he has won a
 	 * wave (ruling B9); then the cells are the hemisphere (the treasure's level and above, the defences kept). The note is told only after a soft fall that comes right before a hard one.
+	 *
+	 * Multiplayer (an owner that is not the solo player): the blast radius is `mp.blastRadius`, default 0. With radius 0 a hard fall removes the
+	 * treasure alone, shows a puff instead of a blast, and tells no note (it would be false). The other players read "<Name>'s treasure fell."
+	 * once the engine accepted the fall (the owner reads the engine's own toast).
 	 */
 	private fell(ctx: AiCtx): AiOutcome {
 		const d = this.tuning.director, T = ctx.treasure;
+		const mp = this.owner.id !== 0;
+		const radius = mp ? this.tuning.mp.blastRadius : d.blastRadius;
 		const hard = ctx.wave >= d.blastBreaksFromWave && (!d.blastNeedsWin || ctx.won >= 1);
-		const note = !hard && (!d.blastNeedsWin || ctx.won >= 1) && ctx.wave + 1 >= d.blastBreaksFromWave ? SOFT_NOTE : undefined;
+		const note = !hard && (!d.blastNeedsWin || ctx.won >= 1) && ctx.wave + 1 >= d.blastBreaksFromWave && !(mp && radius === 0) ? SOFT_NOTE : undefined;
 		this.fallTries++;
-		const cells = hard && this.fallTries < 3 ? this.hemisphere(T, d.blastRadius) : [{ x: T.x, y: T.y, z: T.z }];
-		const ok = this.api.loseTreasure(0, cells, note === undefined ? undefined : { note });
+		const cells = hard && this.fallTries < 3 ? this.hemisphere(T, radius) : [{ x: T.x, y: T.y, z: T.z }];
+		const ok = this.api.loseTreasure(this.owner.id, cells, note === undefined ? undefined : { note });
 		if (!ok) return this.fallTries >= FALL_TRIES ? 'failed' : null;
 		const cx = T.x + 0.5, cy = T.y + 0.5, cz = T.z + 0.5;
-		if (hard) this.api.fx.blast(cx, cy, cz, { radius: d.blastRadius });
+		if (hard && radius > 0) this.api.fx.blast(cx, cy, cz, { radius });
 		else this.api.fx.puff(cx, cy, cz, { n: 12 });
-		this.api.sound.play(SOUND.lost); // local: heard anywhere in the 50-block hold range (a positional sound is silent beyond 32)
+		if (mp) for (const p of this.api.players()) if (p.id !== this.owner.id) this.api.toast(p.id, friendFellText(this.owner.name));
+		playOwnerOnly(this.api, this.owner.id, SOUND.lost); // local: heard anywhere in the 50-block hold range (a positional sound is silent beyond 32)
 		this.endWave('puff');
 		return 'fell';
 	}

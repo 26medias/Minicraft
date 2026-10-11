@@ -17,6 +17,8 @@ function withLeaf(path: string[], value: unknown): Obj {
 	return root;
 }
 const get = (t: unknown, path: string[]): unknown => path.reduce((o, k) => (o as Obj)[k], t);
+/** The range of a leaf: its dotted path first (`mp.blastRadius`), then its key alone, as `resolveTuning` finds it. */
+const rangeOf = (path: string[], key: string) => TUNING_RANGES[path.join('.')] ?? TUNING_RANGES[key];
 
 describe('DEFAULT_TUNING holds every number of the spec', () => {
 	it('director: countdowns, warnings, sizes, caps, gates, distances, the crater', () => {
@@ -29,7 +31,10 @@ describe('DEFAULT_TUNING holds every number of the spec', () => {
 			gateDistance: [35, 50], gateTriesPerSec: 12, gateBestNodeRadius: 10, gateFallbackMs: 30_000, respawnRetryMs: 1_000,
 			nearDistance: 50, resumeDistance: 40, attackMs: 10_000,
 			blastBreaksFromWave: 3, blastNeedsWin: true, blastRadius: 3,
+			awayReleaseMs: 180_000, wavesMax: 2,
 		});
+		// Multiplayer only (spec C C37): a hard fall breaks nothing but the treasure until a tuning key raises it.
+		expect(DEFAULT_TUNING.mp).toEqual({ blastRadius: 0 });
 	});
 
 	it('ai, nav and combat: stuck rules, the pool of 800, the cap of 20000', () => {
@@ -56,10 +61,11 @@ describe('DEFAULT_TUNING holds every number of the spec', () => {
 	it('every number has a range, every range is used, and every default is inside its range', () => {
 		// Catches a new key with no clamp (it would be unvalidated) and a default the clamp would move.
 		const keys = new Set<string>();
-		for (const [, key, v] of leaves(DEFAULT_TUNING as unknown as Obj)) {
+		for (const [path, key, v] of leaves(DEFAULT_TUNING as unknown as Obj)) {
 			if (typeof v === 'boolean') continue;
 			keys.add(key);
-			const r = TUNING_RANGES[key];
+			keys.add(path.join('.'));
+			const r = rangeOf(path, key);
 			expect(r, `range for ${key}`).toBeDefined();
 			for (const n of Array.isArray(v) ? (v as number[]) : [v as number]) {
 				expect(n, key).toBeGreaterThanOrEqual(r[0]);
@@ -84,6 +90,40 @@ describe('DEFAULT_TUNING holds every number of the spec', () => {
 		expect([r.idleAfterLoadFactor[0], r.idleAfterLoadFactor[1]]).toEqual([0.1, 1]);
 		expect([r.nearDistance[0], r.nearDistance[1], r.resumeDistance[0], r.resumeDistance[1]]).toEqual([10, 100, 10, 100]);
 		expect([r.pool[0], r.pool[1]]).toEqual([100, 3000]);
+	});
+});
+
+describe('the multiplayer keys (spec C section 9)', () => {
+	it('awayReleaseMs: 180 s by default, 30 s to 30 min, whole milliseconds', () => {
+		const d = (v: unknown) => resolveTuning({ director: { awayReleaseMs: v } }).director.awayReleaseMs;
+		expect(d(undefined)).toBe(180_000);
+		expect(d(1)).toBe(30_000);
+		expect(d(1e12)).toBe(1_800_000);
+		expect(d(60_000.4)).toBe(60_000);
+		expect(d('x')).toBe(180_000);
+	});
+
+	it('wavesMax: 2 by default, 1 to 3, whole numbers', () => {
+		const d = (v: unknown) => resolveTuning({ director: { wavesMax: v } }).director.wavesMax;
+		expect(d(undefined)).toBe(2);
+		expect(d(0)).toBe(1);
+		expect(d(99)).toBe(3);
+		expect(d(2.4)).toBe(2);
+		expect(d(NaN)).toBe(2);
+	});
+
+	it('mp.blastRadius: 0 by default, 0 to 3, whole numbers; the solo director.blastRadius keeps its own range (1 to 6)', () => {
+		// Both keys end in `blastRadius`: the range is found by the dotted path first, or the solo range (minimum 1) would stop the 0.
+		const mp = (v: unknown) => resolveTuning({ mp: { blastRadius: v } }).mp.blastRadius;
+		expect(mp(undefined)).toBe(0);
+		expect(mp(0)).toBe(0);
+		expect(mp(-4)).toBe(0);
+		expect(mp(9)).toBe(3);
+		expect(mp(1.6)).toBe(2);
+		expect(mp('3')).toBe(0);
+		expect(resolveTuning({ director: { blastRadius: 0 } }).director.blastRadius).toBe(1);
+		expect(resolveTuning({ director: { blastRadius: 9 } }).director.blastRadius).toBe(6);
+		expect(resolveTuning({ mp: { blastRadius: 2 } }).director.blastRadius).toBe(3);   // the groups do not leak into each other
 	});
 });
 
@@ -145,7 +185,7 @@ describe('resolveTuning clamps every class of value', () => {
 		// One test over every key: the clamp is data-driven, so a key added without a range or with the wrong type of default shows here.
 		for (const [path, key, v] of leaves(DEFAULT_TUNING as unknown as Obj)) {
 			if (typeof v === 'boolean') continue;
-			const r = TUNING_RANGES[key];
+			const r = rangeOf(path, key);
 			const pair = Array.isArray(v);
 			const mid = r[2] ? Math.round((r[0] + r[1]) / 2) : (r[0] + r[1]) / 2;
 			if (key === 'nearDistance' || key === 'resumeDistance') continue; // covered above: they check each other

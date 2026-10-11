@@ -9,14 +9,15 @@ export const GOLD = '#ffd24a', WHITE = '#ffffff', RED = '#ff5a4a';
 export class Rows {
 	private readonly sig = new Map<string, string>();
 
-	constructor(private readonly api: Pick<ModApi, 'hud'>) {}
+	/** `playerId`: whose HUD it is (solo: 0). */
+	constructor(private readonly api: Pick<ModApi, 'hud'>, private readonly playerId = 0) {}
 
 	line(row: string, text: string | null, o: { color?: string; big?: boolean } = {}): void {
 		const s = text === null ? '' : `${text}|${o.color ?? ''}|${o.big === true ? 1 : 0}`;
 		if ((this.sig.get(`L${row}`) ?? '') === s) return;
 		if (s === '') this.sig.delete(`L${row}`);
 		else this.sig.set(`L${row}`, s);
-		this.api.hud.line(0, text, { row, ...o });
+		this.api.hud.line(this.playerId, text, { row, ...o });
 	}
 
 	/** The bar of a row; a fraction is told at a resolution of 1/100. */
@@ -25,7 +26,7 @@ export class Rows {
 		if ((this.sig.get(`B${row}`) ?? '') === s) return;
 		if (s === '') this.sig.delete(`B${row}`);
 		else this.sig.set(`B${row}`, s);
-		this.api.hud.bar(0, f, { row, ...(color !== undefined ? { color } : {}) });
+		this.api.hud.bar(this.playerId, f, { row, ...(color !== undefined ? { color } : {}) });
 	}
 
 	/** Takes the line and the bar of a row down (only what is shown). */
@@ -38,7 +39,7 @@ export class Rows {
 	force(row: string): void {
 		this.sig.delete(`L${row}`);
 		this.sig.delete(`B${row}`);
-		this.api.hud.line(0, null, { row });
-		this.api.hud.bar(0, null, { row });
+		this.api.hud.line(this.playerId, null, { row });
+		this.api.hud.bar(this.playerId, null, { row });
 	}
 }

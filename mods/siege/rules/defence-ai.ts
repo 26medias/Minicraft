@@ -34,6 +34,14 @@
  * A won wave fills every defence again (`refill()`, called by `rules/index.ts`): gray ones are swapped back, partial entries are dropped.
  * A lost wave does not (the child digs them up himself, B8).
  *
+ * Multiplayer (spec C section 9): ONE `Defences` serves the whole world, and the `book` is the WORLD view: a friend's defences shoot at every
+ * mob. What changes is who gets what. A drop, its toast and the `give` go to the OWNER OF THE MOB (the roster id on `Mob.owner`), even when a
+ * friend's defence killed it. The fight sounds (shot, hit, pop) go through `playFight` (the mob owner at full gain, the others at half).
+ * A defence's own owner is the owner of the kingdom whose box holds it (`DefenceOwners.ownerAt`); only the "empty" toast and its `told`
+ * flag use it: per owner, and none for a defence outside every box. A win refills only the defences within `near.distance` of the winner's
+ * treasure. A mob whose wave is frozen (`DefenceOwners.frozen`: its owner is away or held) is not a target and takes no hit.
+ * Solo passes no `DefenceOwners`: the owner of everything is the player 0 and nothing is frozen, as in spec B.
+ *
  * Ammo: `slots` holds the defences that were shot (a full defence has no slot). The record in the pack storage key `ammo`
  * is `{ v: 1, e: [[x, y, z, left], ...], told?: true }`: only defences with some ammo left but not full (a gray block IS the
  * empty state). It is written by `flush()` only, and `flush()` is called: when a defence runs empty, when a defence that had a
@@ -46,10 +54,23 @@ import type { BlockEdit, Cell, ModApi } from '../../../src/mods/types';
 import { defenceDefs, type DefenceDef } from '../defences';
 import type { Mob, MobBook } from './mob-book';
 import { LineOfSight } from './los';
+import { playFight } from './sound-policy';
 import { SOUND } from '../sounds';
 import type { Tuning } from '../tuning';
 
-export type DefenceApi = Pick<ModApi, 'block' | 'blockInfo' | 'dx' | 'idOf' | 'variant' | 'withVariant' | 'setBlock' | 'tracked' | 'give' | 'toast' | 'storage' | 'now' | 'fx' | 'sound'>;
+export type DefenceApi = Pick<ModApi, 'block' | 'blockInfo' | 'dx' | 'idOf' | 'variant' | 'withVariant' | 'setBlock' | 'tracked' | 'give' | 'toast' | 'storage' | 'playerStorage' | 'players' | 'now' | 'fx' | 'sound'>;
+
+/** What the composer tells the defences about the owners of a multiplayer world. */
+export type DefenceOwners = {
+	/** The roster id of the owner of the kingdom that holds the cell, or null (no kingdom there, or its owner is not online). Solo: 0. */
+	ownerAt(x: number, y: number, z: number): number | null;
+	/** True while the mob's wave is frozen (its owner is away or held). Solo: false. */
+	frozen(m: Mob): boolean;
+};
+const SOLO_OWNERS: DefenceOwners = { ownerAt: () => 0, frozen: () => false };
+
+/** Where a win refills: the defences within `distance` blocks (horizontal, wrap-aware) of the cell (x, z). */
+export type RefillNear = { x: number; z: number; distance: number };
 
 export type Defences = {
 	/** One mod tick (100 ms of mod time). */
@@ -61,8 +82,9 @@ export type Defences = {
 	/**
 	 * Every defence in a loaded cell is full again: a gray one turns back to its loaded block (facing kept), a half-used one forgets its
 	 * count, and the record is written. Call it when a wave is WON, so a child never has to dig a turret up to fill it. No toast.
+	 * With `near` (multiplayer) only the defences within `near.distance` of the winner's treasure are filled; the others keep their state.
 	 */
-	refill(): void;
+	refill(near?: RefillNear): void;
 	/** The pack is going: write the ammo record. */
 	onLeave(): void;
 	/** Write the ammo record and stop reacting (shots in the air never land). */
@@ -71,6 +93,8 @@ export type Defences = {
 
 /** The pack storage key of the ammo record (frozen at release, B12). */
 export const AMMO_KEY = 'ammo';
+/** The key of a player's scope that says he was told about an empty defence (multiplayer; the solo player keeps `told` in the ammo record). */
+export const TOLD_KEY = 'told';
 /** The merge key of a drop toast: "+1 Bone", then "+2 Bone" reads "+3 Bone". */
 export const dropToastKey = (item: string): string => `drop:${item}`;
 export const dropText = (count: number, label: string): string => `+${count} ${label}`;
@@ -101,8 +125,8 @@ type Slot = { x: number; y: number; z: number; left: number; full: number; nextA
 /** A shot in the air. (x, y, z) is the point it was aimed at: the target's body centre when it fired. */
 type Shot = { at: number; id: number; def: DefenceDef; x: number; y: number; z: number };
 
-/** `defs` is for tests: the rows to run (default: the five of `defenceDefs(tuning)`). */
-export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, defs: readonly DefenceDef[] = defenceDefs(tuning)): Defences {
+/** `defs` is for tests: the rows to run (default: the five of `defenceDefs(tuning)`). `owners` is for multiplayer (default: solo). */
+export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, defs: readonly DefenceDef[] = defenceDefs(tuning), owners: DefenceOwners = SOLO_OWNERS): Defences {
 	const rows = new Map<number, Row>();
 	for (const def of defs) {
 		const base = api.idOf(def.block);
@@ -132,6 +156,8 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 	const forgotten = new Set<number>();
 	const pending: Shot[] = [];
 	let dirty = false, told = false, off = false;
+	/** Multiplayer: the owners that were told once that a defence is empty (read from their storage scope the first time). Owner 0 uses `told`. */
+	const toldBy = new Map<number, boolean>();
 
 	// Scratch for one tick: the tracked cells and the candidate mobs of one defence.
 	const cells: (Cell & { id: number })[] = [];
@@ -202,12 +228,13 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 		const r = book.hurt(m.id, amount);
 		if (r === null) return;
 		if (!r.killed) {
-			api.sound.play(SOUND.hit, m.x, m.y + half, m.z);
+			playFight(api, m.owner, SOUND.hit, m.x, m.y + half, m.z);
 			return;
 		}
-		api.sound.play(SOUND.pop, m.x, m.y + half, m.z);
+		playFight(api, m.owner, SOUND.pop, m.x, m.y + half, m.z);
 		const d = m.def.drop;
-		if (api.give(0, d.item, d.count, { hotbar: false })) api.toast(0, dropText(d.count, d.label), { merge: dropToastKey(d.item) });
+		// The drop goes to the owner of the mob, whoever's defence killed it.
+		if (api.give(m.owner, d.item, d.count, { hotbar: false })) api.toast(m.owner, dropText(d.count, d.label), { merge: dropToastKey(d.item) });
 	}
 
 	function land(now: number): void {
@@ -218,11 +245,13 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 			if (p.def.payload.kind !== 'projectile') continue;
 			const { damage, splash } = p.def.payload;
 			const target = book.get(p.id);
+			// A shot at a frozen mob stays in the air until its wave resumes.
+			if (target !== undefined && owners.frozen(target)) { pending[w++] = p; continue; }
 			if (target !== undefined && target.hp > 0) hit(target, damage);
 			if (splash !== undefined && splash > 0) {
 				const r2 = splash * splash;
 				for (const m of book.all()) {
-					if (m.id === p.id || !canHit(p.def, m)) continue;
+					if (m.id === p.id || !canHit(p.def, m) || owners.frozen(m)) continue;
 					const ddx = api.dx(p.x, m.x), ddy = m.y + m.def.height * 0.5 - p.y, ddz = m.z - p.z;
 					if (ddx * ddx + ddy * ddy + ddz * ddz <= r2) hit(m, damage);
 				}
@@ -242,22 +271,39 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 		turnGray(row, slot);
 	}
 
+	/**
+	 * The first empty defence of an owner says how to fill it again, once. The owner is the one of the kingdom that holds the defence (solo: 0);
+	 * a defence outside every kingdom has none and says nothing. Owner 0 keeps `told` in the ammo record; the others in their own scope.
+	 */
+	function tellEmpty(row: Row, owner: number | null): void {
+		if (owner === null) return;
+		if (owner === 0) {
+			if (told) return;
+			told = true;
+		} else {
+			let was = toldBy.get(owner);
+			if (was === undefined) toldBy.set(owner, (was = api.playerStorage(owner).get(TOLD_KEY) === true));
+			if (was) return;
+			toldBy.set(owner, true);
+			api.playerStorage(owner).set(TOLD_KEY, true);
+		}
+		api.toast(owner, emptyText(row.def.label));
+	}
+
 	/** The gray swap (also retried every tick while the world refuses it). */
 	function turnGray(row: Row, slot: Slot): void {
 		if (!api.setBlock(slot.x, slot.y, slot.z, row.emptyId)) return;
 		slots.delete(cellKey(slot.x, slot.y, slot.z));
 		dirty = true;
-		if (!told) {
-			told = true;
-			api.toast(0, emptyText(row.def.label));
-		}
+		tellEmpty(row, owners.ownerAt(slot.x, slot.y, slot.z));
 		flush();
 	}
 
 	/** A won wave: every defence in a loaded cell is full again (see `Defences.refill`). */
-	function refill(): void {
+	function refill(near?: RefillNear): void {
 		if (off) return;
 		for (const c of api.tracked()) {
+			if (near !== undefined && Math.hypot(api.dx(c.x + 0.5, near.x + 0.5), c.z - near.z) > near.distance) continue;
 			const id = api.block(c.x, c.y, c.z);
 			const row = rows.get(id);   // -1 (a cell that is not loaded) is no row: it keeps its state
 			if (row === undefined) continue;
@@ -290,7 +336,7 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 		let n = 0;
 		for (let i = 0; i < mobs.length; i++) {
 			const m = mobs[i];
-			if (m.hp <= 0 || !canHit(row.def, m)) continue;
+			if (m.hp <= 0 || !canHit(row.def, m) || owners.frozen(m)) continue;
 			const dx = api.dx(mx, m.x), dz = m.z - mz, dy = m.y + m.def.height * 0.5 - my;
 			const d2 = dx * dx + dy * dy + dz * dz;
 			if (d2 > r2) continue;
@@ -323,7 +369,7 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 		const tx = mx + api.dx(mx, m.x), ty = m.y + m.def.height * 0.5, tz = m.z;
 		const dist = Math.sqrt((tx - mx) * (tx - mx) + (ty - my) * (ty - my) + (tz - mz) * (tz - mz));
 		api.fx.shot({ x: mx, y: my, z: mz }, { x: tx, y: ty, z: tz }, p.arc === undefined ? { speed: p.speed, look: p.look } : { speed: p.speed, look: p.look, arc: p.arc });
-		api.sound.play(SOUND.shot, mx, my, mz);
+		playFight(api, m.owner, SOUND.shot, mx, my, mz);
 		pending.push({ at: now + (dist / p.speed) * 1000, id: m.id, def: row.def, x: m.x, y: ty, z: tz });
 		coolDown(row, slot, now);
 		spend(row, slot, false);
@@ -344,7 +390,7 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 		api.fx.blast(mx, my, mz, { radius: p.radius });
 		const r2 = p.radius * p.radius;
 		for (const m of book.all()) {
-			if (!canHit(row.def, m)) continue;
+			if (!canHit(row.def, m) || owners.frozen(m)) continue;
 			const dx = api.dx(mx, m.x), dz = m.z - mz, dy = m.y + m.def.height * 0.5 - my;
 			if (dx * dx + dy * dy + dz * dz <= r2) hit(m, p.damage);
 		}
@@ -374,7 +420,7 @@ export function createDefences(api: DefenceApi, tuning: Tuning, book: MobBook, d
 			if (row.def.trigger.kind === 'touch') {
 				for (let k = 0; k < mobs.length; k++) {
 					const m = mobs[k];
-					if (m.hp <= 0 || !canHit(row.def, m) || !touching(c.x, c.y, c.z, m)) continue;
+					if (m.hp <= 0 || !canHit(row.def, m) || owners.frozen(m) || !touching(c.x, c.y, c.z, m)) continue;
 					blast(row, known ?? slotOf(row, key, c.x, c.y, c.z), c.x, c.y, c.z, now);
 					break;
 				}

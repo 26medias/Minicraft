@@ -1,27 +1,28 @@
 /**
- * The composer's one entry to the director and the mob AI (slice B4b A). The coordinator builds the shared parts once and hands them in:
+ * The composer's one entry to the director and the mob AI (slice B4b A, made owner-aware in C2b). The coordinator builds the shared parts once
+ * and hands them in; one siege serves ONE player (solo: the player, id 0):
  *
  *   const tuning = resolveTuning(api.storage.get('tuning'));
- *   const book = new MobBook(api);                         // the defences read it and call `book.hurt`
+ *   const book = new MobBook(api);                         // the world's mobs; the defences read it and call `book.hurt`
  *   const nav = new Navigator(api, { pool: tuning.nav.pool, cap: tuning.nav.cap });
- *   const siege = createSiege(api, tuning, book, nav);
+ *   const siege = createSiege(api, tuning, book.view(owner.id), nav, { owner, storage, caps, seed });   // the options are for multiplayer
  *   return {
- *     tick: () => { siege.tick(); },                       // BEFORE the defences' tick: the AI moves the mobs first
+ *     tick: () => { siege.tick(); nav.step(tuning.nav.pool); },   // BEFORE the defences' tick: the AI moves the mobs first; the navigator steps ONCE
  *     onBlockEdit: (e) => siege.onBlockEdit(e),
  *     onCraft: (e) => siege.onCraft(e),
  *     onLeave: () => siege.onLeave(),                      // flush, then take the wave down; the host clears what is drawn after
  *     dispose: () => siege.dispose(),
  *   };
  *
- * It calls `nav.step(tuning.nav.pool)` itself (once a tick, in `warn` and `active`); the composer must not step the navigator.
- * It owns the storage key `director`, the HUD rows `wave` and `attack`, the map markers `treasure` and `gate0..2`, the crack group `treasure`
- * and the gate models. It never touches the `ammo` key, the defences or the drops.
+ * It never steps the navigator (the composer does, once a tick for all sieges, because the 800 expansions are shared). It owns the storage
+ * key `director`, the HUD rows `wave` and `attack`, the map markers `treasure` and `gate0..2`, the crack group `treasure` and the gate
+ * models. In multiplayer these keys carry the owner's tag (`rules/owner.ts`). It never touches the `ammo` key, the defences or the drops.
  */
 import type { BlockEdit, CraftKind, LeaveWhy, ModApi } from '../../../src/mods/types';
 import type { Tuning } from '../tuning';
 import { Cells } from './cells';
-import { Director, type DirectorSnapshot } from './director';
-import type { MobBook } from './mob-book';
+import { Director, type DirectorOpts, type DirectorSnapshot } from './director';
+import type { MobView } from './mob-book';
 import { MobAi } from './mobs-ai';
 import type { Navigator } from './nav';
 
@@ -42,10 +43,16 @@ export type Siege = {
 	waveSeed(wave: number): number;
 };
 
-export function createSiege(api: ModApi, tuning: Tuning, book: MobBook, nav: Navigator): Siege {
+/** What the composer (`index.ts`) keeps for the siege of one player. */
+export type SiegeEntry = { siege: Siege; inWave: boolean; wonSeen: number; snap: DirectorSnapshot };
+
+/** The multiplayer options of a siege (see `DirectorOpts`): its owner, his storage scope, the shared caps and the seed. */
+export type SiegeOpts = DirectorOpts;
+
+export function createSiege(api: ModApi, tuning: Tuning, book: MobView, nav: Navigator, opts: SiegeOpts = {}): Siege {
 	const cells = new Cells(api);
-	const ai = new MobAi(api, tuning, book, nav, cells);
-	const director = new Director(api, tuning, book, nav, ai, cells);
+	const ai = new MobAi(api, tuning, book, nav, cells, opts.owner);
+	const director = new Director(api, tuning, book, nav, ai, cells, opts);
 	return {
 		tick: () => director.tick(),
 		onBlockEdit: (e) => director.onBlockEdit(e),

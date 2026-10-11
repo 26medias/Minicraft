@@ -7,11 +7,12 @@ import type { ModsState } from '../../../src/mods/host-browser';
 import { BLOCK_BY_NAME } from '../../../src/data/blocks.data';
 import { variantId } from '../../../src/mods/variants';
 import type { BlockEdit, ModApi, PackDef } from '../../../src/mods/types';
+import { lintKidString } from '../../../src/ui/kid-strings';
 import { defenceDefs, type DefenceDef } from '../defences';
 import { mobDefs, type MobDef } from '../mobs';
 import { DEFAULT_TUNING, type Tuning } from '../tuning';
 import { MobBook, type Mob } from './mob-book';
-import { AMMO_KEY as EXPORTED_KEY, createDefences, dropText, emptyText, type Defences } from './defence-ai';
+import { AMMO_KEY as EXPORTED_KEY, createDefences, dropText, emptyText, type DefenceOwners, type Defences } from './defence-ai';
 
 /** The storage key of the ammo record, written out: its name is frozen at release (spec B12), so a rename must fail a test. */
 const KEY = 'ammo';
@@ -54,7 +55,7 @@ type Rig = {
 	toasts(): string[];
 };
 
-type RigOpts = { tuning?: Tuning; defs?: readonly DefenceDef[]; wraps?: boolean; mods?: ModsState; setup?: (fake: FakeHost) => void; chunks?: [number, number][] };
+type RigOpts = { tuning?: Tuning; defs?: readonly DefenceDef[]; wraps?: boolean; mods?: ModsState; setup?: (fake: FakeHost) => void; chunks?: [number, number][]; multi?: boolean; owners?: DefenceOwners };
 
 /** A fake host with the siege blocks, the pack on, and the defences wired in. Chunks 15..17 square are loaded (x and z 240..287). */
 function rig(opts: RigOpts = {}): Rig {
@@ -74,7 +75,7 @@ function rig(opts: RigOpts = {}): Rig {
 					tracked: () => { trackedCalls++; return a.tracked(); },
 					block: (x: number, y: number, z: number) => { reads++; return a.block(x, y, z); },
 				};
-				d = createDefences(counting, tuning, book, opts.defs);
+				d = createDefences(counting, tuning, book, opts.defs, opts.owners);
 				return {
 					tick: () => d.tick(),
 					onBlockEdit: (e: BlockEdit) => d.onBlockEdit(e),
@@ -84,7 +85,7 @@ function rig(opts: RigOpts = {}): Rig {
 			},
 		}),
 	};
-	const fake = createFakeHost({ packs: [pack], wraps: opts.wraps === true, ...(opts.mods === undefined ? {} : { mods: opts.mods }) });
+	const fake = createFakeHost({ packs: [pack], wraps: opts.wraps === true, ...(opts.multi === true ? { multi: true } : {}), ...(opts.mods === undefined ? {} : { mods: opts.mods }) });
 	if (opts.wraps === true) { for (const cx of [31, 0, 1]) for (const cz of [15, 16, 17]) fake.loadFlat(cx, cz); }
 	else for (let cx = 15; cx <= 17; cx++) for (let cz = 15; cz <= 17; cz++) if (!opts.chunks || opts.chunks.some(([a, b]) => a === cx && b === cz)) fake.loadFlat(cx, cz);
 	// The player stands far from the action, so no solid block ever lands inside him.
@@ -654,12 +655,8 @@ describe('death, drop and the merged toast', () => {
 	});
 
 	it('every toast the defences write passes the kid word rules (<= 12 words a sentence, no banned word)', () => {
-		const banned = ['ammo', 'mod', 'mods', 'damage', 'health', 'kill', 'die', 'dead', 'blood', 'gore'];
 		const texts = [...defenceDefs(DEFAULT_TUNING).map((d) => emptyText(d.label)), ...mobDefs(DEFAULT_TUNING).map((m) => dropText(m.drop.count, m.drop.label))];
-		for (const t of texts) {
-			for (const s of t.split(/[.!?]+/)) expect(s.split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(12);
-			for (const w of t.toLowerCase().split(/[^a-z]+/)) expect(banned).not.toContain(w);
-		}
+		for (const t of texts) expect(lintKidString(t), t).toEqual([]);
 		expect(emptyText('Berry Turret')).toBe('Berry Turret is empty. Dig it up and put it down again.');
 	});
 });
@@ -1208,5 +1205,132 @@ describe('the cost of a tick', () => {
 		console.log(`defences firing: 60 x 20, step mean ${mean.toFixed(3)} ms, p95 ${run[Math.floor(run.length * 0.95)].toFixed(3)} ms, max ${run[run.length - 1].toFixed(3)} ms, shots ${r.shots()}`);
 		expect(r.shots()).toBeGreaterThan(60);
 		expect(mean).toBeLessThan(4);
+	});
+});
+
+describe('owners (spec C section 9)', () => {
+	/** A multiplayer fake with two players (ids 1 and 2, keys 'a' and 'b'). */
+	const two = (o: RigOpts = {}): Rig => rig({ multi: true, ...o, setup: (fake) => { fake.addPlayer({ name: 'A' }); fake.addPlayer({ name: 'B' }); o.setup?.(fake); } });
+	const mobOf = (r: Rig, owner: number, def: MobDef, x: number, z: number): Mob => r.book.add(def, x + 0.5, G, z + 0.5, 0, 1, 0, owner)!;
+
+	it('a drop, its toast and the give go to the owner of the MOB, whoever\'s defence killed it', () => {
+		const r = two();
+		r.place('berry_turret', 270, G, 270);
+		r.step();
+		mobOf(r, 2, { ...ZOMBIE, hp: 1 }, 274, 270);
+		r.step(12);
+		expect(r.book.count()).toBe(0);
+		expect(r.fake.givenTo(2)).toEqual([{ item: 'bone', count: 1, hotbar: false }]);
+		expect(r.fake.toastsOf(2)).toEqual([{ text: '+1 Bone', merge: 'siege:drop:bone' }]);
+		expect(r.fake.givenTo(1)).toEqual([]);
+		expect(r.fake.toastsOf(1)).toEqual([]);
+		expect(r.fake.givenTo(0)).toEqual([]);
+	});
+
+	it('the fight sounds go to every roster player: the mob\'s owner at full gain, the others at half', () => {
+		const r = two();
+		r.place('berry_turret', 270, G, 270);
+		r.step();
+		mobOf(r, 1, { ...ZOMBIE, hp: 3 }, 274, 270);
+		r.step(25);
+		for (const name of ['shot', 'mob_hit', 'mob_pop']) {
+			const calls = r.fake.rec.sounds.filter((x) => x.name === name);
+			expect(calls.length, name).toBeGreaterThan(0);
+			expect(calls.filter((x) => x.to === 1).every((x) => x.gain === 1), name).toBe(true);
+			expect(calls.filter((x) => x.to === 2).every((x) => x.gain === 0.5), name).toBe(true);
+			expect(calls.filter((x) => x.to === 1)).toHaveLength(calls.length / 2);   // one call per player
+		}
+	});
+
+	it('a frozen mob is not a target, and a shot in the air waits for its wave to resume', () => {
+		let frozen = true;
+		const r = two({ owners: { ownerAt: () => null, frozen: (m) => frozen && m.owner === 2 } });
+		r.place('berry_turret', 270, G, 270);
+		r.step();
+		const z = mobOf(r, 2, TANK, 278, 270);
+		r.step(20);
+		expect(r.shots()).toBe(0);   // the wave of owner 2 is held: nothing shoots at its mobs
+		frozen = false;
+		r.step(1);
+		expect(r.shots()).toBe(1);   // the wave resumes and the turret fires
+		frozen = true;               // the wave is held again with the shot in the air (8 blocks: it needs about half a second)
+		const hp = z.hp;
+		r.step(30);
+		expect(z.hp).toBe(hp);       // the shot waits for the wave
+		frozen = false;
+		r.step(30);
+		expect(z.hp).toBeLessThan(hp);
+	});
+
+	it('a mine does not blow up on a frozen mob', () => {
+		const r = two({ owners: { ownerAt: () => null, frozen: () => true } });
+		r.place('pop_mine', 270, G, 270);
+		r.step();
+		mobOf(r, 1, TANK, 270, 270);
+		r.step(10);
+		expect(r.fake.rec.fx.filter((f) => f.op === 'blast')).toEqual([]);
+	});
+
+	it('a win fills only the defences within `near.distance` of the winner\'s treasure', () => {
+		const r = rig();
+		for (const [x, z] of [[262, 262], [284, 284]]) r.fake.edit(x, G, z, gray('berry_turret'), 'place');
+		r.step();
+		r.d.refill({ x: 264, z: 264, distance: 10 });
+		expect(r.cell(262, G, 262)).toBe(full('berry_turret'));   // near: loaded again
+		expect(r.cell(284, G, 284)).toBe(gray('berry_turret'));   // far: it keeps its state
+		r.d.refill();
+		expect(r.cell(284, G, 284)).toBe(full('berry_turret'));   // no `near` (solo): every defence
+	});
+
+	it('a far defence keeps its ammo entry when a near win refills', () => {
+		const r = rig({ mods: { enabled: ['siege'], storage: { siege: { ammo: { v: 1, e: [[262, G, 262, 4], [284, G, 284, 9]] } } } }, setup: (fake) => { fake.edit(262, G, 262, full('berry_turret'), 'place'); fake.edit(284, G, 284, full('berry_turret'), 'place'); } });
+		r.step();
+		r.d.refill({ x: 264, z: 264, distance: 10 });
+		expect(r.fake.mods.get()?.storage['siege']?.[KEY]).toEqual({ v: 1, e: [[284, G, 284, 9]] });
+	});
+
+	it('the "empty" toast and its `told` flag are per owner of the kingdom; a defence outside every kingdom tells nobody', () => {
+		const t = tuned({ berry_turret: { ammo: 1, range: 30, rate: 600 } });
+		// x below 265: owner 1 (key a); 265 to 274: owner 2 (key b); beyond: nobody.
+		const r = two({ tuning: t, owners: { ownerAt: (x) => (x < 265 ? 1 : x < 275 ? 2 : null), frozen: () => false } });
+		for (const [x, z] of [[260, 270], [261, 272], [270, 270], [271, 272], [280, 270]]) r.place('berry_turret', x, G, z);
+		r.step();
+		mobOf(r, 1, TANK, 268, 271);
+		r.step(40);
+		for (const [x, z] of [[260, 270], [261, 272], [270, 270], [271, 272], [280, 270]]) expect(r.cell(x, G, z), `${x},${z}`).toBe(gray('berry_turret'));
+		const empties = (id: number) => r.fake.toastsOf(id).filter((x) => x.text === 'Berry Turret is empty. Dig it up and put it down again.');
+		expect(empties(1)).toHaveLength(1);   // two empty defences of owner 1, one toast
+		expect(empties(2)).toHaveLength(1);
+		expect(r.fake.toastsOf(0)).toEqual([]);
+		// Each owner's flag lives in his own scope; the ammo record (world) has none of it.
+		const scopes = r.fake.mods.get()?.scopes?.['siege'];
+		expect(scopes?.['a']?.['told']).toBe(true);
+		expect(scopes?.['b']?.['told']).toBe(true);
+		expect((r.fake.mods.get()?.storage['siege']?.[KEY] as { told?: boolean } | undefined)?.told).toBeUndefined();
+	});
+
+	it('an owner told in an earlier session is not told again', () => {
+		const t = tuned({ berry_turret: { ammo: 1, range: 30, rate: 600 } });
+		const r = two({
+			tuning: t, owners: { ownerAt: () => 1, frozen: () => false },
+			mods: { enabled: ['siege'], storage: {}, scopes: { siege: { a: { told: true } } } },
+		});
+		r.place('berry_turret', 260, G, 270);
+		r.step();
+		mobOf(r, 1, TANK, 264, 271);
+		r.step(20);
+		expect(r.cell(260, G, 270)).toBe(gray('berry_turret'));
+		expect(r.fake.toastsOf(1)).toEqual([]);
+	});
+
+	it('solo (no owners given): the owner of everything is player 0 and the told flag stays in the ammo record', () => {
+		const r = rig({ tuning: tuned({ berry_turret: { ammo: 1, range: 30, rate: 600 } }) });
+		r.place('berry_turret', 260, G, 270);
+		r.step();
+		r.mob(TANK, 264, 271);
+		r.step(20);
+		expect(r.toasts().filter((x) => x.includes('is empty'))).toHaveLength(1);
+		expect(r.fake.mods.get()?.storage['siege']?.[KEY]).toEqual({ v: 1, e: [], told: true });
+		expect(r.fake.mods.get()?.scopes).toBeUndefined();   // a solo save never grows a scope
 	});
 });

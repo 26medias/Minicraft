@@ -9,7 +9,7 @@
  *
  * Time. Rules have no clock (B13): `dt` is the step of `api.now()`. Countdowns are deadlines on mod time. The spawn schedule runs on
  * the RUN clock, which stands still while the wave is held (the player is farther than `nearDistance` from the treasure; it resumes
- * within `resumeDistance`). The search for gate sites spends expansions only (`nav.step(pool)` once per tick).
+ * within `resumeDistance`). The search for gate sites spends expansions only (the composer calls `nav.step(pool)` once per tick).
  *
  * Persistence (B12): storage key `director` = `{ v: 1, state, wave, sessions, flags }`, written at transitions ONLY, plus the one
  * `sessions` write at load. `wave` is the number of waves FINISHED (won or lost); the wave being played is `wave + 1`. `flags` =
@@ -17,18 +17,28 @@
  * and every other state but `off` becomes `idle`, with the first countdown halved (`idleAfterLoadFactor`). Mobs are never saved.
  *
  * Seeds: `hash(first api.random() draw, sessions, wave number)`, so a wave differs per world and per session.
+ *
+ * Multiplayer (spec C section 9): a director serves ONE owner (`Owner`, solo: id 0). It reads his treasure, research, position and `away`
+ * flag, writes his HUD rows and toasts, keeps his record in his own storage scope, and sees only his mobs (`MobView`). The world caps are
+ * shared through `Caps` (waves at once, gates), the 20-mob cap reads the world total. A gate site is never inside another owner's
+ * kingdom (grown by 8 blocks). `away` and the distance rule hold a wave (countdowns stop, spawning stops, the attack stands still, the mobs
+ * freeze); after `awayReleaseMs` held, the wave ends with no loss (`idle`, `wave` does not rise, the record stays, the caps are free). The
+ * director never steps the navigator: the composer does, once a tick. Solo keeps every key and every number of spec B.
  */
-import type { BlockEdit, Cell, CraftKind, ModApi } from '../../../src/mods/types';
+import type { BlockEdit, Cell, CraftKind, ModApi, ModPlayer } from '../../../src/mods/types';
 import { DEFENCE_BLOCKS, defenceDefs } from '../defences';
 import { mobDefs, type MobDef } from '../mobs';
 import { GATE } from '../models';
 import { SOUND } from '../sounds';
 import type { Tuning } from '../tuning';
 import { FREE, type Cells } from './cells';
-import type { MobBook } from './mob-book';
+import { Caps } from './caps';
+import type { MobView } from './mob-book';
 import type { MobAi } from './mobs-ai';
 import type { Navigator } from './nav';
+import { gateMarkerKey, gateSearchKey, inBox, SOLO_OWNER, treasureMarkerKey, type Owner } from './owner';
 import { GOLD, Rows, WHITE } from './rows';
+import { playOwnerOnly } from './sound-policy';
 
 export type DirectorState = 'off' | 'armed' | 'idle' | 'warn' | 'active' | 'won' | 'lost';
 export type Flags = { won: number; crafted: boolean; defenceToast: boolean; blastWarned: boolean };
@@ -38,6 +48,8 @@ export const STORAGE_KEY = 'director';
 export const WARN_TEXT = 'A wave is coming!';
 export const WAITING_TEXT = 'A wave is waiting at your treasure.';
 export const WON_TEXT = 'You beat the wave! Well done.';
+/** The row of a director whose wave must wait because `wavesMax` waves already run. */
+export const OTHER_WAVES_TEXT = 'Other waves go first. Yours is next.';
 /** Said once, in the toast of the first won wave: LATER (from wave `blastBreaksFromWave`) a big wave breaks blocks near the treasure (ruling B9). */
 export const BLAST_WARNING_TEXT = 'Big waves can break blocks near your treasure.';
 /** The first-defence toast names the block that was crafted ("turret" was wrong for a Pebble Shooter or a Pop Mine). */
@@ -49,6 +61,8 @@ const STATES: readonly DirectorState[] = ['off', 'armed', 'idle', 'warn', 'activ
 const DEFENCE_RECIPES: ReadonlySet<string> = new Set(DEFENCE_BLOCKS.map((b) => `siege_${b}`));
 /** Two gates stand at least this far apart. */
 const GATE_SEPARATION = 12;
+/** A gate site keeps this far from another owner's kingdom box (spec C C30). */
+const ZONE_MARGIN = 8;
 /** A failed storage write is tried again this often. */
 const RETRY_MS = 1_000;
 const HISTORY_MAX = 64;
@@ -137,7 +151,26 @@ export type DirectorSnapshot = {
 	history: DirectorState[];
 };
 
+/** What a director needs beyond spec B for a multiplayer world. Every field is optional: no options is the solo player. */
+export type DirectorOpts = {
+	/** The player this director serves (default: the solo player, id 0, with the keys of spec B). */
+	owner?: Owner;
+	/** Where the `director` record lives (default `api.storage`; multiplayer: his own scope, `api.playerStorage(id)`). */
+	storage?: ModApi['storage'];
+	/** The caps shared by every director of the world (default: a private set, which never limits one director). */
+	caps?: Caps;
+	/** Replaces the first `api.random()` draw as the base of the wave seeds (multiplayer: a seed that hashes the player key). */
+	seed?: number;
+};
+
 export class Director {
+	private readonly owner: Owner;
+	private readonly store: ModApi['storage'];
+	private readonly caps: Caps;
+	/** The owner's roster record, read at the start of each tick (position, `away`, colour). */
+	private player: ModPlayer | undefined;
+	/** Ms of mod time the wave has been held (or away, or waiting for the player to come near at the end of its warning). */
+	private holdMs = 0;
 	private t = 0;
 	/** The step of mod time of the tick being run. */
 	private dt = 0;
@@ -170,19 +203,23 @@ export class Director {
 	constructor(
 		private readonly api: ModApi,
 		private readonly tuning: Tuning,
-		private readonly book: MobBook,
+		private readonly book: MobView,
 		private readonly nav: Navigator,
 		private readonly ai: MobAi,
 		private readonly cells: Cells,
+		opts: DirectorOpts = {},
 	) {
-		this.rows = new Rows(api);
+		this.owner = opts.owner ?? SOLO_OWNER;
+		this.store = opts.storage ?? api.storage;
+		this.caps = opts.caps ?? new Caps({ wavesMax: tuning.director.wavesMax, gateMax: tuning.director.gateMax });
+		this.rows = new Rows(api, this.owner.id);
 		this.last = api.now();
 		this.t = this.last;
-		const rec = parseRecord(api.storage.get(STORAGE_KEY));
+		const rec = parseRecord(this.store.get(STORAGE_KEY));
 		this.completed = rec.wave;
 		this.sessions = rec.sessions + 1;
 		this.flags = rec.flags;
-		this.seed0 = Math.floor(api.random() * 4294967296) >>> 0;
+		this.seed0 = opts.seed ?? (Math.floor(api.random() * 4294967296) >>> 0);
 		this.cdRng = mulberry(hash3(this.seed0, this.sessions, 0x5eed));
 		// B6: a reload keeps `armed` and `off`; everything else (a wave in progress, `idle`) comes back as `idle`, with a halved countdown.
 		if (rec.state === 'armed') this.startArmed();
@@ -193,6 +230,11 @@ export class Director {
 		this.needCell = this.state !== 'off';
 		this.history.push(this.state);
 		this.persist(); // the one `sessions` write of the load
+	}
+
+	/** The owner's colour (multiplayer: the palette colour the host set), or undefined (solo). */
+	private color(): string | undefined {
+		return this.player?.color;
 	}
 
 	// ---- reads for the composer and the tests ----
@@ -235,7 +277,7 @@ export class Director {
 		if (!this.flags.defenceToast) {
 			this.flags.defenceToast = true;
 			const block = e.recipeId.slice('siege_'.length);
-			this.api.toast(0, firstDefenceText(defenceDefs(this.tuning).find((d) => d.block === block)?.label ?? 'defence'));
+			this.api.toast(this.owner.id, firstDefenceText(defenceDefs(this.tuning).find((d) => d.block === block)?.label ?? 'defence'));
 			changed = true;
 		}
 		if (changed) this.persist();
@@ -259,8 +301,8 @@ export class Director {
 		if (this.down) return;
 		this.flush();
 		this.abortWave('silent');
-		this.setMarker('treasure', null);
-		for (let i = 0; i < this.tuning.director.gateMax; i++) this.setMarker(`gate${i}`, null);
+		this.setMarker(treasureMarkerKey(this.owner.tag), null);
+		for (let i = 0; i < this.tuning.director.gateMax; i++) this.setMarker(gateMarkerKey(this.owner.tag, i), null);
 		this.down = true;
 		if (keepState) return; // `flush` above already wrote the last failed write; `persist` ran at every transition
 		if (this.state !== 'off') {
@@ -278,13 +320,14 @@ export class Director {
 		const dt = (this.dt = Math.max(0, now - this.last));
 		this.last = now;
 		this.t = now;
+		this.player = this.api.players().find((q) => q.id === this.owner.id);
 		if (this.retryAt !== null && this.t >= this.retryAt) this.persist();
 		if (this.state === 'off') {
 			this.poll();
 			return;
 		}
 		// "Treasure gone" is read every tick in every state but `off`.
-		const tr = this.api.treasure(0);
+		const tr = this.api.treasure(this.owner.id);
 		if (this.needCell) {
 			this.tcell = tr;
 			this.needCell = false;
@@ -294,13 +337,17 @@ export class Director {
 			this.treasureGone();
 			return;
 		}
+		const away = this.player?.away === true;
 		switch (this.state) {
 			case 'armed':
 			case 'idle':
-				if (this.t >= this.deadline) this.tryWarn();
+				// Away: the countdown stands still (its deadline moves on as time passes).
+				if (away) this.deadline += dt;
+				else if (this.t >= this.deadline) this.tryWarn();
 				break;
 			case 'warn':
-				this.tickWarn();
+				if (away) this.pauseWarn(dt);
+				else this.tickWarn();
 				break;
 			case 'active':
 				this.tickActive(dt);
@@ -315,7 +362,7 @@ export class Director {
 	private poll(): void {
 		if (this.t < this.pollAt) return;
 		this.pollAt = this.t + this.tuning.director.pollMs;
-		const tr = this.api.treasure(0);
+		const tr = this.api.treasure(this.owner.id);
 		this.syncTreasure(tr);
 		if (tr !== null && this.flags.crafted) {
 			this.tcell = tr;
@@ -351,17 +398,21 @@ export class Director {
 
 	/** Horizontal distance (x by `api.dx`) from the player to the treasure. */
 	private distance(): number {
-		const p = this.api.players()[0];
+		const p = this.player;
 		const T = this.tcell;
 		if (p === undefined || T === null) return Infinity;
 		return Math.hypot(this.api.dx(T.x + 0.5, p.x), p.z - (T.z + 0.5));
 	}
 
 	private tryWarn(): void {
-		const L = this.api.researchLevel(0);
+		const L = this.api.researchLevel(this.owner.id);
 		if (L < 1) return; // level 0: nothing starts
 		if (this.distance() > this.tuning.director.nearDistance) {
 			this.rows.line('wave', WAITING_TEXT, { color: WHITE });
+			return;
+		}
+		if (!this.caps.canStart(this.owner.id)) {
+			this.rows.line('wave', OTHER_WAVES_TEXT, { color: WHITE }); // the world runs `wavesMax` waves: this one is next
 			return;
 		}
 		this.beginWarn(L);
@@ -387,7 +438,10 @@ export class Director {
 			}
 			kinds.push(pick);
 		}
-		const gateCount = Math.min(d.gateMax, L >= d.gatesHighFromLevel ? d.gatesHigh : d.gatesLow);
+		const gateCount = Math.min(d.gateMax, L >= d.gatesHighFromLevel ? d.gatesHigh : d.gatesLow, this.caps.gatesFree(this.owner.id));
+		this.caps.start(this.owner.id);
+		this.caps.setGates(this.owner.id, gateCount);
+		this.holdMs = 0;
 		const warnMs = wave >= d.warnLateFromWave ? d.warnLateMs : d.warnMs;
 		this.warn = {
 			wave, size, kinds, gateCount, startT: this.t, endT: this.t + warnMs, total: warnMs, rng,
@@ -395,7 +449,7 @@ export class Director {
 		};
 		this.tries = 0;
 		this.deadline = this.warn.endT;
-		this.api.sound.play(SOUND.horn);
+		playOwnerOnly(this.api, this.owner.id, SOUND.horn);
 		this.rows.line('wave', WARN_TEXT, { big: true, color: GOLD });
 		this.enter('warn');
 	}
@@ -404,8 +458,6 @@ export class Director {
 		const w = this.warn!, d = this.tuning.director;
 		this.collectGates(w);
 		this.searchGates(w);
-		this.nav.step(this.tuning.nav.pool);
-		this.collectGates(w);
 		const found = w.found.filter((c) => c !== null).length;
 		const searching = this.t - w.startT < d.gateFallbackMs;
 		if (found === 0 && !searching) {
@@ -426,9 +478,43 @@ export class Director {
 		if (this.distance() > d.nearDistance) {
 			this.rows.line('wave', WAITING_TEXT, { color: WHITE });
 			this.rows.bar('wave', null);
+			this.holdFor(true);
 			return;
 		}
+		this.holdMs = 0;
 		this.beginActive(w);
+	}
+
+	/** Away in the warning: the countdown, the gate search and the big text stand still, and the hold clock runs. */
+	private pauseWarn(dt: number): void {
+		const w = this.warn!;
+		w.startT += dt;
+		w.endT += dt;
+		this.deadline += dt;
+		this.holdFor(true);
+	}
+
+	/**
+	 * The hold clock: it runs while the wave is held (away, farther than the hold distance, or waiting at the end of its warning) and starts
+	 * again at 0 when it is not. After `awayReleaseMs` the wave ends with no loss (multiplayer only; solo holds for ever). True when it did.
+	 */
+	private holdFor(held: boolean): boolean {
+		// Only a multiplayer world needs it: a held wave there would hold its share of the caps for ever. Solo keeps the hold of spec B (ruling B4).
+		if (!held || this.owner.id === 0) {
+			this.holdMs = 0;
+			return false;
+		}
+		this.holdMs += this.dt;
+		if (this.holdMs < this.tuning.director.awayReleaseMs) return false;
+		this.release();
+		return true;
+	}
+
+	/** Spec C C31: the wave ends, nothing is lost. Its mobs puff, `wave` does not rise, the state is `idle` with a fresh countdown, and the record stays. */
+	private release(): void {
+		this.abortWave('puff');
+		this.startIdle();
+		this.enter('idle');
 	}
 
 	// ---- gates ----
@@ -437,9 +523,9 @@ export class Director {
 		for (let i = 0; i < w.gateCount; i++) {
 			const site = w.trying[i];
 			if (site === null) continue;
-			const res = this.nav.result(`gate:${i}`);
+			const res = this.nav.result(gateSearchKey(this.owner.tag, i));
 			if (res === undefined) continue;
-			this.nav.invalidate(`gate:${i}`);
+			this.nav.invalidate(gateSearchKey(this.owner.tag, i));
 			w.trying[i] = null;
 			const end = res.path[res.path.length - 1];
 			const T = this.tcell!;
@@ -464,7 +550,7 @@ export class Director {
 				const site = this.pickSite(w);
 				if (site === null) continue;
 				const T = this.tcell!, cells = this.cells;
-				this.nav.request(`gate:${i}`, 'walker', site, (c) => cells.near(c.x, c.y, c.z, 2, T), { x: T.x, y: T.y, z: T.z }, 2);
+				this.nav.request(gateSearchKey(this.owner.tag, i), 'walker', site, (c) => cells.near(c.x, c.y, c.z, 2, T), { x: T.x, y: T.y, z: T.z }, 2);
 				w.trying[i] = site;
 				break;
 			}
@@ -482,6 +568,8 @@ export class Director {
 		const top = api.surfaceY(x, z);
 		if (top < 0) return null;
 		const y = top + 1;
+		// Never inside another player's kingdom, or within ZONE_MARGIN blocks of it (spec C C30). Solo has no zones.
+		for (const zone of api.zones()) if (zone.ownerKey !== this.owner.key && inBox(zone.box, x, y, z, ZONE_MARGIN)) return null;
 		if (this.cells.stand(x, y, z, 2, false) !== 'ok' || this.cells.cls(x, y, z) !== FREE) return null; // standable, dry feet
 		if (api.blockInfo(api.block(x, top, z)).name.includes('leaves')) return null;
 		for (const g of w.found) if (g !== null && Math.hypot(api.dx(g.x, x), z - g.z) < GATE_SEPARATION) return null;
@@ -490,9 +578,10 @@ export class Director {
 	}
 
 	private makeGate(i: number, site: Cell): void {
-		const id = this.api.mobs.spawn(GATE, site.x + 0.5, site.y, site.z + 0.5);
+		const tint = this.color();
+		const id = this.api.mobs.spawn(GATE, site.x + 0.5, site.y, site.z + 0.5, tint === undefined ? undefined : { tint });
 		if (id >= 0) this.gateIds.push(id);
-		this.setMarker(`gate${i}`, { x: site.x + 0.5, z: site.z + 0.5, label: 'Gate', color: GATE_COLOR });
+		this.setMarker(gateMarkerKey(this.owner.tag, i), { x: site.x + 0.5, z: site.z + 0.5, label: 'Gate', color: tint ?? GATE_COLOR });
 	}
 
 	// ---- active ----
@@ -511,17 +600,19 @@ export class Director {
 		const T = this.tcell!;
 		// Held while he is farther than `nearDistance` (resumes within `resumeDistance`), or while the treasure's cell is not loaded.
 		const dist = this.distance(), unknown = this.api.block(T.x, T.y, T.z) < 0;
-		if (!run.held) run.held = dist > d.nearDistance || unknown;
+		if (this.player?.away === true) run.held = true; // away holds the wave whatever the distance (spec C C31)
+		else if (!run.held) run.held = dist > d.nearDistance || unknown;
 		else if (dist <= d.resumeDistance && !unknown) run.held = false;
 		if (run.held) {
 			this.rows.line('wave', WAITING_TEXT, { color: WHITE });
 			this.rows.bar('wave', null);
+			this.holdFor(true);
 			return;
 		}
+		this.holdMs = 0;
 		this.r += dt;
 		this.spawnDue(run);
 		const out = this.ai.tick(dt, { wave: run.wave, won: this.flags.won, treasure: T });
-		this.nav.step(this.tuning.nav.pool);
 		if (out === 'fell') {
 			this.lost();
 			return;
@@ -540,7 +631,7 @@ export class Director {
 	/** One mob per `spawnWindowMs / size`. A refused spawn (-1) is asked again after `respawnRetryMs` and is not counted live. */
 	private spawnDue(run: Run): void {
 		const d = this.tuning.director;
-		if (run.spawned >= run.size || this.r < run.nextAt || this.book.count() >= d.liveMax) return;
+		if (run.spawned >= run.size || this.r < run.nextAt || this.book.worldCount() >= d.liveMax) return;
 		const def = run.kinds[run.spawned];
 		const gateIdx = run.spawned % run.gates.length;
 		if (!this.ai.spawn(def, gateIdx, run.gates[gateIdx], run.wave)) {
@@ -556,11 +647,11 @@ export class Director {
 		this.completed++;
 		this.history.push('won');
 		this.abortWave('silent');
-		this.api.sound.play(SOUND.fanfare);
+		playOwnerOnly(this.api, this.owner.id, SOUND.fanfare);
 		// The first win also tells what a big wave can do from now on (once per world; only where the blast needs a win).
 		const warn = !this.flags.blastWarned && this.tuning.director.blastNeedsWin;
 		if (warn) this.flags.blastWarned = true;
-		this.api.toast(0, warn ? `${WON_TEXT} ${BLAST_WARNING_TEXT}` : WON_TEXT);
+		this.api.toast(this.owner.id, warn ? `${WON_TEXT} ${BLAST_WARNING_TEXT}` : WON_TEXT);
 		this.startIdle();
 		this.enter('idle');
 	}
@@ -588,10 +679,12 @@ export class Director {
 		this.ai.clearDrawn();
 		for (const id of this.gateIds) this.api.mobs.remove(id, 'silent');
 		this.gateIds = [];
-		for (let i = 0; i < this.tuning.director.gateMax; i++) this.setMarker(`gate${i}`, null);
-		this.warn?.trying.forEach((g, i) => { if (g !== null) this.nav.invalidate(`gate:${i}`); });
+		for (let i = 0; i < this.tuning.director.gateMax; i++) this.setMarker(gateMarkerKey(this.owner.tag, i), null);
+		this.warn?.trying.forEach((g, i) => { if (g !== null) this.nav.invalidate(gateSearchKey(this.owner.tag, i)); });
 		this.warn = null;
 		this.run = null;
+		this.holdMs = 0;
+		this.caps.end(this.owner.id);
 		this.rows.force('wave');
 		this.rows.force('attack');
 	}
@@ -599,7 +692,7 @@ export class Director {
 	// ---- markers, storage ----
 
 	private syncTreasure(tr: Cell | null): void {
-		this.setMarker('treasure', tr === null ? null : { x: tr.x + 0.5, z: tr.z + 0.5, label: 'Treasure', color: TREASURE_COLOR });
+		this.setMarker(treasureMarkerKey(this.owner.tag), tr === null ? null : { x: tr.x + 0.5, z: tr.z + 0.5, label: 'Treasure', color: this.color() ?? TREASURE_COLOR });
 	}
 
 	private setMarker(key: string, m: { x: number; z: number; label: string; color: string } | null): void {
@@ -615,7 +708,7 @@ export class Director {
 		const rec: DirectorRecord = { v: 1, state, wave: this.completed, sessions: this.sessions, flags: { ...this.flags } };
 		const text = JSON.stringify(rec);
 		if (text === this.lastWritten && this.retryAt === null) return;
-		if (this.api.storage.set(STORAGE_KEY, rec)) {
+		if (this.store.set(STORAGE_KEY, rec)) {
 			this.lastWritten = text;
 			this.retryAt = null;
 		} else this.retryAt = this.t + RETRY_MS; // the 64 KiB cap: tried again

@@ -32,6 +32,9 @@ type Config struct {
 	// returns STUN servers only.
 	TurnKeyID    string
 	TurnKeyToken string
+	// ModToken is the mod host's token (env MC_MOD_TOKEN only, never a flag, so it stays out of `ps`;
+	// spec C §4.2). Empty: the mod role is off. It must differ from Token.
+	ModToken string
 }
 
 // FromFlags parses args (without the program name). -token falls back to the
@@ -89,6 +92,10 @@ func FromFlags(args []string) (Config, error) {
 	c.TurnKeyToken = os.Getenv("MC_TURN_KEY_TOKEN")
 	if (c.TurnKeyID == "") != (c.TurnKeyToken == "") {
 		return Config{}, errors.New("MC_TURN_KEY_ID and MC_TURN_KEY_TOKEN must be set together")
+	}
+	c.ModToken = os.Getenv("MC_MOD_TOKEN")
+	if c.ModToken != "" && c.ModToken == c.Token {
+		return Config{}, errors.New("MC_MOD_TOKEN must differ from the player token")
 	}
 	c.Origins = splitList(origins)
 	return c, nil

@@ -54,6 +54,14 @@ CREATE TABLE IF NOT EXISTS kingdoms (
 	x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL, created INTEGER NOT NULL,
 	PRIMARY KEY (wid, owner)
 );
+CREATE TABLE IF NOT EXISTS world_mods (
+	wid INTEGER NOT NULL, mod TEXT NOT NULL, enabled INTEGER NOT NULL, since INTEGER NOT NULL,
+	PRIMARY KEY (wid, mod)
+);
+CREATE TABLE IF NOT EXISTS mod_store (
+	wid INTEGER NOT NULL, mod TEXT NOT NULL, scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+	PRIMARY KEY (wid, mod, scope, key)
+);
 `
 
 // CellKey addresses one cell of a world.
@@ -118,6 +126,22 @@ type FlushBatch struct {
 	TagDel     []int64
 	Kingdoms   []KingdomRow
 	KingdomDel []string
+	// ModSet and ModDel are the mod storage rows (spec C §4.4) written and deleted in the same transaction.
+	ModSet []ModRow
+	ModDel []ModKey
+}
+
+// ModRow is one row of the mod_store table: a mod's value (JSON text) for a key in a scope ("" is the world
+// scope, else a player's NameKey).
+type ModRow struct {
+	WID                    int64
+	Mod, Scope, Key, Value string
+}
+
+// ModKey names a mod_store row to delete.
+type ModKey struct {
+	WID             int64
+	Mod, Scope, Key string
 }
 
 // Store is an open SQLite database.
@@ -235,6 +259,8 @@ func (s *Store) DeleteWorld(wid int64) error {
 		`DELETE FROM players WHERE wid = ?`,
 		`DELETE FROM geotags WHERE wid = ?`,
 		`DELETE FROM kingdoms WHERE wid = ?`,
+		`DELETE FROM world_mods WHERE wid = ?`,
+		`DELETE FROM mod_store WHERE wid = ?`,
 		`DELETE FROM worlds WHERE wid = ?`,
 	} {
 		if _, err := tx.Exec(q, wid); err != nil {
@@ -242,6 +268,65 @@ func (s *Store) DeleteWorld(wid int64) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// SetWorldMods makes enabled the list of mods the world switch turns on (spec C §4.3): a listed name gets an
+// enabled row (its `since` is set when it turns on), and a name that leaves the list keeps its row with
+// enabled = 0. One transaction.
+func (s *Store) SetWorldMods(wid int64, enabled []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("store: set world mods: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE world_mods SET enabled = 0 WHERE wid = ?`, wid); err != nil {
+		return fmt.Errorf("store: set world mods: %w", err)
+	}
+	now := time.Now().UnixMilli()
+	for _, name := range enabled {
+		if _, err := tx.Exec(`INSERT INTO world_mods (wid, mod, enabled, since) VALUES (?, ?, 1, ?)
+			ON CONFLICT(wid, mod) DO UPDATE SET enabled = 1, since = CASE WHEN world_mods.enabled = 1 THEN world_mods.since ELSE excluded.since END`,
+			wid, name, now); err != nil {
+			return fmt.Errorf("store: set world mods: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// WorldMods lists the enabled mod names of a world, sorted. It is never nil.
+func (s *Store) WorldMods(wid int64) ([]string, error) {
+	all, err := s.queryWorldMods(wid)
+	if err != nil {
+		return nil, err
+	}
+	if l := all[wid]; l != nil {
+		return l, nil
+	}
+	return []string{}, nil
+}
+
+// AllWorldMods lists the enabled mod names of every world that has any, by wid (GET /worlds).
+func (s *Store) AllWorldMods() (map[int64][]string, error) {
+	return s.queryWorldMods(0)
+}
+
+// queryWorldMods reads the enabled rows of one world (wid > 0) or of every world (wid 0; wids start at 1).
+func (s *Store) queryWorldMods(wid int64) (map[int64][]string, error) {
+	rows, err := s.db.Query(`SELECT wid, mod FROM world_mods WHERE enabled = 1 AND (? = 0 OR wid = ?) ORDER BY wid, mod`, wid, wid)
+	if err != nil {
+		return nil, fmt.Errorf("store: world mods: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var w int64
+		var name string
+		if err := rows.Scan(&w, &name); err != nil {
+			return nil, fmt.Errorf("store: world mods: %w", err)
+		}
+		out[w] = append(out[w], name)
+	}
+	return out, rows.Err()
 }
 
 // LoadCells returns every stored cell of a world and the world's last flushed seq.
@@ -426,6 +511,9 @@ func (s *Store) Flush(b FlushBatch) (int, error) {
 	if err := flushKingdoms(tx, b); err != nil {
 		return 0, err
 	}
+	if err := flushModStore(tx, b); err != nil {
+		return 0, err
+	}
 	res, err := tx.Exec(`UPDATE worlds SET last_seq = ? WHERE wid = ?`, int64(b.LastSeq), b.WID)
 	if err != nil {
 		return 0, fmt.Errorf("store: flush last_seq: %w", err)
@@ -508,6 +596,54 @@ func flushKingdoms(tx *sql.Tx, b FlushBatch) error {
 	for _, k := range b.Kingdoms {
 		if _, err := up.Exec(b.WID, k.Owner, k.Name, k.Skin, k.X, k.Y, k.Z, k.Created); err != nil {
 			return fmt.Errorf("store: flush kingdom: %w", err)
+		}
+	}
+	return nil
+}
+
+// LoadModStore returns every mod storage row of a world as mod -> scope -> key -> JSON text.
+func (s *Store) LoadModStore(wid int64) (map[string]map[string]map[string]string, error) {
+	rows, err := s.db.Query(`SELECT mod, scope, key, value FROM mod_store WHERE wid = ?`, wid)
+	if err != nil {
+		return nil, fmt.Errorf("store: load mod store: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]map[string]map[string]string{}
+	for rows.Next() {
+		var mod, scope, key, value string
+		if err := rows.Scan(&mod, &scope, &key, &value); err != nil {
+			return nil, fmt.Errorf("store: load mod store: %w", err)
+		}
+		if out[mod] == nil {
+			out[mod] = map[string]map[string]string{}
+		}
+		if out[mod][scope] == nil {
+			out[mod][scope] = map[string]string{}
+		}
+		out[mod][scope][key] = value
+	}
+	return out, rows.Err()
+}
+
+// flushModStore applies a batch's mod storage deletions, then its upserts.
+func flushModStore(tx *sql.Tx, b FlushBatch) error {
+	for _, k := range b.ModDel {
+		if _, err := tx.Exec(`DELETE FROM mod_store WHERE wid = ? AND mod = ? AND scope = ? AND key = ?`, k.WID, k.Mod, k.Scope, k.Key); err != nil {
+			return fmt.Errorf("store: flush mod delete: %w", err)
+		}
+	}
+	if len(b.ModSet) == 0 {
+		return nil
+	}
+	up, err := tx.Prepare(`INSERT INTO mod_store (wid, mod, scope, key, value) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(wid, mod, scope, key) DO UPDATE SET value = excluded.value`)
+	if err != nil {
+		return fmt.Errorf("store: flush mod store: %w", err)
+	}
+	defer up.Close()
+	for _, r := range b.ModSet {
+		if _, err := up.Exec(r.WID, r.Mod, r.Scope, r.Key, r.Value); err != nil {
+			return fmt.Errorf("store: flush mod row: %w", err)
 		}
 	}
 	return nil

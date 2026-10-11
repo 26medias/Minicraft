@@ -77,13 +77,14 @@ func (w *World) filterOps(p *Player, ops []proto.Op) (kept []proto.Op, denied []
 				continue
 			}
 			box := proto.KingdomBox(x, y, z, w.row.Height)
-			if p.Bot || w.kingdoms[p.NameKey] != nil || w.kingdomOverlaps(box) {
+			if p.Bot || w.kingdoms[p.NameKey] != nil || w.kingdomOverlaps(box) || w.reservedAgainst(p.NameKey, box) {
 				// 2b. Bots never own one, one per player (counting one made earlier in this batch), no overlap.
 				denied = append(denied, [3]int{x, y, z})
 				continue
 			}
 			// 2c. A new kingdom.
 			nk := &proto.Kingdom{Owner: p.NameKey, Name: p.Name, Skin: p.Skin, X: x, Y: y, Z: z, Box: box, Created: time.Now().UnixMilli()}
+			delete(w.reserved, p.NameKey) // the owner's own placement ends the reserve of his fallen box
 			w.kingdoms[p.NameKey] = nk
 			w.kingdomDirty[p.NameKey] = nk
 			life = append(life, enc(proto.KingdomMsg{T: proto.TKingdom, Kingdom: *nk}))

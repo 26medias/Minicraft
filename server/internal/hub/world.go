@@ -82,6 +82,11 @@ type Player struct {
 	// Tags: the client opted in to geotags (hello.tags), set from the hello at join and on takeover.
 	// Without it no tag frame of any kind is sent to the player.
 	Tags bool
+	// Ver is the client build version from the hello (missing counts as 0). The world switch kicks a player
+	// below proto.MinClientWithMods when a mod turns on.
+	Ver int
+	// upRate limits the player's mod-up frames (modUp).
+	upRate *bucket
 	// VoiceOn: the player streams their microphone; VoiceReady: voice is on in their menu (the last
 	// Vstate they sent; On implies Ready). Both reset by a takeover.
 	VoiceOn, VoiceReady bool
@@ -101,6 +106,8 @@ type JoinResult struct {
 type JoinError struct {
 	Code    int
 	Message string
+	// Min is set with the "outdated" refusal: the lowest client version the world admits.
+	Min int
 }
 
 func (e *JoinError) Error() string { return fmt.Sprintf("join refused: %d %s", e.Code, e.Message) }
@@ -253,6 +260,19 @@ type World struct {
 	kingdoms     map[string]*proto.Kingdom
 	kingdomDirty map[string]*proto.Kingdom
 
+	// mods (mods.go): the enabled names live in an atomic pointer (read by Registry.Join under its own lock),
+	// the live host connections in run()'s map. now is the clock of the budgets, the gap and the reserve.
+	modList  atomic.Pointer[[]string]
+	mods     map[string]*modConn
+	hosts    func() []string
+	now      func() time.Time
+	modOps   *bucket                          // the mod edit budget of the world, in ops
+	modBytes *bucket                          // the `mod` frame rate of the world, in bytes
+	modStore map[string]map[string]*scopeData // mod -> scope -> keys (modstore.go)
+	modDirty map[modKey]struct{}              // keys to write at the next flush
+	reserved map[string]reserve               // fallen treasure boxes kept for their owner (reserve.go)
+	loseAt   map[string]time.Time             // the last accepted mod-lose per owner
+
 	// options
 	onIdle    func()
 	idleDelay time.Duration
@@ -311,11 +331,20 @@ func NewWorld(row store.WorldRow, cells map[store.CellKey]proto.Cell, st PlayerL
 		tagLimits:    DefaultTagLimits,
 		kingdoms:     map[string]*proto.Kingdom{},
 		kingdomDirty: map[string]*proto.Kingdom{},
+		mods:         map[string]*modConn{},
+		reserved:     map[string]reserve{},
+		modStore:     map[string]map[string]*scopeData{},
+		modDirty:     map[modKey]struct{}{},
+		loseAt:       map[string]time.Time{},
+		now:          time.Now,
+		modOps:       newBucket(proto.ModEditOpsPerSec, proto.ModEditOpsPerSec),
+		modBytes:     newBucket(proto.ModFrameBytesPerSec, proto.ModFrameBurstBytes),
 		nextID:       proto.FirstPlayerID,
 		rnd:          rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), uint64(row.WID))),
 		idleDelay:    UnloadDelay,
 		tickers:      true,
 	}
+	w.setModList(nil)
 	for _, o := range opts {
 		o(w)
 	}
@@ -459,6 +488,7 @@ func (w *World) run() {
 			w.flush()
 		case cmd := <-w.inbox:
 			if _, ok := cmd.(cmdStop); ok {
+				w.stopMods()
 				w.final()
 				return
 			}
@@ -474,8 +504,29 @@ func (w *World) handle(cmd any) {
 	case CmdLeave:
 		if p := w.current(c.ID, c.S); p != nil {
 			w.remove(p)
-			w.broadcast(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
+			w.broadcastAll(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
 		}
+	case cmdModJoin:
+		w.modJoin(c)
+	case CmdModEdit:
+		w.modEdit(c)
+	case CmdModUp:
+		w.modUp(c)
+	case CmdModFrame:
+		w.modFrame(c)
+	case CmdModLose:
+		w.modLose(c)
+	case CmdModSet:
+		w.modSet(c)
+	case CmdModHost:
+		w.toHumans(enc(proto.ModHost{T: proto.TModHost, Mod: c.Mod, Up: c.Up}))
+	case cmdHasHost:
+		c.reply <- w.mods[c.mod] != nil
+	case cmdSetMods:
+		w.setMods(c.names)
+		c.reply <- struct{}{}
+	case CmdModLeave:
+		w.modLeave(c)
 	case CmdEdit:
 		w.edit(c)
 	case CmdPos:
@@ -578,6 +629,7 @@ func (w *World) join(c cmdJoin) {
 			p.Bot = c.hello.Bot
 		}
 		p.Tags = c.hello.Tags
+		p.Ver = max(c.hello.Ver, 0)
 		c.reply <- joinReply{res: JoinResult{ID: p.ID, Takeover: true}}
 		return
 	}
@@ -604,6 +656,7 @@ func (w *World) join(c cmdJoin) {
 		Bid:     c.hello.Bid,
 		Bot:     c.hello.Bot,
 		Tags:    c.hello.Tags,
+		Ver:     max(c.hello.Ver, 0),
 		sender:  c.s,
 	}
 	w.nextID++
@@ -620,12 +673,12 @@ func (w *World) join(c cmdJoin) {
 	}
 	delete(w.known, c.key)
 
-	w.broadcast(enc(proto.Join{T: proto.TJoin, ID: p.ID, Name: p.Name, Skin: p.Skin, Bot: p.Bot}), 0)
+	w.broadcastAll(enc(proto.Join{T: proto.TJoin, ID: p.ID, Name: p.Name, Skin: p.Skin, Bot: p.Bot, Key: p.NameKey}), 0)
 	if !w.welcome(p, c.s, spawn, c.pre, tagView{bot: p.Bot, tags: p.Tags}) {
 		c.s.Kick(proto.CloseSlow, "slow")
 		w.known[c.key] = w.rowOf(p)
 		w.leftDirty[c.key] = struct{}{}
-		w.broadcast(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
+		w.broadcastAll(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
 		c.reply <- joinReply{err: &JoinError{Code: proto.CloseSlow, Message: "slow"}}
 		return
 	}
@@ -676,9 +729,9 @@ func (w *World) welcome(p *Player, s Sender, spawn proto.Spawn, pre *preSnapshot
 		// Kingdoms spec §5: always an array (never null), and the receiver's own name key.
 		Kingdoms: w.kingdomList(),
 		YouKey:   p.NameKey,
-		// Spec C §5: always arrays (never null). C1 fills them from the world switch and the host table.
-		Mods:  []string{},
-		Hosts: []string{},
+		// Spec C §5: always arrays (never null).
+		Mods:  w.Mods(),
+		Hosts: w.hostsNow(),
 	})
 	if !s.Send(msg) {
 		return false
@@ -698,7 +751,25 @@ func (w *World) edit(c CmdEdit) {
 	if p == nil {
 		return
 	}
-	if err := proto.ValidateOps(c.Ops, w.row.Height, proto.LegalIDs(nil)); err != nil {
+	// Spec C §4.2: an id of a known pack that this world does not list is denied cell by cell, with no kick (so a
+	// parent who switches the siege off cannot kick a child who is placing a defence). It never reaches
+	// ValidateOps. An id that is neither core nor in a known pack still resyncs below.
+	ops, unlisted := c.Ops, [][3]int(nil)
+	if len(c.Ops) > proto.MaxOpsPerEdit {
+		w.drop(p, proto.CloseResync, "resync")
+		return
+	}
+	for i, o := range c.Ops {
+		if pk, ok := proto.KnownPackOf(o[3]); ok && !w.HasMod(pk.Name) {
+			if unlisted == nil {
+				ops = append([]proto.Op(nil), c.Ops[:i]...)
+			}
+			unlisted = append(unlisted, [3]int{int(o[0]), int(o[1]), int(o[2])})
+		} else if unlisted != nil {
+			ops = append(ops, o)
+		}
+	}
+	if err := proto.ValidateOps(ops, w.row.Height, proto.LegalIDs(w.Mods())); err != nil {
 		// The author's screen is already wrong; it reconnects and resyncs (spec §5).
 		w.drop(p, proto.CloseResync, "resync")
 		return
@@ -706,9 +777,10 @@ func (w *World) edit(c CmdEdit) {
 	// Kingdoms spec §5: each op goes through the kingdom rules, in order. The lifecycle frames go out
 	// first, in op order, so every client knows a kingdom before it sees its treasure cell (and a move
 	// within one batch ends with the new kingdom). An all-denied batch is not sequenced.
-	kept, denied, life := w.filterOps(p, c.Ops)
+	kept, denied, life := w.filterOps(p, ops)
+	denied = append(unlisted, denied...)
 	for _, f := range life {
-		w.broadcast(f, 0)
+		w.broadcastAll(f, 0)
 	}
 	if len(kept) > 0 {
 		w.seq++
@@ -717,7 +789,7 @@ func (w *World) edit(c CmdEdit) {
 			w.cells[k] = proto.Cell{X: o[0], Y: o[1], Z: o[2], ID: o[3], Fluid: o[4], Color: o[5]}
 			w.dirty[k] = struct{}{}
 		}
-		w.broadcast(enc(proto.EditOut{T: proto.TEdit, Seq: w.seq, By: p.ID, Cid: c.Cid, Ops: kept}), 0)
+		w.broadcastAll(enc(proto.EditOut{T: proto.TEdit, Seq: w.seq, By: p.ID, Cid: c.Cid, Ops: kept}), 0)
 	}
 	// A deny goes to the sender only and never closes the connection (a full queue still kicks 4002).
 	if len(denied) > 0 && w.players[p.ID] == p && !p.sender.Send(enc(proto.Deny{T: proto.TDeny, Cid: c.Cid, Cells: denied})) {
@@ -771,12 +843,13 @@ func (w *World) drop(p *Player, code int, reason string) {
 	p.sender.Send(enc(proto.ErrorMsg{T: proto.TError, Code: code, Message: reason}))
 	p.sender.Kick(code, reason)
 	w.remove(p)
-	w.broadcast(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
+	w.broadcastAll(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
 }
 
 // remove unsubscribes a player and persists its last pose and extras (as dirty).
 func (w *World) remove(p *Player) {
 	delete(w.players, p.ID)
+	delete(w.reserved, p.NameKey) // the reserve of a fallen treasure ends with the owner's leave
 	delete(w.byName, p.NameKey)
 	w.known[p.NameKey] = w.rowOf(p)
 	w.leftDirty[p.NameKey] = struct{}{}
@@ -820,6 +893,11 @@ func (w *World) stopIdle() {
 
 func (w *World) tick() {
 	w.ticks++
+	w.tickPlayers()
+	w.tickMods()
+}
+
+func (w *World) tickPlayers() {
 	if len(w.players) >= 2 {
 		poses := make([][6]float64, 0, len(w.players))
 		for _, p := range w.players {
@@ -872,7 +950,7 @@ func (w *World) batch() (store.FlushBatch, bool) {
 	for k := range w.leftDirty {
 		players = append(players, w.known[k])
 	}
-	if len(w.dirty) == 0 && len(players) == 0 && len(w.tagDirty) == 0 && len(w.kingdomDirty) == 0 && w.seq == w.flushedSeq {
+	if len(w.dirty) == 0 && len(players) == 0 && len(w.tagDirty) == 0 && len(w.kingdomDirty) == 0 && len(w.modDirty) == 0 && w.seq == w.flushedSeq {
 		return store.FlushBatch{}, false
 	}
 	cells := make([]proto.Cell, 0, len(w.dirty))
@@ -889,8 +967,9 @@ func (w *World) batch() (store.FlushBatch, bool) {
 		}
 	}
 	kingdoms, kingdomDel := w.kingdomFlush()
+	modSet, modDel := w.modFlush()
 	return store.FlushBatch{WID: w.row.WID, LastSeq: w.seq, Cells: cells, Players: players, Tags: tags, TagDel: tagDel,
-		Kingdoms: kingdoms, KingdomDel: kingdomDel}, true
+		Kingdoms: kingdoms, KingdomDel: kingdomDel, ModSet: modSet, ModDel: modDel}, true
 }
 
 func (w *World) flushed(b store.FlushBatch) {
@@ -898,6 +977,7 @@ func (w *World) flushed(b store.FlushBatch) {
 	w.leftDirty = map[string]struct{}{}
 	w.tagDirty = map[int64]bool{}
 	w.kingdomDirty = map[string]*proto.Kingdom{}
+	w.modDirty = map[modKey]struct{}{}
 	for _, p := range w.players {
 		p.dirty = false
 	}
@@ -957,7 +1037,7 @@ func (w *World) infos(except int) []proto.PlayerInfo {
 	out := make([]proto.PlayerInfo, 0, len(w.players))
 	for id, p := range w.players {
 		if id != except {
-			out = append(out, proto.PlayerInfo{ID: p.ID, Name: p.Name, Skin: p.Skin, X: p.X, Y: p.Y, Z: p.Z, Yaw: p.Yaw, Pitch: p.Pitch, HasPos: p.HasPos, Bot: p.Bot, Voice: p.VoiceOn, VoiceReady: p.VoiceReady})
+			out = append(out, proto.PlayerInfo{ID: p.ID, Name: p.Name, Skin: p.Skin, X: p.X, Y: p.Y, Z: p.Z, Yaw: p.Yaw, Pitch: p.Pitch, HasPos: p.HasPos, Bot: p.Bot, Voice: p.VoiceOn, VoiceReady: p.VoiceReady, Key: p.NameKey})
 		}
 	}
 	return out

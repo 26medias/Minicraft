@@ -56,6 +56,19 @@ func TestModEditFilter(t *testing.T) {
 	}
 }
 
+// A pack block is no liquid and no lamp, and the browser's own write of one carries fluid 0 and colour 0. A host op that names a flow
+// or a colour on a pack to pack write keeps its id and loses both.
+func TestModEditFilterClearsFluidAndColour(t *testing.T) {
+	cells := map[store.CellKey]proto.Cell{key(10, 70, 10): {X: 10, Y: 70, Z: 10, ID: 1108}, key(11, 70, 10): {X: 11, Y: 70, Z: 10, ID: 1108}}
+	kept, denied := ModEditFilter(cells, siegePack, []proto.Op{{10, 70, 10, 1112, 0x85, 0x1ff8a00}, {11, 70, 10, 1109, 0x80, 0}})
+	if len(denied) != 0 || len(kept) != 2 {
+		t.Fatalf("kept %v denied %v, want both kept", kept, denied)
+	}
+	if kept[0] != (proto.Op{10, 70, 10, 1112, 0, 0}) || kept[1] != (proto.Op{11, 70, 10, 1109, 0, 0}) {
+		t.Fatalf("kept ops = %v, want the same ids with fluid 0 and colour 0", kept)
+	}
+}
+
 func TestBucket(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	b := newBucket(4, 8) // 4 a second, burst 8

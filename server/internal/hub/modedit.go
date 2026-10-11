@@ -47,7 +47,7 @@ func (b *bucket) take(now time.Time, n float64) bool {
 // ModEditFilter applies the mod edit rule (spec C §4.2, C5) to a batch. The cell's current id comes from cells
 // (a cell that is not there is air: an unedited cell is not a pack block). An op is kept only when the old id and
 // the new id both lie in the pack's [Lo, Hi]; any other op is denied. A later op of the batch sees the earlier
-// ones. cells is not changed: the caller applies the kept ops.
+// ones. A kept op leaves with fluid 0 and colour 0 (a pack block is no liquid and no lamp). cells is not changed: the caller applies the kept ops.
 func ModEditFilter(cells map[store.CellKey]proto.Cell, pack proto.ModPack, ops []proto.Op) (kept []proto.Op, denied [][3]int) {
 	inPack := func(id int32) bool { return id >= pack.Lo && id <= pack.Hi }
 	var over map[store.CellKey]int32 // ids written earlier in this batch
@@ -66,6 +66,9 @@ func ModEditFilter(cells map[store.CellKey]proto.Cell, pack proto.ModPack, ops [
 			over = map[store.CellKey]int32{}
 		}
 		over[k] = o[3]
+		// A pack block is no liquid and no lamp, and the browser's own write of one carries neither: fluid and colour are 0 whatever the
+		// host sent. (Spec C §4.2: the host picks ids; it does not pick flow state or light colour.)
+		o[4], o[5] = 0, 0
 		kept = append(kept, o)
 	}
 	return kept, denied

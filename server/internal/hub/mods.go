@@ -281,6 +281,14 @@ func (w *World) setMods(names []string) {
 	msg := enc(proto.Mods{T: proto.TMods, Mods: now})
 	w.toHumans(msg)
 	w.toMods(msg)
+	// A human who is online joined with hosts: [] (the world listed no mod then). A host that is seen for a while sends no flip, so
+	// the switch-on tells him itself.
+	seen := w.hostsNow()
+	for _, n := range now {
+		if !slices.Contains(before, n) && slices.Contains(seen, n) {
+			w.toHumans(enc(proto.ModHost{T: proto.TModHost, Mod: n, Up: true}))
+		}
+	}
 	for _, n := range turnedOff {
 		if m := w.mods[n]; m != nil {
 			w.dropMod(m, proto.CloseModOff, "mod_off") // sends mod-reset

@@ -47,6 +47,31 @@ func TestHostSeen(t *testing.T) {
 	}
 }
 
+// A human who is online when a parent turns the world switch on joined with hosts: [] (the world listed no mod, so no host was
+// "enabled" for it). The host has been seen for a long time, so no flip comes. The switch-on itself must tell him: mod-host up:true.
+func TestHostSeenWhenTheSwitchTurnsOn(t *testing.T) {
+	h := newHarnessCfg(t, config.Config{ModToken: testModToken})
+	clk := newFakeClock()
+	h.srv.reg.setClock(clk.Now)
+	w := h.world("seen-on")
+	human, wel := h.joinHuman(w, "Noah") // the switch is off
+	if len(wel.Hosts) != 0 {
+		t.Fatalf("hosts = %v, want []", wel.Hosts)
+	}
+	h.getModWorlds(testModToken) // the host is seen (it polls)
+	h.srv.reg.tickHosts()
+	if m, ok := human.next(300 * time.Millisecond); ok && m.t == proto.TModHost {
+		t.Fatalf("the world lists no mod, so no mod-host is due: %s", m.data)
+	}
+	if code := h.putMods(w.UUID, true); code != 200 {
+		t.Fatalf("PUT on: %d", code)
+	}
+	human.until(proto.TMods, 3*time.Second, nil)
+	if m := human.until(proto.TModHost, 3*time.Second, nil); !bytes.Contains(m.data, []byte(`"up":true`)) || !bytes.Contains(m.data, []byte(`"mod":"siege"`)) {
+		t.Fatalf("the switch-on must send mod-host up:true for a host that is seen, got %s", m.data)
+	}
+}
+
 // A connected host stays seen with no poll at all (a host that is connected does not poll), and its 15 s start
 // when the connection ends.
 func TestHostSeenWhileConnected(t *testing.T) {

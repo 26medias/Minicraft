@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax. Each task fixes its files, its exact interfaces, its red-first tests and its commit. The implementer writes the code (TDD: show the test red, then green).
 
-**Plan version:** v2 (2026-10-10). It argues from spec C v3 (gate 2 findings folded in). v1 was commit 7cedbe6. Gate 2 (rigour, engine, boundary, consumer) is done; this version folds all its findings. A repair pass is a first draft: it gets its own review before wave 0.
+**Plan version:** v2.1 (2026-10-10). It argues from spec C v3.1. v1 was commit 7cedbe6; v2 folded the gate 2 findings (commit 2e15059); v2.1 folds the five blockers and the Major and Minor items of the re-gate (table at the end of the self-review). Gate 2 (rigour, engine, boundary, consumer) is done; this version folds all its findings. A repair pass is a first draft: it gets its own review before wave 0.
 
 **Goal:** Two players in one private multiplayer world each play the Treasure Siege. Each player has a Treasure Block, their own waves, research and HUD. A friend's defences shoot at every mob.
 
@@ -10,7 +10,7 @@
 
 **Tech stack:** TypeScript (Vite, vitest, Node 22 or newer for the host), Go 1.25 with SQLite (`modernc.org/sqlite`) and `coder/websocket`, Playwright for e2e (headless, muted).
 
-**Spec:** `docs/superpowers/specs/2026-10-10-siege-multiplayer-design.md` (v3). Parents: `2026-10-09-siege-overview-design.md`, `2026-10-09-mod-system-design.md`, `2026-10-10-siege-mod-design.md`. Plan B (style and gate model): `docs/superpowers/plans/2026-10-10-siege-mod.md`. Section numbers (§) are spec C's unless a task says otherwise.
+**Spec:** `docs/superpowers/specs/2026-10-10-siege-multiplayer-design.md` (v3.1). Parents: `2026-10-09-siege-overview-design.md`, `2026-10-09-mod-system-design.md`, `2026-10-10-siege-mod-design.md`. Plan B (style and gate model): `docs/superpowers/plans/2026-10-10-siege-mod.md`. Section numbers (§) are spec C's unless a task says otherwise.
 
 ## Global Constraints
 
@@ -26,7 +26,7 @@ Every task includes these. The values are copied from the spec.
 - Rules code (`mods/siege/**`) imports only `src/mods/{types,tiles}` and type-only `src/data/*`. It has no clock (spec B13).
 - One edit path (C38): `NodePort` writes the local world inside `withKind('mod')`, `MpSync` sends the `edit` frames. No code builds a second `edit` frame.
 - Strings a child can read: one lint, `lintKidString` in `src/ui/kid-strings.ts` (at most 12 words per sentence, the ban list). Every owner of a new string calls it.
-- The owner palette is fixed: Orange `#ff8a00`, Blue `#1e90ff`, Pink `#ff2fd0`, Yellow `#ffe000`, by roster order.
+- The owner palette is fixed: Orange `#ff8a00`, Blue `#3a5bff`, Pink `#ff2fd0`, Cyan `#00e5ff`, by roster order.
 
 **Safety (R6, and the project rules)**
 - Never touch `noah.leap-forward.ca`, `minicraft-server.leap-forward.ca`, `bots/.env.live`, `~/minicraft-mp` (not even to read `mod-token` or `token`), or any `minicraft-*` systemd unit. Never run `./deploy.sh`. No push, no deploy. Merges happen only between local slice branches and `mobs`. **Only Julien merges into `staging` or deploys.** A and B are released from the local tag `siege-ab-21bdf8f`, never from the moving `mobs` tip.
@@ -169,21 +169,37 @@ A slice that needs a change in a frozen file stops and writes the request in `/t
 
 ### Wave gate
 
-The coordinator runs the gate, never a slice agent. It keeps the assembled script in `/tmp/claude-1000/wave-gate-c.sh` (not in the repository). The call is `bash /tmp/claude-1000/wave-gate-c.sh <worktree> <logfile> [--need modhost,smoke,mp-e2e]`. The script writes the log and ends with a verdict line (`=== VERDICT: PASS` or `FAIL (n items)`) and exits non-zero on any `--- exit [1-9]`. An optional item runs when its file exists; `--need` makes a missing file a failure. `e2e:mp` listens on port 18080 (its own server): run one gate at a time.
+The coordinator runs the gate, never a slice agent. It keeps the assembled script in `/tmp/claude-1000/wave-gate-c.sh` (not in the repository). The call is `bash /tmp/claude-1000/wave-gate-c.sh <worktree> <absolute-logfile> [--need modhost,smoke,mp-e2e]`. The script checks its arguments: a missing argument, a relative log path (it would land in the worktree), `--need=modhost`, or an unknown `--need` key prints a usage line or an error and exits 2. The script writes the log and ends with a verdict line (`=== VERDICT: PASS` or `FAIL (n items)`) and exits non-zero on any `--- exit [1-9]`. An optional item runs when its file exists; `--need` makes a missing file a failure. `e2e:mp` listens on port 18080 (its own server): run one gate at a time.
 
 ```bash
 #!/usr/bin/env bash
-# Wave gate for plan C. Usage: wave-gate-c.sh <worktree> <logfile> [--need a,b,c]   or   wave-gate-c.sh --self-test
+# Wave gate for plan C. Usage: wave-gate-c.sh <worktree> <absolute-logfile> [--need a,b,c]   or   wave-gate-c.sh --self-test
+usage() { echo "usage: wave-gate-c.sh <worktree> <absolute-logfile> [--need modhost,smoke,mp-e2e]   |   wave-gate-c.sh --self-test" >&2; exit 2; }
 if [ "${1:-}" = "--self-test" ]; then
 	t="$(mktemp -d)"
 	GATE_FAKE=ok  bash "$0" "$t" "$t/ok.log"  >/dev/null 2>&1; a=$?
 	GATE_FAKE=bad bash "$0" "$t" "$t/bad.log" >/dev/null 2>&1; b=$?
-	if [ "$a" = 0 ] && [ "$b" != 0 ] && grep -q 'VERDICT: FAIL' "$t/bad.log"; then echo "self-test ok"; exit 0; fi
-	echo "self-test FAILED (ok run exit $a, bad run exit $b)" >&2; exit 1
+	GATE_FAKE=ok  bash "$0" "$t" "$t/x.log" --need nonsense >/dev/null 2>&1; c=$?   # an unknown key is an error
+	GATE_FAKE=ok  bash "$0" "$t" "$t/y.log" --need=modhost  >/dev/null 2>&1; d=$?   # the = form is an error, not silently ignored
+	GATE_FAKE=ok  bash "$0" "$t" "relative.log"             >/dev/null 2>&1; e=$?   # a relative log path is an error
+	bash "$0" >/dev/null 2>&1; f=$?                                                    # no arguments: usage
+	if [ "$a" = 0 ] && [ "$b" = 1 ] && grep -q 'VERDICT: FAIL' "$t/bad.log" && [ "$c" = 2 ] && [ "$d" = 2 ] && [ "$e" = 2 ] && [ "$f" = 2 ]; then echo "self-test ok"; exit 0; fi
+	echo "self-test FAILED (ok=$a bad=$b nonsense-key=$c need-equals=$d relative-log=$e no-args=$f)" >&2; exit 1
 fi
+[ $# -ge 2 ] || usage
+[ -d "$1" ] || usage
+case "$2" in /*) ;; *) usage ;; esac
+NEED=""
+if [ $# -gt 2 ]; then
+	[ $# -eq 4 ] && [ "$3" = "--need" ] || usage
+	NEED="$4"
+fi
+for k in ${NEED//,/ }; do
+	case "$k" in modhost|smoke|mp-e2e) ;; *) echo "unknown --need key: $k" >&2; exit 2 ;; esac
+done
+NEED=",$NEED,"
 cd "$1" || exit 2
 L="$2"; : > "$L"
-NEED=",${4:-},"
 run() { local label="$1"; shift; echo "=== $label" >> "$L"; "$@" >> "$L" 2>&1; echo "--- exit $?" >> "$L"; }
 optional() {   # optional <key> <file> <label> <command...>: runs when the file exists, else notes it (a failure if the key is in --need)
 	local key="$1" file="$2" label="$3"; shift 3
@@ -221,7 +237,7 @@ run "8 atlas" npm run build-atlas
 verdict
 ```
 
-Task P0 step 3 runs `bash /tmp/claude-1000/wave-gate-c.sh --self-test`: it runs the script with a fake passing item (exit 0 expected) and a fake failing item (non-zero and a `VERDICT: FAIL` line expected). A script that masks a failure goes red here.
+Task P0 step 3 runs `bash /tmp/claude-1000/wave-gate-c.sh --self-test`: it runs the script with a fake passing item (exit 0 expected), a fake failing item (exit 1 and a `VERDICT: FAIL` line expected), an unknown `--need` key, `--need=modhost`, a relative log path and no arguments (each exit 2 expected). A script that masks a failure, or that ignores an argument error, goes red here.
 
 | Gate | After | Items | `--need` |
 |---|---|---|---|
@@ -284,7 +300,7 @@ Create (C) or modify (M). Each row equals the union of the `Files:` lines of the
 | **C2b** (`mobs-c2b`) | M `mods/siege/rules/*.ts` and their tests, `mods/siege/tuning.ts`, `mods/siege/tuning.test.ts`, `mods/siege/strings.test.ts`; C `mods/siege/siege.mp.sim.test.ts` |
 | **C3a** (`mobs-c3a`) | C `src/mods/{mp-link,mp-text,mp-away}.ts`, `src/mods/{mp-link,mp-link.perf,mp-text,mp-away,mp-wiring}.test.ts`, `src/engine/render/tint.test.ts`; M `src/engine/render/mob-renderer.ts` (+ test), `src/net/catalog-filter.ts` (+ test), `src/mods/registry.ts` (+ test), `src/net/mp-sync.ts` (+ test), `src/main.ts`, `src/ui/inventory.ts` (+ test). It does not edit `mp-client.ts` or `mod-drawing.ts`. |
 | **C4a** (`mobs-c4a`) | C `scripts/modhost-smoke.ts`, `scripts/lib/mp-harness.ts`, `src/mods/mp-harness.test.ts`, `packages/minicraft-bot/test/{roundtrip,node-host.sim,restart.siege}.test.ts`; M root `package.json` (`smoke:modhost`) |
-| **C3b** (`mobs-c3b`) | M `src/ui/{pause-menu,menu,mods-panel}.ts` (+ tests), `src/net/mp-api.ts` (+ test), `src/game/treasure-grant.ts` (+ test), `src/game/solo-treasure.test.ts`, `src/mods/mp-text.ts`, `src/main.ts`; C `src/ui/mp-mods-menu.test.ts`, `src/game/mp-treasure.test.ts` |
+| **C3b** (`mobs-c3b`) | M `src/ui/{pause-menu,menu,mods-panel}.ts` (+ tests), C `src/ui/menu.test.ts`, `src/net/mp-api.ts` (+ test), `src/game/treasure-grant.ts` (+ test), `src/game/solo-treasure.test.ts`, `src/mods/mp-text.ts`, `src/main.ts`; C `src/ui/mp-mods-menu.test.ts`, `src/game/mp-treasure.test.ts` |
 | **C4b** (`mobs-c4b`) | C `scripts/siege-mp-e2e.ts`; M `scripts/lib/mp-harness.ts`, root `package.json` (`e2e:siege-mp`) |
 | **C5** (`mobs-c5`) | M `docs/{mods,siege,multiplayer,kingdoms,bots}.md`, `docs/protocol.md` (rollout appendix only), `server/README.md`, project `CLAUDE.md`, `scripts/check-dist.ts`, `src/mods/dist-check.test.ts`; C `server/scripts/siege-mp-rollout.sh`, `src/mods/rollout-script.test.ts`, `src/mods/unit-names.test.ts` |
 | P0 and W1.M | none in the repository. The gate script is `/tmp/claude-1000/wave-gate-c.sh`. |
@@ -339,7 +355,7 @@ The coordinator checks every branch with `git diff --name-only mobs...<branch>` 
 | `protocol-docs.test.ts` | `docs/protocol.md` tables (frames, events, close codes) match Go and TS | a frame or field only in one place |
 | Go `TestGoldenMessages`, `TestMessageFieldNames`, `TestWireFields` | field names; `mods`/`hosts` are `[]`, never null | a field with no json tag |
 | `mod-wire.test.ts` | every event round-trips; strict decode; byte pins; rounding | a decoder that accepts NaN; 6 decimals; no 512 cap |
-| `mod-bandwidth.test.ts` | an active scene at 10 KB/s or less; an idle scene at 1 KB/s or less; the committed fixture equals the recomputed one; importing the generator writes nothing | a fixture file edited by hand; a generator with no main guard; an idle scene that sends every tick |
+| `mod-bandwidth.test.ts` | an active scene at 10 KB/s or less (broadcast frames plus one client's per-player frames); an idle scene with at most one busy tick per 10 ticks (plus the start) and 1 KB/s or less; the committed fixture equals the recomputed one; importing the generator writes nothing | a fixture file edited by hand; a generator with no main guard; an idle scene that sends every tick |
 | Go `TestValidateOpsLegal` | a pack id is legal only when the world lists the pack | a predicate that is `id <= 65535` |
 | Go `TestModsGen` | `mods_gen.go` equals the range in `mods/siege/pack.ts` | a range changed in Go only |
 | `gen-server-catalog.test.ts` | `--check` fails on a changed pack range or `BedrockID` | a range changed in TS only |
@@ -357,7 +373,7 @@ The coordinator checks every branch with `git diff --name-only mobs...<branch>` 
 | MC0a-6 | `mods_gen.go` range 1100-1298 | Go `TestModsGen` (and the TS `--check`) |
 | MC0a-7 | `BedrockID` set to 34 in `catalog_gen.go` | `gen-server-catalog.test.ts` |
 | MC0a-8 | remove the main guard from `gen-mod-bandwidth.ts` | `mod-bandwidth.test.ts` (import writes the file) |
-| MC0a-9 | the idle scene sends a line every tick | `mod-bandwidth.test.ts` idle case |
+| MC0a-9 | the idle scene sends its countdown line every tick | `mod-bandwidth.test.ts` idle case: 100 busy ticks against a limit of 11. The byte bound alone does not catch it (about 928 B/s against the 1,000 limit; the correct scene sends about 110 B/s), so the tick count is the assertion that goes red. |
 | MC0a-10 | `Welcome.mods` made required in `protocol.ts` | `npm run typecheck` (the no-`mods` literal) |
 
 ---
@@ -591,7 +607,7 @@ describe('mod-wire', () => {
 
 - [ ] **Step 2: Run red.** `npx vitest run src/net/mod-wire.test.ts` → FAIL (module missing).
 - [ ] **Step 3: Write `mod-wire.ts`.** The decoder validates each tuple by code: arity, `typeof x === 'number' && Number.isFinite(x)`, string length cut to `maxString` (`to` text to 120, `fk` prefix and keys to 64), `hl`/`hb` row names by the HUD row pattern `^[A-Za-z0-9_-]{1,24}$`, colours by `^#[0-9a-fA-F]{6}$` (else `null` or the code is skipped), `how` is 0 or 1, cells at most 4,096 and each an integer triple. `splitEvents` groups before 60,000 bytes; spec §5 says one frame per tick, and a split only happens for a very large crack group.
-- [ ] **Step 4: Write the fixture generator and the bandwidth test.** `scripts/gen-mod-bandwidth.ts` exports `buildScene()` and `buildIdleScene()`, uses a fixed integer seed (no `Math.random`), and runs its file-writing code only behind a main guard: `if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) { ... }`. Importing it writes nothing. The active scene: 100 ticks (10 s), 20 mobs on a straight walk, 6 of them frozen after tick 20 (a frozen mob sends no event: the scene calls the same `DrawnState`-style rule "unchanged rounded pose, no `mm`", written inline here because `DrawnState` comes later; C2a.3 and C2a.4 test the production rule), 10 shots a second (`fs`), an `mh`/`mr`/`sd` every 5 ticks, a `hl`/`hb` pair to one player every 10 ticks. The idle scene: a `hl` countdown line once a second (every 10th tick) and static `mk` markers sent once at the start.
+- [ ] **Step 4: Write the fixture generator and the bandwidth test.** `scripts/gen-mod-bandwidth.ts` exports `buildScene()` and `buildIdleScene()`, uses a fixed integer seed (no `Math.random`), and runs its file-writing code only behind a main guard: `if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) { ... }`. Importing it writes nothing. The active scene: 100 ticks (10 s), 20 mobs on a straight walk, 6 of them frozen after tick 20 (a frozen mob sends no event: the scene calls the same `DrawnState`-style rule "unchanged rounded pose, no `mm`", written inline here because `DrawnState` comes later; C2a.3 and C2a.4 test the production rule), 10 shots a second (`fs`), an `mh`/`mr`/`sd` every 5 ticks, a `hl`/`hb` pair to one player every 10 ticks. The idle scene: a `hl` countdown line to **one player** once a second (every 10th tick, in `perPlayer`, because `hl` is a per-player code) and static `mk` markers sent once at the start (in `broadcast`). Both scenes return `ticks: { n: number; broadcast: ModEvent[]; perPlayer: Map<number, ModEvent[]> }[]`; the active scene also sends `hl`/`hb` to player 2 and different rows to player 3, so that one client's count holds only its own rows.
 
 ```ts
 // src/net/mod-bandwidth.test.ts
@@ -601,8 +617,14 @@ import { buildScene, buildIdleScene } from '../../scripts/gen-mod-bandwidth';
 import { encodeFrames } from './mod-wire';
 
 const FILE = 'src/net/testdata/mod-bandwidth.ndjson';
+const CLIENT = 2;   // one human; the scene sends other rows to player 3, which this client does not receive
+/** Bytes per second that ONE client receives: the broadcast frames plus its own per-player frames (`hl` is per-player). */
 const bytesPerSecond = (scene: ReturnType<typeof buildScene>) =>
-	scene.ticks.flatMap((t) => encodeFrames('siege', t.n, t.broadcast)).reduce((s, f) => s + f.length, 0) / (scene.ticks.length / 10);
+	scene.ticks
+		.flatMap((t) => [...encodeFrames('siege', t.n, t.broadcast), ...encodeFrames('siege', t.n, t.perPlayer.get(CLIENT) ?? [], CLIENT)])
+		.reduce((s, f) => s + f.length, 0) / (scene.ticks.length / 10);
+/** Ticks in which this client gets any frame. */
+const busyTicks = (scene: ReturnType<typeof buildScene>) => scene.ticks.filter((t) => t.broadcast.length > 0 || (t.perPlayer.get(CLIENT) ?? []).length > 0).length;
 
 describe('mod bandwidth (spec §12)', () => {
 	it('importing the generator writes nothing (the fixture keeps its mtime)', () => {
@@ -615,10 +637,11 @@ describe('mod bandwidth (spec §12)', () => {
 	it('20 mobs with 6 frozen and 10 shots a second stay at 10 KB/s or less per client', () => {
 		expect(bytesPerSecond(buildScene())).toBeLessThanOrEqual(10_000);
 	});
-	it('an idle siege (a countdown line, static markers) stays at 1 KB/s or less', () => {
+	it('an idle siege (a countdown line once a second, static markers) sends at most one busy tick per 10 ticks plus the start, and stays at 1 KB/s or less', () => {
 		const idle = buildIdleScene();
-		expect(idle.ticks.some((t) => t.broadcast.length > 0)).toBe(true);   // the scene is not empty
-		expect(bytesPerSecond(idle)).toBeLessThanOrEqual(1_000);
+		expect(busyTicks(idle)).toBeGreaterThan(0);                                        // the scene is not empty
+		expect(busyTicks(idle)).toBeLessThanOrEqual(Math.ceil(idle.ticks.length / 10) + 1);   // 11 for 100 ticks; a line every tick makes 100
+		expect(bytesPerSecond(idle)).toBeLessThanOrEqual(1_000);                           // about 110 B/s here. A line every tick is about 928 B/s: under the bound, so the tick count above is the check that catches it.
 	});
 });
 ```
@@ -779,7 +802,7 @@ export const KID_BANNED: readonly string[];            // ['ammo','mod','mods','
 export const KID_MAX_WORDS = 12;
 export function lintKidString(s: string): string[];    // problems: a sentence over 12 words, or a banned word. The body is the `lint` of strings.test.ts, moved.
 // palette.ts
-export const OWNER_PALETTE: readonly { name: string; hex: string }[];   // Orange #ff8a00, Blue #1e90ff, Pink #ff2fd0, Yellow #ffe000
+export const OWNER_PALETTE: readonly { name: string; hex: string }[];   // Orange #ff8a00, Blue #3a5bff, Pink #ff2fd0, Cyan #00e5ff
 export function colorForRosterIndex(i: number): string;                 // hex; wraps; a negative index is safe
 // infer-kind.ts
 export function inferKind(oldId: number, newId: number): EditKind;
@@ -790,6 +813,12 @@ export function inferKind(oldId: number, newId: number): EditKind;
 - [ ] **Step 1: Write the failing tests.** `kid-strings.test.ts` holds the lint cases that `strings.test.ts` has today (13-word sentence caught, 12 passes, each banned word caught in upper case, a banned word inside a longer word such as "model" passes). `palette.test.ts`:
 
 ```ts
+// import siege from '../../mods/siege/pack';   (the test file imports the pack to read the mob colours)
+it('no palette colour is near a siege mob colour (the beetle spot 0xffe23a, the zombie, the runner, the gate beam)', () => {
+	const near = (hex: string, rgb: number) => Math.hypot(parseInt(hex.slice(1, 3), 16) - (rgb >> 16), parseInt(hex.slice(3, 5), 16) - ((rgb >> 8) & 255), parseInt(hex.slice(5, 7), 16) - (rgb & 255)) < 90;
+	const mobColours = siege.mobModels.flatMap((m) => m.boxes.flatMap((b) => [b.color, ...(b.accent !== undefined ? [b.accent] : []), ...(b.marks ?? []).map((k) => k.color)]));
+	for (const c of OWNER_PALETTE) for (const rgb of mobColours) expect(near(c.hex, rgb), `${c.name} is near ${rgb.toString(16)}`).toBe(false);
+});
 it('the first four colours are distinct bright hex values and the fifth wraps to the first', () => {
 	const hexes = [0, 1, 2, 3].map(colorForRosterIndex);
 	expect(new Set(hexes).size).toBe(4);
@@ -1015,7 +1044,7 @@ describe('roster on the fake multi host', () => {
 ```ts
 // loopback.ts: the seam between NodePort and the network. ONE edit path (C38): there is no raw `edit(ops)`.
 export interface ModLink {
-	flushEdits(): void;                                                 // sends what the world recorded since the last call, as `edit` frames of at most 2,000 ops. In ModClient this is MpSync's flush; the writes got there through world.onLocalWrite when NodePort wrote inside withKind('mod').
+	flushEdits(): void;                                                 // sends what the world recorded since the last call, as `edit` frames of at most 2,000 ops. In ModClient this is `MpSync.flushFrame()` (not `MpSync.flush()`, which sends the extras); the writes got there through world.onLocalWrite when NodePort wrote inside withKind('mod').
 	mod(n: number, ev: unknown[], to?: number): void;                   // one `mod` frame
 	set(scope: string, key: string, value: unknown): void;              // `mod-set`; the link allocates the rid
 	lose(owner: string, cells: Array<[number, number, number]>, note: string | undefined, onAck: (r: { ok: boolean; err?: string }) => void): void;   // `mod-lose`
@@ -1115,7 +1144,7 @@ func (h *harness) packOps(from, n int, newID int32) []proto.Op  { /* ops on seed
 | MC1-6 | `mod` frames sent to bots | `TestModRelayScope` |
 | MC1-7 | over-rate frame dropped, not closed | `TestModOverRate` |
 | MC1-8 | `hosts` computed from the connection only | `TestHostSeen` |
-| MC1-9 | `mod-lose` accepts a cell with y = 0 | `TestModLose` |
+| MC1-9 | `mod-lose` accepts a cell with y = 0 | `TestModLose` (the low-treasure row) |
 | MC1-10 | `kingdom-gone` sent after the first `edit` | `TestModLose` (frame order) |
 | MC1-11 | no reserve map | `TestModReserve` |
 | MC1-12 | the store flush skips `mod_store` | `TestModStore` |
@@ -1426,32 +1455,44 @@ func TestModEditBudget(t *testing.T) {
 	h.joinHuman(w, "Noah")
 	host := h.dialMod()
 	host.join(modHello(w.UUID, "host"))
-	send := func(from, n int) proto.Deny {
+	hasCid := func(m msg, cid int64) bool { return bytes.Contains(m.data, []byte(fmt.Sprintf(`"cid":%d,`, cid))) }
+	// batch sends n ops and reads EVERY frame of that cid for 700 ms: the echo (kept ops) and the deny (denied ops).
+	// The order of the two frames is not pinned (World.edit sends the echo first today); reading by cid works for both orders and
+	// never takes a frame that belongs to an earlier batch.
+	batch := func(from, n int) (kept, denied int) {
 		cid := h.nextCid()
 		host.send(proto.Edit{T: proto.TEdit, Cid: cid, Ops: h.packOps(from, n, 1109)})
-		select {
-		case m := <-host.msgs:
-			if m.t == proto.TDeny {
-				var d proto.Deny
-				json.Unmarshal(m.data, &d)
-				return d
+		for deadline := time.After(700 * time.Millisecond); ; {
+			select {
+			case m := <-host.msgs:
+				switch {
+				case m.t == proto.TEdit && hasCid(m, cid):
+					var e proto.EditOut
+					json.Unmarshal(m.data, &e)
+					kept = len(e.Ops)
+				case m.t == proto.TDeny && hasCid(m, cid):
+					var d proto.Deny
+					json.Unmarshal(m.data, &d)
+					denied = len(d.Cells)
+				}
+				continue
+			case <-deadline:
 			}
-		case <-time.After(500 * time.Millisecond):
+			return
 		}
-		return proto.Deny{}
 	}
-	if d := send(0, 2000); len(d.Cells) != 0 {
-		t.Fatal("first 2,000 ops must be kept")
+	if k, d := batch(0, 2000); k != 2000 || d != 0 {
+		t.Fatalf("first 2,000 ops: kept %d denied %d, want 2000 and 0 (a kept batch gets no deny)", k, d)
 	}
-	if d := send(2000, 2000); len(d.Cells) != 0 {
-		t.Fatal("second 2,000 ops must be kept")
+	if k, d := batch(2000, 2000); k != 2000 || d != 0 {
+		t.Fatalf("second 2,000 ops: kept %d denied %d, want 2000 and 0", k, d)
 	}
-	if d := send(4000, 97); len(d.Cells) != 1 {
-		t.Fatalf("the 4,097th op of one second must be denied, got %d denied", len(d.Cells))
+	if k, d := batch(4000, 97); k != 96 || d != 1 {
+		t.Fatalf("the 4,097th op of one second: kept %d denied %d, want 96 and 1", k, d)
 	}
 	clk.Advance(time.Second)
-	if d := send(4096, 1); len(d.Cells) != 0 {
-		t.Fatal("the budget must be back the next second")
+	if k, d := batch(4096, 1); k != 1 || d != 0 {
+		t.Fatalf("the next second: kept %d denied %d, want 1 and 0 (the budget is back)", k, d)
 	}
 	host.send(proto.Edit{T: proto.TEdit, Cid: h.nextCid(), Ops: h.packOps(0, 2001, 1109)})
 	if code := host.closeCode(5 * time.Second); code != proto.CloseResync {
@@ -1696,14 +1737,14 @@ func TestModLose(t *testing.T) {
 			t.Errorf("%s: ack = %s, want err %s", c.name, a.data, c.err)
 		}
 	}
-	clk.Advance(5 * time.Second) // the gap is over: the same call is accepted
+	clk.Advance(5*time.Second + time.Millisecond) // the gap is over (the rule: a call is refused while less than 5 s have passed since the last accepted one; the test stays off the exact boundary)
 	host.send(proto.ModLose{T: proto.TModLose, Rid: 5, Owner: "noah", Cells: [][3]int{{100, 64, 100}}})
 	if a := host.until(proto.TModAck, 3*time.Second, func(m msg) bool { return bytes.Contains(m.data, []byte(`"rid":5,`)) }); !bytes.Contains(a.data, []byte(`"ok":true`)) {
 		t.Fatalf("after 5 s the call must be accepted; ack = %s", a.data)
 	}
 }
 ```
-  Further rows (a second table test, each with a fresh world and the fake clock), plus a `note` of 121 characters that reaches the owner as 120 (`TestModNoteCut`): a cell outside the 31³ box (`outside`); a cell with y = 0 (`bedrock`); a stored bedrock id (`bedrock`); the treasure cell missing from `cells` (`no-treasure`); 4,097 cells (`too-many`). `TestModReserve` (fake clock): after the fall, Ben's treasure edit inside the old box is denied; at 2 minutes it is accepted; Noah's own re-place ends the reserve at once; Noah's `left` ends it.
+  Further rows (a second table test, each with a fresh world and the fake clock), plus a `note` of 121 characters that reaches the owner as 120 (`TestModNoteCut`): a cell outside the 31³ box (`outside`); a cell with y = 0 (`bedrock`; this row stands the treasure at y 14, so its box reaches y 0: with the treasure at y 64 the box starts at y 49 and the server would answer `outside` first); a stored bedrock id (`bedrock`); the treasure cell missing from `cells` (`no-treasure`); 4,097 cells (`too-many`). `TestModReserve` (fake clock): after the fall, Ben's treasure edit inside the old box is denied; at 2 minutes it is accepted; Noah's own re-place ends the reserve at once; Noah's `left` ends it.
 - [ ] **Step 2: Run red.** **Step 3: Implement.** **Step 4: Run green** (`-race`).
 - [ ] **Step 5: Commit.** `feat(siege-mp): mod-lose and the 2 minute reserve (C1.5)`.
 
@@ -1781,7 +1822,7 @@ echo "$OUT/mcserver-old"
 | `drawn-state.test.ts` | live mobs, markers, cracks, HUD rows; baseline = `mc`, `fk`, `hc`, then everything; an unchanged rounded pose sends no `mm` | a baseline that omits the HUD rows; a state that sends a frozen mob |
 | `node-feed.test.ts` | the feed's own tracked table lists the defences of the snapshot (10 of 10) and queues nothing; other authors are inferred (`1108 to 1109` is `rotate`, `1108 to 1112` is `replace`); own writes are tagged `mod`; ops outside every window are dropped except tracked rows | own writes inferred; snapshot fed as `place`; an index built from `createTrackedIndex` (it sees 0) |
 | `node-port.test.ts` | write refusals equal `GameLoop.setCell` (pinned to `MOD_WRITE_*` of `src/game/loop.ts`); caps 512 per call, 2,048 per tick; events go to the right audience; a kept write is sent once (one path) | a write inside a player; no cap; a second sender |
-| `fall-ack.test.ts` | fall effects wait for the ack; a refusal or 2 s time-out drops them and logs | effects sent at once |
+| `fall-ack.test.ts` | every effect event of the fall tick (`fp`, `fb`, `sd`, the friend toast) waits for the ack; a refusal or a 2 s time-out sends none of them and logs; mob events are not held | effects sent at once; a friend toast sent on a refused fall |
 | `node-host.suite.devpack.test.ts` (second vitest config, dev-pack define) | `runApiSuite` (explicit skipped list with a pinned count) and `runRosterSuite` on the loopback rig; after a `mod-ack` refusal of `mod-set`, `storage.set` on that scope returns false | a host that sends A's HUD to B |
 | `host-loop.test.ts` | fixed 100 ms grid; no catch-up after a 2 s stall | a loop that catches up |
 | `host-runner.test.ts` | the action for each close code; 4007 re-reads the token file; poll 404 waits 60 s; after a close the host polls and does not reconnect by itself; leave rule; `onLeave` flushes before the port forgets the scope | a host that reconnects by itself; a leave on an empty roster; a token read once |
@@ -1798,7 +1839,7 @@ echo "$OUT/mcserver-old"
 | MC2a-3 | hello sends `bot: true` | `mod-client.test.ts` |
 | MC2a-4 | the feed tags the host's own swap as `rotate` | `node-feed.test.ts` (the ammo slot case) |
 | MC2a-5 | the snapshot is fed to the queue as `place` | `node-feed.test.ts` |
-| MC2a-6 | `NodePort` sends `fb` at once | `fall-ack.test.ts` |
+| MC2a-6 | `NodePort` sends `fb` (or the friend toast, or `fp`) at once | `fall-ack.test.ts` |
 | MC2a-7 | `NodePort` accepts a write inside a player | `node-port.test.ts` |
 | MC2a-8 | the runner reconnects by itself after 4010 | `host-runner.test.ts` |
 | MC2a-9 | the runner leaves when the roster is empty | `host-runner.test.ts` |
@@ -1948,7 +1989,7 @@ export class ModClient implements ModLink {
 export function redactToken(text: string): string;   // replaces the value of `token=` (and a bearer token) with `***` in any text the host logs; every error and close text passes through it
 export class ModRefusedError extends Error { constructor(readonly code: number); }
 ```
-- Rules: hello is `{t:'hello', world, name: mod, skin: '', bid, proto: PROTO, gen: NEWEST_GEN_VERSION, resume: false, ver: CLIENT_VERSION, mod}` and has no `bot`. The echo rule (`msg.by === you`, `you` is 0) comes from `WorldCore`. A `deny` restores the cell. **One edit path (C38).** `NodePort` writes `session.world` inside `withKind('mod')`; that fires `world.onLocalWrite`, which is `MpSync.record`; `flushEdits()` is `MpSync`'s flush, which owns the cid, the pending map, the echo rule and the `deny` restore. `ModClient` never builds an `edit` frame itself. A welcome with no `mods` or `hosts` field (an old server) is read as empty lists. The `WorldCore` accessor `liveWorld` gives the world that `MpSync` watches. The client keeps `mod-up` states by `by`. It never sends a frame the mod role may not send (`pos`, `fx`, `extras`).
+- Rules: hello is `{t:'hello', world, name: mod, skin: '', bid, proto: PROTO, gen: NEWEST_GEN_VERSION, resume: false, ver: CLIENT_VERSION, mod}` and has no `bot`. The echo rule (`msg.by === you`, `you` is 0) comes from `WorldCore`. A `deny` restores the cell. **One edit path (C38).** `NodePort` writes `session.world` inside `withKind('mod')`; that fires `world.onLocalWrite`, which is `MpSync.record`; `flushEdits()` is `MpSync.flushFrame()` (`MpSync.flush()` sends the extras, not the edits), which owns the cid, the pending map, the echo rule and the `deny` restore. `ModClient` never builds an `edit` frame itself. A welcome with no `mods` or `hosts` field (an old server) is read as empty lists. The `WorldCore` accessor `liveWorld` gives the world that `MpSync` watches. The client keeps `mod-up` states by `by`. It never sends a frame the mod role may not send (`pos`, `fx`, `extras`).
 
 - [ ] **Step 1: Write the failing test.**
 
@@ -2099,7 +2140,7 @@ export class NodePort implements ApiPort {
 }
 export function createNodeHost(session: ModSession, link: ModLink, opts: { mod: string; packs: readonly PackDef[]; nowMs(): number; log(line: string): void; tuning?: unknown }): { core: HostCore; port: NodePort; dispose(why: 'exit' | 'off'): void };
 ```
-- Rules: writes keep the `GameLoop.setCell` refusals (loaded, in the world, not bedrock, not 1009, not inside a player); a kept write goes to `session.world` inside `withKind('mod')` and nowhere else (C38: `MpSync` records and sends it; a write is never sent twice). `DrawnState.move` records nothing for an unchanged rounded pose, so a frozen mob sends no `mm`. After a `mod-ack` refusal of a `mod-set` the scope is marked refused and `CoreEnv.store.refused(pack, scope)` answers true, so `storage.set` on it returns false from then on (nothing is lost silently). `loseTreasure(playerId, cells)` checks owner, box and treasure cell on the host, sends `mod-lose`, returns true (false when its own check fails). `NodePort` holds the `fb` event and the lost sound of the same tick until the ack (time-out 2 s). On `ok: true` it sends them. On a refusal or a time-out it drops them and calls `log`. `give` runs `resolveGive` on the host. Events go to the audience of §5: `ms mm mh mr mc fs fp fb fc fk mk` and an untargeted `sd` to all; `hl hb hc to gv lo` and a targeted `sd` to one player.
+- Rules: writes keep the `GameLoop.setCell` refusals (loaded, in the world, not bedrock, not 1009, not inside a player); a kept write goes to `session.world` inside `withKind('mod')` and nowhere else (C38: `MpSync` records and sends it; a write is never sent twice). `DrawnState.move` records nothing for an unchanged rounded pose, so a frozen mob sends no `mm`. After a `mod-ack` refusal of a `mod-set` the scope is marked refused and `CoreEnv.store.refused(pack, scope)` answers true, so `storage.set` on it returns false from then on (nothing is lost silently). `loseTreasure(playerId, cells)` checks owner, box and treasure cell on the host, sends `mod-lose`, returns true (false when its own check fails). `NodePort` holds **every effect event of the fall tick** until the ack (time-out 2 s): when a tick contains a `loseTreasure` call, the `fp`, `fb`, `sd` and `to` events of that tick (the puff, the blast, the lost sound, and the friend toast "<Name>'s treasure fell."), in any order of emission, go to a held list. On `ok: true` it sends them in the next flush. On a refusal or a time-out it sends **none of them** and calls `log` (a refused `mod-lose`, for example `no-owner`, must not leave a false toast or puff on a friend's screen). Mob events (`mr`, `mm`), HUD events and markers of the same tick are not held, so a refusal cannot leave a ghost mob. `NodePort.toast(playerId, text, merge?)` is the method that `createNodeHost`'s `CoreEnv.toast` calls. `give` runs `resolveGive` on the host. Events go to the audience of §5: `ms mm mh mr mc fs fp fb fc fk mk` and an untargeted `sd` to all; `hl hb hc to gv lo` and a targeted `sd` to one player.
 - [ ] **Step 1: Write the failing tests.**
 
 ```ts
@@ -2114,35 +2155,38 @@ describe('the fall effects wait for the ack (C35)', () => {
 		const port = new NodePort(deps);
 		port.beginTick();
 		expect(port.loseTreasure(1, [{ x: 100, y: 64, z: 100 }], 'note')).toBe(true);
+		port.mobs!.remove(port.mobs!.spawn('siege', 'zombie', 120, 64, 100, 0), 'puff');   // a mob event of the same tick: NOT held
+		port.fx!.puff(100, 64, 100, {});
 		port.fx!.blast(100, 64, 100, 3);
 		port.sound!.play('siege', 'treasure_lost', { x: 100, y: 64, z: 100 }, 1);
+		port.toast(2, "Ben's treasure fell.");                                                // the friend toast (player 2 is the friend)
 		port.flush(1);
 		return { port, server, deps };
 	};
 	const codes = (s: ReturnType<typeof fall>['server']) => s.frames.mods.flatMap((f) => f.ev).map((e) => (e as unknown[])[0]);
 
-	it('holds fb and sd until mod-ack ok, then sends both', () => {
+	it('holds fp, fb, sd and the friend toast until mod-ack ok, then sends all four; the mob events are not held', () => {
 		const clock = { t: 0 };
 		const { port, server } = fall(clock);
 		expect(server.frames.loses).toHaveLength(1);
-		expect(codes(server)).toEqual([]);
+		expect(codes(server)).toEqual(['ms', 'mr']);                  // the mob spawn and removal of the tick went out at once
 		server.ackNext({ ok: true });
 		port.beginTick(); port.flush(2);
-		expect(codes(server)).toEqual(['fb', 'sd']);
+		expect(codes(server).slice(2)).toEqual(['fp', 'fb', 'sd', 'to']);
 	});
-	it('drops both on a refusal and logs it', () => {
+	it('sends none of them on a refusal, and logs it', () => {
 		const clock = { t: 0 };
 		const { port, server, deps } = fall(clock);
-		server.ackNext({ ok: false, err: 'rate' });
+		server.ackNext({ ok: false, err: 'no-owner' });
 		port.beginTick(); port.flush(2);
-		expect(codes(server)).toEqual([]);
-		expect(deps.logged.join('\n')).toMatch(/rate/);   // helper: deps.logged is the array that deps.log pushes to
+		expect(codes(server)).toEqual(['ms', 'mr']);                  // no puff, no blast, no sound, no friend toast
+		expect(deps.logged.join('\n')).toMatch(/no-owner/);
 	});
-	it('drops both after the 2 s time-out and logs it', () => {
+	it('sends none of them after the 2 s time-out, and logs it', () => {
 		const clock = { t: 0 };
 		const { port, server, deps } = fall(clock);
 		clock.t = 2_001; port.tick(); port.beginTick(); port.flush(2);
-		expect(codes(server)).toEqual([]);
+		expect(codes(server)).toEqual(['ms', 'mr']);
 		expect(deps.logged.join('\n')).toMatch(/time-out/);
 	});
 });
@@ -2174,7 +2218,7 @@ export class HostRunner {
 	joined(): string[];
 }
 ```
-- Rules (§7.5, §7.6): a `join` or `welcome.players` entry starts a record `{ rosterId, serverId, key, name, skin, x, y, z, state? }`. A `mod-up state` with `on: true` joins the roster (`playerJoined`); the first state of a session (`fresh`) or an off-to-on change sends that player a baseline. A `left` sets `away` at once and keeps the record 15 s; a `join` with the same `key` in that time rebinds the server id and keeps the wave; after 15 s `playerLeft(p, 'exit')`. A state with `on: false` calls `playerLeft(p, 'off')` at once. A player with no pose counts as away. The host leaves a world 30 s after the last human, then disposes the pack. After any close the host disposes that world's pack and goes back to the poll (it never reconnects by itself). A pack that stops (5 throws) clears what it drew, then `exit(3)`. 4001 three times in 60 s: `exit(4)` with "another host is running".
+- Rules (§7.5, §7.6): every roster change logs one line, `roster +<key>` or `roster -<key>` (the e2e waits for it, and the heartbeat counts the roster); a `join` or `welcome.players` entry starts a record `{ rosterId, serverId, key, name, skin, x, y, z, state? }`. A `mod-up state` with `on: true` joins the roster (`playerJoined`); the first state of a session (`fresh`) or an off-to-on change sends that player a baseline. A `left` sets `away` at once and keeps the record 15 s; a `join` with the same `key` in that time rebinds the server id and keeps the wave; after 15 s `playerLeft(p, 'exit')`. A state with `on: false` calls `playerLeft(p, 'off')` at once. A player with no pose counts as away. The host leaves a world 30 s after the last human, then disposes the pack. After any close the host disposes that world's pack and goes back to the poll (it never reconnects by itself). A pack that stops (5 throws) clears what it drew, then `exit(3)`. 4001 three times in 60 s: `exit(4)` with "another host is running".
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -2265,7 +2309,7 @@ TimeoutStopSec=10
 WantedBy=default.target
 ```
 
-- [ ] **Step 1: Write the failing tests** (`host-ops.test.ts`): `parseArgs([])` errors (no `--server`); `parseArgs(['--mod','siege','--server','http://127.0.0.1:8080','--tuning-file','t.json'])` errors (needs `--test-server` and a port other than 8080); `readToken` takes the args that `parseArgs` returned (never a hand-built object, or the default-path mutation would stay green): with no env and no `--token-file` it throws and calls `readFile` zero times; `checkRuntime('20.11.0', true)` is `{ok:false, code:2}`; `checkRuntime('22.1.0', false)` likewise; the heartbeat input has no token field, so the real leak path is the socket URL (`/ws?token=`, `src/net/mp-client.ts:86`) inside logged error or close text: a test feeds `new Error('WebSocket failed: ws://127.0.0.1:8080/ws?token=mod-canary-7f3a')` through the host's error logger and checks the output holds no `mod-canary-7f3a`; `heartbeat({...poll: 'error 401', restarts: 2})` shows `poll=error 401` and `restarts=2`; `readRestarts({}, exec)` returns null and never calls `exec`, and with `INVOCATION_ID` set it parses `exec`'s output. `guard.test.ts`: the allow-list holds `src/game/research.ts`; a build of `packages/minicraft-bot/src/modhost.ts` with the guard passes, holds the label, and inlines no `VITE_` value (the test sets `VITE_X=canary-vite` in the build environment and searches the output).
+- [ ] **Step 1: Write the failing tests** (`host-ops.test.ts`): `parseArgs([])` errors (no `--server`); `parseArgs(['--mod','siege','--server','http://127.0.0.1:8080','--tuning-file','t.json'])` errors (needs `--test-server` and a port other than 8080); `readToken` takes the args that `parseArgs` returned (never a hand-built object, or the default-path mutation would stay green): with no env and no `--token-file` it throws and calls `readFile` zero times; `checkRuntime('20.11.0', true)` is `{ok:false, code:2}`; `checkRuntime('22.1.0', false)` likewise; the heartbeat input has no token field, so the real leak path is the socket URL (`/ws?token=`, `src/net/mp-client.ts:86`) inside logged error or close text: a test feeds `new Error('WebSocket failed: ws://127.0.0.1:8080/ws?token=mod-canary-7f3a')` through the host's error logger and checks the output holds no `mod-canary-7f3a`; `heartbeat({...poll: 'error 401', restarts: 2})` starts with the word `heartbeat ` (`expect(line).toMatch(/^heartbeat /)`: rollout step 9 greps for it, so a healthy host must never fail step 9 on a missing word) and shows `poll=error 401` and `restarts=2`; `readRestarts({}, exec)` returns null and never calls `exec`, and with `INVOCATION_ID` set it parses `exec`'s output. `guard.test.ts`: the allow-list holds `src/game/research.ts`; a build of `packages/minicraft-bot/src/modhost.ts` with the guard passes, holds the label, and inlines no `VITE_` value (the test sets `VITE_X=canary-vite` in the build environment and searches the output).
 - [ ] **Step 2: Run red. Step 3: Implement.** `scripts/modhost.ts` is a thin entry that imports `packages/minicraft-bot/src/modhost.ts`, sets SIGTERM handling (`runner.stop()`, exit 0), and maps a stopped pack to exit 3. **Step 4: Run green; run `npm run build:modhost`**; check `dist-modhost/modhost.mjs` exists and `grep -c 'probe_'` is 0 (`check-dist` does this in C5.2).
 - [ ] **Step 5: Slice review.** A fresh reviewer applies MC2a-1 to MC2a-19. Run `npm run test:bot` and `npm run bots:test` (the SDK is rebuilt). Append results to the wave log.
 - [ ] **Step 6: Commit.** `feat(siege-mp): modhost runner, ops flags, build config, unit template (C2a.6)`.
@@ -2346,7 +2390,7 @@ type MpSim = {
 	navKeys(): string[];                                   // from a spy on Navigator.prototype.request
 };
 makeMpSim(opts?: { tuning?: unknown; players?: string[]; friendOnly?: boolean })   // friendOnly: the second player has no treasure and no wave
-// - FAST tuning as the solo sim (armedMs, idleMs, warnMs 20 s) merged with opts.tuning.
+// - FAST tuning as the solo sim (armedMs, idleMs, warnMs 20 s), merged with opts.tuning by a DEEP merge per section (the solo sim merge is shallow: `{ director: { awayReleaseMs } }` would replace the whole `director` section and drop the fast countdowns, and the default 120-240 s armed time plus the 90 s warning would pass the 3,000-tick limit of `until`).
 // - Every player's director record is preseeded with `crafted: true`, through `mods.scopes.siege.<key>.director` (a director stays `off` until a defence is crafted).
 // - The player stands two blocks from his treasure; the two treasures are 60 blocks apart (outside each other's box and 8-block margin).
 ```
@@ -2354,6 +2398,8 @@ makeMpSim(opts?: { tuning?: unknown; players?: string[]; friendOnly?: boolean })
 - [ ] **Step 1: Write the helper and the tests.** The first three in full:
 
 ```ts
+import { SOUND } from './sounds';
+
 describe('siege in multiplayer (spec C §9)', () => {
 	it("a wins while b's wave runs", () => {
 		const s = makeMpSim({ tuning: { director: { awayReleaseMs: 1_800_000 } } });   // b stays held for the whole run: the default 180 s release must not end her wave
@@ -2405,14 +2451,21 @@ describe('siege in multiplayer (spec C §9)', () => {
 		const s = makeMpSim({ friendOnly: true });                     // b is a friend who helps: he has no treasure and no wave
 		s.stock(s.a, { iron_ingot: 10, moss: 10 });
 		s.craftAndPlaceTurret(s.a);
-		s.until(() => s.fake.rec.sounds.some((x) => x.name === 'shot'), 4000, 'a shot is fired');
-		const shots = s.fake.rec.sounds.filter((x) => x.name === 'shot');
+		s.until(() => s.fake.rec.sounds.some((x) => x.name === SOUND.shot), 4000, 'a shot is fired');   // SOUND from mods/siege/sounds.ts: shot is 'shot', horn is 'siege_horn'
+		const shots = s.fake.rec.sounds.filter((x) => x.name === SOUND.shot);
 		expect(shots.filter((x) => x.to === s.a).every((x) => x.gain === 1)).toBe(true);
 		expect(shots.filter((x) => x.to === s.b).every((x) => x.gain === 0.5)).toBe(true);
 		expect(shots.some((x) => x.to === s.b)).toBe(true);
-		const horns = s.fake.rec.sounds.filter((x) => x.name === 'horn');
+		const horns = s.fake.rec.sounds.filter((x) => x.name === SOUND.horn);
 		expect(horns.length).toBeGreaterThan(0);
 		expect(horns.every((x) => x.to === s.a)).toBe(true);           // the friend never hears the owner's horn
+	});
+	it('a partial tuning override keeps the fast countdowns (deep merge per section)', () => {
+		const s = makeMpSim({ tuning: { director: { awayReleaseMs: 1_800_000 } } });
+		const t = s.fake.mods.get()?.storage.siege?.tuning as { director: { armedMs: number[]; idleMs: number[]; warnMs: number; awayReleaseMs: number } };
+		expect(t.director.awayReleaseMs).toBe(1_800_000);
+		expect(t.director.armedMs).toEqual([20_000, 20_000]);
+		expect(t.director.warnMs).toBe(20_000);
 	});
 	// The other nine tests of the table follow in the same file. Their setups are in the notes below.
 });
@@ -2538,7 +2591,7 @@ MobRenderer.spawn(model: string, x: number, y: number, z: number, yaw: number, t
 MobRenderer.variantsOf(model: string): { tint: string | null; texture: THREE.DataTexture; hurtTexture: THREE.DataTexture | null }[];   // test accessor
 ```
 - Rules (spec §8): a variant is built on demand for (model, colour), at most 4 per model. It is its own runtime `DataTexture` (mob textures are not in `atlas.png`, so no atlas tile and no `build-atlas` change): a copy of the model's texture with a band of the exact colour painted over the rows between 40 % and 60 % of the **body** box's faces (the whole first box for a model with no body role, such as the gate beam). Its materials are built by the same factory as the plain ones (`MeshBasicMaterial` + `wirePlanet`), never by `clone()`, so `customProgramCacheKey()` is equal and the program count does not grow. The hurt texture of a variant is the red-shifted copy with the band painted again afterwards, so the flash keeps the owner colour. A fifth colour, or a tint that is not `#rrggbb`, draws with the plain texture. `dispose()` frees the variants.
-- The colours are bright and none is a body colour of a siege mob (zombie green `0x5fa04a`, runner red `0xc04a3a`): Orange, Blue, Pink, Yellow.
+- The colours are bright and none is a body colour of a siege mob (zombie green `0x5fa04a`, runner red `0xc04a3a`, beetle spot yellow `0xffe23a`, gate beam purple `0x9040d0`): Orange, Blue, Pink, Cyan. `palette.test.ts` pins the distance (C0b.1).
 
 - [ ] **Step 1: Write the failing tests** (`tint.test.ts`, THREE without WebGL like `mob-renderer.test.ts`):
 
@@ -2562,14 +2615,14 @@ it('a band, not a multiply: the changed texels are a minority and hold the exact
 it('at most 4 variants per model; the fifth colour draws plain; clone is never called', () => {
 	const r = rendererWithZombie();
 	const cloneSpy = vi.spyOn(THREE.Material.prototype, 'clone');
-	for (const c of ['#ff8a00', '#1e90ff', '#ff2fd0', '#ffe000', '#00ff88']) r.spawn('siege:zombie', 0, 64, 0, 0, c);
+	for (const c of ['#ff8a00', '#3a5bff', '#ff2fd0', '#00e5ff', '#00ff88']) r.spawn('siege:zombie', 0, 64, 0, 0, c);
 	expect(r.variantsOf('siege:zombie').filter((v) => v.tint !== null)).toHaveLength(4);
 	expect(cloneSpy).not.toHaveBeenCalled();
 });
 it('the shader program count equals the untinted count', () => {
 	const keys = (r: MobRenderer) => new Set(r.allMaterials().map((m) => m.customProgramCacheKey()));
 	const plain = rendererWithZombie(); plain.spawn('siege:zombie', 0, 64, 0, 0);
-	const tinted = rendererWithZombie(); for (const c of ['#ff8a00', '#1e90ff', '#ff2fd0']) tinted.spawn('siege:zombie', 0, 64, 0, 0, c);
+	const tinted = rendererWithZombie(); for (const c of ['#ff8a00', '#3a5bff', '#ff2fd0']) tinted.spawn('siege:zombie', 0, 64, 0, 0, c);
 	expect(keys(tinted).size).toBe(keys(plain).size);
 });
 ```
@@ -2787,7 +2840,7 @@ export function computeAway(s: { tabHidden: boolean; escOpen: boolean; playTimeF
 ```ts
 export function assertSafePort(port: number): void;                       // throws for 8080, 7777, 5173-5175 and anything below 1024
 export async function freePort(): Promise<number>;                        // never 5173-5175, 7777, 8080
-export function scrubbedEnv(base: NodeJS.ProcessEnv, extra: Record<string, string>): NodeJS.ProcessEnv;   // deletes MC_GCS_BUCKET, MC_TOKEN, MC_MIN_CLIENT and MC_MOD_TOKEN from base, then adds extra
+export function scrubbedEnv(base: NodeJS.ProcessEnv, extra: Record<string, string>): NodeJS.ProcessEnv;   // deletes MC_GCS_BUCKET, MC_TOKEN, MC_MIN_CLIENT, MC_MOD_TOKEN and INVOCATION_ID from base (so a test host never runs `systemctl show`), then adds extra
 export function mcserverArgs(o: { port: number; dbDir: string; token: string; origins: string[] }): string[];   // ['-addr','127.0.0.1:<port>','-db',...,'-token',...,'-origins','<comma list>','-gcs-bucket','']
 export function buildMcserver(scratch: string): string;                   // go build into scratch; returns the path
 export function startMcserver(o: { bin: string; port: number; dbDir: string; token: string; modToken: string; origins: string[]; minClient?: number }): ChildProcess;   // env = scrubbedEnv(process.env, { MC_MOD_TOKEN: modToken, ...(minClient ? { MC_MIN_CLIENT: String(minClient) } : {}) }); registers the port as owned
@@ -2802,7 +2855,7 @@ export function stopChild(c: ChildProcess, signal?: NodeJS.Signals): Promise<voi
 
 | Test | Proves | Red on |
 |---|---|---|
-| `src/mods/mp-harness.test.ts` | `assertSafePort` refuses 8080, 7777, 5173-5175; `stopPort` on a port the harness did not start throws and never calls `fuser`; `scrubbedEnv` removes the four variables even when the base holds them; `mcserverArgs` holds `-origins`, `-gcs-bucket ''` and `127.0.0.1` | a harness that kills an unowned port; an env that leaks `MC_GCS_BUCKET` |
+| `src/mods/mp-harness.test.ts` | `assertSafePort` refuses 8080, 7777, 5173-5175; `stopPort` on a port the harness did not start throws and never calls `fuser`; `scrubbedEnv` removes the five variables even when the base holds them; `mcserverArgs` holds `-origins`, `-gcs-bucket ''` and `127.0.0.1` | a harness that kills an unowned port; an env that leaks `MC_GCS_BUCKET` |
 | `roundtrip.test.ts` | host output decoded by the real link equals the fake host's `rec` | an encoder that sends `mm` before its `ms`; a link that drops `sd` with `to` |
 | `node-host.sim.test.ts` | two owners play on the node host; separate crack groups; tick p95 at most 8 ms; RSS with four windows at most 250 MB | a `NodePort` that sends A's HUD row without `to`; a window loader that holds more than the budget |
 | `restart.siege.test.ts` | after a reconnect `warn`/`active`/`won` read as `idle` with the first countdown halved, `armed` stays | a reconnect that keeps old mobs |
@@ -2819,8 +2872,8 @@ it('stopPort refuses a port that the harness did not start, and never calls fuse
 	expect(() => stopPort(41999)).toThrow(/not started by this harness/);
 	expect(spawn).not.toHaveBeenCalled();
 });
-it('scrubbedEnv deletes the variables that could reach a real bucket or the live server', () => {
-	const env = scrubbedEnv({ MC_GCS_BUCKET: 'real-bucket', MC_TOKEN: 'live', MC_MIN_CLIENT: '9', MC_MOD_TOKEN: 'live-mod', PATH: '/bin' }, { MC_MOD_TOKEN: 'e2e-mod' });
+it('scrubbedEnv deletes the variables that could reach a real bucket, the live server or systemd', () => {
+	const env = scrubbedEnv({ MC_GCS_BUCKET: 'real-bucket', MC_TOKEN: 'live', MC_MIN_CLIENT: '9', MC_MOD_TOKEN: 'live-mod', INVOCATION_ID: 'abc', PATH: '/bin' }, { MC_MOD_TOKEN: 'e2e-mod' });
 	expect(env).toEqual({ PATH: '/bin', MC_MOD_TOKEN: 'e2e-mod' });
 });
 it('mcserverArgs passes the Vite origin, an empty gcs bucket and a loopback address', () => {
@@ -2862,7 +2915,7 @@ it('mcserverArgs passes the Vite origin, an empty gcs bucket and a loopback addr
 | "The siege is sleeping." / "The siege is awake again." | `mp-text.ts` | `mp-text.test.ts` lint; `mp-mods-menu.test.ts` exact text |
 | "The siege is sleeping. Ask a parent to wake it up." (a browser with a Parents PIN) / "The siege is sleeping. Try again later." (any other browser) | `mp-text.ts` | same; one test per browser kind |
 | "The siege is off. Your blocks stay." (a parent switched it off; players whose switch is on) | `mp-text.ts` | `mp-mods-menu.test.ts`; e2e M9 |
-| "Your blocks stay. Monsters stop." (the Esc switch turned off; reuses `MODS_TEXT.stays`) | `mods-panel.ts` | `mp-mods-menu.test.ts` |
+| `MODS_TEXT.stays`, exactly "Your blocks stay. Monsters stop. Turn it on again any time." (the Esc switch turned off; reused, not copied) | `mods-panel.ts` | `mp-mods-menu.test.ts` compares with `MODS_TEXT.stays`, never a typed copy |
 | Parents panel title "Treasure Siege", blurb (the pack blurb), "On", "Off" | `mp-text.ts`, `menu.ts` | `mp-mods-menu.test.ts` exact text + lint |
 | "Could not change it. Try again." (the `PUT` failed) | `mp-text.ts` | `mp-mods-menu.test.ts` (the switch reverts and the text shows) |
 | "Players reload once when you turn it on." / "Anyone can use this. Set a PIN first." (the Parents panel, the second only when no PIN is set) | `mp-text.ts` | `mp-mods-menu.test.ts` |
@@ -2904,7 +2957,7 @@ it('mcserverArgs passes the Vite origin, an empty gcs bucket and a loopback addr
 ### Task C3b.2: The Esc panel, the host status and the switch-off toast
 
 **Files:** Modify `src/ui/pause-menu.ts`, `src/ui/mods-panel.ts` (+ tests), `src/mods/mp-text.ts`, `src/main.ts`. Create `src/ui/mp-mods-menu.test.ts`.
-**Interfaces:** the Esc entry is named from the pack label ("Treasure Siege") and shows only in a world whose `welcome.mods` lists a pack this client knows. Its panel has the switch (OFF at first), the blurb and the host line. The panel is built by a multiplayer builder that does not call `packGateAllows` (the solo cloud `/health` gate, which would show "Not ready yet" when the cloud is down). The switch value lives in `extras.mods.on` and is sent by `MpModLink.setSwitch`. Turning it off shows `MODS_TEXT.stays`. Host status: `mod-host { up: false }` shows `SLEEPING_TOAST` and sets the line; `up: true` shows `AWAKE_TOAST` only when `link.hostSleepingShown()` is true, and always clears the line. The line is `SLEEPING_LINE_PARENT` when this browser has a Parents PIN set, else `SLEEPING_LINE_FRIEND`. Both toasts go only to players whose switch is on. `LinkDeps.onPackOff` shows `OFF_TOAST` to a player whose switch is on. Every string passes `lintKidString`.
+**Interfaces:** the Esc entry is named from the pack label ("Treasure Siege") and shows only in a world whose `welcome.mods` lists a pack this client knows. Its panel has the switch (OFF at first), the blurb and the host line. The panel is built by a multiplayer builder that does not call `packGateAllows` (the solo cloud `/health` gate, which would show "Not ready yet" when the cloud is down). The switch value lives in `extras.mods.on` and is sent by `MpModLink.setSwitch`. Turning it off shows `MODS_TEXT.stays` ("Your blocks stay. Monsters stop. Turn it on again any time."). Host status: `mod-host { up: false }` shows `SLEEPING_TOAST` and sets the line; `up: true` shows `AWAKE_TOAST` only when `link.hostSleepingShown()` is true, and always clears the line. The line is `SLEEPING_LINE_PARENT` when this browser has a Parents PIN set, else `SLEEPING_LINE_FRIEND`. Both toasts go only to players whose switch is on. `LinkDeps.onPackOff` shows `OFF_TOAST` to a player whose switch is on. Every string passes `lintKidString`.
 - [ ] **Step 1: Write the failing test.**
 
 ```ts
@@ -2938,6 +2991,11 @@ describe('the multiplayer siege entry', () => {
 		expect(m.hostLine()).toBe('The siege is sleeping. Try again later.');
 		expect(m.toasts()).toEqual([]);                           // the line only: no toast at the start
 	});
+	it('turning the Esc switch off shows MODS_TEXT.stays', () => {
+		const m = mountEsc({ welcomeMods: ['siege'], extras: { mods: { on: ['siege'] } } });
+		m.flipSwitch(false);
+		expect(m.panelText()).toContain(MODS_TEXT.stays);
+	});
 	it('a player whose switch is off gets no toast, and one whose switch is on gets the switch-off toast', () => {
 		const off = mountEsc({ welcomeMods: ['siege'], welcomeHosts: ['siege'], extras: {} });
 		off.hostFrame(false);
@@ -2965,7 +3023,7 @@ describe('the multiplayer siege entry', () => {
 
 ### Task C3b.3: The Parents panel
 
-**Files:** Modify `src/ui/menu.ts` (`renderParentsBody`, `renderPlanParents`) (+ test), `src/net/mp-api.ts` (+ test), `src/mods/mp-text.ts`.
+**Files:** Modify `src/ui/menu.ts` (`renderParentsBody`, `renderPlanParents`), `src/net/mp-api.ts` (+ test), `src/mods/mp-text.ts`. **Create `src/ui/menu.test.ts`** (it does not exist today; the Parents tests need the DOM, so it uses `installFakeDom` and `FakeEl` from `src/ui/fake-dom.test-utils`, as `inventory.test.ts` does).
 **Interfaces:**
 
 ```ts
@@ -3013,7 +3071,10 @@ The Parents card asks for the PIN when one is set (as today). Its body gets a pa
 
 ```ts
 const a = await join(browser1, world, 'Noah'), b = await join(browser2, world, 'Ben');   // both with the default skin
-await switchOn(a); await switchOn(b);
+await switchOn(a);
+await hostLogLine(/roster \+noah/, 20_000);                                         // wait until the host has A on the roster: Orange goes to A only if A's mod-up reached the host first
+await switchOn(b);
+await hostLogLine(/roster \+ben/, 20_000);
 await placeTreasure(a); await craftAndPlaceTurret(a);                                  // B places nothing
 await until(() => state(a).mobs > 0 && state(b).mobs > 0, 90_000, "both pages draw A's mobs");
 check(state(b).mobs === state(a).mobs, 'the friend draws the same mobs');
@@ -3025,7 +3086,7 @@ await until(() => dropCount(a, 'bone') > 0, 60_000, "A's mob dies");
 check(dropCount(b, 'bone') === 0, 'B gets no drop');
 check((await hostRssMb()) < 250, 'host RSS under 250 MB');
 ```
-  `ORANGE` is `#ff8a00` (the first palette colour, A is first in the roster). B's own director never writes a row because B placed no treasure (this is why M2 keeps B treasure-free: with a treasure and the fast tuning B's own `wave` rows would appear, and a check on the row name would go red on a correct build). M2b gives B a treasure and compares **row text**, never row names. `hostRssMb()` waits for a heartbeat line (the host logs one at start and then every 60 s) and parses `rss=`. `nearOf: a` is defined in the harness as "B's turret on the edge of B's box nearest A's first gate path cell (the two-pass helper)".
+  `ORANGE` is `#ff8a00` (the first palette colour, A is first in the roster). B's own director never writes a row because B placed no treasure (this is why M2 keeps B treasure-free: with a treasure and the fast tuning B's own `wave` rows would appear, and a check on the row name would go red on a correct build). M2b gives B a treasure and compares **row text**, never row names. `hostLogLine(re, ms)` waits for a line of the host's stdout that matches `re` (the host logs `roster +<key>` on each roster change and a `heartbeat ` line at start). `hostRssMb()` waits for a heartbeat line (the host logs one at start and then every 60 s) and parses `rss=`. `nearOf: a` is defined in the harness as "B's turret on the edge of B's box nearest A's first gate path cell (the two-pass helper)".
 - [ ] **Step 2: Run red** (every scenario must fail on its mutation). **Step 3: Run green.** `MODS_E2E_SCRATCH=/tmp/claude-1000/e2e-c4b npm run e2e:siege-mp -- --only M1,M2,M2b,M3,M4`.
 - [ ] **Step 4: Commit.** `test(siege-mp): e2e harness and scenarios M1-M4, M2b (C4b.1)`.
 
@@ -3058,10 +3119,10 @@ check(await canPlaceBlock(a), 'building still works');
 |---|---|---|
 | `unit-names.test.ts` | R6: no `minicraft-*` glob, `pkill` or `killall` in new files; only the rollout script names a live unit, by exact name | a new file with `minicraft-*` |
 | `dist-check.test.ts` (canary) | the mod canary is in no bundle; the player canary is in the site bundle (positive control); fail closed | a source that reads a `VITE_`-prefixed mod token |
-| `rollout-script.test.ts` | see C5.3: stubs for `pkill`/`killall` first in `PATH` with an empty log, a temp `ROLLOUT_HOME`, `--live` required, a dry run writes nothing, the order of steps, backups (the first one kept), token handling, restart, final checks that can fail, no token in output | a script with `pkill`; a script that writes two different tokens; a final check with `|| true` |
+| `rollout-script.test.ts` | see C5.3: `ROLLOUT_STUBS` required and checked, a missing stub stops the script before anything runs, stubs for `pkill`/`killall` with an empty log, a temp `ROLLOUT_HOME`, `--live` required, a dry run writes and reads nothing live, backups (the first one kept), `--rollback` restores the pre-run binary after two runs, token handling, restart, final checks that can fail, no token in output or arguments | a script with `pkill`; a script that writes two different tokens; a final check with `|| true` |
 | `protocol-docs.test.ts` (existing) | the docs tables still match Go and TS after the runbook edits | a doc edit that breaks a table |
 
-**Mutations for the C5 reviewers:** MC5-1 add `pkill -f modhost` to the rollout script (the stub logs it; the test asserts the stub log is empty; no real `pkill` runs); MC5-2 write a different token to `env`; MC5-3 rename the unit file; MC5-4 make one source file read `import.meta.env.VITE_MINICRAFT_MOD_TOKEN`; MC5-5 end step 9 with `|| true`; MC5-6 drop the `--live` check; MC5-7 wrap the token write in no `write_file` (a dry run then rotates the token); MC5-8 copy the unit with the `@NODE@` placeholder unchanged.
+**Mutations for the C5 reviewers:** MC5-1 add `pkill -f modhost` to the rollout script (the stub logs it; the test asserts the stub log is empty; no real `pkill` runs); MC5-2 write a different token to `env`; MC5-3 rename the unit file; MC5-4 make one source file read `import.meta.env.VITE_MINICRAFT_MOD_TOKEN`; MC5-5 end step 9 with `|| true`; MC5-6 drop the `--live` check; MC5-7 wrap the token write in no `write_file` (a dry run then rotates the token); MC5-8 copy the unit with the `@NODE@` placeholder unchanged; MC5-9 `--rollback` restores the newest timestamped backup instead of the first (the double-run test goes red; the reviewer ran this one); MC5-10 remove the stub-folder check (the reviewer runs it only with a decoy folder first in `PATH` and no real `systemctl`, `journalctl` or `curl` reachable, so nothing real runs); MC5-11 a dry run reads `$MP/token` and calls `curl`; MC5-12 the prompt moves back after the build (a "no" then leaves a new binary).
 
 ### Task C5.1: Docs, the R6 lint, the siege.md fix, the runbook
 
@@ -3077,6 +3138,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 const NEW_FILES = ['server/systemd/mcmod-siege.service', 'server/scripts/siege-mp-rollout.sh', 'server/scripts/compat-check.sh', 'scripts/modhost.ts', 'scripts/modhost-smoke.ts', 'scripts/siege-mp-e2e.ts', 'scripts/lib/mp-harness.ts'];
 
 describe('R6: unit names', () => {
+	// New files write "a live unit" in prose; they never write the glob, not even in a comment.
 	it('no new file uses a minicraft-* glob, pkill or killall', () => {
 		for (const f of NEW_FILES) {
 			const text = readFileSync(f, 'utf8');
@@ -3085,7 +3147,8 @@ describe('R6: unit names', () => {
 		}
 	});
 	it('only the rollout script names a live unit', () => {
-		for (const f of NEW_FILES.filter((x) => !x.endsWith('siege-mp-rollout.sh'))) expect(readFileSync(f, 'utf8'), f).not.toMatch(/\bminicraft-(server|tunnel)\b/);
+		// A unit-name pattern, not the URL text: a safety comment may say minicraft-server.leap-forward.ca (the live host name); it must not name the unit.
+		for (const f of NEW_FILES.filter((x) => !x.endsWith('siege-mp-rollout.sh'))) expect(readFileSync(f, 'utf8'), f).not.toMatch(/\bminicraft-(server|tunnel)\b(?!\.leap-forward)/);
 	});
 	it('the rollout script names a live unit only by exact name', () => {
 		const text = readFileSync('server/scripts/siege-mp-rollout.sh', 'utf8');
@@ -3108,19 +3171,35 @@ describe('R6: unit names', () => {
 ### Task C5.3: The rollout script, the dry-run merge, the final verification
 
 **Files:** Create `server/scripts/siege-mp-rollout.sh`, `src/mods/rollout-script.test.ts`.
-The script does spec §15 steps 1 to 9 and prints OK or stops at each. Julien runs it. This plan only writes it and tests it against stubs. A bare run does nothing on the live machine.
+The script does spec §15 steps 1 to 9 (here numbered 1 to 9 again: the confirmation is step 3, before anything changes) and prints OK or stops at each. Julien runs it. This plan only writes it and tests it against stubs. A bare run does nothing on the live machine. **Test-mode safety:** with `ROLLOUT_HOME` set the script requires `ROLLOUT_STUBS` and exits 2 unless `systemctl journalctl curl sqlite3 go npm` all resolve inside that folder, so a test that forgets one stub cannot restart the live server; the server URL is `127.0.0.1:8080` only with `--live` (test mode defaults to the unreachable `127.0.0.1:1`); the knobs `ROLLOUT_SKIP_CHECKS`, `ROLLOUT_HEARTBEAT_WAIT`, `ROLLOUT_HEALTH_WAIT` and `ROLLOUT_SERVER_URL` are ignored in a live run. **A dry run** changes nothing and reads nothing live: it does not read `$MP/token` or `$MP/mod-token`, and it calls neither `curl` nor `systemctl`. **A "no" at the prompt** leaves only the backups of step 2 on disk (the prompt is step 3, before the build and the token). **`--rollback`** restores the FIRST backup `mcserver.bak-premods` (the script keeps it on the first run and never overwrites it), stops and disables `mcmod-siege`, and restarts the server last. Secrets reach `curl` through a config on stdin (`-K -`), never in the argument list.
 
 ```bash
 #!/usr/bin/env bash
 # Server side of the multiplayer siege rollout (spec C section 15). Julien runs it by hand, from a clean worktree of the exact merge commit.
-# A bare run refuses to touch the real home: pass --live (tests set ROLLOUT_HOME to a temp folder and put stub programs first in PATH).
-# --dry-run writes nothing and runs nothing. --yes skips the prompts. --rotate-token makes a new mod token. --rollback undoes the server part.
+# A bare run refuses to touch the real home: pass --live. Tests set ROLLOUT_HOME to a temp folder and ROLLOUT_STUBS to a folder of stub programs.
+# --dry-run changes nothing and reads nothing live. --yes skips the prompts. --rotate-token makes a new mod token.
+# --rollback undoes the server part: it stops and disables the host, puts the FIRST binary backup back, restarts the server.
 set -euo pipefail
 LIVE=0; DRY=0; YES=0; ROLLBACK=0; ROTATE=0
 for a in "$@"; do case "$a" in
 	--live) LIVE=1;; --dry-run) DRY=1;; --yes) YES=1;; --rollback) ROLLBACK=1;; --rotate-token) ROTATE=1;;
 	*) echo "unknown option: $a" >&2; exit 2;; esac; done
+if [ -n "${ROLLOUT_HOME:-}" ] && [ "$LIVE" = 1 ]; then echo "--live and ROLLOUT_HOME exclude each other" >&2; exit 2; fi
 if [ -z "${ROLLOUT_HOME:-}" ] && [ "$LIVE" != 1 ]; then echo "refusing to touch the real home: pass --live" >&2; exit 2; fi
+if [ -n "${ROLLOUT_HOME:-}" ]; then
+	# Test mode: every program that can reach the live machine must be a stub that lives in ROLLOUT_STUBS.
+	[ -n "${ROLLOUT_STUBS:-}" ] && [ -d "$ROLLOUT_STUBS" ] || { echo "test mode needs ROLLOUT_STUBS (a folder of stub programs)" >&2; exit 2; }
+	STUBS="$(cd "$ROLLOUT_STUBS" && pwd -P)"
+	for c in systemctl journalctl curl sqlite3 go npm; do
+		p="$(command -v "$c" || true)"
+		[ -n "$p" ] || { echo "test mode: $c is not in PATH" >&2; exit 2; }
+		[ "$(cd "$(dirname "$p")" && pwd -P)" = "$STUBS" ] || { echo "test mode: $c resolves to $p, not into $STUBS" >&2; exit 2; }
+	done
+	SERVER_URL="${ROLLOUT_SERVER_URL:-http://127.0.0.1:1}"
+else
+	unset ROLLOUT_SKIP_CHECKS ROLLOUT_HEARTBEAT_WAIT ROLLOUT_HEALTH_WAIT ROLLOUT_SERVER_URL   # a stray variable in a shell must not change a live run
+	SERVER_URL="http://127.0.0.1:8080"
+fi
 HOME_DIR="${ROLLOUT_HOME:-$HOME}"
 MP="$HOME_DIR/minicraft-mp"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -3131,17 +3210,26 @@ ok()   { printf 'OK %s\n' "$*"; }
 die()  { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 run()  { if [ "$DRY" = 1 ]; then printf 'DRY %s\n' "$*"; else "$@"; fi; }
 write_file() { if [ "$DRY" = 1 ]; then printf 'DRY write %s\n' "$1"; cat > /dev/null; else (umask 077; cat > "$1"); fi; }
-confirm() { [ "$YES" = 1 ] || [ "$DRY" = 1 ] && return 0; printf '%s [y/N] ' "$*"; read -r ans; [ "$ans" = y ] || die "cancelled"; }
+confirm() {
+	[ "$YES" = 1 ] && return 0
+	[ "$DRY" = 1 ] && return 0
+	printf '%s [y/N] ' "$*"
+	read -r ans || die "no answer on stdin (pass --yes to run without a prompt)"
+	[ "$ans" = y ] || die "cancelled"
+}
+# A secret goes to curl through a config on stdin, never through the argument list (ps shows arguments).
+bearer() { local token="$1"; shift; curl -s -K - "$@" <<< "header = \"Authorization: Bearer ${token}\""; }
 GO="$(command -v go || true)"; [ -n "$GO" ] || GO="$HOME_DIR/.local/go/bin/go"
 NODE="$(command -v node || true)"
 check_node() { [ -n "$NODE" ] || die "node is missing"; "$NODE" -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 && typeof WebSocket === "function" ? 0 : 1)' || die "$NODE is not Node 22 or newer with WebSocket"; }
 
 if [ "$ROLLBACK" = 1 ]; then
-	step "rollback: stop the host, put the old binary back, restart the server"
-	BAK="$(ls -1t "$MP"/mcserver.bak-premods-* 2>/dev/null | head -n 1 || true)"
-	[ -n "$BAK" ] || die "no timestamped binary backup in $MP"
-	confirm "stop mcmod-siege, restore $BAK and restart minicraft-server (every connected player drops)"
+	step "rollback: stop and disable the host, put the FIRST binary backup back, restart the server"
+	BAK="$MP/mcserver.bak-premods"
+	[ -s "$BAK" ] || [ "$DRY" = 1 ] || die "the first backup $BAK is missing (the script keeps it on the first run)"
+	confirm "stop and disable mcmod-siege, restore $BAK and restart minicraft-server (every connected player drops)"
 	run systemctl --user stop mcmod-siege
+	run systemctl --user disable mcmod-siege
 	run cp "$BAK" "$MP/mcserver.new"; run mv -f "$MP/mcserver.new" "$MP/mcserver"
 	run systemctl --user restart minicraft-server
 	ok rollback; exit 0
@@ -3159,27 +3247,41 @@ step "2 back up the database and the binary"
 command -v sqlite3 > /dev/null || die "sqlite3 is missing"
 run mkdir -p "$HOME_DIR/minicraft-mp-backups"
 run sqlite3 "$MP/mc.sqlite" "VACUUM INTO '$HOME_DIR/minicraft-mp-backups/mc-preswitch-$TS.sqlite'"
-[ -e "$MP/mcserver.bak-premods" ] || run cp "$MP/mcserver" "$MP/mcserver.bak-premods"   # the first backup is kept (cp -n warns on new coreutils)
+[ -e "$MP/mcserver.bak-premods" ] || run cp "$MP/mcserver" "$MP/mcserver.bak-premods"   # the FIRST backup is kept: --rollback restores it (cp -n warns on new coreutils)
 run cp "$MP/mcserver" "$MP/mcserver.bak-premods-$TS"
 ok backup
-step "3 build the new binary and rename it into place"
+step "3 ask before anything changes (a no here leaves only the backups)"
+if [ "$DRY" = 1 ]; then
+	echo "DRY would list who is online (a dry run reads no token and calls no server)"
+else
+	PLAYER_TOKEN="$(cat "$MP/token" 2> /dev/null || true)"
+	ONLINE="$(bearer "$PLAYER_TOKEN" "$SERVER_URL/worlds" | "$NODE" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).flatMap(w=>w.online.map(p=>p.name)).join(", ")||"nobody")}catch{console.log("unknown")}})' || echo unknown)"
+	echo "Online now: $ONLINE"
+fi
+confirm "go on: build, restart minicraft-server (this drops every connected player) and start mcmod-siege"
+ok confirmed
+step "4 build the new binary and rename it into place"
 ( cd server && run "$GO" build -o "$MP/mcserver.new" ./cmd/mcserver )
 run mv -f "$MP/mcserver.new" "$MP/mcserver"
 ok binary
-step "4 mod token (an existing one is kept unless --rotate-token)"
-if [ ! -s "$MP/mod-token" ] || [ "$ROTATE" = 1 ]; then TOKEN="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"; else TOKEN="$(cat "$MP/mod-token")"; fi
-printf '%s' "$TOKEN" | write_file "$MP/mod-token"
-{ grep -v '^MC_MOD_TOKEN=' "$MP/env" 2> /dev/null || true; printf 'MC_MOD_TOKEN=%s\n' "$TOKEN"; } | write_file "$MP/env.new"
-[ "$DRY" = 1 ] || mv -f "$MP/env.new" "$MP/env"
-step "5 the two files hold the same token"
-if [ "$DRY" != 1 ]; then [ "$(cat "$MP/mod-token")" = "$(sed -n 's/^MC_MOD_TOKEN=//p' "$MP/env")" ] || die "the token files differ"; fi
+step "5 mod token (an existing one is kept unless --rotate-token)"
+if [ "$DRY" = 1 ]; then
+	echo "DRY would keep the mod token or make one, and write mod-token and env (a dry run reads neither)"
+else
+	if [ ! -s "$MP/mod-token" ] || [ "$ROTATE" = 1 ]; then TOKEN="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"; else TOKEN="$(cat "$MP/mod-token")"; fi
+	printf '%s' "$TOKEN" | write_file "$MP/mod-token"
+	{ grep -v '^MC_MOD_TOKEN=' "$MP/env" 2> /dev/null || true; printf 'MC_MOD_TOKEN=%s\n' "$TOKEN"; } | write_file "$MP/env.new"
+	mv -f "$MP/env.new" "$MP/env"
+	[ "$(cat "$MP/mod-token")" = "$(sed -n 's/^MC_MOD_TOKEN=//p' "$MP/env")" ] || die "the token files differ"
+fi
 ok "tokens match"
 step "6 restart the server by its exact name (MC_MIN_CLIENT stays 3)"
-PLAYER_TOKEN="$(cat "$MP/token" 2> /dev/null || true)"
-ONLINE="$(curl -s -H "Authorization: Bearer $PLAYER_TOKEN" http://127.0.0.1:8080/worlds | "$NODE" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).flatMap(w=>w.online.map(p=>p.name)).join(", ")||"nobody")}catch{console.log("unknown")}})' || echo unknown)"
-echo "Online now: $ONLINE"
-confirm "restart minicraft-server (this drops every connected player)"
 run systemctl --user restart minicraft-server
+if [ "$DRY" != 1 ]; then
+	deadline=$((SECONDS + ${ROLLOUT_HEALTH_WAIT:-30})); up=0
+	while [ "$SECONDS" -lt "$deadline" ]; do if curl -sf "$SERVER_URL/health" > /dev/null; then up=1; break; fi; sleep 1; done
+	[ "$up" = 1 ] || die "the server did not answer /health in time. Run: journalctl --user -u minicraft-server -n 20 --no-pager"
+fi
 ok restart
 step "7 build the host and copy it"
 run npm run build:modhost
@@ -3197,18 +3299,19 @@ step "9 checks (a heartbeat line, is-active, the poll route)"
 if [ "$DRY" != 1 ]; then
 	deadline=$((SECONDS + ${ROLLOUT_HEARTBEAT_WAIT:-65})); seen=0
 	while [ "$SECONDS" -lt "$deadline" ]; do
-		if journalctl --user -u mcmod-siege --since "-3min" --no-pager 2> /dev/null | grep -q 'heartbeat'; then seen=1; break; fi
+		out="$(journalctl --user -u mcmod-siege --since "-3min" --no-pager 2> /dev/null || true)"   # captured first: no pipeline, so grep -q cannot SIGPIPE journalctl under pipefail
+		if grep -q 'heartbeat ' <<< "$out"; then seen=1; break; fi
 		sleep 2
 	done
 	[ "$seen" = 1 ] || die "no heartbeat line in time. Run: journalctl --user -u mcmod-siege -n 20 --no-pager"
 	systemctl --user is-active --quiet mcmod-siege || die "mcmod-siege is not active. Run: journalctl --user -u mcmod-siege -n 20 --no-pager"
-	code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat "$MP/mod-token")" "http://127.0.0.1:8080/mod/worlds?mod=siege")"
+	code="$(bearer "$(cat "$MP/mod-token")" -o /dev/null -w '%{http_code}' "$SERVER_URL/mod/worlds?mod=siege")"
 	[ "$code" = 200 ] || die "GET /mod/worlds answered $code (want 200). Does the server unit read $MP/env?"
 fi
 ok "final checks"
 echo "Look at the log: journalctl --user -u mcmod-siege -n 20 --no-pager"
 ```
-- [ ] **Step 1: Write the failing test `src/mods/rollout-script.test.ts`.** It copies `server/scripts/siege-mp-rollout.sh` and `server/systemd/mcmod-siege.service` into a temp repo layout (`<tmp>/repo/server/scripts/`, `<tmp>/repo/server/systemd/`), builds a fake `ROLLOUT_HOME` (`minicraft-mp/mcserver`, `mc.sqlite`, `token`, and an `env` holding `MC_TOKEN=x`), and puts stub programs first in `PATH`. **`pkill` and `killall` stubs are in `PATH` in every test run;** each stub appends its arguments to a log file and exits 0. Stubs: `go` (creates the `-o` output), `npm` (creates `dist-modhost/modhost.mjs` in its cwd for `run build:modhost`), `npx`, `sqlite3` (creates the `VACUUM INTO` file), `systemctl`, `journalctl` (prints a `heartbeat` line), `curl` (prints the online JSON for `/worlds`, `200` for the `-w` call), `pkill`, `killall`. The real `node` is used (the host machine has Node 22 or newer); a stub `node` that fails the version check is used in one case. Every test runs the script with `ROLLOUT_HOME` set and `ROLLOUT_SKIP_CHECKS=1`, except the cases that test `--live`. Common assertions (a helper `afterEveryRun()`): the `pkill`/`killall` stub log is empty; `ROLLOUT_HOME` starts with `os.tmpdir()`; no output line holds the mod token value; every `systemctl` line starts with `--user` and names only `minicraft-server` or `mcmod-siege`.
+- [ ] **Step 1: Write the failing test `src/mods/rollout-script.test.ts`.** It copies `server/scripts/siege-mp-rollout.sh` and `server/systemd/mcmod-siege.service` into a temp repo layout (`<tmp>/repo/server/scripts/`, `<tmp>/repo/server/systemd/`), builds a fake `ROLLOUT_HOME` (`minicraft-mp/mcserver` holding `OLD-BINARY`, `mc.sqlite`, `token`, and an `env` holding `MC_TOKEN=x`), and puts a stub folder first in `PATH`, passed to the script as `ROLLOUT_STUBS`. **`pkill` and `killall` stubs are in the folder in every test run;** each stub appends its arguments to a log file and exits 0. Stubs: `go` (writes `NEW-BINARY-<n>` to the `-o` output), `npm` (creates `dist-modhost/modhost.mjs` in its cwd), `npx`, `sqlite3` (creates the `VACUUM INTO` file), `systemctl`, `journalctl` (prints a line with `heartbeat `), `curl` (logs its arguments, reads stdin when it gets `-K -`, prints the online JSON for `/worlds`, the `CURL_CODE` for the `-w` call, nothing for `/health`), `pkill`, `killall`. The real `node` is used (the machine has Node 22 or newer); a stub `node` that fails the version check is used in one case. Every test runs the script with `ROLLOUT_SKIP_CHECKS=1`, `ROLLOUT_HEARTBEAT_WAIT=3` and `ROLLOUT_HEALTH_WAIT=3`. **Before every run the helper asserts that `systemctl` resolves to the stub** (`which systemctl` equals `<stubs>/systemctl`) and that `ROLLOUT_HOME` starts with `os.tmpdir()`. After every run (`afterEveryRun()`): the `pkill`/`killall` stub log has no line; no output line and no stub-log line holds the mod token or the player token (the tokens reach `curl` on stdin); every `systemctl` line starts with `--user` and names only `minicraft-server` or `mcmod-siege`.
 
 ```ts
 it('a bare run (no --live, no ROLLOUT_HOME) exits 2 and touches nothing', () => {
@@ -3216,18 +3319,28 @@ it('a bare run (no --live, no ROLLOUT_HOME) exits 2 and touches nothing', () => 
 	expect(r.status).toBe(2);
 	expect(existsSync(join(fakeHome, 'minicraft-mp'))).toBe(false);
 });
-it('a dry run writes nothing: no file under ROLLOUT_HOME changes and no restart is logged', () => {
+it('a missing stub stops the script before any program runs (it must never reach the real systemctl)', () => {
+	const r = runScript({ args: ['--yes'], removeStubs: ['systemctl'] });          // the helper puts a decoy folder, not the real one, first in PATH
+	expect(r.status).toBe(2);
+	expect(r.stderr).toMatch(/systemctl resolves to .* not into/);
+	expect(stubLog('all')).toBe('');                                                 // nothing ran
+	expect(readFileSync(`${rolloutHome}/minicraft-mp/mcserver`, 'utf8')).toBe('OLD-BINARY');
+});
+it('a stub folder that is not given (no ROLLOUT_STUBS) exits 2; --live with ROLLOUT_HOME exits 2', () => {
+	expect(runScript({ args: ['--yes'], env: { ROLLOUT_STUBS: '' } }).status).toBe(2);
+	expect(runScript({ args: ['--live'] }).status).toBe(2);
+});
+it('a dry run changes nothing, reads nothing live and calls neither curl nor systemctl', () => {
 	const before = treeHash(rolloutHome);
 	const r = runScript({ args: ['--dry-run'] });
 	expect(r.status).toBe(0);
 	expect(treeHash(rolloutHome)).toBe(before);
-	expect(stubLog('systemctl')).not.toMatch(/restart/);
+	expect(stubLog('curl') + stubLog('systemctl')).toBe('');
 });
 it('a full run: backups, token files equal and mode 600, the unit filled in and restarted, exact unit names', () => {
 	const r = runScript({ args: ['--yes'] });
 	expect(r.status).toBe(0);
 	expect(readdirSync(`${rolloutHome}/minicraft-mp-backups`).some((f) => f.startsWith('mc-preswitch-'))).toBe(true);
-	expect(existsSync(`${rolloutHome}/minicraft-mp/mcserver.bak-premods`)).toBe(true);
 	expect(statSync(`${rolloutHome}/minicraft-mp/mod-token`).mode & 0o777).toBe(0o600);
 	const token = readFileSync(`${rolloutHome}/minicraft-mp/mod-token`, 'utf8');
 	expect(readFileSync(`${rolloutHome}/minicraft-mp/env`, 'utf8')).toContain(`MC_MOD_TOKEN=${token}`);
@@ -3238,37 +3351,44 @@ it('a full run: backups, token files equal and mode 600, the unit filled in and 
 	expect(unit).toMatch(/ExecStart=\S*node /);
 	const sc = stubLog('systemctl').split('\n');
 	expect(sc.findIndex((l) => l.includes('enable mcmod-siege'))).toBeLessThan(sc.findIndex((l) => l.includes('restart mcmod-siege')));   // restarted, not only enabled
-	expect(r.stdout + r.stderr).not.toContain(token);
 });
-it('a second run keeps the first binary backup and adds a timestamped one, and keeps the token', () => {
-	runScript({ args: ['--yes'] });
+it('two runs then --rollback put back the content of the binary from before the first run', () => {
+	expect(runScript({ args: ['--yes'] }).status).toBe(0);
 	const token1 = readFileSync(`${rolloutHome}/minicraft-mp/mod-token`, 'utf8');
-	sleepSeconds(1);
-	runScript({ args: ['--yes'] });
+	sleepSeconds(1);                                                               // a second run gets another timestamp
+	expect(runScript({ args: ['--yes'] }).status).toBe(0);
 	expect(readFileSync(`${rolloutHome}/minicraft-mp/mod-token`, 'utf8')).toBe(token1);          // no rotation without --rotate-token
-	expect(readdirSync(`${rolloutHome}/minicraft-mp`).filter((f) => f.startsWith('mcserver.bak-premods-')).length).toBe(2);
+	expect(readFileSync(`${rolloutHome}/minicraft-mp/mcserver.bak-premods`, 'utf8')).toBe('OLD-BINARY');   // the first backup is kept
+	expect(readFileSync(`${rolloutHome}/minicraft-mp/mcserver`, 'utf8')).toMatch(/^NEW-BINARY/);
+	expect(runScript({ args: ['--rollback', '--yes'] }).status).toBe(0);
+	expect(readFileSync(`${rolloutHome}/minicraft-mp/mcserver`, 'utf8')).toBe('OLD-BINARY');     // not the NEW binary that the first run backed up in the second run
+	const sc = stubLog('systemctl');
+	expect(sc).toMatch(/stop mcmod-siege/);
+	expect(sc).toMatch(/disable mcmod-siege/);
+	expect(sc.trimEnd().split('\n').pop()).toMatch(/restart minicraft-server/);
 });
-it('the final checks can fail: curl 401, is-active 3, no heartbeat', () => {
+it('the final checks can fail: curl 401, is-active 3, no heartbeat, even with a huge journal', () => {
 	expect(runScript({ args: ['--yes'], stubs: { curlCode: '401' } }).status).toBe(1);
 	expect(runScript({ args: ['--yes'], stubs: { isActive: 3 } }).status).toBe(1);
-	const r = runScript({ args: ['--yes'], env: { ROLLOUT_HEARTBEAT_WAIT: '2' }, stubs: { heartbeat: false } });
+	const r = runScript({ args: ['--yes'], stubs: { heartbeat: false } });
 	expect(r.status).toBe(1);
 	expect(r.stderr).toContain('journalctl --user -u mcmod-siege -n 20 --no-pager');
+	expect(runScript({ args: ['--yes'], stubs: { journalLines: 3_000_000 } }).status).toBe(0);   // the heartbeat line comes first, then 3 million lines: no SIGPIPE failure
+});
+it('without --yes and with stdin at EOF the script prints a FAIL line, and a no leaves only the backups', () => {
+	const r = runScript({ args: [], stdin: '' });
+	expect(r.status).toBe(1);
+	expect(r.stderr).toContain('FAIL no answer on stdin');
+	expect(readFileSync(`${rolloutHome}/minicraft-mp/mcserver`, 'utf8')).toBe('OLD-BINARY');
+	expect(existsSync(`${rolloutHome}/.config`)).toBe(false);
+	expect(runScript({ args: [], stdin: 'n\n' }).stderr).toContain('cancelled');
 });
 it('Node older than 22 stops the script before the unit is written', () => {
 	const r = runScript({ args: ['--yes'], stubs: { nodeOld: true } });
 	expect(r.status).toBe(1);
 	expect(existsSync(`${rolloutHome}/.config/systemd/user/mcmod-siege.service`)).toBe(false);
 });
-it('--rollback stops the host, restores the newest timestamped binary and restarts the server', () => {
-	runScript({ args: ['--yes'] });
-	const r = runScript({ args: ['--rollback', '--yes'] });
-	expect(r.status).toBe(0);
-	const sc = stubLog('systemctl');
-	expect(sc).toMatch(/stop mcmod-siege/);
-	expect(sc.trimEnd().split('\n').pop()).toMatch(/restart minicraft-server/);
-});
-it('two different tokens in the two files stop the script at step 5', () => {
+it('two different tokens in the two files stop the script', () => {
 	const r = runScript({ args: ['--yes'], mutateScript: (s) => s.replace("printf 'MC_MOD_TOKEN=%s\\n' \"$TOKEN\"", "printf 'MC_MOD_TOKEN=%s\\n' \"x$TOKEN\"") });
 	expect(r.status).toBe(1);
 	expect(r.stderr).toContain('the token files differ');
@@ -3343,6 +3463,35 @@ Only Julien merges into `staging`, and only Julien deploys. The rollout of spec 
 - *Consumer, "STE check for the docs":* not taken; no automatic STE checker exists. The final reviewers read the docs for it.
 - *Consumer, "frozen mobs for a friend", "friend cannot build inside the box":* kept as accepted limits (spec §16) and as playtest items.
 - *Rigour, "TestSchemaCompat second mutation":* taken (MC1-19).
+
+## Re-gate findings (v2.1)
+
+| Finding | Fix |
+|---|---|
+| Blocker 1: `TestModEditBudget` reads one message | C1.3: the test reads every frame of one cid (`batch` helper); kept ops get an echo and no deny, denied ops get a deny; the order of the two frames is not pinned |
+| Blocker 2: the horn is `siege_horn` | C2b.1: `SOUND.horn` and `SOUND.shot` from `mods/siege/sounds.ts` |
+| Blocker 3: MC0a-9 cannot go red | C0a.2: at most one busy tick per 10 ticks plus the start, and one client's per-player frames in `bytesPerSecond`. Numbers: the correct idle scene is 10 busy ticks and about 110 B/s; MC0a-9 is 100 busy ticks and about 928 B/s, under the 1,000 byte bound, so the tick count is the assertion that goes red. Spec §13.2 has the same text. |
+| Blocker 4: `--rollback` restored the new binary | C5.3 and spec §15 (c): `--rollback` restores the first backup `mcserver.bak-premods`; a test runs the script twice, then `--rollback`, and compares the content (verified against stubs; the newest-backup mutation goes red) |
+| Blocker 5: a missing stub reaches the live server | C5.3: `ROLLOUT_STUBS` is required in test mode and `systemctl journalctl curl sqlite3 go npm` must resolve inside it (exit 2 otherwise); the server URL is `127.0.0.1:8080` only with `--live`; the test helper asserts the `systemctl` stub before each run (verified: a missing stub and a decoy folder both exit 2 with no program run) |
+| Major: heartbeat word | C2a.6: `heartbeat(...)` starts with `heartbeat ` (`/^heartbeat /`) |
+| Major: fall events | C2a.4, C35 in spec: every effect event of the fall tick (`fp`, `fb`, `sd`, the friend toast) is held until the ack; none is sent on a refusal; mob events are not held |
+| Major: `makeMpSim` merge | C2b.1: a deep merge per section, with a test that a partial `director` override keeps the fast countdowns |
+| Minor: `TestModLose` boundary and y = 0 | C1.5: 5 s + 1 ms (rule stated in spec §4.5); the y = 0 row stands the treasure at y 14 |
+| Minor: step 9 SIGPIPE | the script captures the `journalctl` output first (test with 3 million lines) |
+| Minor: dry run reads | a dry run reads no token and calls neither `curl` nor `systemctl` (test) |
+| Minor: a "no" at the prompt | the prompt is now step 3, before any change; a "no" leaves only the backups (test) |
+| Minor: EOF at the prompt | prints `FAIL no answer on stdin` (test) |
+| Minor: `--rollback` and the unit | it also disables `mcmod-siege` (test) |
+| Minor: token in `argv` | `curl -K -` reads a config on stdin (the stub log is searched for the tokens) |
+| Minor: gate script arguments | usage line, absolute log path, unknown `--need` key and `--need=` are errors; the self-test covers each |
+| Minor: R6 lint | the pattern excludes `.leap-forward` host names; new files write "a live unit" in prose, never the glob |
+| Minor: C3b strings | the Esc line is `MODS_TEXT.stays` in full, compared by reference; the three Parents strings are in spec §4.3 |
+| Minor: spec staleness | spec §14 (no `mp-client.ts` for C3a, no `mod-drawing.ts` overlap) and §12 (CPU time) |
+| Minor: `flushFrame` | `ModLink.flushEdits()` is `MpSync.flushFrame()`; `MpSync.flush()` sends the extras |
+| Minor: `menu.test.ts` | C3b.3 creates it with `fake-dom.test-utils`; it is in the C3b row |
+| Minor: palette | Yellow is replaced by Cyan `#00e5ff` and Blue by `#3a5bff`; `palette.test.ts` pins the distance from every siege mob colour |
+| Minor: M2 roster order | M2 waits for `roster +noah` before B switches on |
+| Minor: `scrubbedEnv` | it also deletes `INVOCATION_ID` |
 
 ## Spec coverage
 

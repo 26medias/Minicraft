@@ -85,6 +85,8 @@ type Player struct {
 	// Ver is the client build version from the hello (missing counts as 0). The world switch kicks a player
 	// below proto.MinClientWithMods when a mod turns on.
 	Ver int
+	// upRate limits the player's mod-up frames (modUp).
+	upRate *bucket
 	// VoiceOn: the player streams their microphone; VoiceReady: voice is on in their menu (the last
 	// Vstate they sent; On implies Ready). Both reset by a takeover.
 	VoiceOn, VoiceReady bool
@@ -264,6 +266,7 @@ type World struct {
 	mods    map[string]*modConn
 	hosts   func() []string
 	now     func() time.Time
+	modOps  *bucket // the mod edit budget of the world, in ops
 
 	// options
 	onIdle    func()
@@ -325,6 +328,7 @@ func NewWorld(row store.WorldRow, cells map[store.CellKey]proto.Cell, st PlayerL
 		kingdomDirty: map[string]*proto.Kingdom{},
 		mods:         map[string]*modConn{},
 		now:          time.Now,
+		modOps:       newBucket(proto.ModEditOpsPerSec, proto.ModEditOpsPerSec),
 		nextID:       proto.FirstPlayerID,
 		rnd:          rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), uint64(row.WID))),
 		idleDelay:    UnloadDelay,
@@ -494,6 +498,10 @@ func (w *World) handle(cmd any) {
 		}
 	case cmdModJoin:
 		w.modJoin(c)
+	case CmdModEdit:
+		w.modEdit(c)
+	case CmdModUp:
+		w.modUp(c)
 	case cmdSetMods:
 		w.setMods(c.names)
 		c.reply <- struct{}{}
@@ -723,7 +731,25 @@ func (w *World) edit(c CmdEdit) {
 	if p == nil {
 		return
 	}
-	if err := proto.ValidateOps(c.Ops, w.row.Height, proto.LegalIDs(nil)); err != nil {
+	// Spec C §4.2: an id of a known pack that this world does not list is denied cell by cell, with no kick (so a
+	// parent who switches the siege off cannot kick a child who is placing a defence). It never reaches
+	// ValidateOps. An id that is neither core nor in a known pack still resyncs below.
+	ops, unlisted := c.Ops, [][3]int(nil)
+	if len(c.Ops) > proto.MaxOpsPerEdit {
+		w.drop(p, proto.CloseResync, "resync")
+		return
+	}
+	for i, o := range c.Ops {
+		if pk, ok := proto.KnownPackOf(o[3]); ok && !w.HasMod(pk.Name) {
+			if unlisted == nil {
+				ops = append([]proto.Op(nil), c.Ops[:i]...)
+			}
+			unlisted = append(unlisted, [3]int{int(o[0]), int(o[1]), int(o[2])})
+		} else if unlisted != nil {
+			ops = append(ops, o)
+		}
+	}
+	if err := proto.ValidateOps(ops, w.row.Height, proto.LegalIDs(w.Mods())); err != nil {
 		// The author's screen is already wrong; it reconnects and resyncs (spec §5).
 		w.drop(p, proto.CloseResync, "resync")
 		return
@@ -731,7 +757,8 @@ func (w *World) edit(c CmdEdit) {
 	// Kingdoms spec §5: each op goes through the kingdom rules, in order. The lifecycle frames go out
 	// first, in op order, so every client knows a kingdom before it sees its treasure cell (and a move
 	// within one batch ends with the new kingdom). An all-denied batch is not sequenced.
-	kept, denied, life := w.filterOps(p, c.Ops)
+	kept, denied, life := w.filterOps(p, ops)
+	denied = append(unlisted, denied...)
 	for _, f := range life {
 		w.broadcastAll(f, 0)
 	}

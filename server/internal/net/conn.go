@@ -369,6 +369,8 @@ func (c *Conn) route(w *hub.World, id int, b []byte) {
 		if json.Unmarshal(b, &m) == nil {
 			w.Submit(hub.CmdVstate{ID: id, S: c, On: m.On, Ready: m.Ready})
 		}
+	case proto.TModUp:
+		w.Submit(hub.CmdModUp{ID: id, S: c, Raw: b})
 	case proto.TTagSet:
 		// Unlike the cases above, a tag request always gets an answer: tagSetOf (tagroute.go) uses C1's
 		// decoder, which keeps whatever rid the frame had and the box raw, so a body that is wrong
@@ -456,5 +458,13 @@ func (c *Conn) routeMod(w *hub.World, b []byte) {
 	if json.Unmarshal(b, &env) != nil {
 		return
 	}
-	_ = w
+	switch env.T {
+	case proto.TEdit:
+		var m proto.Edit
+		if json.Unmarshal(b, &m) != nil {
+			c.refuse(proto.CloseResync, "resync")
+			return
+		}
+		w.Submit(hub.CmdModEdit{S: c, Cid: m.Cid, Ops: m.Ops})
+	}
 }

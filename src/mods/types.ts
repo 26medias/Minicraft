@@ -145,6 +145,11 @@ export type ModInstance = {
 	onBlockEdit?(e: BlockEdit): void;
 	onTracked?(e: { x: number; y: number; z: number; id: number; added: boolean }): void;   // a position enters or leaves the set
 	onCraft?(e: { playerId: number; recipeId: string; kind: CraftKind }): void;
+	/**
+	 * A code typed in the I screen that no core cheat matched (single player only; multiplayer never calls it). `key` is `text` folded the way core
+	 * cheats are: lower-case, only a-z and 0-9. Return the toast text when the pack handled it (it is shown to the player), else nothing. The first pack that answers wins.
+	 */
+	onCode?(e: { playerId: number; text: string; key: string }): string | void;
 	onJoin?(p: ModPlayer): void;       // solo: once at init for me()
 	/** `why`: 'exit' = the player leaves the world (the pack stays on in the save; keep what a reload needs); 'off' = the pack is switched off or stopped (clean up for good). Default 'off'. */
 	onLeave?(p: ModPlayer, why?: LeaveWhy): void;

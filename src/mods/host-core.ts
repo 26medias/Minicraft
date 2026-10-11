@@ -14,6 +14,7 @@
  * `onJoin(p)` runs after `init` for every roster player; `stop()` calls `onLeave(p, why)` for EVERY roster player, then `dispose`.
  * A HUD line or toast for an id that is not on the roster is dropped.
  */
+import { normalizeCode } from '../data/normalize-code';
 import { EditQueue, type QueueItem } from './edit-queue';
 import { Stepper, STEP_MS, createModStorage, seededRandom, type ApiCtx } from './api';
 import type { Cell, HudBarOpts, HudRowOpts, ModApi, ModInstance, ModMarker, ModPlayer, PackDef, LeaveWhy } from './types';
@@ -170,6 +171,20 @@ export class HostCore implements ModHost {
 
 	notifyCraft(playerId: number, recipeId: string, kind: 'block' | 'pickaxe' | 'research'): void {
 		for (const r of [...this.running]) r.guard.run('onCraft', () => r.instance.onCraft?.({ playerId, recipeId, kind }));
+	}
+
+	/**
+	 * A code typed in the I screen that no core cheat matched. Each pack on hears `onCode` in turn; the first text returned is the answer (the
+	 * toast), the rest do not hear it. A blank code, a pack without the hook and a pack that threw all answer nothing.
+	 */
+	notifyCode(playerId: number, text: string): string | undefined {
+		const key = normalizeCode(text);
+		if (key === '') return undefined;
+		for (const r of [...this.running]) {
+			const out = r.guard.run('onCode', () => r.instance.onCode?.({ playerId, text, key }));
+			if (typeof out === 'string' && out !== '') return out;
+		}
+		return undefined;
 	}
 
 	// ---- the roster (Mod API v3) ----

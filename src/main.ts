@@ -117,7 +117,7 @@ import { VoiceMesh, browserVoiceDeps, micNeedsPrompt, voiceSupported } from './n
 import { loadVoiceEnabled, saveVoiceEnabled } from './persistence/voice-settings';
 import { MpOverlays } from './ui/mp-overlays';
 import { CHEAT_TOAST_COLOR, Toasts } from './ui/toasts';
-import { applyCheat, matchCheat } from './game/cheats';
+import { applyCheat, routeCode } from './game/cheats';
 import { loadMpPrefs } from './persistence/mp-prefs';
 import { skinColor } from './data/skins.data';
 import type { PlayerSave } from './persistence/adapter';
@@ -697,13 +697,18 @@ async function main() {
 		};
 		// Cheat codes (spec §5, §7): applyCheat makes the grant path's only markDirty call.
 		inventory.onSearchEnter = (text) => {
-			const cheat = matchCheat(text);
-			if (!cheat) return false;
-			const out = applyCheat(player, cheat, () => autosave.markDirty());
+			// A core cheat first; only an unknown code is offered to the packs on (single player: modHost is null in multiplayer).
+			const hit = routeCode(text, modHost);
+			if (hit === null) return false;
+			if (hit.kind === 'mod') {
+				toasts.show(hit.message, CHEAT_TOAST_COLOR, 'cheat');
+				return true;
+			}
+			const out = applyCheat(player, hit.cheat, () => autosave.markDirty());
 			if (out.pickaxeChanged) loop.onPickaxeChanged();
 			playCraft();
 			syncHotbar();
-			toasts.show(cheat.message, CHEAT_TOAST_COLOR, 'cheat');
+			toasts.show(hit.cheat.message, CHEAT_TOAST_COLOR, 'cheat');
 			return true;
 		};
 		hud.onPickaxeClick = () => openInventory();

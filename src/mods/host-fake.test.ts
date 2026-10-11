@@ -1,5 +1,5 @@
 // Mod system S6.5 (spec §7.5, §7.6): the fake host runs the shared API suite, and keeps its own promises.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createFakeHost, type FakeHost } from './host-fake';
 import { runApiSuite, runRosterSuite, SUITE_V2_ROWS, type MultiRig, type RigOpts, type SuiteCap, type SuiteRig } from './api-suite';
 import { ACTIVE_PACKS, packByName, packRecipes } from './registry';
@@ -96,6 +96,44 @@ export function fakeMultiRig(): MultiRig {
 }
 
 runRosterSuite('fake host', fakeMultiRig);
+
+describe('Mod API onCode: a code that no core cheat matched', () => {
+	const withRules = (rules: () => { init(api: ModApi): ModInstance }, name = 'probe') => {
+		const fake = createFakeHost({ packs: [{ ...probe, name, rules }], active: [name] });
+		fake.loadFlat(16, 16);
+		return fake;
+	};
+
+	it('reaches the pack on with the text as typed, the folded key and the player id; the answer is returned (catches a key that is not folded, or a lost answer)', () => {
+		const heard: { playerId: number; text: string; key: string }[] = [];
+		const fake = withRules(() => ({ init: () => ({ onCode: (e) => { heard.push(e); return 'Got it!'; } }) }));
+		expect(fake.notifyCode(0, 'Small  Wave!')).toBe('Got it!');
+		expect(heard).toEqual([{ playerId: 0, text: 'Small  Wave!', key: 'smallwave' }]);
+	});
+
+	it('a blank code is never offered; a pack with no hook, a pack that answers nothing and a pack that throws all answer nothing', () => {
+		let calls = 0;
+		const fake = withRules(() => ({ init: () => ({ onCode: () => { calls++; } }) }));
+		expect(fake.notifyCode(0, '  !! ')).toBeUndefined();
+		expect(calls).toBe(0);
+		expect(fake.notifyCode(0, 'x')).toBeUndefined();   // asked, answers nothing
+		expect(calls).toBe(1);
+		expect(withRules(() => ({ init: () => ({}) })).notifyCode(0, 'x')).toBeUndefined();
+		const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		expect(withRules(() => ({ init: () => ({ onCode: () => { throw new Error('boom'); } }) })).notifyCode(0, 'x')).toBeUndefined();
+		err.mockRestore();
+	});
+
+	it('no pack on: nothing; a pack switched off no longer hears it', () => {
+		let calls = 0;
+		const fake = withRules(() => ({ init: () => ({ onCode: () => { calls++; return 'yes'; } }) }));
+		expect(fake.notifyCode(0, 'x')).toBe('yes');
+		fake.setPackEnabled('probe', false);
+		expect(fake.notifyCode(0, 'x')).toBeUndefined();
+		expect(calls).toBe(1);
+		expect(createFakeHost({ packs: ACTIVE_PACKS }).notifyCode(0, 'x')).toBeUndefined();
+	});
+});
 
 describe('fake host: its own promises', () => {
 	it('loseTreasure writes nothing when the treasure\'s own chunk is not loaded (the loop\'s rule)', () => {

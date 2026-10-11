@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { makeLoop } from '../game/test-loop';
 import { createBrowserHost, createHostFor, ModsStore, type HostDeps } from './host-browser';
 import { runApiSuite, SUITE_V2_ROWS, type RigOpts, type SuiteCap, type SuiteRig } from './api-suite';
+import { routeCode } from '../game/cheats';
 import { createPortRecorder } from './port-recorder';
 import { ACTIVE_PACKS, activePackNames } from './registry';
 import { probeCalls, resetProbeCalls } from '../../mods/_test/rules';
@@ -244,6 +245,19 @@ describe('browser host: ruling A2 and the zero-cost rule', () => {
 		expect(host).not.toBeNull();
 		expect(host!.enabledPacks()).toEqual(['probe']);
 		host!.dispose();
+	});
+
+	it('a code for the packs (onCode) is answered in single player and never reaches a pack in multiplayer', () => {
+		const answering: PackDef = { ...probe, rules: () => ({ init: () => ({ onCode: () => 'heard' }) }) };
+		const save = { mods: { enabled: ['probe'] } };
+		const h = makeLoop();
+		const solo = createHostFor(depsFor(h).deps, save, false, [answering]);
+		expect(solo).not.toBeNull();
+		expect(routeCode('Small wave', solo)).toEqual({ kind: 'mod', message: 'heard' });
+		solo!.dispose();
+		const mp = createHostFor(depsFor(h).deps, save, true, [answering]);
+		expect(mp).toBeNull();
+		expect(routeCode('Small wave', mp)).toBeNull();
 	});
 
 	it('no host at all when no pack is compiled in (production today)', () => {

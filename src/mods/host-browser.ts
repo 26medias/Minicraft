@@ -8,6 +8,7 @@
  *   loop.modHost = host;                                      // GameLoop.simulate calls host.step(dt) after liquids and TNT
  *   host.setPackEnabled('siege', true);                       // the Mods panel (S8)
  *   host.notifyCraft(0, recipeId, kind);                      // main.ts, after applyCraft
+ *   host.notifyCode(0, text);                                 // main.ts, for a code that no core cheat matched
  *
  * To add a verb to the Mod API, four places change together: HostDeps (here), ModApi (types.ts, built in api.ts), the fake host
  * (host-fake.ts) and a case in the shared suite (api-suite.ts). See docs/mods.md.
@@ -28,6 +29,8 @@ export interface ModHost {
 	step(dtSeconds: number): void;
 	setPackEnabled(name: string, on: boolean): void;
 	notifyCraft(playerId: number, recipeId: string, kind: 'block' | 'pickaxe' | 'research'): void;
+	/** A code no core cheat matched (the I screen's search box, Enter). The toast text of the pack that handled it, else undefined. Single player only. */
+	notifyCode(playerId: number, text: string): string | undefined;
 	dispose(): void;
 	/** The names of the packs running now. The F3 overlay shows a mod line only when this is not empty. */
 	enabledPacks(): string[];

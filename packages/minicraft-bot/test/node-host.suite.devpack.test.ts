@@ -181,6 +181,7 @@ export function nodeRig(opts: RigOpts = {}): SuiteRig {
 		step: (dt) => { core.step(dt); sync(); },
 		setPackEnabled: (n, on) => { core.setPackEnabled(n, on); sync(); },
 		notifyCraft: (p, r, k) => core.notifyCraft(p, r, k),
+		notifyCode: (p, t) => core.notifyCode(p, t),
 		dispose: () => { core.dispose(); sync(); },
 		enabledPacks: () => core.enabledPacks(),
 		markers: () => core.markers(),

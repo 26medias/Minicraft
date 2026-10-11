@@ -201,6 +201,7 @@ export class FakeHost implements ModHost {
 	step(dtSeconds: number): void { this.core.step(dtSeconds); }
 	setPackEnabled(name: string, on: boolean): void { this.core.setPackEnabled(name, on); }
 	notifyCraft(playerId: number, recipeId: string, kind: 'block' | 'pickaxe' | 'research'): void { this.core.notifyCraft(playerId, recipeId, kind); }
+	notifyCode(playerId: number, text: string): string | undefined { return this.core.notifyCode(playerId, text); }
 	dispose(): void { this.core.dispose(); }
 	enabledPacks(): string[] { return this.core.enabledPacks(); }
 	markers(): readonly ModMarker[] { return this.core.markers(); }

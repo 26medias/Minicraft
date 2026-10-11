@@ -3,7 +3,7 @@ import { BLOCK_BY_NAME } from '../data/blocks.data';
 import type { Inventory, PlayerTools } from '../data/crafting.data';
 import { CHEATS } from '../data/cheats.data';
 import { canPlace } from './inventory';
-import { applyCheat, matchCheat, normalizeCode } from './cheats';
+import { applyCheat, matchCheat, normalizeCode, routeCode } from './cheats';
 
 const id = (text: string) => matchCheat(text)?.id ?? null;
 
@@ -84,5 +84,31 @@ describe('applyCheat (spec §7)', () => {
 		applyCheat(p, cheat('so_rich'), () => {});
 		expect(canPlace(p.inventory, BLOCK_BY_NAME.big_tnt.id, false)).toBe(true);
 		expect(canPlace(p.inventory, BLOCK_BY_NAME.diamond_ore.id, true)).toBe(true);
+	});
+});
+
+describe('routeCode: the packs hear only a code that no core cheat matched (Mod API onCode)', () => {
+	const hostOf = (answer: string | undefined) => {
+		const calls: [number, string][] = [];
+		return { calls, host: { notifyCode: (p: number, t: string) => { calls.push([p, t]); return answer; } } };
+	};
+
+	it('a core code is a cheat and the host is never asked (catches a host asked first or always)', () => {
+		const h = hostOf('from the pack');
+		for (const c of CHEATS) expect(routeCode(c.code, h.host), c.id).toEqual({ kind: 'cheat', cheat: c });
+		expect(routeCode("I'm so rich!", h.host)).toMatchObject({ kind: 'cheat', cheat: { id: 'so_rich' } });
+		expect(h.calls).toEqual([]);
+	});
+
+	it('an unknown code goes to the host as typed, for player 0, and the host text is the result (catches the text lost or changed)', () => {
+		const h = hostOf('A small wave is coming!');
+		expect(routeCode('Small  WAVE!', h.host)).toEqual({ kind: 'mod', message: 'A small wave is coming!' });
+		expect(h.calls).toEqual([[0, 'Small  WAVE!']]);
+	});
+
+	it('no host (multiplayer, or a world with no pack) or a host with no answer: nothing, exactly as before (catches a reply for a wrong code)', () => {
+		expect(routeCode('Small wave', null)).toBeNull();
+		expect(routeCode('nonsense', hostOf(undefined).host)).toBeNull();
+		expect(routeCode('', null)).toBeNull();
 	});
 });

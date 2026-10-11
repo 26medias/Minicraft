@@ -266,8 +266,10 @@ type World struct {
 	mods     map[string]*modConn
 	hosts    func() []string
 	now      func() time.Time
-	modOps   *bucket // the mod edit budget of the world, in ops
-	modBytes *bucket // the `mod` frame rate of the world, in bytes
+	modOps   *bucket              // the mod edit budget of the world, in ops
+	modBytes *bucket              // the `mod` frame rate of the world, in bytes
+	reserved map[string]reserve   // fallen treasure boxes kept for their owner (reserve.go)
+	loseAt   map[string]time.Time // the last accepted mod-lose per owner
 
 	// options
 	onIdle    func()
@@ -328,6 +330,8 @@ func NewWorld(row store.WorldRow, cells map[store.CellKey]proto.Cell, st PlayerL
 		kingdoms:     map[string]*proto.Kingdom{},
 		kingdomDirty: map[string]*proto.Kingdom{},
 		mods:         map[string]*modConn{},
+		reserved:     map[string]reserve{},
+		loseAt:       map[string]time.Time{},
 		now:          time.Now,
 		modOps:       newBucket(proto.ModEditOpsPerSec, proto.ModEditOpsPerSec),
 		modBytes:     newBucket(proto.ModFrameBytesPerSec, proto.ModFrameBurstBytes),
@@ -506,6 +510,8 @@ func (w *World) handle(cmd any) {
 		w.modUp(c)
 	case CmdModFrame:
 		w.modFrame(c)
+	case CmdModLose:
+		w.modLose(c)
 	case CmdModHost:
 		w.toHumans(enc(proto.ModHost{T: proto.TModHost, Mod: c.Mod, Up: c.Up}))
 	case cmdHasHost:
@@ -837,6 +843,7 @@ func (w *World) drop(p *Player, code int, reason string) {
 // remove unsubscribes a player and persists its last pose and extras (as dirty).
 func (w *World) remove(p *Player) {
 	delete(w.players, p.ID)
+	delete(w.reserved, p.NameKey) // the reserve of a fallen treasure ends with the owner's leave
 	delete(w.byName, p.NameKey)
 	w.known[p.NameKey] = w.rowOf(p)
 	w.leftDirty[p.NameKey] = struct{}{}

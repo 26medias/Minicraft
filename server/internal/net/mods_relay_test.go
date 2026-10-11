@@ -342,3 +342,86 @@ func TestModFrameToHumans(t *testing.T) {
 		t.Error("a human's mod frame reached the host")
 	}
 }
+
+func TestModLose(t *testing.T) {
+	h := newHarnessCfg(t, config.Config{ModToken: testModToken})
+	clk := newFakeClock()
+	h.srv.reg.setClock(clk.Now) // before the world loads: the world takes the registry's clock
+	w := h.world("lose")
+	h.switchOn(w)
+	noah, _ := h.joinHuman(w, "Noah")
+	host := h.dialMod()
+	host.join(modHello(w.UUID, "host"))
+	h.placeTreasure(noah, 100, 64, 100)    // a human edit of id 1009 makes the kingdom (box x 85-115, y 49-79, z 85-115)
+	frameTypes(noah, 300*time.Millisecond) // drain the placement frames
+
+	cells := [][3]int{{100, 64, 100}}
+	for x := 90; x <= 110 && len(cells) < 2501; x++ { // 2,501 cells inside the box: the edits must split at 2,000
+		for y := 56; y <= 71 && len(cells) < 2501; y++ {
+			for z := 90; z <= 97 && len(cells) < 2501; z++ {
+				cells = append(cells, [3]int{x, y, z})
+			}
+		}
+	}
+	host.send(proto.ModLose{T: proto.TModLose, Rid: 1, Owner: "noah", Cells: cells, Note: "Next time it can break blocks near it."})
+
+	order := frameTypes(noah, 500*time.Millisecond)
+	gone, firstEdit := indexOf(order, proto.TKingdomGone), indexOf(order, proto.TEdit)
+	if gone < 0 || firstEdit < 0 || gone > firstEdit {
+		t.Fatalf("kingdom-gone must come before the first edit; got %v", order)
+	}
+	if n := count(order, proto.TEdit); n != 2 {
+		t.Fatalf("2,501 cells must split into 2 edit frames, got %d", n)
+	}
+	if !contains(order, proto.TMod) {
+		t.Fatalf("the owner must get a mod frame with the lo event; got %v", order)
+	}
+	ack := host.until(proto.TModAck, 3*time.Second, nil)
+	if !bytes.Contains(ack.data, []byte(`"ok":true`)) {
+		t.Fatalf("ack = %s", ack.data)
+	}
+	// Refusals. The rate rule is per owner: Noah puts a new treasure down (his own placement ends the reserve) and the host asks again at once.
+	h.placeTreasure(noah, 100, 64, 100)
+	ben, _ := h.joinHuman(w, "Ben")
+	_ = ben
+	frameTypes(noah, 300*time.Millisecond)
+	for _, c := range []struct {
+		name string
+		msg  proto.ModLose
+		err  string
+	}{
+		{"a second call for the same owner inside 5 s (a new treasure stands)", proto.ModLose{Rid: 2, Owner: "noah", Cells: [][3]int{{100, 64, 100}}}, proto.ModErrRate},
+		{"an owner online with no kingdom", proto.ModLose{Rid: 3, Owner: "ben", Cells: [][3]int{{1, 1, 1}}}, proto.ModErrNoKingdom},
+		{"an owner who is not online", proto.ModLose{Rid: 4, Owner: "nobody", Cells: [][3]int{{1, 1, 1}}}, proto.ModErrNoOwner},
+	} {
+		c.msg.T = proto.TModLose
+		host.send(c.msg)
+		a := host.until(proto.TModAck, 3*time.Second, func(m msg) bool { return bytes.Contains(m.data, []byte(fmt.Sprintf(`"rid":%d,`, c.msg.Rid))) })
+		if !bytes.Contains(a.data, []byte(`"err":"`+c.err+`"`)) {
+			t.Errorf("%s: ack = %s, want err %s", c.name, a.data, c.err)
+		}
+	}
+	clk.Advance(5*time.Second + time.Millisecond) // the gap is over (the rule: a call is refused while less than 5 s have passed since the last accepted one; the test stays off the exact boundary)
+	host.send(proto.ModLose{T: proto.TModLose, Rid: 5, Owner: "noah", Cells: [][3]int{{100, 64, 100}}})
+	if a := host.until(proto.TModAck, 3*time.Second, func(m msg) bool { return bytes.Contains(m.data, []byte(`"rid":5,`)) }); !bytes.Contains(a.data, []byte(`"ok":true`)) {
+		t.Fatalf("after 5 s the call must be accepted; ack = %s", a.data)
+	}
+}
+
+// A note over 120 characters reaches the owner cut to 120.
+func TestModNoteCut(t *testing.T) {
+	h := newHarnessCfg(t, config.Config{ModToken: testModToken})
+	w := h.world("note")
+	h.switchOn(w)
+	noah, _ := h.joinHuman(w, "Noah")
+	host := h.dialMod()
+	host.join(modHello(w.UUID, "host"))
+	h.placeTreasure(noah, 100, 64, 100)
+	host.send(proto.ModLose{T: proto.TModLose, Rid: 1, Owner: "noah", Cells: [][3]int{{100, 64, 100}}, Note: strings.Repeat("n", 121)})
+	m := noah.until(proto.TMod, 3*time.Second, nil)
+	var f proto.ModFrame
+	var ev [][]string
+	if err := json.Unmarshal(m.data, &f); err != nil || json.Unmarshal(f.Ev, &ev) != nil || len(ev) != 1 || ev[0][0] != "lo" || len(ev[0][1]) != 120 {
+		t.Fatalf("lo frame = %s, want one lo event with a 120 character note", m.data)
+	}
+}

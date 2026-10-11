@@ -48,7 +48,7 @@ import type { WorldSave } from './persistence/adapter';
 import { PlaytimeController } from './game/playtime-controller';
 import { loadSession, saveSession } from './persistence/playtime';
 import { isLocalHost, PlayLog } from './persistence/play-log';
-import { loadPlan } from './persistence/plan';
+import { loadPin, loadPlan } from './persistence/plan';
 import { planAllows, planDayEnd, planKey, playStatus, resolveSession } from './game/plan';
 import { PlaytimeOverlay } from './ui/playtime-overlay';
 import { TICK_MS } from './data/playtime.data';
@@ -76,7 +76,8 @@ import type { MenuAction } from './ui/menu';
 import { escapeAction, shouldOpenOnUnlock, type PauseState } from './game/pause-model';
 import { controlRows } from './ui/controls-model';
 import { PauseMenu } from './ui/pause-menu';
-import { buildModsPanel, createCraftView, packGateAllows, paintTile, switchPack } from './ui/mods-panel';
+import { buildModsPanel, buildMpModsPanel, createCraftView, hostLineFor, listedKnownPacks, mpSwitchIsOn, packGateAllows, paintTile, switchPack } from './ui/mods-panel';
+import { OFF_TOAST } from './mods/mp-text';
 import { clampDuration } from './game/session-policy';
 import { beginSolo, boot, clearAutojoin, failRejoin, setAutojoin, type AutojoinArgs } from './game/boot';
 import { onFatalClose, type FatalDeps } from './game/mp-exit';
@@ -1037,6 +1038,8 @@ async function main() {
 		// ---- Treasure Siege in multiplayer (spec C section 8, MpModLink) ----
 		// The link exists only while the world lists a pack this build knows (buildMpLink gives null otherwise): no object, no listener, no DOM.
 		let mpModLink: MpModLink | null = null;
+		/** The Esc panel of a multiplayer world (C3b.2): drawn again when the host line or the world's list changes. */
+		let mpPanel: { refresh(): void } | null = null;
 		/** True when a treasure op of ours is in flight (sent or not): it may still make our kingdom (the same rule as a `deny`). */
 		const treasureInFlight = (): boolean => {
 			if (!mpSync) return false;
@@ -1085,8 +1088,12 @@ async function main() {
 				},
 				// The idempotent grant (C3b.1): the block comes back only while the player owns no kingdom and has no treasure op in flight.
 				regrantTreasure: () => { mpTreasure?.regrant(); },
-				// The pack left the world's list: its recipes, tabs and rows go with the next refreshPacks; C3b.2 adds the toast.
-				onPackOff: () => { for (const p of ACTIVE_PACKS) toasts.clearMod(p.name); },
+				// The pack left the world's list (a parent switched it off): its merge toasts go, then the one reassuring toast. The link calls this
+				// only for a player whose switch is on. Its recipes, tabs and rows go with the next refreshPacks.
+				onPackOff: () => {
+					for (const p of ACTIVE_PACKS) toasts.clearMod(p.name);
+					toasts.showMod(OFF_TOAST);
+				},
 				research: () => [...player.research],
 				nowMs: () => performance.now(),
 			});
@@ -1104,6 +1111,7 @@ async function main() {
 			if (mpModLink !== null) mpModLink.onMods(mods);
 			else ensureMpModLink();
 			refreshPacks();
+			mpPanel?.refresh();
 		};
 		/** The player's own switch (the Esc panel calls it, C3b): kept in the extras, told to the host, and the Craft screen follows. */
 		const setMpPackSwitch = (name: string, on: boolean): void => {
@@ -1113,6 +1121,22 @@ async function main() {
 			mpModLink?.setSwitch(mpSwitchOn());
 			refreshPacks();
 		};
+		if (mp) {
+			// The entry shows only in a world that lists a pack this build knows; its name comes from the pack (modsEntryName). The switch starts OFF.
+			pauseMenu.modsPacks = () => listedKnownPacks(mpListed, ACTIVE_PACKS);
+			pauseMenu.modsPanel = (card) => {
+				mpPanel = buildMpModsPanel(card, {
+					packs: () => listedKnownPacks(mpListed, ACTIVE_PACKS),
+					isOn: (name) => mpSwitchIsOn(mpListed, mpModsOn, name),
+					setOn: setMpPackSwitch,
+					hostLine: () => hostLineFor(mpModLink, loadPin() !== null),
+					paintPicture: (el, blockName) => {
+						const id = BLOCK_BY_NAME[blockName]?.id;
+						paintTile(el, atlas, id === undefined ? null : atlas.tileRect(id, 'nz'), 40);
+					},
+				});
+			};
+		}
 		if (modHost) {
 			// The Mods panel in the Esc menu (spec §9). Switching on records the pack, starts it, grants the treasure once, and rebuilds
 			// the Craft screen; switching off stops it and removes only its recipes, tabs and rows (blocks, counts and the treasure stay).
@@ -1644,9 +1668,11 @@ async function main() {
 						break;
 					case 'mod-host':
 						mpModLink?.onHost(m.up);
+						mpPanel?.refresh();
 						break;
 					case 'mod-reset':
 						mpModLink?.onReset();
+						mpPanel?.refresh();
 						break;
 					case 'deny':
 						onDeny(m);

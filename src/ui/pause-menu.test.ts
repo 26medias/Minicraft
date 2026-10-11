@@ -106,6 +106,28 @@ describe('PauseMenu draws the items of pauseMenuItems', () => {
 	});
 });
 
+describe('PauseMenu in multiplayer: the entry follows modsPacks, read each time the card draws', () => {
+	it('an empty list leaves the entry out even with a panel; one pack names the entry after the pack and keeps the id', () => {
+		let listed: { label: string }[] = [];
+		const { menu, buttons } = renderCard((m) => { m.modsPanel = () => {}; m.modsPacks = () => listed; });
+		expect(buttons).toEqual(golden.pauseMenuItems.buttons.map((b) => b.id));
+		listed = ONE;
+		menu.showCard();
+		const container = (menu as unknown as { root: El }).root;
+		expect(container.find((e) => e.id === 'pause-mods')[0].textContent).toBe('Treasure Siege');
+	});
+
+	it('a list with no panel builder gives no entry (the panel is what the entry opens)', () => {
+		const { buttons } = renderCard((m) => { m.modsPacks = () => ONE; });
+		expect(buttons).not.toContain('pause-mods');
+	});
+
+	it('without modsPacks (solo) the entry is made for every compiled pack, as before', () => {
+		const { buttons } = renderCard((m) => { m.modsPanel = () => {}; });
+		expect(buttons).toContain('pause-mods');
+	});
+});
+
 describe('PauseMenu while quitting', () => {
 	it('every button is disabled, Quit reads Saving…, and the credits link is gone (as before the Mods entry)', () => {
 		const container = new El('div');

@@ -58,12 +58,23 @@ export class PauseMenu {
 	 * leaves the Mods entry out. The entry also needs a compiled pack (`pauseMenuItems(packs)`).
 	 */
 	modsPanel: ((card: HTMLElement) => void) | null = null;
+	/**
+	 * Multiplayer: the packs the Esc entry names, read each time the card or the panel draws (the world's list can change while the game runs).
+	 * An empty list leaves the entry out. null (solo) means every compiled pack.
+	 */
+	modsPacks: (() => readonly { label: string }[]) | null = null;
 
 	constructor(container: HTMLElement, private rows: () => ControlLine[]) {
 		this.root = document.createElement('div');
 		this.root.id = 'pause-root';
 		this.root.classList.add('hidden');
 		container.appendChild(this.root);
+	}
+
+	/** The packs the Mods entry is made for: none without a panel, else `modsPacks` (multiplayer) or every compiled pack (solo). */
+	private entryPacks(): readonly { label: string }[] {
+		if (this.modsPanel === null) return [];
+		return this.modsPacks?.() ?? ACTIVE_PACKS;
 	}
 
 	get isOpen(): boolean {
@@ -179,7 +190,7 @@ export class PauseMenu {
 			buildGraphicsPanel(card);
 			this.button(card, 'pause-back', 'Back', () => this.showCard(), 'menu-back');
 		} else if (this.view === 'mods') {
-			h.textContent = modsEntryName(ACTIVE_PACKS);
+			h.textContent = modsEntryName(this.entryPacks());
 			this.modsPanel?.(card);
 			this.button(card, 'pause-back', 'Back', () => this.showCard(), 'menu-back');
 		} else {
@@ -192,7 +203,7 @@ export class PauseMenu {
 				'pause-mods': () => this.showMods(),
 				'pause-quit': () => this.onQuit?.(),
 			};
-			for (const item of pauseMenuItems(this.modsPanel !== null ? ACTIVE_PACKS : []).buttons) {
+			for (const item of pauseMenuItems(this.entryPacks()).buttons) {
 				if (item.id === 'pause-quit') this.voiceButton(card);
 				const text = item.id === 'pause-quit' && this.quitting ? 'Saving…' : item.text;
 				const className = item.id === 'pause-resume' ? 'home-button' : item.id === 'pause-quit' ? 'pause-quit' : undefined;

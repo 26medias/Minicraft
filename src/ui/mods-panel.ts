@@ -6,7 +6,8 @@
  */
 import { TREASURE_TEXT, bagText } from '../game/treasure-grant';
 import type { CraftTabDef, Recipe } from '../data/recipes.data';
-import { packRecipes } from '../mods/registry';
+import { mpActivePacks, packRecipes } from '../mods/registry';
+import { SLEEPING_LINE_FRIEND, SLEEPING_LINE_PARENT } from '../mods/mp-text';
 import type { PackDef } from '../mods/types';
 import { worldCraftTabs } from './craft-model';
 
@@ -260,3 +261,107 @@ export function buildModsPanel(card: HTMLElement, deps: ModsPanelDeps): void {
 		render();
 	}, () => {});
 }
+
+// ---- the multiplayer panel (siege spec C section 8, plan C3b.2) ---------------------------------------------------------------
+
+/**
+ * The packs the multiplayer Esc entry is made for: the packs this build knows AND the world lists, in build order. An old server sends no
+ * list, so there is none and the Esc menu is exactly the old one.
+ */
+export function listedKnownPacks(listed: readonly string[] | undefined, packs: readonly PackDef[]): PackDef[] {
+	if (!Array.isArray(listed)) return [];
+	return packs.filter((p) => listed.includes(p.name));
+}
+
+/**
+ * The player's own switch for one pack. It is ON only when the world lists the pack AND the player's extras name it. A friend who joins a world
+ * that was just switched on has no `mods` key in his extras: his switch is OFF, whatever the world says.
+ */
+export function mpSwitchIsOn(listed: readonly string[] | undefined, on: readonly string[], name: string, packs?: readonly PackDef[]): boolean {
+	return mpActivePacks(listed, { on: [...on] }, packs).includes(name);
+}
+
+/**
+ * The line under the switch while the host sleeps (spec C section 8). `link` is the multiplayer link, null when there is none. The words depend
+ * on the browser: with a Parents PIN a parent can wake the host; on any other browser nobody here can, so the line says to try later.
+ */
+export function hostLineFor(link: { hostLine(): string | null } | null, hasPin: boolean): string | null {
+	if (link === null || link.hostLine() === null) return null;
+	return hasPin ? SLEEPING_LINE_PARENT : SLEEPING_LINE_FRIEND;
+}
+
+export type MpModsPanelDeps = {
+	/** The packs to show (`listedKnownPacks`), read at each draw: the world's list can change while the panel is up. */
+	packs(): readonly PackDef[];
+	/** The player's switch for a pack. */
+	isOn(name: string): boolean;
+	/** The player pressed a switch: main.ts keeps it in the extras and tells the host. */
+	setOn(name: string, on: boolean): void;
+	/** The host line (`hostLineFor`), null while the host is awake or unknown. */
+	hostLine(): string | null;
+	paintPicture(el: HTMLElement, blockName: string): void;
+};
+
+/**
+ * The multiplayer panel of the Esc menu: one switch per pack the world lists (OFF at first), its blurb, and the host line. It does not use
+ * the solo cloud `/health` gate (that gate would say "Not ready yet" when the cloud is down, and the cloud has nothing to do with this
+ * switch). Turning the switch off shows the same words as solo (`MODS_TEXT.stays`). `refresh` draws it again (the host line changed).
+ */
+export function buildMpModsPanel(card: HTMLElement, deps: MpModsPanelDeps): { refresh(): void } {
+	const box = document.createElement('div');
+	box.id = 'mods-panel';
+	card.appendChild(box);
+	/** Set when the player turned a switch off in this panel: the reassurance shows until he turns it on or leaves. */
+	let stays = false;
+
+	const render = (): void => {
+		const kids: HTMLElement[] = [];
+		for (const pack of deps.packs()) {
+			const on = deps.isOn(pack.name);
+			const sw = document.createElement('button');
+			sw.id = `mods-switch-${pack.name}`;
+			sw.className = 'mods-switch';
+			sw.dataset.state = on ? 'on' : 'off';
+			sw.style.display = 'flex';
+			sw.style.alignItems = 'center';
+			sw.style.gap = '12px';
+			sw.style.textAlign = 'left';
+			const picture = document.createElement('div');
+			picture.className = 'mods-picture';
+			picture.style.width = `${PICTURE_PX}px`;
+			picture.style.height = `${PICTURE_PX}px`;
+			picture.style.flex = 'none';
+			picture.style.imageRendering = 'pixelated';
+			const first = pack.blocks[0]?.name;
+			if (first !== undefined) deps.paintPicture(picture, first);
+			const words = document.createElement('div');
+			words.style.flex = '1';
+			words.append(text('div', 'mods-label', pack.label));
+			if (pack.blurb !== '') words.append(text('div', 'mods-blurb', pack.blurb));
+			sw.append(picture, words, text('div', 'mods-state', on ? MODS_TEXT.on : MODS_TEXT.off));
+			sw.addEventListener('click', () => {
+				const next = !deps.isOn(pack.name);
+				deps.setOn(pack.name, next);
+				stays = !next;
+				render();
+			});
+			kids.push(sw);
+		}
+		const host = deps.hostLine();
+		if (host !== null) {
+			const el = text('p', 'mods-host', host);
+			el.id = 'mods-host';
+			kids.push(el);
+		}
+		if (stays) {
+			const el = text('p', 'mods-stays', MODS_TEXT.stays);
+			el.id = 'mods-stays';
+			kids.push(el);
+		}
+		box.replaceChildren(...kids);
+	};
+
+	render();
+	return { refresh: render };
+}
+

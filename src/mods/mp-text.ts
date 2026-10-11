@@ -13,3 +13,17 @@ export const SLEEPING_LINE_PARENT = 'The siege is sleeping. Ask a parent to wake
 export const SLEEPING_LINE_FRIEND = 'The siege is sleeping. Try again later.';
 /** The toast when a parent switches the world off for a player whose switch is on. */
 export const OFF_TOAST = 'The siege is off. Your blocks stay.';
+
+// ---- The Parents panel (spec C section 4.3, plan C3b.3) ----
+
+/** The Parents panel while the world list loads. */
+export const PARENTS_LOADING = 'Looking for your worlds.';
+/** The Parents panel when the site has no multiplayer address or the server is asleep. */
+export const PARENTS_SLEEPING = 'The multiplayer server is sleeping.';
+/** The Parents panel when the `PUT` failed: the switch goes back. */
+export const PARENTS_FAILED = 'Could not change it. Try again.';
+/** The Parents panel, always: a world that is switched on makes the players reload once. */
+export const PARENTS_RELOAD = 'Players reload once when you turn it on.';
+/** The Parents panel, only when no PIN is set. */
+export const PARENTS_NO_PIN = 'Anyone can use this. Set a PIN first.';
+

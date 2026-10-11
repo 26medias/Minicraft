@@ -1,12 +1,12 @@
 # Treasure Siege in multiplayer (spec C)
 
-Status: v2, after gate 1 (four lenses). 2026-10-10. This file lives on branch `mobs` (tip 21bdf8f).
+Status: v3, after gate 2 (four lenses). 2026-10-10. This file lives on branch `mobs`. v3 folds the gate 2 findings: owner colour, sound, switch-off words, hard fall, one edit path, catalog filter, rollout script, more tests, questions Q8-Q10.
 Parents: `2026-10-09-siege-overview-design.md` (D1-D9, §5.6, row C), `2026-10-09-mod-system-design.md` (spec A: packs, Mod API v1, hosts)
 and `2026-10-10-siege-mod-design.md` (spec B: Mod API v2, the siege rules). Reference docs: `docs/mods.md`, `docs/siege.md`, `docs/multiplayer.md`,
 `docs/protocol.md`, `docs/kingdoms.md`, `docs/bots.md`, `server/README.md`. Scope: multiplayer. Solo is built (A and B).
 
-**Release unit.** A and B ship first, from the `mobs` tip 21bdf8f. They need no server step. C is built after that, on `staging`.
-So the C slices branch from `staging`. C0 raises `CLIENT_VERSION` to 4.
+**Release unit.** A and B ship first, from the local annotated tag `siege-ab-21bdf8f` (on commit 21bdf8f). They are never released from the moving `mobs` tip. They need no server step, and that sentence in `docs/siege.md` holds only for the tag.
+C is built on `mobs`. Only Julien merges into `staging` or deploys. The C slices branch from `mobs`. C0a raises `CLIENT_VERSION` to 4.
 
 The facts about existing code were read in the code at tip 21bdf8f. New names are proposals.
 Each decision in §3 has a one-line reason and the rejected alternative. Words follow ASD-STE100. Code and field names are quoted as they are.
@@ -84,19 +84,21 @@ Items in §17 ("Later").
 | C21 | **The roster is the online humans whose player switch is on.** Bots are never in it. | Waves exist only for players who asked. | All humans. |
 | C22 | **World caps: 20 live mobs, 3 gates, 2 waves at once.** Every other count is per owner. A wave that is away or held for 180 s gives up its share (§9). | The renderer cap (260 boxes) and the path pool are per world. A held wave must not block a friend. | Per-player caps. No release. |
 | C23 | **`ModPlayer.id` is the host's own roster id**, stable while the player's record lives. The record lives 15 s after a `left`. | A short disconnect must not end a wave. A rejoin gets a new server id. | The server id as the roster id. |
-| C24 | **Drops, toasts, HUD rows, gives, horn and the lost-treasure toast go to the owner.** Mobs, shots, blasts, cracks and markers go to every human. A player whose switch is off ignores them. | A friend sees the fight and helps. Only the owner gets the reward. | Everything to everyone. |
+| C24 | **Drops, toasts, HUD rows, gives, horn and the lost-treasure toast go to the owner.** Mobs, shots, blasts, cracks and markers go to every human. A player whose switch is off ignores them. **Fight sounds go to the owner at full gain and to each other roster player at 0.5 gain. The horn is owner-only.** | A friend sees the fight and helps. Only the owner gets the reward. A friend's fight must not be as loud as your own. | Everything to everyone. Same gain for all. |
 | C25 | **A pack that stops (5 throws in a row) ends the host process with exit code 3.** systemd restarts it after 5 s. | The restart path already exists and is tested. A crash loop shows in `systemctl status`. | An in-process restart (§17). |
 | C26 | **The pack declares `multiplayer: true`.** A generated Go table lists such packs with their id ranges. | The server must know which ids are legal in a world. | A hand-written Go table. |
 | C27 | **The SDK package holds the host** (`packages/minicraft-bot`, Node 22 or newer). No new dependency. | It has the world model, the echo rule and the guard. | A new package. |
 | C28 | **A dev knob `--tuning-file`** gives the rules a read-only `tuning` override. It needs `--test-server` and a server port other than 8080. | An e2e needs fast timers. The live world must never get them. | A server endpoint that writes storage. |
 | C29 | **Every shared part is owner-aware** (§9). Owner id is in every navigator key, crack key and marker key. | Gate 1 probes showed two owners overwrite each other. | "Replace 0 with the player id" only. |
-| C30 | **A gate site is rejected inside another player's kingdom or within 8 blocks of it.** Gate, markers and mobs wear the owner's kingdom colour. | A beam in a friend's house, or two same-looking gates, confuse a child. | A text label with the owner's name. |
+| C30 | **A gate site is rejected inside another player's kingdom or within 8 blocks of it.** Gate, markers and mobs wear the owner's colour: one of 4 fixed bright colours (§6), assigned by roster order. The renderer draws it as a band, not as a multiply of the whole texture. | A beam in a friend's house, or two same-looking gates, confuse a child. Two default skins have one skin colour, so the colour cannot come from the skin. | A text label with the owner's name (user text of up to 16 characters crowds the map). The skin colour. |
 | C31 | **Esc open counts as away** in multiplayer. After 180 s away or held, a wave ends with no loss and the director is kept. | The world does not pause in multiplayer. Frozen mobs must not hold the caps for ever. | Esc does not count. No limit. |
 | C32 | **The server records when a host process was last seen.** The sleeping line shows only if none was seen for 15 s. | The host joins a world only after the first human, so `hosts` was empty at every start. | The sleeping line from the connection alone. |
 | C33 | **The world switch is a list in Parents** (PIN if set), also under a schedule. The player switch starts OFF and stays OFF for a friend who joins. | A friend must not be forced into zombies. | A switch in Esc for any player. |
 | C34 | **After a fall the old box is reserved for its owner for 2 minutes** while the owner is online. The kingdom still ends. | A friend with an unplaced treasure could take the spot. | No reserve. Keep the kingdom through a soft fall. |
 | C35 | **The host delays the fall effects and the lost sound until `mod-ack`** (2 s time-out). On a refusal it drops them and logs. The director re-arms by its own `off` poll. | `loseTreasure` returns before the server answers. | Fire at once. |
 | C36 | **Operations are explicit** (§7.7): token file only with `--token-file`; `--server` required; Node 22 or newer checked at start; one heartbeat log line per 60 s. | An agent or a dev run must never read the live token or start fast waves in the family world. | Defaults that read the live files. |
+| C37 | **In multiplayer the first live version has blast radius 0.** A hard fall returns only the treasure. A tuning key `mp.blastRadius` (default 0, clamp 0-3) can raise it later. | A crater can break a friend's house with no warning and no undo (R11). | The hemisphere of solo. |
+| C38 | **One edit path.** `NodePort` writes the local world inside `withKind('mod')`. `MpSync` inside `WorldCore` records the write and sends the `edit` frames, with its pending, echo and `deny` rules. `NodePort` never builds an `edit` frame. | A second sender would send each edit twice and bypass the `deny` restore. | `ModLink.edit(ops)` as a raw sender. |
 
 ## 4. Architecture
 
@@ -178,6 +180,7 @@ It checks only names: known, `multiplayer`, at most 8. `GET /worlds` gains `mods
 3. send `mods` to every human and the mod.
 
 **Effects when it turns off:** store; send `mods`; close the host's connection with 4010; send `mod-reset`. Placed blocks stay.
+A browser that sees its pack leave `mods` clears every drawing, HUD row, marker and crack of that pack within 2 s, and shows one toast to a player whose switch is on: "The siege is off. Your blocks stay."
 
 **Parents control.** On the home screen, the Parents card asks for the PIN when one is set (as today). Its body (`renderParentsBody`) gets a panel "Treasure Siege":
 - It lists the worlds from `GET /worlds`, with one switch per world.
@@ -213,7 +216,7 @@ A treasure block is a kingdom in multiplayer. The host reads kingdoms from `welc
 - the owner is a human online with a kingdom;
 - there are at most 4,096 cells;
 - every cell is inside the owner's 31³ box;
-- no cell has y = 0 or a stored id of bedrock;
+- no cell has y = 0 or a stored id of bedrock (`BedrockID`, a generated Go constant);
 - the cells include the treasure cell;
 - the rate rule holds.
 
@@ -221,7 +224,7 @@ Then the server:
 1. writes id 0 to every cell, in `edit` frames of at most 2,000 ops (`by: 0`);
 2. sends `kingdom-gone` before the first of those `edit` frames, with the same effect as the owner changing the treasure cell;
 3. keeps the old box reserved for the owner for 2 minutes while the owner is online (C34). Another player's treasure that overlaps it is denied. The owner's own placement ends the reserve;
-4. sends the owner a `mod` frame with the event `["lo", note]`;
+4. sends the owner a `mod` frame with the event `["lo", note]` (`note` is cut to 120 characters);
 5. sends the host `mod-ack { rid, ok: true }`. A refusal is `mod-ack { rid, ok: false, err }`.
 
 The reserve is in memory only. It has an injectable clock for tests.
@@ -237,11 +240,12 @@ The host sees `kingdom-gone` and ends that owner's wave. A hard fall may break a
 
 ## 5. Wire protocol additions
 
-All additive. `proto` stays 1. `CLIENT_VERSION` becomes 4. `docs/protocol.md`, `src/net/protocol.ts`, `src/net/wire-fields.ts`, `proto.go` and `testdata/fields.json` change together in C0.
+All additive. `proto` stays 1. `CLIENT_VERSION` becomes 4. `docs/protocol.md`, `src/net/protocol.ts`, `src/net/wire-fields.ts`, `proto.go` and `testdata/fields.json` change together in C0a.
 
 **Hello.** `hello.mod?: string`. Only the host sends it.
 
 **Welcome (every role).** `mods: string[]` (enabled names, always an array). `hosts: string[]` (mods whose host process is *seen*, always an array).
+The Go server always sends both, and `GET /worlds` rows always hold `mods`. The TS types make `Welcome.mods`, `Welcome.hosts` and `WorldListing.mods` optional, as `kingdoms?` is, and the code reads a missing field as an empty list.
 An old server sends neither. A new client then offers no pack in multiplayer. `catalogMax` stays 1009.
 A client computes the legal ids of a world as `catalogMax` plus the id ranges of its compiled packs that the world lists.
 `welcome.you` is 0 for the mod. `players[]` and `join` gain `key?: string` (the player's `NameKey`) for everyone. Kingdoms already send `NameKey`s to everyone.
@@ -318,7 +322,7 @@ Spec A gave every per-player verb a `playerId`. Solo uses id 0. C fills the same
 | Change | Meaning |
 |---|---|
 | `players()` | The roster. Solo: `[me()]`. Bots are never in it. |
-| `ModPlayer` | Gains `away?: boolean` and `color?: string` (`#rrggbb`, the owner's skin colour). `id` is the host's roster id (C23). |
+| `ModPlayer` | Gains `away?: boolean` and `color?: string` (`#rrggbb`, the owner's palette colour, set by the host). `id` is the host's roster id (C23). |
 | `me()` | Solo: the player. Multi: the host itself, `{ id: 0, key: '', name: <mod> }`. Rules must not call it. |
 | `onJoin(p)`, `onLeave(p, why)` | Per player. Solo: once each. `why` is `'exit'` (leaves, or the host stops) or `'off'` (switch off). |
 | `playerStorage(playerId)` | A `storage` object for one player. Solo, id 0: the same object as `storage`. Unknown id: reads empty, refuses writes. |
@@ -332,8 +336,9 @@ Spec A gave every per-player verb a `playerId`. Solo uses id 0. C fills the same
 
 `ApiPort` changes from "the one local player" to a port with a player argument: `players()`, `count(id, item)`, `research(id)`, `aim(id)`, `give(id, item, count, hotbar)`, `away(id)`, `zones()`.
 `ApiCtx.hud` takes a player id. The solo port answers only id 0, so every solo test keeps its meaning.
-`HostCore` gains `playerJoined(p)`, `playerLeft(p, why)` and `setAway(id, bool)`. In solo, `start()` and `end()` call the first two once.
-**C0 includes the `HostCore` and `createModApi` implementation, green on the fake multi host.** The shared-suite roster cases pass on the fake host at the end of C0.
+`HostCore` gains `playerJoined(p)`, `playerLeft(p, why)` and `setAway(id, bool)`. A player joins the roster before the pack's `init` (so an init-time HUD line reaches him). `onJoin(p)` runs after `init`. In solo, `start()` and `end()` call the first two once for `me()`. In multi, `stop()` calls `onLeave(p, why)` for every roster player before `dispose`.
+**Owner palette.** The host gives each roster player one colour by roster order: 1 Orange `#ff8a00`, 2 Blue `#1e90ff`, 3 Pink `#ff2fd0`, 4 Yellow `#ffe000` (a fifth player wraps to Orange). The fake host and the real host share `colorForRosterIndex`. A colour stays with the player while his record lives.
+**C0b includes the `HostCore` and `createModApi` implementation, green on the fake multi host.** The shared-suite roster cases pass on the fake host at the end of C0b. The fake multi host's `treasure(id)` and `zones()` follow the block and the `kingdom-gone` event, as the server's kingdoms do. `ModsStore.scopes` is created on the first scoped write, so a solo save stays identical.
 
 `PackDef.multiplayer?: boolean` (default false) says the rules are roster-aware. The pack check adds, for such a pack: at most 16 research rows, ids of at most 32 characters.
 `gen-server-catalog.ts` writes `server/internal/proto/mods_gen.go` with the multiplayer packs and their `idRange`. `--check` compares it. A pack without the flag is never offered in multiplayer (A2).
@@ -346,22 +351,23 @@ All code is in `packages/minicraft-bot/src/`. The guard allow-list gains `src/ga
 
 | Part | Job |
 |---|---|
-| `mod-client.ts` `ModClient` | `listWorlds()`, `connect(world)`: opens the socket with the mod token and `hello.mod`. Keeps the world model (`WorldCore`: snapshot, echo rule, `deny` restore), the `KingdomStore`, the player table, the `mod-up` states and the storage pages. Sends `edit`, `mod`, `mod-set`, `mod-lose`. |
-| `node-port.ts` `NodePort` | The third `ApiPort`. Reads go to the window. Writes keep the `GameLoop.setCell` refusals: loaded, in the world, not bedrock, not 1009, not inside a player. The caps are 512 per call and 2,048 per tick. A kept write goes to the local world, is tagged `mod`, and queues an `edit`. Mob, fx, sound and marker ports append events to the outbox. It holds the fall effects until the ack (C35). |
-| `chunk-window.ts` | Builds and drops chunks (§7.4). |
+| `mod-client.ts` `ModClient` | `listWorlds()`, `connect(world)`: opens the socket with the mod token and `hello.mod`. Keeps the world model (`WorldCore`: snapshot, echo rule, `deny` restore), the `KingdomStore`, the player table, the `mod-up` states and the storage pages. Sends `mod`, `mod-set`, `mod-lose`; its `MpSync` (inside `WorldCore`) sends the `edit` frames (C38). |
+| `node-port.ts` `NodePort` | The third `ApiPort`. Reads go to the window. Writes keep the `GameLoop.setCell` refusals: loaded, in the world, not bedrock, not 1009, not inside a player. The caps are 512 per call and 2,048 per tick. A kept write goes to the local world inside `withKind('mod')`; `MpSync` records it and sends the `edit` (C38); `NodePort` never builds an `edit` frame. An unchanged rounded pose sends no `mm`. Mob, fx, sound and marker ports append events to the outbox. It holds the fall effects until the ack (C35). |
+| `chunk-window.ts` | Builds and drops chunks (§7.4). A bare chunk is `Chunk.over(cx, cz, h, blocks, EMPTY16, EMPTY8)` (no light arrays). Overlapping windows share chunks by reference count. |
 | `drawn-state.ts` | Live mobs, markers, crack groups, per-player HUD rows. Builds baselines. Reuses the live maps of `createPortRecorder`. |
-| `node-feed.ts` | Feeds the `EditQueue`. Echoes of other authors get `inferKind`. Own writes are tagged `mod`. **The snapshot builds the tracked index and sends no queue item.** Ops outside every window are dropped, except tracked rows, so a bot's building cannot overflow the queue. |
+| `node-feed.ts` | Feeds the `EditQueue`. Echoes of other authors get `inferKind`. Own writes are tagged `mod`. **It owns the tracked table and is the host's `WorldBinding` (`createTrackedIndex` cannot see chunks that the overlay built). The snapshot builds the table and sends no queue item.** Ops outside every window are dropped, except tracked rows, so a bot's building cannot overflow the queue. |
 | `node-host.ts` `createNodeHost` | `HostCore` over `NodePort`. One per connected world. |
 | `modhost.ts`, `scripts/modhost.ts` | The runner (§7.6). Not exported from the SDK `index.ts`. |
-| `src/mods/infer-kind.ts` | `inferKind(oldId, newId)`: same row, same `empty` → `rotate`; new is air → `mine`; old is air → `place`; other swap → `replace`; else `world`. Shared vectors. Owned by C0. |
-| `src/net/mod-wire.ts` | Event types, encoder, strict decoder, limits. Imported by the host and the browser. Owned by C0. |
-| `World.ensureChunkBare` | In `src/engine/world/world.ts`. Same as `ensureChunk` without the light arrays and without `fillChunkLights`. Owned by C2a. |
+| `src/mods/infer-kind.ts` | `inferKind(oldId, newId)`: same row, same `empty` → `rotate`; new is air → `mine`; old is air → `place`; other swap → `replace`; `world` when the ids are equal or an id is not in the catalog. Shared vectors. Owned by C0b. |
+| `src/net/mod-wire.ts` | Event types, encoder, strict decoder, limits. Imported by the host and the browser. Owned by C0a. |
+| `World.ensureChunkBare` | In `src/engine/world/world.ts`. Same as `ensureChunk` without the light arrays and without `fillChunkLights`. Owned by C2a. The host reads only through `worldReads`: any `getBlock`, `setBlock` or `findNearest` on an unbuilt chunk would build a full chunk with light (26 ms). |
 
 ### 7.2 The third implementation of the Mod API
 
 `createNodeHost` is `HostCore` plus `NodePort`, as the browser host and the fake host are. `createModApi` builds the same API object.
-`runApiSuite` gains a **loopback rig**: `NodePort` over an in-memory transport with a scripted server. The suite reads the host's frames through `decodeFrames(frames) → recorder`, the same `rec` shape as the other rigs.
-Roster cases run on the fake host (multi mode) and on the loopback rig.
+`runApiSuite` gains a **loopback rig**: `NodePort` over an in-memory `ModLink` with a scripted server. The suite reads the host's frames through `decodeFrames(frames) → recorder`, the same `rec` shape as the other rigs.
+The node host has no inventory, aim, hotbar or solo treasure bar, so a rig declares `caps`, and the suite runs the cases whose caps it holds. The skipped cases are an explicit list with a count that a test pins. The fake host skips none.
+Roster cases run on the fake host (multi mode) and on the loopback rig. The node-host suite runs under the dev-pack define (the suite reads the test pack's blocks).
 
 ### 7.3 Tick source and timing
 
@@ -413,7 +419,7 @@ Edits to unbuilt chunks stay in the overlay and apply when the chunk is built. *
 | Close 4010 | Back to the poll. |
 | Close 4001 (another host took over) | Wait 10 s. After 3 in 60 s, exit with code 4 and log "another host is running". |
 | Close 4009 (another host, other `bid`) | Wait 10 s. Log at most once a minute. |
-| Close 4007 (bad token) | Log an error. Wait 60 s. Poll again. |
+| Close 4007 (bad token) | Log an error. Re-read the token file (with `--token-file`). Wait 60 s. Poll again. |
 
 The `bid` is `modhost:<mod>:<hostname>`. A restart takes over a stale connection at once. No state file is needed.
 
@@ -433,32 +439,35 @@ On the next start, `warn`, `active` and `won` read as `idle` with the first coun
 - The token comes from `MC_MOD_TOKEN`, or from `--token-file <path>`. **The host never reads a token file without `--token-file`.** Only the unit passes it. Tests and agents never read `~/minicraft-mp/mod-token`.
 - `--tuning-file <json>` is refused unless `--test-server` is also given and the server port is not 8080.
 - At start the host checks `typeof WebSocket === 'function'` and Node 22 or newer. Otherwise it prints why and exits non-zero (code 2).
-- **Heartbeat.** One log line every 60 s: worlds joined, roster size, wave state per player, mob count, tick p95, RSS, last crash. It never prints a token. Each state change also logs one line.
-- **Unit template** `server/systemd/mcmod-siege.service`. It uses `%h` for the home folder and an absolute Node path pinned in the file (the nvm one; `/usr/bin/node` is v20 and has no `WebSocket`).
-  After a Node upgrade, Julien edits the path. The start check and the heartbeat print the Node version. The unit has `Restart=on-failure`, `RestartSec=5`, `TimeoutStopSec=10`, no `After=` and no `Requires`.
+- **Heartbeat.** One log line every 60 s: Node version, uptime, poll status (`ok` with the world count, or the last error code such as 401 or 404), worlds joined, roster size, wave state per player, mob count, tick p95, RSS, and the systemd restart count (`NRestarts`, read when `INVOCATION_ID` is set). It never prints a token. The first heartbeat is logged at start. Each state change also logs one line. A logged error holds no `token=`: the SDK redacts it.
+- **Unit template** `server/systemd/mcmod-siege.service`. It uses `%h` for the home folder and the placeholder `@NODE@` for the Node path. The rollout script fills it from `command -v node` and requires Node 22 or newer with `WebSocket` (`/usr/bin/node` may be v20 and has none).
+  After a Node upgrade, Julien runs the script again. The start check and the heartbeat print the Node version. The unit has `Restart=on-failure`, `RestartSec=5`, `TimeoutStopSec=10`, no `After=` and no `Requires`.
 - **Build.** `npm run build:modhost` writes `dist-modhost/modhost.mjs` (entry name fixed). `dist-modhost/` goes into `.gitignore` and the eslint ignores.
 - A read-only status line in the bot panel is in §17.
 
 ## 8. The browser
 
-The browser draws what the host sends. It runs no siege rules. `MpModLink` (`src/mods/mp-link.ts`) is built only when `welcome.mods` lists a pack this client knows. Otherwise: no object, no listener, no DOM. A counter test pins it.
+The browser draws what the host sends. It runs no siege rules. `MpModLink` (`src/mods/mp-link.ts`) is built only when `welcome.mods` lists a pack this client knows. Otherwise: no object, no listener, no DOM. A counter test pins it. When the link exists and the player switch is off, the link parses frames only to handle `lo`, `mods`, `mod-host` and `mod-reset`. It draws nothing and builds no drawing object.
 
-- **Packs on.** `activePackNames(save, true)` stays `[]` for a solo save. A new `mpActivePacks(welcome.mods, extras.mods.on)` gives the packs the player switched on. Recipes, research, tabs, rows and sounds follow it through `Inventory.setPacks`.
+- **Packs on.** `activePackNames(save, true)` stays `[]` for a solo save. A new `mpActivePacks(welcome.mods, extras.mods.on)` gives the packs the player switched on. Recipes, research, tabs, rows and sounds follow it through `Inventory.setPacks`. The drawing is prepared (`drawing.prepare`) when the switch turns on, before the first `mobs.spawn`.
+- **Catalog filter.** `catalogBlocks`, `catalogHotbar` and `catalogRecipes` (`src/net/catalog-filter.ts`, three call sites in `main.ts`) take the id ranges of the packs the world lists, besides `welcome.catalogMax`. Without it a reload retires the siege blocks and strips the turret from a saved bar.
 - **Draw.** `MpModLink` decodes each `mod` frame and calls the same `createModDrawing` ports as the browser host, plus `ModHud` and toasts. It keeps a map from host mob id to renderer id.
   It ignores every frame while the player switch is off, and any pack the world does not list. It validates each event.
-- **Tint.** The renderer builds a tint variant per model on demand, at most 4. A variant shares the shader program (a test counts programs). More than 4 draw untinted.
-- **Interpolation.** The link keeps the two latest ticks of each mob and draws 100 ms behind, as `PoseBuffer` does. A snap above 8 blocks stays (spec B).
-- **Markers.** `mk` events feed the M map's `modMarkers`. The minimap gets none.
+- **Owner colour.** The renderer builds a variant per (model, colour) on demand, at most 4 per model. A variant is its own runtime texture with a band of the owner's colour on the body box (on the whole box for a model with no body, such as the gate beam). It is not a multiply of the whole texture, it adds no atlas tile, and it clones no material. A variant shares the shader program (a test counts programs). The hurt flash keeps the band. More than 4 colours draw with the plain texture.
+- **Timing.** The link applies the moves of tick `n` at `anchor + n × 100 ms`, where the anchor is the first arrival plus 100 ms (it is set again when the drift passes 150 ms). `MobRenderer.move` already slides each move over 100 ms, so the link adds no second interpolation. A snap above 8 blocks stays (spec B).
+- **Markers.** `mk` events feed the M map's `modMarkers` (`link.markers()` in `main.ts`). The minimap gets none.
 - **Give and lost.** `gv` runs `resolveGive` and the give path. `lo` runs at all times. The browser also re-grants the treasure on its own `kingdom-gone`. The engine toast carries the note.
   The treasure-placed toast and the siege hint are one toast.
 - **Edits with `by: 0`** skip the friend-swing animation and the friend sound.
 - **What it sends.** After `welcome` and after every `mod-reset`: `mod-up state { on, away, research, fresh: true }`. Then a state on a change (at most 4 a second). After `applyCraft`: `mod-up craft`.
-  `away` is true while the tab is hidden, **the Esc menu is open**, the play-time timer froze the game, or the connection is lost.
-- **Host status.** `mod-host { up: false }` shows the toast "The siege is sleeping." and sets the Esc panel line "The siege is sleeping. Ask a parent to wake it up." `up: true` shows "The siege is awake again."
-  Both toasts go only to players whose switch is on. The line shows only after the 15 s rule, so a session start shows no false alarm.
-- **Esc and Parents.** The Esc entry is named from the pack and shows only in a world that lists a known pack. Its panel has the switch (OFF at first), the blurb and the host line. Parents: §4.3.
-- **Extras.** `ExtrasData` gains `research?: string[]` and `mods?: { on: string[] }`. C0 owns the type. The server stores extras as it always has and does not read them.
-- **Sound.** Another player's fight plays at the same gain as yours. Tune it at the playtest (§16).
+  `away` is true while the tab is hidden, **the Esc menu is open**, the play-time timer froze the game, or the connection is lost. One pure function computes it, and a test covers each trigger.
+- **Host status.** `mod-host { up: false }` shows the toast "The siege is sleeping." and sets the Esc panel line. On a browser with a Parents PIN set the line is "The siege is sleeping. Ask a parent to wake it up." On any other browser it is "The siege is sleeping. Try again later." (the friend's parent cannot wake the host). `up: true` shows "The siege is awake again." only after a "sleeping" toast; it always clears the line.
+  Both toasts go only to players whose switch is on. The line shows when `welcome.hosts` lacks the mod or after `up: false`. The server's 15 s rule means a host that restarts in under 15 s causes no toast: the mobs and the HUD vanish at `mod-reset`, and the wave restarts as `idle`.
+- **Switch off by a parent.** A player whose switch is on gets the toast "The siege is off. Your blocks stay." (§4.3).
+- **Esc and Parents.** The Esc entry is named from the pack and shows only in a world that lists a known pack. Its panel has the switch (OFF at first), the blurb and the host line. The multiplayer panel does not use the solo cloud `/health` gate. Switching it off shows the solo line "Your blocks stay. Monsters stop." Parents: §4.3.
+- **Strings.** Every new child string is in `src/mods/mp-text.ts` or in the rules, and one shared lint (`src/ui/kid-strings.ts`: at most 12 words per sentence, the ban list) checks them all.
+- **Extras.** `ExtrasData` gains `research?: string[]` and `mods?: { on: string[] }`. C0a owns the type. The server stores extras as it always has and does not read them.
+- **Sound.** The host sends fight sounds (`sd`) with `to`: the owner at full gain and each other roster player at 0.5 gain. The wave horn goes to the owner only. A human checks the level at the rollout (§15).
 
 ## 9. Rule changes in `mods/siege/rules/` (slice C2b)
 
@@ -474,13 +483,17 @@ Solo behaviour does not change. The spec B sim and its tests guard it. The first
 - Drops, their toasts, and `give` go to the mob's owner, even if a friend's defence killed it.
 - Wave seeds hash the player key.
 
-**Gates and colour (C30).** `gateSite` rejects a cell inside any `zones()` box of another owner, expanded by 8 blocks. Gate model, markers and mobs get `tint = ModPlayer.color`.
+**Gates and colour (C30).** `gateSite` (`Director.pickSite` in the code) rejects a cell inside any `zones()` box of another owner, expanded by 8 blocks. Gate model, markers and mobs get `tint = ModPlayer.color`.
 
 **Away and held (C31).**
 - `away` and the distance rule hold a director: countdowns stop, spawning stops, the attack timer holds, its mobs freeze. Defences do not target frozen mobs.
 - After `awayReleaseMs` of being away or held (tuning key, default 180,000, clamp 30,000-1,800,000), the wave ends: its mobs puff, nothing is lost, `wave` does not rise, the state is `idle` with a fresh countdown, the director record stays. Its share of the caps is free.
 
 **Caps.** 20 live mobs, 3 gates (a second wave gets the free gates, at least one), `wavesMax` 2 (new tuning key, 1-3). A third director waits in `idle`. Its row reads "Other waves go first. Yours is next."
+
+**Hard fall in multiplayer (C37).** A director whose owner id is not 0 uses the tuning key `mp.blastRadius` (default 0, clamp 0-3) as its blast radius. With radius 0 a fall removes only the treasure (the cells are the treasure cell), and the "Next time it can break blocks near it." note is not added. Other roster players with a switch on get a puff at the treasure and the toast "<Name>'s treasure fell." (the name is at most 16 characters of the player's text).
+
+**Sound policy.** Rules call `sound.play` with `to`: fight sounds once per roster player (gain 1 for the owner, 0.5 for the others), the horn for the owner only.
 
 **Other.** Storage `director` goes through `playerStorage`. A solo save keeps exactly the keys `director` and `ammo` (B12).
 
@@ -502,7 +515,7 @@ Solo behaviour does not change. The spec B sim and its tests guard it. The first
 ## 10. Persistence and "never break saves"
 
 - **Database.** `CREATE TABLE IF NOT EXISTS world_mods`, `mod_store`. No `ALTER`. No existing column changes. No migration step. A pre-C database opens under the new binary. A post-C database opens under the old binary (§13.1, `TestSchemaCompat`).
-- **Cells.** Pack blocks are ordinary cells with ids above 1009. `CatalogMax` stays 1009. `ValidateOps` takes a predicate for the legal ids of the world. C0 owns the new signature.
+- **Cells.** Pack blocks are ordinary cells with ids above 1009. `CatalogMax` stays 1009. `ValidateOps` takes a predicate for the legal ids of the world. C0a owns the new signature. The generated `catalog_gen.go` also holds `BedrockID`, so the `mod-lose` check needs no C0 fix in wave 1.
 - **Players.** Extras gain two optional fields (§8).
 - **Solo and cloud.** Untouched. `api/` is not changed.
 - **Switch off.** The row stays with `enabled = 0`. Placed blocks stay.
@@ -518,10 +531,11 @@ Solo behaviour does not change. The spec B sim and its tests guard it. The first
 | A friend floods the host | The server limits `mod-up`. A slow host is kicked 4002 like a bot. It returns to the poll. |
 | The host floods players | Edit budget 4,096 ops a second. An over-rate or big `mod` frame closes the host (1008), so a lost `mr` cannot leave a ghost mob. The 1 MiB client queue still kicks a slow client. |
 | A bot floods | The server drops `mod-up` from bots and every mod frame from non-mod connections. Bot edit rules and the SDK edit gap are unchanged. |
-| A stolen mod token | It cannot edit a non-pack block. It can run `mod-lose` once per kingdom. The limits: 4,096 cells, never y = 0, owner online, 1 call per 5 s. It can read worlds that have its mod on and a human online. It cannot change a switch. Rotate it with the rollout script (§15). |
+| A stolen mod token | It cannot edit a non-pack block. It can run `mod-lose` once per kingdom. The limits: 4,096 cells, never y = 0, owner online, 1 call per 5 s. It can read worlds that have its mod on and a human online. It cannot change a switch. Rotate it with the rollout script (§15); it restarts `mcmod-siege`, and the host re-reads the token file after a 4007. |
 | The mod edits another player's kingdom | Only a pack-to-pack swap, or the owner's own `mod-lose`. One test per row of the edit table. |
 | A rogue host event crashes a browser | The client decodes strictly, cuts strings, bounds counts, skips unknown codes. |
 | The mod token reaches the browser | `check-dist` builds with a canary token value and searches both bundles for it. A name check alone would miss it (Vite inlines values). |
+| A token leaks into a log | The SDK redacts `token=` in every logged error and close text (the socket URL holds the token). One test feeds such a text. |
 | A dev run reads the live token or runs fast waves in the family world | §7.7: explicit `--token-file`, required `--server`, `--tuning-file` only with `--test-server` and a port other than 8080. |
 
 ## 12. Budgets
@@ -529,7 +543,7 @@ Solo behaviour does not change. The spec B sim and its tests guard it. The first
 - **Bandwidth.** One `mm` event is about 36 bytes. Gate 1 measured 767 B per tick (20 moving mobs and 10 shots a second): 7.5 KB/s per client, 8.2 KB/s with the frame wrapper. Budget: at most 10 KB/s per client; at most 1 KB/s with the siege idle.
   Rounding to 0.01 matters: unrounded floats double the size. A TS test pins the byte size of each event and drives the real encoder (§13.2).
 - **Host tick.** `HostCore.tick` at most 8 ms p95 with two waves. The sim test measures it (wall time per `step`). The heartbeat reports it.
-- **Host memory.** Measured: RSS 119-147 MB after imports. Four windows add 52 MB. Budget: at most 250 MB RSS with two worlds and four windows. The e2e reads the heartbeat RSS.
+- **Host memory.** Measured: RSS 119-147 MB after imports. Four windows add 52 MB by the per-chunk figure; a probe of 400 bare chunks added about 117 MB RSS, so the headroom is 60-100 MB. Budget: at most 250 MB RSS with two worlds and four windows. The smoke (C4a) and the e2e read the RSS.
 - **Loader.** §7.4: no chunk starts after 6 ms of tick time. A chunk takes 3.6 ms p50 and 13 ms max.
 - **Browser.** One `mod` frame costs at most 0.5 ms to apply with 20 moves. The spec B draw budget holds.
 - **Server.** One extra JSON validity check per `mod` frame. The world goroutine never blocks.
@@ -543,44 +557,54 @@ A reviewer applies each "red on" mutation and runs the test. The result goes in 
 | Test | Proves | Red on |
 |---|---|---|
 | `TestModRoleAuth` | Role comes from the token. Player token with `hello.mod`: 4007. Mod token without `mod`: 1008. No `MC_MOD_TOKEN`: role off. Equal tokens: no start. | a build that reads the role from `hello` |
-| `TestModHelloRefused` | 4010 for unknown mod, switch off, world not loaded, no human. The world is not loaded by the hello. `welcome.you` is 0. | a build that loads the world for a mod |
+| `TestModHelloRefused` | 4010 for unknown mod, switch off (world loaded, human online), world not loaded, no human. The world is not loaded by the hello. `welcome.you` is 0. | a build that loads the world for a mod |
 | `TestModInvisible` | The mod is absent from `players[]`, `join`, `left`, `/worlds`, voice, spawn. `humanCount` and `Empty()` ignore it. The world unloads at 60 s. The mod gets 1001. | a mod registered as a player |
-| `TestModEditRules` | Table: pack-to-pack in a kingdom kept. Pack-to-air, air-to-pack, 1009, an unedited cell, another pack's id: denied. Echo has `by: 0`. | the overview's unrestricted kingdom right |
-| `TestModLose` | Owner online; box; treasure cell; at most 4,096; no y = 0; no bedrock id; edits split at 2,000; `kingdom-gone` first; owner gets `lo`; ack ok; second call refused; rate. | no box check; a kept kingdom; a y = 0 cell accepted |
+| `TestModEditRules` | Table: pack-to-pack in a kingdom kept (the full/empty swap and a rotate). Pack-to-air, air-to-pack, 1009, an unedited cell, a stone-to-pack op, an id above the range: denied. Echo has `by: 0`. | the overview's unrestricted kingdom right |
+| `TestModLose` | Owner online; box; treasure cell; at most 4,096; no y = 0; no bedrock id; edits split at 2,000; `kingdom-gone` first; owner gets `lo`; ack ok; a second call inside 5 s for the same owner (with a new treasure) gets `rate`; a call for an owner with no kingdom gets `no-kingdom`. | no box check; a kept kingdom; a y = 0 cell accepted |
 | `TestModReserve` | After a fall the owner's box is reserved 2 min while online: another treasure there is denied; the owner may re-place; the reserve ends at `left` (fake clock). | no reserve |
 | `TestModRelayScope` | Only humans get `mod`. `to` routes to one. The mod never gets `fx`, `voice`, tags. `mod-up` goes with `by`. A bot's `mod-up` is dropped. | send to bots or all |
 | `TestModOverRate` | A 65 KiB frame and an over-rate burst close the host with 1008 and send `mod-reset`. | a silent drop |
-| `TestHostSeen` | `hosts` and `mod-host` follow the 15 s rule: a poll marks seen; a gap of 15 s sends `up: false`; the next poll sends `up: true`. `mod-reset` on connection open and close, also on takeover. | `hosts` from the connection only |
+| `TestHostSeen` | `hosts` and `mod-host` follow the 15 s rule: a poll marks seen (the first poll after a server start sends `up: true`, because a human who joined with `hosts: []` needs it); a gap of 15 s sends `up: false`; the next poll sends `up: true`. `mod-reset` on connection open and close, also on takeover. | `hosts` from the connection only |
+| `TestModEditBudget` | 4,097 ops in one second: the extra op is denied; the next second the budget is back (fake clock). A batch over 2,000 ops closes the host 4003. | no budget |
+| `TestModUpLimits` | A `mod-up` over 1 KiB, and one past 4 a second (burst 8), is dropped. The connection stays open. | a close, or no limit |
+| `TestModSecondHost` | A second host with another `bid` gets 4009. The same `bid` takes over and the old one gets 4001. | a silent second host |
+| `TestModWorldsRoute` | `GET /mod/worlds?mod=siege` lists only loaded worlds that list the mod and have a human. The player token gets 401. An unknown mod gives `[]`. A call marks the host seen. | the player token accepted |
+| `TestModNoteCut` | A `note` over 120 characters reaches the owner cut to 120. | no cut |
+| `TestJoinKeyIsNameKey` | `join` and `players[].key` carry the `NameKey`; a decomposed name and its composed twin give one key. | a raw name as key |
 | `TestWorldModsPut` | Validation; rows kept on off; old clients kicked (`Ver`); `mods` sent; off closes the host with 4010. | no version gate |
 | `TestWorldModsRace` | With `-race`, a concurrent `hello` and `PUT` never leave a loaded world with a stale list. | a `PUT` outside `Registry.mu` |
 | `TestWorldModsCORS` | `OPTIONS` on both new routes answers 204 with `PUT` allowed. | a missing route (405) |
 | `TestUnlistedPackID` | A player edit with an unlisted pack id is denied cell by cell, no kick. An id above every pack still gives 4003. | a 4003 for unlisted ids |
 | `TestModStore` | Scopes, backstop cap, scope 65 refused with `mod-ack`, flush in the cell transaction, reload, forced pages. | a skipped flush; a silent refusal |
 | `TestVersionGate` | Ver 3 refused in a world with an enabled row; admitted after the switch goes off; a mod with ver below 4 refused. | a gate on any past row |
-| `TestSchemaCompat` | `server/scripts/compat-check.sh` builds the pinned base commit (ff27317) with `git archive` and `go build`. It opens a post-C copy and sends an edit. It stops with SIGTERM and checks the row. **It fails, not skips, when `git` or `go` is missing.** | a trigger on `cells` that raises ABORT, and a rebuilt `players` table. Both are proven red. |
+| `TestSchemaCompat` | `server/scripts/compat-check.sh` builds the pinned base commit (ff27317) with `git archive` and `go build`. It opens a post-C copy and sends an edit. It stops with SIGTERM and checks the row. **It fails, not skips, when `git` or `go` is missing.** | a trigger on `cells` that raises ABORT, and a rebuilt `players` table. Both are proven red. The test starts the old binary with `-addr 127.0.0.1:<port>`, a clean environment and `-gcs-bucket ''`. |
 | `TestModBandwidth` | Replays the committed fixture from the real TS encoder to two clients: at most 10 KB/s each, at most 1 KB/s idle. | a relay that adds overhead |
-| `TestModsGen` | `mods_gen.go` equals the pack ranges. | a changed range with no regeneration |
+| `TestModsGen` | `mods_gen.go` equals the range in `mods/siege/pack.ts` (the test reads `idRange` from the TS file). `BedrockID` equals the catalog. | a range changed in Go only |
 
 ### 13.2 TypeScript (root vitest, SDK suites)
 
 | Test | Proves | Red on |
 |---|---|---|
 | `mod-wire.test.ts` | Every event round-trips. Strict decode (NaN, long strings, 513 events, unknown code). Each event's byte size is pinned (`mm` at most 40 bytes). | a decoder that accepts NaN; 6 decimals |
-| `mod-bandwidth.test.ts` | The real encoder, 20 mobs with 6 frozen, 10 shots a second: at most 10 KB/s. Frozen mobs produce no `mm`. The fixture `src/net/testdata/mod-bandwidth.ndjson` is recomputed and compared. | an encoder that sends frozen mobs |
-| Shared API suite, loopback rig | The Mod API on the host: reads, refusals, events, storage, cadence, error isolation, roster cases including `playerStorage` scopes (solo = `storage`) and `zones()`. | a host that sends A's HUD to B |
+| `mod-bandwidth.test.ts` | The real encoder, 20 mobs with 6 frozen, 10 shots a second: at most 10 KB/s. An idle scene (a countdown line once a second, static markers): at most 1 KB/s. The fixture `src/net/testdata/mod-bandwidth.ndjson` is recomputed and compared (the generator has a main guard). | 6 decimals; an idle scene that sends every tick |
+| `drawn-state.test.ts`, `node-port.test.ts` | An unchanged rounded pose sends no `mm`; a frozen mob sends none. | a port that sends frozen mobs |
+| Shared API suite, loopback rig | The Mod API on the host: reads, refusals, events, storage, cadence, error isolation, roster cases including `playerStorage` scopes (solo = `storage`) and `zones()`. The node host runs the cases for its caps; the skipped list is explicit and counted. After a `mod-ack` refusal of `mod-set`, `storage.set` on that scope returns false. `onLeave` runs before the port forgets the scope. | a host that sends A's HUD to B |
 | Round-trip property | A random call sequence on the host, decoded by the browser link, records the same `rec` as the fake host. | move before spawn |
-| `infer-kind.test.ts`, `node-feed.test.ts` | Vectors. A swap by the host's own write is tagged `mod` and the ammo slot stays. The snapshot builds the index and queues nothing. Ops outside windows are dropped. | own writes inferred; snapshot fed as `place` |
-| `chunk-window.test.ts` | `ensureChunkBare` blocks equal `ensureChunk` blocks for the same chunk and overlay. Loader starts no chunk after 6 ms. -1 outside. Wrap. Drop after 60 s. | a bare chunk that skips the overlay |
+| `infer-kind.test.ts`, `node-feed.test.ts` | Vectors (a facing change is `rotate`; full to empty is `replace`). A swap by the host's own write is tagged `mod` and the ammo slot stays. The feed's own tracked table lists the defences of the snapshot and queues nothing. Ops outside windows are dropped, tracked rows are not. | own writes inferred; snapshot fed as `place` |
+| `chunk-window.test.ts` | `ensureChunkBare` blocks equal `ensureChunk` blocks for the same chunk and overlay. Loader starts no chunk after 6 ms, and starts one when 7 ms are gone. -1 outside. Wrap. Overlapping windows share chunks. Drop after 60 s. The chunk count stays flat after rule reads. | a bare chunk that skips the overlay |
 | `host-loop.test.ts` | Fixed step. No catch-up after a 2 s stall. | a loop that catches up |
 | `host-runner.test.ts` | The action for each close code (table in §7.6). Poll 404 waits 60 s. After a close the host polls and does not reconnect by itself. The leave rule keeps the host while any human is online. | a host that reconnects by itself; a leave on empty roster |
-| `host-ops.test.ts` | No token file is read without `--token-file`. `--server` required. `--tuning-file` refused on port 8080 and without `--test-server`. Node below 22 or no `WebSocket`: exit 2. The heartbeat line holds no token. | a default token path |
-| `restart.test.ts` | Reconnect equals restart: `idle` halved, `armed` kept, clients cleared. A 15 s grace keeps the wave on a short disconnect. | a reconnect that keeps old mobs |
+| `host-ops.test.ts` | No token file is read without `--token-file`. `--server` required. `--tuning-file` refused on port 8080 and without `--test-server`. Node below 22 or no `WebSocket`: exit 2. The token is read again after a 4007. The `/ws?token=` URL inside logged error text is redacted. The heartbeat holds poll status and the restart count. | a default token path |
+| `restart.test.ts` (C2a, fixture pack), `restart.siege.test.ts` (C4a, real rules) | Reconnect equals restart: clients cleared; for the siege `idle` halved, `armed` kept. A 15 s grace keeps the wave on a short disconnect. | a reconnect that keeps old mobs |
 | `fall-ack.test.ts` | The fall effects wait for the ack. A refusal or a 2 s time-out drops them and logs. The director re-arms. | effects sent at once |
 | `siege.mp.sim.test.ts` | The named tests of §9. | the replace-0 build |
 | Solo regression | The spec B sim. A golden of the solo save keys (`director`, `ammo`). | `director` moved into a nested map |
-| `mp-link.test.ts` | Ignored with the switch off or an unknown pack. Id map. Baseline. `mod-reset` clears and re-sends `fresh`. `by: 0` no swing. `lo` handled with the switch off. Re-grant on own `kingdom-gone`. `gv` obeys `resolveGive`. Draws one tick behind. Zero cost with `mods: []`. | a link that draws with the switch off |
-| `mp-mods-menu.test.ts` | Esc entry; switch starts OFF and stays OFF for a joiner; Parents list and switch (also under a plan); the host line only after the 15 s rule; the two toasts; string lint (12 words, ban list). | a switch that starts ON |
-| `tint.test.ts` | At most 4 variants per model. Shader program count unchanged. | a clone per mob |
+| `mp-link.test.ts` | Ignored with the switch off or an unknown pack. Id map. Baseline. `mod-reset` clears and re-sends `fresh`. `by: 0` no swing. `lo` handled with the switch off. Re-grant on own `kingdom-gone`. `gv` obeys `resolveGive`. Moves arrive at 100 ms steps despite 30 ms of jitter. Zero cost with `mods: []` or a welcome with no `mods` field. The away triggers (tab hidden, Esc open, play-time freeze, connection lost). Markers go to the M map, not the minimap. | a link that draws with the switch off |
+| `catalog-filter.test.ts` | With the ranges of the packs the world lists, siege blocks are not retired and a saved bar keeps the turret. | a filter that uses `catalogMax` only |
+| `kid-strings.test.ts` | One lint (12 words, ban list) over every export of `mp-text.ts`, the rules' new strings and the Parents and Esc strings. | a 13-word string |
+| `mp-mods-menu.test.ts` | Esc entry; switch starts OFF and stays OFF for a joiner; Parents list and switch (also under a plan); the host line (with and without "Ask a parent"); the two toasts, "awake again" only after "sleeping"; no host at start shows the line and no toast; the switch-off toast; the multiplayer panel works when `/health` fails; a failed `PUT` reverts the switch and shows a message. | a switch that starts ON |
+| `tint.test.ts` | At most 4 variants per model; a band, not a multiply; shader program count unchanged; no atlas change. | a clone per mob |
+| `rollout-script.test.ts`; `wave-gate-c.sh --self-test` | The script against stubs (`pkill` and `killall` stubs first in PATH, an empty stub log, a temp `ROLLOUT_HOME`, `--live` needed for the real home, a dry run writes nothing, the final checks can fail); the gate verdict with a failing fake item. | a script with `pkill`; a gate that exits 0 on a failed item |
 | `unit-names.test.ts` (R6 lint) | The new scripts, units, docs and the rollout script hold no `minicraft-*` glob and no `pkill`. Exact names are allowed in the runbook. | a file with `minicraft-*` |
 | `protocol-docs.test.ts`, `fields.json` | New tables match Go and TS. | a field in one language only |
 | SDK tests | Guard allow-list. `ModClient` against a scripted server. The bundle holds the label and no test-pack name. | an import outside the list |
@@ -592,71 +616,78 @@ A reviewer applies each "red on" mutation and runs the test. The result goes in 
 
 **Smoke at the end of wave 1** (`npm run smoke:modhost`, headless, no browser). It starts a local `mcserver` on a temp database with `MC_MOD_TOKEN`. It switches a world on by `PUT` and joins a scripted human. It then runs the real `ModClient` and checks:
 the hello and snapshot; a pack-to-pack edit kept; a non-pack edit denied; a `mod` frame reaching the human; `mod-lose`; `mod-reset`; 4010 for a world with no human.
-It is the first meeting of the real Go server and the real TS client. Red on a `ModClient` that sends a wrong `hello` field.
+It also starts the built `modhost.mjs` and checks that it joins the world. It is the first meeting of the real Go server and the real TS client. Red on a `ModClient` that sends a wrong `hello` field.
+Every harness that starts `mcserver` deletes `MC_GCS_BUCKET`, `MC_TOKEN` and `MC_MIN_CLIENT` from the environment, passes `-gcs-bucket ''`, sets `MC_MOD_TOKEN` for the test only, and passes the Vite origin to `-origins`. A port is stopped only if the script started it.
 
 **E2E** (`npm run e2e:siege-mp`, `scripts/siege-mp-e2e.ts`). It picks free ports. It starts its own `mcserver` (temp database, `MC_MOD_TOKEN=e2e-mod`), its own Vite, and **the built `modhost.mjs`** with `--tuning-file` and `--test-server`.
 It stops its child by handle with SIGTERM, and never uses `pkill` or a port kill on a process it did not start. Two headless Chromium browsers start with `--mute-audio`.
-Every page aborts any request not to localhost, and such a request fails the run. It needs `MODS_E2E_SCRATCH`. It never reads `~/minicraft-mp`. Oracles are the DEV-only `window.__mc` (drawn mob count, HUD rows, markers, link state).
+Every page aborts any request not to localhost, and such a request fails the run. It needs `MODS_E2E_SCRATCH`. It never reads `~/minicraft-mp`. Oracles are the DEV-only `window.__mc.modLink.state()`: drawn mob count, the tint of each mob, HUD rows, marker count, crack count, link state.
 
 | Scenario | Proves | Red on |
 |---|---|---|
 | M1 baseline | A world with the switch off: only the empty arrays of R4, no menu entry. The existing `e2e:mp` passes. | a server that sends mod content when off |
-| M2 two players | Both switch on, place treasures, craft, place defences. A's wave: both draw the mobs, in A's colour. B's turret hurts A's mob. A gets the drop and toast; B does not. A's HUD shows the wave; B's does not. Heartbeat RSS is under 250 MB. | HUD broadcast |
-| M3 soft fall | A with no defence: the block returns to A's bar. The kingdom ends. B can build in the crater. A can re-place. | a kept kingdom |
-| M4 hard fall | After a won wave, a hut round the treasure: at most the hemisphere goes. Defences stay. | a blast that breaks defences |
-| M5 host death | SIGKILL the test host (the e2e's own child). Both browsers clear mobs and HUD in 1 s. After 15 s both show the sleeping toast. Building works. A restart brings `idle` waves and the awake toast. A clean SIGTERM clears the same way. | stale mobs |
+| M2 two players | Both switch on. A places a treasure and a defence; B places none (a friend who helps). Both draw A's mobs, in A's palette colour (the tints of A's and B's players differ, also with two default skins). A gets the drop and toast; B does not. A's HUD shows the wave; B's has no row. Heartbeat RSS is under 250 MB. | HUD broadcast; a missing colour |
+| M2b friend's turret | B has a treasure and a turret in B's box, on A's approach path (two-pass site). B's turret hurts A's mob. The drop goes to A, none to B. Fight sounds: A's page gets gain 1, B's page 0.5 (the page's `__soundLog`, with the audio muted). | drop to the defence's owner |
+| M3 soft fall | A with no defence: the block returns to A's bar. The kingdom ends. B can build where the treasure stood. A can re-place. B sees a puff and the toast "<Name>'s treasure fell." | a kept kingdom |
+| M4 hard fall | After a won wave (first live version: `mp.blastRadius` 0): only the treasure cell is removed, the hut and the defences stay. With `mp.blastRadius` 3 in the tuning file, at most the hemisphere goes. | a blast that breaks defences |
+| M5 host death | SIGKILL the test host (the e2e's own child). Both browsers clear mobs, HUD rows, markers and cracks in 1 s (the oracle counts are 0). After 15 s both show the sleeping toast. Building works. A restart brings `idle` waves and the awake toast. A clean SIGTERM clears the same way. | stale mobs |
 | M6 reload mid-wave | A reloads. The baseline restores mobs and HUD. The wave goes on. | no baseline |
 | M7 old client | A raw hello with `ver: 3` is refused 4004 in a world with the switch on. After the switch goes off it is admitted. | a missing gate |
 | M8 caps | Two waves at once. A third waits with the new line. 20 mobs in total. | per-player caps |
-| M9 Parents | The Parents panel lists the world and flips it. Both browsers show or hide the Esc entry. A friend who joins has the player switch OFF. | a switch that starts ON |
+| M9 Parents | The Parents panel lists the world and flips it. Both browsers show or hide the Esc entry. A friend who joins has the player switch OFF. With a live wave, a parent flips the switch off: within 2 s mobs, HUD rows, markers and cracks are 0 on both pages, players with the switch on see "The siege is off. Your blocks stay.", and building works. | a switch that starts ON; a stale drawing |
+| M10 friend joins mid-wave | B joins while A's wave runs, flips ON, and sees A's mobs and not A's HUD. | no baseline on switch-on |
+| M11 friend leaves mid-wave | B closes the page. A's wave goes on. After 15 s B's own mobs puff and B's kingdom stays. | a wave tied to the friend |
+| M12 real timers | One run on default tuning (no tuning file) for 250 s: the window builds, a gate is found, the warning shows before the wave. The wave itself is not awaited. | a loader that is too slow for the gate search |
 
-**Playtests** (a person reads the screenshots): after C3b (a friend's view of a fight, the owner colours, two gates, the owner-only HUD) and after C4.
+**Playtests** (a person reads the screenshots): playtest 1 after C3b, playtest 2 after C4b, and a final sign-off. The list is in the plan: owner colours on grass, stone and at dusk with two default skins; a friend who joins mid-wave; a switch-off friend who watches a fall; a parent who flips the switch off mid-wave; a host kill under 15 s and over 15 s; the third-wave line; the Esc panel with the host asleep; the time from the switch to the first mob on real timers.
 
 ## 14. Slices, files and order
 
-Each slice has its own worktree and branch, cut from `staging` (after A and B ship): `mobs-c0`, `mobs-c1`, `mobs-c2a`, `mobs-c2b`, `mobs-c3a`, `mobs-c3b`, `mobs-c4`, `mobs-c5`.
-After C0, merge in this order: C1, C2a, C2b, C3a, then C3b (rebased on C3a), then C4, then C5. The slices of wave 1 share no file.
+Each slice has its own worktree and branch, cut from `mobs`: `mobs-c0a`, `mobs-c0b`, `mobs-c1`, `mobs-c2a`, `mobs-c2b`, `mobs-c3a`, `mobs-c3b`, `mobs-c4a`, `mobs-c4b`, `mobs-c5`.
+C0a comes first. C1 (Go) needs only C0a and may start while C0b is built. C2a, C2b and C3a need C0b. Then merge in this order: C0a, C0b, C1, C2a, C2b, C3a, the smoke (C4a), C3b, C4b, C5. The slices of wave 1 share no file; C0b and C3a share `mod-drawing.ts` and `mp-client.ts` only in time (C0b and C0a edit them first).
 
 | Slice | Owns | Content |
 |---|---|---|
-| **C0** (serial) | `src/mods/{types,api,host-core,host-fake,host-browser,port-recorder,api-suite,check,infer-kind}.ts`; `mods/siege/pack.ts` (the `multiplayer` flag); `src/net/{protocol (incl. `ExtrasData`, `CLIENT_VERSION` 4, `CLOSE.modOff`), wire-fields, mod-wire}.ts`; `server/internal/proto/{proto.go (4010, frames), validate.go (`ValidateOps` predicate), mods_gen.go, testdata/*}`; `scripts/gen-server-catalog.ts`; `docs/protocol.md`; `packages/minicraft-bot/test/parity.test.ts` | The contract, **and** the roster implementation of `HostCore` and `createModApi`, green on the fake multi host, with the roster cases in the shared suite. The bandwidth fixture generator. The loopback transport. |
-| C1 | `server/internal/{net,hub,store,config}/*`, `server/cmd/mcserver/*`, `server/scripts/compat-check.sh` | Role, hello, relay, edit rule, `mod-lose` and reserve, tables, routes, host-seen, version gate, `Player.Ver`, all Go tests. |
-| C2a | `packages/minicraft-bot/src/*` (new files), `guard-plugin.ts`, `vite.modhost.config.ts`, `scripts/modhost.ts`, root `package.json`, `.gitignore`, eslint config, `server/systemd/mcmod-siege.service`, `src/engine/world/world.ts` (`ensureChunkBare`) | `ModClient`, `NodePort`, window, feed, loop, runner, ops, heartbeat, `build:modhost`. |
-| C2b | `mods/siege/rules/*`, `mods/siege/tuning.ts`, strings | Owner-safe rules (§9) and the named sim tests. |
-| C3a | `src/mods/mp-link.ts`, `src/mods/registry.ts`, `src/net/{mp-client,mp-sync}.ts`, `src/main.ts`, `src/ui/inventory.ts`, `src/engine/render/mob-renderer.ts` (tint) | Link, packs on, extras, `by: 0`, interpolation, host status, zero-cost counter. |
-| C3b | `src/ui/{pause-menu,menu,mods-panel}*.ts`, `src/game/treasure-grant.ts`, `src/main.ts` (after C3a) | Esc panel, Parents panel, re-grant, toasts; the first playtest. |
-| C4 | `scripts/siege-mp-e2e.ts`, `scripts/modhost-smoke.ts`, `package.json` scripts | Smoke, e2e. The second playtest. |
-| C5 | `docs/{mods,siege,multiplayer,kingdoms,bots}.md`, `docs/protocol.md` (appends the rollout only), `server/README.md`, `scripts/check-dist.ts`, `server/scripts/siege-mp-rollout.sh`, project `CLAUDE.md` | Docs, canary check, rollout script, final review. It also fixes the `docs/siege.md` sentence "a merge ships A and B only: no server step". |
+| **C0a** (serial) | `src/net/{protocol, wire-fields, mod-wire}.ts` and tests, `src/net/mp-client.ts` (the `FATAL` line), `server/internal/proto/*` (frames, 4010, `validate.go` predicate, `mods_gen.go`, `catalog_gen.go` with `BedrockID`, testdata), `scripts/gen-server-catalog.ts`, `scripts/gen-mod-bandwidth.ts`, `mods/siege/pack.ts` (flag), `src/mods/{types,check}.ts` (flag and check), `docs/protocol.md`, `packages/minicraft-bot/test/parity.test.ts` | The wire contract, `CLIENT_VERSION` 4, the Go table, the bandwidth fixture. `Welcome.mods/hosts` and `WorldListing.mods` optional in TS. |
+| **C0b** (serial) | `src/mods/{types,api,host-core,host-fake,host-browser,port-recorder,api-suite,mod-drawing,infer-kind,loopback,decode-frames,palette}.ts`, `src/ui/kid-strings.ts`, their tests, `api-v2.test.ts` | Mod API v3, the per-player `ApiPort`, the roster `HostCore`, the fake multi host, the suite with caps, `ModLink`, the owner palette, the shared string lint. |
+| C1 | `server/internal/{net,hub,store,config}/*`, `server/cmd/mcserver/*`, `server/internal/e2e/compat_test.go`, `server/scripts/compat-check.sh` | Role, hello, relay, edit rule, `mod-lose` and reserve, tables, routes, host-seen, version gate, `Player.Ver`, all Go tests. |
+| C2a | `packages/minicraft-bot/src/*` (new files, and the `WorldCore` accessor in `bot-world.ts`), `guard-plugin.ts`, `vite.modhost.config.ts`, `vitest.devpack.config.ts`, `scripts/modhost.ts`, root `package.json`, `.gitignore`, eslint config, `server/systemd/mcmod-siege.service`, `src/engine/world/world.ts` (`ensureChunkBare`) | `ModClient`, `NodePort`, window, feed, loop, runner, ops, heartbeat, `build:modhost`. |
+| C2b | `mods/siege/rules/*`, `mods/siege/tuning.ts`, strings | Owner-safe rules (§9), colours, sound policy, hard fall, and the named sim tests. |
+| C3a | `src/mods/{mp-link,mp-text,mp-away}.ts`, `src/mods/registry.ts`, `src/net/{mp-client,mp-sync,catalog-filter}.ts`, `src/main.ts`, `src/ui/inventory.ts`, `src/engine/render/mob-renderer.ts` (colour bands) | Link, catalog filter, packs on, extras, `by: 0`, timing, host status, zero-cost counter. |
+| C3b | `src/ui/{pause-menu,menu,mods-panel}*.ts`, `src/net/mp-api.ts`, `src/game/treasure-grant.ts`, `src/main.ts` (after C3a) | Esc panel, Parents panel, re-grant, toasts; playtest 1. |
+| C4a | `scripts/modhost-smoke.ts`, `scripts/lib/mp-harness.ts`, `package.json` scripts | The smoke, the round trip, the host simulation. |
+| C4b | `scripts/siege-mp-e2e.ts`, `scripts/lib/mp-harness.ts` (changes only), `package.json` scripts | The e2e. Playtest 2. |
+| C5 | `docs/{mods,siege,multiplayer,kingdoms,bots}.md`, `docs/protocol.md` (appends the rollout only), `server/README.md`, `scripts/check-dist.ts`, `server/scripts/siege-mp-rollout.sh`, project `CLAUDE.md` | Docs, canary check, rollout script, dry-run merge, final review. It also fixes the `docs/siege.md` sentence "a merge ships A and B only: no server step": it holds only for the tag `siege-ab-21bdf8f`. |
 
-Wave 1 is C1, C2a, C2b and C3a in parallel. It ends with the smoke test. Each wave ends with a review that runs the "red on" mutations. A repair pass is re-reviewed.
+Wave 1 is C1, C2a, C2b and C3a in parallel. It ends with the smoke test. Each wave ends with a review that runs the "red on" mutations. A repair pass is re-reviewed. The coordinator keeps the gate script `wave-gate-c.sh` in `/tmp/claude-1000/`, with a self-test of its verdict.
 
 ## 15. Rollout and rollback
 
 Nothing here is done by the branch. Julien runs every step from a clean worktree of the exact merge commit. No test or agent touches the live server, its units or `~/minicraft-mp`. Each step needs his go-ahead.
-**A and B go first**, from 21bdf8f, by the steps in `docs/siege.md` (API, then the site with the atlas). C follows on `staging`.
+**A and B go first**, from the tag `siege-ab-21bdf8f` (never from the moving `mobs` tip), by the steps in `docs/siege.md` (API, then the site with the atlas). The coordinator makes the tag locally and never pushes it. C follows from the final `mobs`; only Julien merges it into `staging`. Before the last gate the coordinator dry-runs that merge in a scratch worktree (never pushed).
 
-The server steps are one script, `server/scripts/siege-mp-rollout.sh`. It does these steps, and each prints OK or stops:
+The server steps are one script, `server/scripts/siege-mp-rollout.sh`. A bare run does nothing on the live machine: it needs `--live` (or `ROLLOUT_HOME` for a test). `--dry-run` writes nothing. `--yes` skips the prompt. `--rollback` does rollback (a)-(c). Each step prints OK or stops:
 1. Run the checks: `go test -race ./...`, `npm test`, `npm run test:bot`, `npm run bots:test`, `npm run e2e:mp`, `npm run e2e:siege`, `npm run e2e:siege-mp`, `tsx scripts/gen-server-catalog.ts --check`.
-2. Copy the live binary to `mcserver.bak-premods` (`cp -n`).
+2. Back up the database: `sqlite3 ~/minicraft-mp/mc.sqlite "VACUUM INTO '$HOME/minicraft-mp-backups/mc-preswitch-<date>.sqlite'"`. Copy the live binary to `mcserver.bak-premods` (the first copy is kept) and to `mcserver.bak-premods-<timestamp>`.
 3. Build the new binary. Rename it into place.
-4. Make a random token. Write it to `~/minicraft-mp/mod-token` (mode 600). Write it to `~/minicraft-mp/env` as `MC_MOD_TOKEN=`.
+4. Make a random token only if `~/minicraft-mp/mod-token` does not exist (`--rotate-token` makes a new one). Write it to `~/minicraft-mp/mod-token` (mode 600) and to `~/minicraft-mp/env` as `MC_MOD_TOKEN=`.
 5. **Check that the two files hold the same token. Print OK.**
-6. Restart `minicraft-server` by its exact name. `MC_MIN_CLIENT` stays 3.
+6. Print who is online. Ask for a yes (or `--yes`). Then restart `minicraft-server` by its exact name. `MC_MIN_CLIENT` stays 3.
 7. Build `modhost.mjs`. Copy it to `~/minicraft-mp/`.
-8. Install `server/systemd/mcmod-siege.service`. Run `daemon-reload` and `enable --now mcmod-siege`.
-9. Print `systemctl --user status mcmod-siege` and the last heartbeat line.
+8. Fill the unit template: `@NODE@` becomes `command -v node`, which must be Node 22 or newer with `WebSocket`. Install `server/systemd/mcmod-siege.service`. Run `daemon-reload`, `enable`, and **`restart`** `mcmod-siege` (a running host must read a new token).
+9. Wait up to 65 s for a heartbeat line. Require `is-active`. Probe `curl 127.0.0.1:8080/mod/worlds?mod=siege` with the mod token: it must answer 200. Fail otherwise. Print the command `journalctl --user -u mcmod-siege -n 20 --no-pager`.
 
 Then, by hand:
 10. Deploy the site (A and B steps 3-5, with the new bundle).
-11. In a **new** world, switch the siege on in Parents. Open it in two browsers.
-12. **Before the family world:** back it up. Run `sqlite3 ~/minicraft-mp/mc.sqlite "VACUUM INTO '$HOME/minicraft-mp-backups/mc-preswitch-<date>.sqlite'"`.
-13. Tell the friend's family: the page reloads once, and monsters now exist in the world.
+11. In a **new** world, switch the siege on in Parents. Open it in two browsers on a real GPU, with headphones. Human checklist: owner colours, sound level of a friend's fight, a parent flips the switch off mid-wave, a friend joins mid-wave. Ask which device the friend uses (Q8).
+12. **Before the family world:** the database backup of step 2 is the proof; check the file exists.
+13. Tell the friend's family (three lines in the runbook): the page reloads once, monsters now exist in the world, set a PIN in every browser that can open Parents.
 14. Switch the family world on in Parents.
 
 **Rollback**, smallest first. Do (a) and (b) before (c) or (d).
 - a. Parents: switch the siege off in the world. The gate lifts. The host leaves. Blocks stay.
 - b. `systemctl --user stop mcmod-siege`. Waves stop. Everything else works.
-- c. Put the old binary back (`cp mcserver.bak-premods mcserver.new && mv -f mcserver.new mcserver`), then restart `minicraft-server` by exact name. The new tables stay unused. The host idles on 404 or 4007.
+- c. `--rollback`: put the newest `mcserver.bak-premods-*` back (`cp x mcserver.new && mv -f mcserver.new mcserver`), then restart `minicraft-server` by exact name. The new tables stay unused. The host idles on 404 or 4007.
   What the kids see after (c): pack blocks are invisible, walk-through cells. Their builds are intact otherwise. Research of ver-3 clients is lost (§16).
 - d. Put the previous `index.html` back first. Purge `/minicraft/`. Never put an old atlas under the new site.
 
@@ -664,7 +695,7 @@ Then, by hand:
 
 - A modified client can forge research, `on`, `away` and `craft`. It only changes its own waves and crafts.
 - The mod token is the weak point. A thief's damage is bounded (§11).
-- **Version-3 clients lose research.** After rollback (a) or (c), a ver-3 client can join a world that had the siege. Its `extras` writes drop `research` and `mods`. We accept this.
+- **Version-3 clients lose research.** After rollback (a) or (c), a ver-3 client can join a world that had the siege. Its `extras` writes drop `research` and `mods`. Julien accepted this, the rollback loss and the atlas skew window in a side chat (commit 85531c9 kept the text). Default: accepted.
 - A short session may not see the next wave after a host restart (B6).
 - R and shift-replace look the same to the host (both `rotate`). Ammo refills when a defence is mined and placed again. Accepted (overview §8).
 - Markers show to every player with the switch on. The colour tells whose they are.
@@ -673,10 +704,12 @@ Then, by hand:
 - `count` and `aim` return 0 and null in multiplayer.
 - One host per mod. A second host on the same machine fights over the connection and exits (4001 rule).
 - "Parents only" holds only where a PIN is set (§4.3). The PIN is per browser.
-- A friend's pops are as loud as your own. Tune at the playtest.
+- A friend's fight is half as loud as your own (gain 0.5). A human checks the level at the rollout (Q10).
+- A friend's turret must stand outside the owner's box (kingdoms R12), so it reaches the treasure only with a cannon. A friend helps mostly by ambush on the approach path.
+- The owner away or in Esc freezes the mobs for up to 180 s. A friend sees them stand still.
 - A switch-off player sees no blast or puff of a friend's fall, only the changed blocks.
 - Bots pay the same chunk cost as the host (no fix in C).
-- A hard fall can break a friend's blocks inside the owner's box. It is allowed (R11).
+- A hard fall can break a friend's blocks inside the owner's box if `mp.blastRadius` is raised above its default 0. It is allowed by R11. The first live version has radius 0 (C37).
 
 ## 17. Later (out of the first build)
 
@@ -689,6 +722,8 @@ Then, by hand:
 - A read-only `mcmod-siege` line in the bot panel (127.0.0.1:7777).
 - Role-specific `key` fields (C sends `key` to everyone).
 - B.2 content and a mod edit rule for diggers.
+- A 40-minute two-player soak run with the host RSS and tick p95 trend.
+- A name label ("Noah's gate") next to the colour on the map.
 
 ## 18. Questions only Julien can answer
 
@@ -701,3 +736,8 @@ Each has a safe default that holds if he does not answer.
 - **Q5.** Is the first live test in a new world? Default: yes. The family world comes after.
 - **Q6.** Do you tell the friend's family before the first live test? Default: yes.
 - **Q7.** Keep `MC_MIN_CLIENT` at 3? Default: yes. The version gate covers siege worlds only.
+- **Q8.** Which device does the friend use? Default: a laptop browser. A weaker device may show the colour bands and 20 mobs slowly; the playtest checks it.
+- **Q9.** Should a hard fall break blocks around the treasure in multiplayer? Default: no (`mp.blastRadius` 0, C37).
+- **Q10.** How loud should another player's fight be? Default: half (gain 0.5). A human decides at the rollout (§15 step 11).
+
+Without an answer the defaults apply. The rollback loss, the atlas window and the ver-3 research loss are accepted (Julien, side chat); they are not open questions.

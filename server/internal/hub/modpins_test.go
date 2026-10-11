@@ -166,9 +166,10 @@ func TestModLoseCellCountBoundary(t *testing.T) {
 	}
 }
 
-// A cell at y == height is outside the world: refused as outside (the top row is height-1). The treasure stands near the top so
-// that the box of its kingdom reaches the height and only the height guard can say no.
-// Red on: modlose.go `y >= w.row.Height` becoming `y > w.row.Height` (H45).
+// A cell at y == height is outside the world: refused as outside (the top row is height-1). The treasure stands near the top, so the
+// box of its kingdom reaches the top row. NOTE: the box is cut at height-1 (proto.KingdomBox), so BoxContains refuses the cell first;
+// `y >= w.row.Height` in modlose.go is a second guard that a kingdom made by this code cannot reach. Changing it to `y > w.row.Height`
+// (reviewer mutation H45) is an equivalent mutant: no test can tell, and this one does not claim to.
 func TestModLoseCellAtTheWorldHeightIsOutside(t *testing.T) {
 	h := int(testRow.Height)
 	r := newLoseRig(t, int32(h-2), nil)

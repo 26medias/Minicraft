@@ -163,6 +163,70 @@ func TestModFrameLimits(t *testing.T) {
 	}
 }
 
+// paddedModFrame is a valid `mod` frame of exactly size bytes (spaces before the closing brace are legal JSON), so a test can sit on the
+// edge of the byte bucket.
+func paddedModFrame(n int64, size int) []byte {
+	head := fmt.Sprintf(`{"t":"mod","mod":"siege","n":%d,"ev":[]`, n)
+	return []byte(head + strings.Repeat(" ", size-len(head)-1) + "}")
+}
+
+// The byte bucket sits exactly on 512 KiB of burst and 256 KiB a second (spec C §5, §12). Each case sends whole frames of exactly
+// 64 KiB, then one small frame, so a burst or a rate that is off by 16 KiB or more flips the answer (a window of 480..600 KB did not).
+func TestModFrameBucketEdges(t *testing.T) {
+	const full = proto.MaxModFrameBytes
+	cases := []struct {
+		name string
+		run  func(w *World, host *fakeSender, clk *testClock)
+		kick bool
+	}{
+		{"exactly 512 KiB at once passes", func(w *World, host *fakeSender, clk *testClock) {
+			for i := 0; i < 8; i++ {
+				w.Submit(CmdModFrame{S: host, Raw: paddedModFrame(int64(i), full)})
+			}
+		}, false},
+		{"512 KiB and one more small frame is refused", func(w *World, host *fakeSender, clk *testClock) {
+			for i := 0; i < 8; i++ {
+				w.Submit(CmdModFrame{S: host, Raw: paddedModFrame(int64(i), full)})
+			}
+			w.Submit(CmdModFrame{S: host, Raw: paddedModFrame(99, 64)})
+		}, true},
+		{"after the burst, one second gives exactly 256 KiB", func(w *World, host *fakeSender, clk *testClock) {
+			for i := 0; i < 8; i++ {
+				w.Submit(CmdModFrame{S: host, Raw: paddedModFrame(int64(i), full)})
+			}
+			w.Online()
+			clk.Advance(time.Second)
+			for i := 0; i < 4; i++ {
+				w.Submit(CmdModFrame{S: host, Raw: paddedModFrame(int64(100+i), full)})
+			}
+		}, false},
+		{"one second gives no more than 256 KiB", func(w *World, host *fakeSender, clk *testClock) {
+			for i := 0; i < 8; i++ {
+				w.Submit(CmdModFrame{S: host, Raw: paddedModFrame(int64(i), full)})
+			}
+			w.Online()
+			clk.Advance(time.Second)
+			for i := 0; i < 4; i++ {
+				w.Submit(CmdModFrame{S: host, Raw: paddedModFrame(int64(100+i), full)})
+			}
+			w.Submit(CmdModFrame{S: host, Raw: paddedModFrame(199, 64)})
+		}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			clk := &testClock{t: time.Unix(1_700_000_000, 0)}
+			w, host, _, _ := newModWorld(t, clk)
+			c.run(w, host, clk)
+			w.Online()
+			if c.kick {
+				waitFor(t, "kick", func() bool { return len(host.kicked()) > 0 })
+			} else if k := host.kicked(); len(k) != 0 {
+				t.Fatalf("the host was kicked: %v", k)
+			}
+		})
+	}
+}
+
 // A human with a full send queue is kicked 4002 and the world goes on: the host keeps its connection and the other
 // human still gets the frame (spec C §12, the world goroutine never blocks on a slow client).
 func TestSlowHumanIsKickedNotTheHost(t *testing.T) {

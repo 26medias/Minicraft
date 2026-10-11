@@ -58,6 +58,24 @@ func TestModEditRules(t *testing.T) {
 	}
 }
 
+// The echo of a host edit and the stored cell carry fluid 0 and colour 0 on a pack to pack write, whatever the host sent.
+func TestModEditEchoHasNoFluidOrColour(t *testing.T) {
+	h := newHarnessCfg(t, config.Config{ModToken: testModToken})
+	w := h.world("noflow")
+	h.switchOn(w)
+	h.seedCells(w, []proto.Cell{{X: 10, Y: 70, Z: 10, ID: 1108}})
+	human, _ := h.joinHuman(w, "Noah")
+	host := h.dialMod()
+	host.join(modHello(w.UUID, "host"))
+	cid := h.nextCid()
+	host.send(proto.Edit{T: proto.TEdit, Cid: cid, Ops: []proto.Op{{10, 70, 10, 1112, 0x85, 0x1ff8a00}}})
+	e := host.waitEcho(cid, 3*time.Second)
+	if len(e.Ops) != 1 || e.Ops[0] != (proto.Op{10, 70, 10, 1112, 0, 0}) {
+		t.Fatalf("echo ops = %v, want [[10 70 10 1112 0 0]]", e.Ops)
+	}
+	human.until(proto.TEdit, 3*time.Second, func(m msg) bool { return strings.Contains(string(m.data), "1112,0,0") })
+}
+
 func TestUnlistedPackID(t *testing.T) {
 	h := newHarness(t)
 	w := h.world("unlisted") // the switch stays off

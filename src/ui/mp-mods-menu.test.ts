@@ -279,6 +279,19 @@ describe('turning the switch off, and the world switching it off', () => {
 		expect(on.toasts()).toEqual(['The siege is off. Your blocks stay.']);
 	});
 
+	it('a parent switches the world off while the panel is open: the panel keeps one line and is never an empty box', () => {
+		for (const extras of [{ mods: { on: ['siege'] } }, {}]) {
+			const m = mountEsc({ welcomeMods: ['siege'], welcomeHosts: ['siege'], extras });
+			expect(m.panelText()).toContain(siege.label);       // open, the switch is there
+			expect(m.panelText()).not.toContain(OFF_TOAST);
+			m.packOff();
+			const text = m.panelText();                          // still the same open panel (no re-open)
+			expect(text).toContain(OFF_TOAST);
+			expect(text).not.toContain(MODS_TEXT.on);
+			expect(m.panelTitle()).toBe('Treasure Siege');
+		}
+	});
+
 	it('the Esc entry is gone and the mobs are cleared when a parent switches the pack off', () => {
 		const m = mountEsc({ welcomeMods: ['siege'], welcomeHosts: ['siege'], extras: { mods: { on: ['siege'] } } });
 		m.spawnMob();

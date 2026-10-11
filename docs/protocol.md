@@ -136,6 +136,7 @@ An **op** (in `edit`/`edit-out`, and each row of the snapshot) is `[x, y, z, id,
   (a flow at distance 0 is `0x80`, not `0`).
 - `color` is `0` for no colour, otherwise `0x1000000 | rgb` (`colorToInt` / `intToColor`). A lamp
   and its colour travel in the same op.
+- A mod host's edit (pack block to pack block) leaves the server with `fluid` 0 and `color` 0, whatever the host sent: a pack block is no liquid and no lamp.
 
 ## 5. Validation and close codes
 

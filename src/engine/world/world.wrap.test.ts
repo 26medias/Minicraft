@@ -62,7 +62,7 @@ describe('wrap core on a wrap world (genVersion 3)', () => {
 
 	it('raycast across the seam returns a canonical hit', () => {
 		const w = wrapWorld();
-		for (let y = 98; y <= 103; y++) for (let x of [0, 1, 509, 510, 511]) w.setBlock(x, y, 300, AIR);
+		for (let y = 98; y <= 103; y++) for (const x of [0, 1, 509, 510, 511]) w.setBlock(x, y, 300, AIR);
 		w.setBlock(510, 100, 300, STONE);
 		const hit = raycastVoxel(w, [0.5, 100.5, 300.5], [-1, 0, 0], 6);
 		expect(hit).not.toBeNull();

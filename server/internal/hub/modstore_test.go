@@ -142,6 +142,56 @@ func TestModStoreWritesAndCaps(t *testing.T) {
 	}
 }
 
+// A mod-set to a scope that cannot be a player key is refused before any DB read. A well-formed key of nobody still reads once.
+func TestModSetUnknownScopeCostsNoRead(t *testing.T) {
+	r := newStoreRig(t)
+	loader := r.w.loader.(*fakeLoader)
+	count := func() int {
+		loader.mu.Lock()
+		defer loader.mu.Unlock()
+		return loader.loads
+	}
+	base := count()
+	for _, scope := range []string{"Stranger", "a/b", strings.Repeat("a", 17), " stranger", "a\tb", strings.Repeat("z", 5000)} {
+		if a, ok := r.set(scope, "k", `1`); !ok || a.Err != proto.ModErrBadScope {
+			t.Fatalf("scope %.20q: %+v %v, want bad-scope", scope, a, ok)
+		}
+	}
+	if n := count() - base; n != 0 {
+		t.Fatalf("%d DB reads for scopes that are no name key, want 0", n)
+	}
+	if a, ok := r.set("stranger", "k", `1`); !ok || a.Err != proto.ModErrBadScope {
+		t.Fatalf("a well-formed unknown key: %+v %v, want bad-scope", a, ok)
+	}
+	if n := count() - base; n != 1 {
+		t.Fatalf("%d DB reads for a well-formed unknown key, want 1", n)
+	}
+}
+
+// The scope cap is 96 KiB of key plus value bytes, to the byte: a scope that holds exactly 96 KiB is full, and one more byte is refused.
+func TestModStoreScopeCapIsExact(t *testing.T) {
+	big := func(n int) string { return `"` + strings.Repeat("x", n-2) + `"` }
+	const scopeCap = 96 * 1024
+	// "a" (1 key byte) + a 60 KiB value, then "b" (1 key byte) + a value that brings the scope to cap + extra.
+	for _, c := range []struct {
+		extra  int
+		wantOK bool
+	}{{0, true}, {1, false}} {
+		r := newStoreRig(t)
+		if _, ok := r.set("", "a", big(60*1024)); ok {
+			t.Fatal("60 KiB was refused")
+		}
+		bval := scopeCap - (1 + 60*1024) - 1 + c.extra
+		a, answered := r.set("", "b", big(bval))
+		if c.wantOK && answered {
+			t.Fatalf("a scope of exactly 96 KiB was refused: %+v", a)
+		}
+		if !c.wantOK && (!answered || a.Err != proto.ModErrScopeFull) {
+			t.Fatalf("a scope of 96 KiB + %d byte: %+v %v, want scope-full", c.extra, a, answered)
+		}
+	}
+}
+
 func TestModStoreScopeCount(t *testing.T) {
 	r := newStoreRig(t)
 	// Known players: join 64 more so each can have a scope. (The world scope "" is scope number 1.)

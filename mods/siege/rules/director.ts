@@ -688,8 +688,10 @@ export class Director {
 		this.history.push('won');
 		this.abortWave('silent');
 		playOwnerOnly(this.api, this.owner.id, SOUND.fanfare);
-		// The first win also tells what a big wave can do from now on (once per world; only where the blast needs a win).
-		const warn = !this.flags.blastWarned && this.tuning.director.blastNeedsWin;
+		// The first win also tells what a big wave can do from now on (once per world; only where the blast needs a win, and only where
+		// a fall can break something: multiplayer has `mp.blastRadius` 0 by default, and the words would be false there).
+		const radius = this.owner.id !== 0 ? this.tuning.mp.blastRadius : this.tuning.director.blastRadius;
+		const warn = !this.flags.blastWarned && this.tuning.director.blastNeedsWin && radius > 0;
 		if (warn) this.flags.blastWarned = true;
 		this.api.toast(this.owner.id, warn ? `${WON_TEXT} ${BLAST_WARNING_TEXT}` : WON_TEXT);
 		this.startIdle();

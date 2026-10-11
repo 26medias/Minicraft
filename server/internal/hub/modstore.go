@@ -138,6 +138,10 @@ func (w *World) scopeKnown(mod, scope string) bool {
 	if _, ok := w.known[scope]; ok {
 		return true
 	}
+	// Every stored player key is a NameKey. A scope that is not one cannot be a player, so it costs no DB read.
+	if k, err := proto.NameKey(scope); err != nil || k != scope {
+		return false
+	}
 	_, ok, err := w.loader.LoadPlayer(w.row.WID, scope)
 	return err == nil && ok
 }

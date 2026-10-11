@@ -153,6 +153,57 @@ describe('states and transitions', () => {
 		expect(r.fake.out.toasts).toHaveLength(1);
 	});
 
+	describe('the craft mark (a defence crafted while the host was down)', () => {
+		const rec = { v: 1, state: 'off', wave: 0, sessions: 0, flags: { won: 0, crafted: false, defenceToast: false } };
+		const mk = (research: string[]) => makeRig({ tuning: fastTuning(), director: rec, research, chunks: 'near' });
+
+		it('a defence recipe id in the research list arms the siege with no craft event: same flags, same toast, one write', () => {
+			const r = mk(['siege_shooters', 'siege_pebble_shooter']);
+			expect(r.fake.out.toasts).toEqual([]);
+			r.run(11);
+			expect(state(r).state).toBe('armed');
+			expect(state(r).flags).toMatchObject({ crafted: true, defenceToast: true });
+			expect(r.fake.out.toasts.map((t) => t.text)).toEqual([firstDefenceText('Pebble Shooter')]);
+			expect(stored(r)).toMatchObject({ state: 'armed', flags: { crafted: true, defenceToast: true } });
+		});
+
+		it('the mark found after the start, with the treasure still in the bag, sets the flag; placing the treasure arms', () => {
+			const r = makeRig({ tuning: fastTuning(), director: rec, treasure: null, chunks: 'near' });
+			r.run(30);
+			expect(state(r).flags.crafted).toBe(false);
+			r.fake.player.research.add('siege_pop_mine');          // the host learns it from a state frame
+			r.run(11);
+			expect(state(r).flags.crafted).toBe(true);
+			expect(state(r).state).toBe('off');
+			expect(r.fake.out.toasts.map((t) => t.text)).toEqual([firstDefenceText('Pop Mine')]);
+			r.fake.placeTreasure(T0.x, T0.y, T0.z);
+			r.run(11);
+			expect(state(r).state).toBe('armed');
+		});
+
+		it('no mark, or a mark of a recipe that is no defence, arms nothing and writes nothing', () => {
+			for (const research of [['siege_shooters', 'siege_cannons', 'siege_big_berries'], ['siege_shooters', 'siege_unknown', 'other_berry_turret', 'berry_turret']]) {
+				const r = mk(research);
+				const dirty = r.fake.out.dirty;
+				r.run(300);                                          // 30 s: 30 polls
+				expect(state(r).state).toBe('off');
+				expect(state(r).flags.crafted).toBe(false);
+				expect(r.fake.out.toasts).toEqual([]);
+				expect(r.fake.out.dirty).toBe(dirty);
+			}
+		});
+
+		it('a world that crafted already does not read the mark again: no second toast, no write while it plays', () => {
+			const r = makeRig({ tuning: fastTuning(), director: armedRecord('off'), research: ['siege_shooters', 'siege_berry_turret'], chunks: 'near' });
+			r.run(11);
+			expect(state(r).state).toBe('armed');
+			expect(r.fake.out.toasts).toEqual([]);                   // armedRecord has defenceToast true
+			const dirty = r.fake.out.dirty;
+			r.run(100);
+			expect(r.fake.out.dirty).toBe(dirty);
+		});
+	});
+
 	it('the first-defence toast names the block that was crafted (a Pebble Shooter is not a turret)', () => {
 		const mk = () => makeRig({ tuning: fastTuning(), director: { v: 1, state: 'off', wave: 0, sessions: 0, flags: { won: 0, crafted: false, defenceToast: false } }, chunks: 'near' });
 		const a = mk();

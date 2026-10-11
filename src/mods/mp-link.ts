@@ -15,6 +15,9 @@
  *   its nominal arrival. `MobRenderer.move` slides each move over 100 ms, so there is no second interpolation. Everything else applies on arrival.
  * - Sends: `mod-up state` after the first `setSwitch` and after every `mod-reset` (`fresh: true`), then on a change, at most 4 a second
  *   (a coalesced change is sent by `update`). `mod-up craft` after a craft. The server limit is 4 a second with a burst of 8.
+ * - Craft mark: `mod-up craft` is one frame, and the server drops it when no host is connected. So a block craft of a pack recipe also puts the
+ *   recipe id in the player's research list (`markCrafted`, main.ts). The list is saved with the extras and sent in every `mod-up state`, so the
+ *   host learns the fact when it comes up or when the player joins its roster. The pack rules read the mark with `hasResearch`.
  */
 import type { ModMsg, Welcome } from '../net/protocol';
 import { decodeEvents, type ModEvent } from '../net/mod-wire';
@@ -36,6 +39,7 @@ export type LinkDeps = {
 	regrantTreasure(): void;                                            // the idempotent treasure grant (C3b.1)
 	onPackOff(): void;                                                  // the pack left `mods` (a parent switched it off); C3b shows the toast
 	research(): string[]; nowMs(): number;
+	markCrafted(recipe: string): void;                                  // main.ts: add the recipe id to the research list (once) and save
 };
 
 /** One host tick, in milliseconds. */
@@ -309,11 +313,15 @@ export class MpModLink {
 		return by === 0 ? { swing: false, sound: false } : { swing: true, sound: true };
 	}
 
-	/** Tells the host about a craft of a pack recipe. A research craft also sends the new research list. */
+	/**
+	 * Tells the host about a craft of a pack recipe. A research craft also sends the new research list. A block craft of a recipe of the pack
+	 * also leaves the craft mark (see the header), so a host that was down, or did not have the player on its roster, still learns it.
+	 */
 	sendCraft(recipe: string, kind: CraftKind): void {
 		if (this.disposed || !this.on) return;
 		const pack = this.served()[0];
 		if (pack === undefined) return;
+		if (kind === 'block' && pack.recipes.some((r) => r.id === recipe)) this.deps.markCrafted(recipe);
 		this.deps.send({ t: 'mod-up', mod: pack.name, kind: 'craft', data: { recipe, kind } });
 		this.note(this.deps.nowMs());
 		if (kind === 'research') this.sendState(false);

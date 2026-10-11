@@ -297,6 +297,19 @@ export class Director {
 		if (changed) this.persist();
 	}
 
+	/**
+	 * The craft mark (multiplayer): the page puts the id of a defence recipe in the player's research list when he crafts it (`MpModLink.sendCraft`).
+	 * `onCraft` hears the craft only while the host is up and has him on its roster; the mark is the same fact in state that survives. A mark
+	 * found here counts as the craft that was missed: same flags, same toast, same write. Solo never has a mark.
+	 */
+	private adoptMark(): void {
+		for (const recipeId of DEFENCE_RECIPES) {
+			if (!this.api.hasResearch(this.owner.id, recipeId)) continue;
+			this.onCraft({ playerId: this.owner.id, recipeId, kind: 'block' });
+			return;
+		}
+	}
+
 	onBlockEdit(e: BlockEdit): void {
 		if (!this.down) this.ai.onBlockEdit(e);
 	}
@@ -401,6 +414,7 @@ export class Director {
 	private poll(): void {
 		if (this.t < this.pollAt) return;
 		this.pollAt = this.t + this.tuning.director.pollMs;
+		if (!this.flags.crafted) this.adoptMark();
 		const tr = this.api.treasure(this.owner.id);
 		this.syncTreasure(tr);
 		if (tr !== null && this.flags.crafted) {

@@ -1100,6 +1100,12 @@ async function main() {
 					toasts.showMod(OFF_TOAST);
 				},
 				research: () => [...player.research],
+				// The craft mark: the recipe id joins the research list, which the extras save and every `mod-up state` carries (mp-link.ts header).
+				markCrafted: (recipe) => {
+					if (player.research.has(recipe)) return;
+					player.research.add(recipe);
+					autosave.markDirty();
+				},
 				nowMs: () => performance.now(),
 			});
 			if (mpModLink === null) return;

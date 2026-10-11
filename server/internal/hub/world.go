@@ -494,6 +494,9 @@ func (w *World) handle(cmd any) {
 		}
 	case cmdModJoin:
 		w.modJoin(c)
+	case cmdSetMods:
+		w.setMods(c.names)
+		c.reply <- struct{}{}
 	case CmdModLeave:
 		w.modLeave(c)
 	case CmdEdit:

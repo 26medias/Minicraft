@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -64,8 +66,11 @@ func NewServer(cfg config.Config, st *store.Store) *Server {
 		w.Write([]byte("ok"))
 	})
 	s.mux.HandleFunc("GET /ws", s.handleWS)
-	s.mux.HandleFunc("GET /worlds", s.api(s.listWorlds))
+	s.mux.HandleFunc("GET /worlds", s.apiAny(s.listWorlds))
 	s.mux.HandleFunc("POST /worlds", s.api(s.createWorld))
+	s.mux.HandleFunc("PUT /worlds/{uuid}/mods", s.api(s.putMods))
+	s.mux.HandleFunc("OPTIONS /worlds/{uuid}/mods", s.preflight)
+	s.mux.HandleFunc("OPTIONS /mod/worlds", s.preflight)
 	s.mux.HandleFunc("GET /ice", s.api(s.iceServers))
 	s.mux.HandleFunc("OPTIONS /ice", s.preflight)
 	s.mux.HandleFunc("OPTIONS /worlds", s.preflight)
@@ -162,7 +167,7 @@ func (s *Server) cors(w http.ResponseWriter, r *http.Request) {
 	if o := r.Header.Get("Origin"); o != "" && s.allowed[o] {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", o)
-		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
 		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		h.Add("Vary", "Origin")
 	}
@@ -173,10 +178,25 @@ func (s *Server) preflight(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// api serves a route for the player token only.
 func (s *Server) api(f http.HandlerFunc) http.HandlerFunc {
+	return s.guard(func(r *http.Request) bool { return s.tokenOK(r) }, f)
+}
+
+// apiAny serves a route for the player token and the mod token (GET /worlds).
+func (s *Server) apiAny(f http.HandlerFunc) http.HandlerFunc {
+	return s.guard(func(r *http.Request) bool { _, ok := s.tokenRole(r); return ok }, f)
+}
+
+// apiMod serves a route for the mod token only (GET /mod/worlds).
+func (s *Server) apiMod(f http.HandlerFunc) http.HandlerFunc {
+	return s.guard(func(r *http.Request) bool { rl, ok := s.tokenRole(r); return ok && rl == roleMod }, f)
+}
+
+func (s *Server) guard(allowed func(*http.Request) bool, f http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.cors(w, r)
-		if !s.tokenOK(r) {
+		if !allowed(r) {
 			http.Error(w, "bad token", http.StatusUnauthorized)
 			return
 		}
@@ -259,6 +279,58 @@ func (s *Server) createWorld(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, listing(row, nil, nil))
+}
+
+// putMods is PUT /worlds/{uuid}/mods {"mods":["siege"]}: the world switch (spec C §4.3). The body is at most 4096
+// bytes, holds at most 8 names, and every name must be a known multiplayer pack. The answer is the world's row.
+func (s *Server) putMods(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Mods *[]string `json:"mods"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || req.Mods == nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	names, ok := cleanModNames(*req.Mods)
+	if !ok {
+		http.Error(w, "unknown mod or too many", http.StatusBadRequest)
+		return
+	}
+	row, err := s.reg.SetMods(r.PathValue("uuid"), names)
+	switch {
+	case errors.Is(err, errUnknownWorld):
+		http.Error(w, "unknown world", http.StatusNotFound)
+	case errors.Is(err, errClosed):
+		http.Error(w, "shutting down", http.StatusServiceUnavailable)
+	case err != nil:
+		log.Printf("PUT /worlds/%s/mods: %v", r.PathValue("uuid"), err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+	default:
+		writeJSON(w, row)
+	}
+}
+
+// cleanModNames checks the names of a world switch request and returns them sorted, without repeats. False for
+// more than proto.MaxModsPerWorld names (counted before the repeats go) or a name that is no known pack.
+func cleanModNames(names []string) ([]string, bool) {
+	if len(names) > proto.MaxModsPerWorld {
+		return nil, false
+	}
+	out := []string{}
+	for _, n := range names {
+		known := false
+		for _, p := range proto.ModPacks {
+			known = known || p.Name == n
+		}
+		if !known {
+			return nil, false
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out, true
 }
 
 // ── /ws ──

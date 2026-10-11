@@ -244,6 +244,18 @@ func (cl *client) until(typ string, d time.Duration, ok func(msg) bool) msg {
 				return m
 			}
 		case <-cl.done:
+			// The frames that came before the close are still queued: take them first (select picks at random).
+			for {
+				select {
+				case m := <-cl.msgs:
+					if m.t == typ && (ok == nil || ok(m)) {
+						return m
+					}
+					continue
+				default:
+				}
+				break
+			}
 			cl.t.Fatalf("connection ended waiting for %q: %v", typ, cl.err)
 		case <-time.After(left):
 			cl.t.Fatalf("no %q within %v", typ, d)
@@ -455,7 +467,7 @@ func TestG10Origins(t *testing.T) {
 	}
 	want := map[string]string{
 		"Access-Control-Allow-Origin":  "http://localhost:5173",
-		"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+		"Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
 		"Access-Control-Allow-Headers": "Authorization, Content-Type",
 	}
 	for k, v := range want {

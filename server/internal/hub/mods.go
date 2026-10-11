@@ -231,3 +231,69 @@ func (w *World) tickMods() {
 	}
 	w.toMods(enc(proto.Tick{T: proto.TTick, Poses: poses}))
 }
+
+// ── the world switch (spec C §4.3) ──
+
+type cmdSetMods struct {
+	names []string
+	reply chan struct{}
+}
+
+// SetMods applies a new enabled list (the registry has stored the rows already). It waits for run() to apply
+// it, so the list Mods() returns is the new one when it comes back. When a name turns on, every client below
+// proto.MinClientWithMods is kicked ("outdated", min 4) before the humans and the host get `mods`. When a name
+// turns off, the host is closed with 4010 and every human gets mod-reset.
+func (w *World) SetMods(names []string) {
+	c := cmdSetMods{names: names, reply: make(chan struct{}, 1)}
+	if !w.send(c) {
+		return
+	}
+	await(w, c.reply)
+}
+
+func (w *World) setMods(names []string) {
+	before := w.Mods()
+	w.setModList(names)
+	now := w.Mods()
+	turnedOn, turnedOff := false, []string{}
+	for _, n := range now {
+		if !slices.Contains(before, n) {
+			turnedOn = true
+		}
+	}
+	for _, n := range before {
+		if !slices.Contains(now, n) {
+			turnedOff = append(turnedOff, n)
+		}
+	}
+	if turnedOn {
+		var old []*Player
+		for _, p := range w.players {
+			if p.Ver < proto.MinClientWithMods {
+				old = append(old, p)
+			}
+		}
+		for _, p := range old {
+			w.dropOutdated(p)
+		}
+	}
+	msg := enc(proto.Mods{T: proto.TMods, Mods: now})
+	w.toHumans(msg)
+	w.toMods(msg)
+	for _, n := range turnedOff {
+		if m := w.mods[n]; m != nil {
+			w.dropMod(m, proto.CloseModOff, "mod_off") // sends mod-reset
+		} else {
+			w.toHumans(enc(proto.ModReset{T: proto.TModReset, Mod: n}))
+		}
+	}
+}
+
+// dropOutdated kicks a player whose client cannot read the mod frames: the "outdated" error with the minimum
+// version (the page reloads once), then the close, then the usual removal.
+func (w *World) dropOutdated(p *Player) {
+	p.sender.Send(enc(proto.ErrorMsg{T: proto.TError, Code: proto.CloseProto, Message: "outdated", Min: proto.MinClientWithMods}))
+	p.sender.Kick(proto.CloseProto, "outdated")
+	w.remove(p)
+	w.broadcastAll(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
+}

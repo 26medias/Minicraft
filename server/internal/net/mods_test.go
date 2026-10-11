@@ -361,3 +361,8 @@ func TestWelcomeModsNeverNull(t *testing.T) {
 		t.Errorf("GET /worlds row lacks mods: [] : %s", b)
 	}
 }
+
+// bytesReader is a tiny io.Reader over a byte slice, for request bodies in tests.
+type bytesReader = bytes.Reader
+
+func newBytesReader(b []byte) *bytesReader { return bytes.NewReader(b) }

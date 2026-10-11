@@ -104,7 +104,8 @@ export function createNodeHost(session: ModSession, link: ModLink, opts: NodeHos
 	const refusedScopes = new Set<string>();
 	const stripTuning = (rec: Record<string, unknown>, scope: string): Record<string, unknown> => {
 		if (scope !== '' || !('tuning' in rec)) return rec;
-		const { tuning: _t, ...rest } = rec;
+		const rest = { ...rec };
+		delete rest.tuning;
 		return rest;
 	};
 	const off = session.on('refused', (scope: string, key: string, err: string) => {

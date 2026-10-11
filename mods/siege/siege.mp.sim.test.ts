@@ -464,6 +464,16 @@ describe('siege in multiplayer (spec C §9)', () => {
 		expect(narrow.s.fake.treasureToasts.some((t) => t.includes('Next time'))).toBe(false);   // the note would be false
 		expect(narrow.s.fake.toastsOf(narrow.s.b).map((t) => t.text)).toEqual(["Noah's treasure fell."]);
 		expect(narrow.s.fake.toastsOf(narrow.s.a).some((t) => t.text.includes('treasure fell'))).toBe(false);   // the owner gets the engine's toast only
+		expect(narrow.s.fake.soundsFor(narrow.s.a).some((x) => x.name === SOUND.lost)).toBe(true);        // the "lost" sound is the owner's alone
+		expect(narrow.s.fake.soundsFor(narrow.s.b).some((x) => x.name === SOUND.lost)).toBe(false);
+		// A soft fall right before a hard one says "Next time it can break blocks near it." only where a hard fall can break something.
+		const softNote = (extra: Obj) => {
+			const s = makeMpSim({ friendOnly: true, tuning: merge({ director: { blastBreaksFromWave: 2, blastNeedsWin: false } }, extra) });
+			s.until(() => s.fake.treasureToasts.length > 0, 5000, "a's treasure falls");
+			return s.fake.treasureToasts.some((t) => t.includes('Next time'));
+		};
+		expect(softNote({})).toBe(false);
+		expect(softNote({ mp: { blastRadius: 3 } })).toBe(true);
 		const wide = run({ mp: { blastRadius: 3 } });
 		expect(wide.after).not.toEqual(wide.before);                  // with radius 3 the hemisphere goes
 		expect(wide.s.fake.rec.fx.some((f) => f.op === 'blast')).toBe(true);
@@ -478,9 +488,16 @@ describe('siege in multiplayer (spec C §9)', () => {
 		const gate = (key: string) => s.fake.rec.markers.get(`siege:gate:${key}:0`);
 		expect(gate('noah')?.color).toBe(colorForRosterIndex(0));
 		expect(gate('ben')?.color).toBe(colorForRosterIndex(1));
+		expect(s.fake.rec.markers.get('siege:treasure:noah')?.color).toBe(colorForRosterIndex(0));   // and so does the treasure on the M map
+		expect(s.fake.rec.markers.get('siege:treasure:ben')?.color).toBe(colorForRosterIndex(1));
 		const gateTints = s.fake.rec.mobs.flatMap((c) => (c.op === 'spawn' && c.model === 'gate' ? [c.tint] : []));
 		expect(gateTints).toContain(colorForRosterIndex(0));          // the gate model wears the colour too
 		expect(gateTints).toContain(colorForRosterIndex(1));
+	});
+
+	it("a gate may stand inside its owner's own margin: only another player's kingdom keeps gates out", () => {
+		const s = makeMpSim({ players: ['noah'], tuning: { director: { gateDistance: [18, 20] } } });   // 3 to 5 blocks outside her box, inside box + 8
+		s.until(() => s.gates(s.a).length > 0, 600, 'a gate stands');
 	});
 
 	it('a partial tuning override keeps the fast countdowns (deep merge per section)', () => {

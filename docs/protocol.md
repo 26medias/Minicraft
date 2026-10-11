@@ -98,7 +98,7 @@ skins, the minimap, server internals, the running setup) see
 | `error` | `code, message, min?` | followed by a close with the same code; `min` (the server's minimum client build) is present only on the "outdated" refusal (§5, §6) |
 | `mod` | `mod, n, to?, ev` | the events of one host tick, relayed unread by the server (§12). `to` is one player; absent is everyone. A tick with no events sends nothing |
 | `mods` | `mods` | the mods the world switch enables now (§12); sent when the switch changes |
-| `mod-host` | `mod, up` | the host of `mod` came up or went down (§12) |
+| `mod-host` | `mod, up` | the host of `mod` came up or went down (§12). The server also sends `up: true` when a parent switches a mod on and its host is already seen |
 | `mod-reset` | `mod` | drop everything drawn for `mod`: the host went away, restarted, or sent an over-size frame (§12) |
 | `mod-store` | `mod, scope, data` | to the host: the stored data of one scope (§12) |
 | `mod-ack` | `rid, ok, err?` | the reply to every `mod-set` and `mod-lose`: `ok`, or `ok: false` with `err` one of `no-owner`, `no-kingdom`, `outside`, `no-treasure`, `bedrock`, `too-many`, `rate`, `scope-full`, `too-big`, `bad-scope` (§12). A rejection never closes the connection |

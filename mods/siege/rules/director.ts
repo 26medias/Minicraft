@@ -30,7 +30,7 @@ import { DEFENCE_BLOCKS, defenceDefs } from '../defences';
 import { mobDefs, type MobDef } from '../mobs';
 import { GATE } from '../models';
 import { SOUND } from '../sounds';
-import type { Tuning } from '../tuning';
+import type { DirectorTuning, Tuning } from '../tuning';
 import { FREE, type Cells } from './cells';
 import { Caps } from './caps';
 import type { MobView } from './mob-book';
@@ -61,12 +61,12 @@ export const CODE_NO_DEFENCE_TEXT = 'Make a defence first.';
 export const CODE_NO_RESEARCH_TEXT = 'Learn Shooters first.';
 export const CODE_FAR_TEXT = 'Go to your treasure first.';
 export const codeStartText = (word: string): string => `A ${word} wave is coming!`;
-/** The codes by their folded key (lower-case a-z and 0-9). `size` is a tuning key of `director`, or null for the size the formula gives. */
-const WAVE_CODES: Readonly<Record<string, { size: 'codeSmall' | 'codeMedium' | 'codeBig' | null; word: string }>> = {
-	smallwave: { size: 'codeSmall', word: 'small' },
-	mediumwave: { size: 'codeMedium', word: 'medium' },
-	bigwave: { size: 'codeBig', word: 'big' },
-	wavenow: { size: null, word: 'new' },
+/** The codes by their folded key (lower-case a-z and 0-9). `size` reads the wave size from the tuning; undefined is the size the formula gives. */
+const WAVE_CODES: Readonly<Record<string, { size: (d: DirectorTuning) => number | undefined; word: string }>> = {
+	smallwave: { size: (d) => d.codeSmall, word: 'small' },
+	mediumwave: { size: (d) => d.codeMedium, word: 'medium' },
+	bigwave: { size: (d) => d.codeBig, word: 'big' },
+	wavenow: { size: () => undefined, word: 'new' },
 };
 export const GATE_COLOR = '#a050f0', TREASURE_COLOR = '#ffd24a';
 
@@ -392,7 +392,7 @@ export class Director {
 		}
 		if (this.distance() > this.tuning.director.nearDistance) return CODE_FAR_TEXT;
 		if (!this.caps.canStart(this.owner.id)) return OTHER_WAVES_TEXT;
-		this.beginWarn(L, { size: c.size === null ? undefined : this.tuning.director[c.size] });
+		this.beginWarn(L, { size: c.size(this.tuning.director) });
 		return codeStartText(c.word);
 	}
 

@@ -32,6 +32,7 @@ describe('DEFAULT_TUNING holds every number of the spec', () => {
 			nearDistance: 50, resumeDistance: 40, attackMs: 10_000,
 			blastBreaksFromWave: 3, blastNeedsWin: true, blastRadius: 3,
 			awayReleaseMs: 180_000, wavesMax: 2,
+			codeWarnMs: 5_000, codeSmall: 3, codeMedium: 8, codeBig: 20,   // the test codes for parents (docs/siege.md)
 		});
 		// Multiplayer only (spec C C37): a hard fall breaks nothing but the treasure until a tuning key raises it.
 		expect(DEFAULT_TUNING.mp).toEqual({ blastRadius: 0 });

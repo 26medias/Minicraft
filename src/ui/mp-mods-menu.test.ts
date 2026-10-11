@@ -292,6 +292,18 @@ describe('turning the switch off, and the world switching it off', () => {
 		}
 	});
 
+	it('the child turned his switch off, then a parent switches the world off with the panel open: one line, no repeat and no "turn it on again"', () => {
+		const m = mountEsc({ welcomeMods: ['siege'], welcomeHosts: ['siege'], extras: { mods: { on: ['siege'] } } });
+		m.flipSwitch(false);
+		expect(m.panelText()).toContain(MODS_TEXT.stays);      // the switch is still there: the reassurance is true
+		m.packOff();
+		const text = m.panelText();
+		expect(text).toContain(OFF_TOAST);
+		expect(text.split('Your blocks stay').length - 1, 'the words once').toBe(1);
+		expect(text).not.toContain('Turn it on again');        // there is no switch left to turn on
+		expect(text).not.toContain(MODS_TEXT.stays);
+	});
+
 	it('the Esc entry is gone and the mobs are cleared when a parent switches the pack off', () => {
 		const m = mountEsc({ welcomeMods: ['siege'], welcomeHosts: ['siege'], extras: { mods: { on: ['siege'] } } });
 		m.spawnMob();

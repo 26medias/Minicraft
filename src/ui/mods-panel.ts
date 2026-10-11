@@ -348,7 +348,9 @@ export function buildMpModsPanel(card: HTMLElement, deps: MpModsPanelDeps): { re
 			kids.push(sw);
 		}
 		// A parent switched the world off while the panel is open: no pack is left to show. A box with only a title would look broken.
-		if (kids.length === 0) {
+		// The one line says all of it (it holds "Your blocks stay"), and there is no switch left to turn on, so the `stays` line is not shown.
+		const worldOff = kids.length === 0;
+		if (worldOff) {
 			const el = text('p', 'mods-off', OFF_TOAST);
 			el.id = 'mods-off';
 			kids.push(el);
@@ -359,7 +361,7 @@ export function buildMpModsPanel(card: HTMLElement, deps: MpModsPanelDeps): { re
 			el.id = 'mods-host';
 			kids.push(el);
 		}
-		if (stays) {
+		if (stays && !worldOff) {
 			const el = text('p', 'mods-stays', MODS_TEXT.stays);
 			el.id = 'mods-stays';
 			kids.push(el);

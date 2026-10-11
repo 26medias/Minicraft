@@ -410,7 +410,8 @@ describe('MpModLink', () => {
 		r.link.sendCraft('siege_berry_turret', 'block');
 		expect(r.marked).toEqual(['siege_berry_turret']);
 		r.link.sendCraft('siege_shooters', 'research');
-		r.link.sendCraft('siege_pickaxe', 'pickaxe');
+		r.link.sendCraft('siege_berry_turret', 'research');        // a recipe of the pack, but not a block craft
+		r.link.sendCraft('siege_berry_turret', 'pickaxe');
 		r.link.sendCraft('tnt', 'block');                         // a core recipe: the host has no use for it
 		r.link.sendCraft('siege_nothing', 'block');
 		expect(r.marked).toEqual(['siege_berry_turret']);

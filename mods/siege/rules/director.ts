@@ -30,7 +30,7 @@ import { DEFENCE_BLOCKS, defenceDefs } from '../defences';
 import { mobDefs, type MobDef } from '../mobs';
 import { GATE } from '../models';
 import { SOUND } from '../sounds';
-import type { Tuning } from '../tuning';
+import type { DirectorTuning, Tuning } from '../tuning';
 import { FREE, type Cells } from './cells';
 import { Caps } from './caps';
 import type { MobView } from './mob-book';
@@ -54,6 +54,20 @@ export const OTHER_WAVES_TEXT = 'Other waves go first. Yours is next.';
 export const BLAST_WARNING_TEXT = 'Big waves can break blocks near your treasure.';
 /** The first-defence toast names the block that was crafted ("turret" was wrong for a Pebble Shooter or a Pop Mine). */
 export const firstDefenceText = (label: string): string => `Waves are coming! Put your ${label} next to your treasure.`;
+/** The test codes for parents (`code`): what the toast says. All are read by a child, so they are short. */
+export const CODE_BUSY_TEXT = 'A wave is already coming!';
+export const CODE_NO_TREASURE_TEXT = 'Put your treasure down first.';
+export const CODE_NO_DEFENCE_TEXT = 'Make a defence first.';
+export const CODE_NO_RESEARCH_TEXT = 'Learn Shooters first.';
+export const CODE_FAR_TEXT = 'Go to your treasure first.';
+export const codeStartText = (word: string): string => `A ${word} wave is coming!`;
+/** The codes by their folded key (lower-case a-z and 0-9). `size` reads the wave size from the tuning; undefined is the size the formula gives. */
+const WAVE_CODES: Readonly<Record<string, { size: (d: DirectorTuning) => number | undefined; word: string }>> = {
+	smallwave: { size: (d) => d.codeSmall, word: 'small' },
+	mediumwave: { size: (d) => d.codeMedium, word: 'medium' },
+	bigwave: { size: (d) => d.codeBig, word: 'big' },
+	wavenow: { size: () => undefined, word: 'new' },
+};
 export const GATE_COLOR = '#a050f0', TREASURE_COLOR = '#ffd24a';
 
 const STATES: readonly DirectorState[] = ['off', 'armed', 'idle', 'warn', 'active', 'won', 'lost'];
@@ -357,6 +371,31 @@ export class Director {
 		}
 	}
 
+	/**
+	 * A test code for parents (docs/siege.md): a wave starts NOW, with the warning of `codeWarnMs` instead of the countdown. `key` is the typed
+	 * text folded by the host. Returns the toast, or undefined for a key that is no wave code. Nothing is written unless the wave starts, and the
+	 * record it leaves is the one of a normal wave (same keys), so the schedule goes on as usual: the countdown after the wave is a normal `idle`.
+	 */
+	code(key: string): string | undefined {
+		const c = WAVE_CODES[key];
+		if (c === undefined || this.down) return undefined;
+		if (this.state === 'warn' || this.state === 'active') return CODE_BUSY_TEXT;
+		const tr = this.api.treasure(this.owner.id);
+		if (tr === null) return CODE_NO_TREASURE_TEXT;
+		if (this.state === 'off' && !this.flags.crafted) return CODE_NO_DEFENCE_TEXT; // `off` with a defence made and a treasure down is the second before `poll` arms it
+		const L = this.api.researchLevel(this.owner.id);
+		if (L < 1) return CODE_NO_RESEARCH_TEXT;
+		this.player = this.api.players().find((q) => q.id === this.owner.id); // read again: a code may come between two ticks
+		if (this.state === 'off' || this.tcell === null) {
+			this.tcell = tr; // not read by `tick` yet; in any other state `tick` still checks that the treasure has not moved
+			this.needCell = false;
+		}
+		if (this.distance() > this.tuning.director.nearDistance) return CODE_FAR_TEXT;
+		if (!this.caps.canStart(this.owner.id)) return OTHER_WAVES_TEXT;
+		this.beginWarn(L, { size: c.size(this.tuning.director) });
+		return codeStartText(c.word);
+	}
+
 	// ---- off -> armed ----
 
 	private poll(): void {
@@ -418,11 +457,12 @@ export class Director {
 		this.beginWarn(L);
 	}
 
-	private beginWarn(L: number): void {
+	/** `force`: a test code (`code`). Its warning is `codeWarnMs`; its `size` (if any) replaces the formula and is not cut at `liveMax` (the cap on live mobs holds the spawns back instead). */
+	private beginWarn(L: number, force?: { size?: number }): void {
 		const d = this.tuning.director;
 		const wave = this.completed + 1;
 		const rng = mulberry(this.waveSeed(wave));
-		const size = Math.min(d.liveMax, d.sizeBase + d.sizePerLevel * L + Math.floor((wave - 1) / d.sizeWaveStep));
+		const size = force?.size ?? Math.min(d.liveMax, d.sizeBase + d.sizePerLevel * L + Math.floor((wave - 1) / d.sizeWaveStep));
 		const defs = mobDefs(this.tuning).filter((m) => m.fromLevel <= L);
 		const total = defs.reduce((s, m) => s + m.weight, 0);
 		const kinds: MobDef[] = [];
@@ -442,7 +482,7 @@ export class Director {
 		this.caps.start(this.owner.id);
 		this.caps.setGates(this.owner.id, gateCount);
 		this.holdMs = 0;
-		const warnMs = wave >= d.warnLateFromWave ? d.warnLateMs : d.warnMs;
+		const warnMs = force !== undefined ? d.codeWarnMs : wave >= d.warnLateFromWave ? d.warnLateMs : d.warnMs;
 		this.warn = {
 			wave, size, kinds, gateCount, startT: this.t, endT: this.t + warnMs, total: warnMs, rng,
 			found: Array<Cell | null>(gateCount).fill(null), trying: Array<Cell | null>(gateCount).fill(null), budget: 1,

@@ -270,9 +270,9 @@ describe('the hooks', () => {
 		expect(flush).toBeLessThan(leave);
 	});
 
-	it('has no other hook (onTracked): the defences read the tracked index themselves', () => {
+	it('has no other hook (onTracked): the defences read the tracked index themselves; onCode is the test codes for parents', () => {
 		const { inst } = build();
-		expect(Object.keys(inst).sort()).toEqual(['dispose', 'onBlockEdit', 'onCraft', 'onJoin', 'onLeave', 'tick']);
+		expect(Object.keys(inst).sort()).toEqual(['dispose', 'onBlockEdit', 'onCode', 'onCraft', 'onJoin', 'onLeave', 'tick']);
 	});
 });
 

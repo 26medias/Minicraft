@@ -3,7 +3,10 @@ import pack from './pack';
 import { defenceDefs } from './defences';
 import { mobDefs } from './mobs';
 import { DEFAULT_TUNING } from './tuning';
-import { BLAST_WARNING_TEXT, firstDefenceText, OTHER_WAVES_TEXT, WAITING_TEXT, WARN_TEXT, WON_TEXT } from './rules/director';
+import {
+	BLAST_WARNING_TEXT, CODE_BUSY_TEXT, CODE_FAR_TEXT, CODE_NO_DEFENCE_TEXT, CODE_NO_RESEARCH_TEXT, CODE_NO_TREASURE_TEXT, codeStartText,
+	firstDefenceText, OTHER_WAVES_TEXT, WAITING_TEXT, WARN_TEXT, WON_TEXT,
+} from './rules/director';
 import { ATTACK_TEXT, friendFellText, SOFT_NOTE } from './rules/mobs-ai';
 import { placedText, TREASURE_TEXT } from '../../src/game/treasure-grant';
 import { KID_BANNED as BANNED, KID_MAX_WORDS as MAX_WORDS, lintKidString as lint } from '../../src/ui/kid-strings';
@@ -19,6 +22,8 @@ function kidStrings(): string[] {
 		...defenceDefs(DEFAULT_TUNING).map((d) => d.label),
 		// The words the rules show: the toasts and the HUD rows of the wave.
 		...defenceDefs(DEFAULT_TUNING).map((d) => firstDefenceText(d.label)), BLAST_WARNING_TEXT, `${WON_TEXT} ${BLAST_WARNING_TEXT}`, WON_TEXT, WARN_TEXT, WAITING_TEXT, ATTACK_TEXT, SOFT_NOTE,
+		// The test codes for parents: what the toast says to whoever typed one.
+		CODE_BUSY_TEXT, CODE_FAR_TEXT, CODE_NO_DEFENCE_TEXT, CODE_NO_RESEARCH_TEXT, CODE_NO_TREASURE_TEXT, ...['small', 'medium', 'big', 'new'].map(codeStartText),
 		// Multiplayer (spec C section 9): the row of a wave that must wait, and the toast a friend reads (the name is at most 16 characters).
 		OTHER_WAVES_TEXT, friendFellText('Noah'), friendFellText('x'.repeat(16)), friendFellText('x'.repeat(40)),
 		// The engine toasts of the treasure that this pack uses (first placement with the next step, the short one, the bag words).
@@ -63,6 +68,13 @@ describe('the string lint (spec B section 9)', () => {
 		expect(BLAST_WARNING_TEXT).toBe('Big waves can break blocks near your treasure.');
 		expect(BLAST_WARNING_TEXT).not.toMatch(/\bnow\b/i);
 		expect(`${WON_TEXT} ${BLAST_WARNING_TEXT}`.length).toBeLessThanOrEqual(120);
+	});
+
+	it('the words of the test codes are exactly these (the docs name them)', () => {
+		expect([CODE_BUSY_TEXT, CODE_NO_TREASURE_TEXT, CODE_NO_DEFENCE_TEXT, CODE_NO_RESEARCH_TEXT, CODE_FAR_TEXT]).toEqual([
+			'A wave is already coming!', 'Put your treasure down first.', 'Make a defence first.', 'Learn Shooters first.', 'Go to your treasure first.',
+		]);
+		expect(['small', 'medium', 'big'].map(codeStartText)).toEqual(['A small wave is coming!', 'A medium wave is coming!', 'A big wave is coming!']);
 	});
 
 	it('the multiplayer words: the waiting row and the friend toast', () => {

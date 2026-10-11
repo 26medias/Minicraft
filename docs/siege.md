@@ -60,6 +60,29 @@ This part is for the adults who own a world.
 - A build that is too old to know the siege blocks shows them as invisible, walk-through cells. Take a backup before you switch the family world on (the runbook says how).
 - A site that has no multiplayer server address shows no siege panel in Parents. A server that does not answer shows "The multiplayer server is sleeping."
 
+## Test codes for parents
+
+Four secret codes start a wave on demand, so you can test the siege without waiting for a countdown. Type one in the search box of the I screen (Blocks tab) and press Enter,
+the same way as a cheat code (`docs/cheats.md`). Case, spaces and punctuation do not matter. The game never lists them. They are in the production bundle.
+
+| code | the wave |
+|---|---|
+| Small wave | 3 mobs |
+| Medium wave | 8 mobs |
+| Big wave | 20 mobs (the most that can be alive at once) |
+| Wave now | the size a normal wave has now (2 + 1 for each research level, +1 every 2 waves) |
+
+- The wave starts now. There is no countdown. The warning (horn, purple gate beam, big text) lasts about 5 seconds. A normal warning is 90 or 45 seconds.
+- It is a normal wave in every other way. It uses the normal gate search. The mobs are the kinds that the **current** research level allows (zombies only at level 1).
+  The attack, the blast, the bones, the refill and the "far from the treasure" hold are the normal ones. At most 20 mobs are alive at once: a wave of 20 still counts 20, and the rest come out as the first ones are popped.
+- It counts as a wave: when it ends, `wave` goes up by one, and a win counts as a win. After it, the normal countdown of `idle` runs and the normal waves go on. Blocks break only from wave 3 after a win (the blast rule), so the codes can move that point earlier.
+- The record on disk keeps its shape (`v: 1`, same keys). A code wave is not saved while it runs: if you leave, the world loads in `idle`, like after any wave.
+- The siege must be on in this world. If it is off, a code does nothing at all (no toast, so nothing shows that the codes exist). **Multiplayer: the codes do nothing.** The rules run on the server, which never hears them.
+- The toast tells why a code did not start a wave: "Put your treasure down first.", "Make a defence first.", "Learn Shooters first." (research level 0), "Go to your treasure first." (farther than 50 blocks),
+  and "A wave is already coming!" when a wave is in its warning or running.
+- The numbers (3, 8, 20 and the 5 second warning) are `codeSmall`, `codeMedium`, `codeBig` and `codeWarnMs` in the `director` group of `mods/siege/tuning.ts`.
+- How it works: the engine offers a code to the packs that are on only when no core cheat matches it (Mod API `onCode`, see `docs/mods.md`). The siege answers in `Director.code` (`rules/director.ts`).
+
 ## Multiplayer (spec C)
 
 **Where the rules run.** In the host `mcmod-siege`. It is a Node process on the same machine as the server. It joins a world as a client with a second token and runs the
@@ -114,7 +137,7 @@ After 15 s without a poll, the players with the switch on see "The siege is slee
 
 Every number is in `mods/siege/tuning.ts`. The pack's storage key `tuning` (in the world's meta record at `mods.storage.siege.tuning`) overrides them.
 `resolveTuning` validates each value and clamps it to a range (`TUNING_RANGES`), so a bad value falls back or is clamped. It is read when the pack starts.
-The main groups: `director` (countdowns `armedMs`, `idleMs`, `warnMs`; wave size terms; gate distance; `nearDistance`/`resumeDistance`; `attackMs`; `blastBreaksFromWave`, `blastNeedsWin`, `blastRadius`),
+The main groups: `director` (countdowns `armedMs`, `idleMs`, `warnMs`; wave size terms; gate distance; `nearDistance`/`resumeDistance`; `attackMs`; `blastBreaksFromWave`, `blastNeedsWin`, `blastRadius`, the test-code numbers `codeWarnMs`, `codeSmall`, `codeMedium`, `codeBig`),
 `ai` (stuck and fall rules), `nav` (search pool and cap), `combat`, `mobs.<name>` (hp, speed, fromLevel, weight) and `defences.<block>` (range, cone, damage, rate, ammo).
 The end-to-end test shortens the timers this way (`scripts/siege-e2e.ts`).
 

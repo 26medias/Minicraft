@@ -66,6 +66,11 @@ export type DirectorTuning = {
 	awayReleaseMs: number;
 	/** Multiplayer: waves that run at once in one world. A further wave waits (spec C C22). */
 	wavesMax: number;
+	/** The test codes for parents (docs/siege.md): "Small wave", "Medium wave" and "Big wave" start a wave of this many mobs now, with this warning. */
+	codeWarnMs: number;
+	codeSmall: number;
+	codeMedium: number;
+	codeBig: number;
 };
 
 /** Numbers that only a multiplayer world reads (a director whose owner is not the solo player 0). */
@@ -164,6 +169,10 @@ export const DEFAULT_TUNING: Tuning = {
 		blastRadius: 3,
 		awayReleaseMs: 180_000,
 		wavesMax: 2,
+		codeWarnMs: 5_000,
+		codeSmall: 3,
+		codeMedium: 8,
+		codeBig: 20,
 	},
 	ai: {
 		stuckMs: 75_000,
@@ -237,6 +246,11 @@ export const TUNING_RANGES: Readonly<Record<string, Range>> = {
 	awayReleaseMs: [30_000, 1_800_000, true],
 	wavesMax: [1, 3, true],
 	'mp.blastRadius': [0, 3, true],
+	// test codes: a warning of 5 s - 300 s like warnMs, a wave of 1 - 20 mobs (20 is liveMax)
+	codeWarnMs: [5_000, 300_000, true],
+	codeSmall: [1, 20, true],
+	codeMedium: [1, 20, true],
+	codeBig: [1, 20, true],
 	// ai
 	stuckMs: [10_000, 1_800_000, true],
 	stuckProgress: [0.1, 4, false],

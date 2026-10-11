@@ -255,6 +255,12 @@ run once when the pack is switched off, when it stops after a crash and when the
 `onLeave(me, why)` gets `why`: `'exit'` when the world is left (`host.dispose()`; the pack stays on in the save, so keep what a reload
 needs) and `'off'` for a switch-off or a crash (the default). The siege keeps its saved state on `'exit'` and writes `off` on `'off'`.
 
+`onCode({ playerId, text, key })` (additive, optional) lets a pack answer a **code** typed in the search box of the I screen. `main.ts` calls the core cheats first (`matchCheat`, `docs/cheats.md`).
+Only when none matches, it calls `host.notifyCode(0, text)` (through `routeCode` in `src/game/cheats.ts`). `key` is `text` folded as the core cheats fold it (`normalizeCode`: lower-case, only a-z and 0-9);
+a blank code is never offered. Each pack that is on hears it in turn; the first one that returns a text wins, and that text is shown as a toast. Return nothing for a code that is not yours.
+A pack with no `onCode`, a world with no pack, and a pack that is off behave exactly as before: the wrong code does nothing, with no toast. **Single player only:** there is no browser host in multiplayer, so the hook is never called there.
+The siege uses it for its test codes (`docs/siege.md`, "Test codes for parents").
+
 ### Mod API v2 (spec B §4)
 
 The siege needs to draw mobs, show shots, play sounds, mark the map and show more HUD rows. These are new `ModApi` members. A host that does not

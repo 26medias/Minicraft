@@ -6,6 +6,8 @@ not matter ("molepower" works). A code can be used again any time; each Enter gi
 again. Items go into the Blocks grid, never onto the hotbar. They work in multiplayer too.
 Only the player who types a code sees its message.
 
+The Treasure Siege has four more codes ("Small wave", "Medium wave", "Big wave", "Wave now"). They belong to that pack, so they are not in this table: see `docs/siege.md`, "Test codes for parents".
+
 A pickaxe from a code is equipped only if it is better than the one in hand.
 
 The source of truth is `src/data/cheats.data.ts`; `src/data/cheats-docs.test.ts` keeps this

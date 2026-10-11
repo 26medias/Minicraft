@@ -19,7 +19,7 @@
  *     defences' tick of that same tick, so the last shot of the wave is in the record. (Pack off: `onLeave` and `dispose` flush.)
  *
  * Hooks: `onJoin` makes the siege of a player, `onBlockEdit` goes to every siege and to the defences, `onCraft` to the siege of the player who
- * crafted (craft-before-place), `onLeave` flushes the director, ends that player's siege and flushes the ammo, `dispose` ends what is left.
+ * crafted (craft-before-place), `onCode` (a test code typed in the I screen) to the siege of the player who typed it, `onLeave` flushes the director, ends that player's siege and flushes the ammo, `dispose` ends what is left.
  * Storage keys: `director` (siege; in the player's own scope), `ammo` (defences; world scope), `tuning` (an override that is only read).
  *
  * No top-level calls: keep the module free of side effects, so the bundler can drop what is not used and so a pack that is not shipped stays out of a production build (`scripts/check-dist.ts`).
@@ -108,6 +108,10 @@ export function siegeRules(): ModRules {
 				},
 				onCraft(e) {
 					sieges.get(e.playerId)?.siege.onCraft(e);
+				},
+				// The test codes for parents ("Small wave", "Medium wave", "Big wave", "Wave now"). Single player only: the multiplayer host never calls onCode.
+				onCode(e) {
+					return sieges.get(e.playerId)?.siege.code(e.key);
 				},
 				onLeave(p, why) {
 					const e = sieges.get(p.id);

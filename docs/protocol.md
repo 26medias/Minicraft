@@ -354,6 +354,6 @@ events and at most 4,096 cells, and never throws. A `mm` event is at most 40 byt
 | `hl` | a HUD line: `row, text, color, big` (`text` null removes the row) | one player |
 | `hb` | a HUD bar: `row, fraction, color` (`fraction` null removes the bar) | one player |
 | `hc` | clear every HUD row of this mod | one player |
-| `to` | a toast: `text, merge` (the same `merge` key replaces the last toast) | one player |
+| `to` | a toast: `text, merge` (the same `merge` key replaces the last toast). The host sends `merge` with its pack prefix (`<pack>:<key>`, for example `siege:wave`). The browser uses it as it is and adds no prefix | one player |
 | `gv` | give items: `item, count, hotbar` | one player |
 | `lo` | the treasure is lost: `note` | one player |

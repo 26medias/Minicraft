@@ -253,8 +253,8 @@ export class MpModLink {
 				break;
 			}
 			case 'hc': hud.clearMod(name); st.hud.clear(); break;
-			// The merge key is `<pack>:<key>`, as the host core makes it, so clearMod(pack) finds it.
-			case 'to': this.deps.toast(e.text, e.merge === null ? undefined : { merge: `${name}:${e.merge}` }); break;
+			// The wire carries the merge key as the host core made it, `<pack>:<key>`, so clearMod(pack) finds it. The link adds no second prefix.
+			case 'to': this.deps.toast(e.text, e.merge === null ? undefined : { merge: e.merge }); break;
 			case 'gv': {
 				const give = resolveGive(e.item, e.count, e.hotbar, { isPackOn: (p) => this.on && this.listed.has(p) });
 				if (give !== null) this.deps.give(give.item, e.count, give.hotbar);

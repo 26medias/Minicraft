@@ -452,13 +452,13 @@ describe('MpModLink', () => {
 
 	it('HUD rows and toasts reach the sinks for this player; hc clears the mod rows', () => {
 		const r = linkRig({ on: true });
-		r.link.onFrame(frame(1, [['hl', 'wave', 'Wave 1', '#ff8a00', true], ['hb', 'wave', 0.5, null], ['hl', 'info', 'Hi', null, false], ['to', 'Wave 1!', 'wave'], ['to', 'Plain', null]], ME));
+		r.link.onFrame(frame(1, [['hl', 'wave', 'Wave 1', '#ff8a00', true], ['hb', 'wave', 0.5, null], ['hl', 'info', 'Hi', null, false], ['to', 'Wave 1!', 'siege:wave'], ['to', 'Plain', null]], ME));
 		expect(r.hudLines).toEqual([
 			{ mod: 'siege', text: 'Wave 1', opts: { row: 'wave', color: '#ff8a00', big: true } },
 			{ mod: 'siege', text: 'Hi', opts: { row: 'info' } },
 		]);
 		expect(r.hudBars).toEqual([{ mod: 'siege', f: 0.5, opts: { row: 'wave' } }]);
-		expect(r.toasts).toEqual([{ text: 'Wave 1!', merge: 'siege:wave' }, { text: 'Plain' }]);   // the merge key carries the pack, like the host core makes it
+		expect(r.toasts).toEqual([{ text: 'Wave 1!', merge: 'siege:wave' }, { text: 'Plain' }]);   // the wire key carries the pack, as the host core makes it; the link adds nothing
 		expect(r.link.debugState().hud.sort()).toEqual(['info', 'wave']);
 		r.link.onFrame(frame(2, [['hl', 'info', null, null, false]], ME));
 		expect(r.link.debugState().hud).toEqual(['wave']);

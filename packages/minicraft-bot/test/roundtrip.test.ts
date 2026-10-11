@@ -198,17 +198,6 @@ function fakeSide(seed: number, ticks: number, perTick: number): Record<number, 
 	return out;
 }
 
-/**
- * KNOWN DEFECT (found by C4a, reported, not fixed here: the fix is a contract choice across two slices). HostCore makes the toast merge key `<pack>:<key>`;
- * NodeHost puts that key on the wire as it is; MpModLink adds `<pack>:` again. The browser gets `siege:siege:b`. It is harmless today (`clearMod` matches by
- * the prefix `siege:`), but the two ends disagree on who adds the pack. `STRIP_DOUBLE` makes the round trip compare everything else; the test below states
- * the defect and is `it.fails`, so it turns red (and must be removed) on the day the ends agree.
- */
-const STRIP_DOUBLE = (toasts: unknown[]): unknown[] => toasts.map((t) => {
-	const x = t as { text: string; merge?: string };
-	return x.merge === undefined ? x : { ...x, merge: x.merge.replace(/^siege:siege:/, 'siege:') };
-});
-
 describe('round trip: the Node host through the real MpModLink equals the fake host', () => {
 	for (const seed of [1, 7, 99, 20261011]) {
 		it(`seed ${seed}: 300 calls in 30 ticks, for both players (mobs, moves, fx, sounds, markers, HUD, toasts, gives)`, () => {
@@ -221,7 +210,7 @@ describe('round trip: the Node host through the real MpModLink equals the fake h
 				expect(node[id].sounds, `player ${id}: sounds`).toEqual(fake[id].sounds);
 				expect(node[id].markers, `player ${id}: markers`).toEqual(fake[id].markers);
 				expect(node[id].hud, `player ${id}: HUD rows`).toEqual(fake[id].hud);
-				expect(STRIP_DOUBLE(node[id].toasts), `player ${id}: toasts`).toEqual(fake[id].toasts);
+				expect(node[id].toasts, `player ${id}: toasts`).toEqual(fake[id].toasts);
 				expect(node[id].gives, `player ${id}: gives`).toEqual(fake[id].gives);
 				expect(node[id].live, `player ${id}: live mobs`).toEqual(fake[id].live);
 			}
@@ -243,10 +232,13 @@ describe('round trip: the Node host through the real MpModLink equals the fake h
 	});
 });
 
-describe('round trip: known defect, the toast merge key is prefixed twice', () => {
-	it.fails('the merge key of a toast reaches the toast sink as the host core made it (one prefix)', () => {
+describe('round trip: the toast merge key', () => {
+	it('the merge key of a toast reaches the toast sink as the host core made it (one pack prefix)', () => {
 		const node = nodeSide(7, 30, 10);
 		const fake = fakeSide(7, 30, 10);
 		expect(node[1].toasts).toEqual(fake[1].toasts);
+		const keys = node[1].toasts.map((t) => (t as { merge?: string }).merge).filter((m): m is string => m !== undefined);
+		expect(keys.length).toBeGreaterThan(0);                       // the sequence does send keyed toasts
+		for (const k of keys) expect(k.startsWith('siege:siege:'), k).toBe(false);
 	});
 });

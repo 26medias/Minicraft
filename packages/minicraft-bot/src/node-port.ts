@@ -98,7 +98,10 @@ export class NodePort implements ApiPort {
 		this.canonX = reads.canonX; this.dx = reads.dx; this.read = reads.read; this.isLoaded = reads.isLoaded; this.surfaceY = reads.surfaceY;
 		this.markerPort = markerPort(this.markerMap, (key, m) => {
 			this.deps.trace?.(`${m === null ? 'markers.remove' : 'markers.set'}:${key}`);
-			this.emit({ c: 'mk', key: this.strip(key, `${deps.mod}:`), marker: m === null ? null : { x: m.x, z: m.z, label: m.label, color: m.color } });
+			const rel = this.strip(key, `${deps.mod}:`);
+			const marker = m === null ? null : { x: m.x, z: m.z, label: m.label, color: m.color };
+			deps.drawn.setMarker(rel, marker); // the baseline of a late or reloaded player holds the live markers
+			this.emit({ c: 'mk', key: rel, marker });
 		});
 		this.markers = this.markerPort;
 	}

@@ -2,6 +2,7 @@ package net
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"minicraft/server/internal/config"
 	"minicraft/server/internal/proto"
@@ -242,7 +245,11 @@ func TestModRoleOffWithoutToken(t *testing.T) { // no MC_MOD_TOKEN: the mod role
 	h := newHarness(t)
 	w := h.world("off")
 	cl := h.dialToken("m")
-	cl.send(modHello(w.UUID, "host-1"))
+	// The server refuses a bad token before it reads the hello, so this write can race the close: ignore its error.
+	b, _ := json.Marshal(modHello(w.UUID, "host-1"))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	_ = cl.c.Write(ctx, websocket.MessageText, b)
+	cancel()
 	if code := cl.closeCode(5 * time.Second); code != proto.CloseBadToken {
 		t.Fatalf("close %d, want 4007", code)
 	}

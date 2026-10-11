@@ -156,6 +156,19 @@ export function placedText(research: ReadonlySet<string> | undefined, key: strin
 
 /** The toast limit of a mod's toast (`api.toast` cuts at 120); the lost toast with its note follows it. */
 const TOAST_LIMIT = 120;
+/** A cut looks back this far for a space, so a long note ends on a whole word; a word longer than this is cut where the limit falls. */
+const WORD_LOOKBACK = 24;
+
+/** The text cut to `limit` characters: at a word boundary when one is near, and never between the two halves of a character outside the BMP. */
+export function cutText(text: string, limit: number): string {
+	if (text.length <= limit) return text;
+	if (text[limit] === ' ') return text.slice(0, limit);
+	const space = text.lastIndexOf(' ', limit - 1);
+	if (space >= limit - WORD_LOOKBACK) return text.slice(0, space);
+	const hard = text.slice(0, limit);
+	const last = hard.charCodeAt(hard.length - 1);
+	return last >= 0xd800 && last <= 0xdbff ? hard.slice(0, -1) : hard;
+}
 
 /**
  * The one toast when a mod takes the treasure (spec B §4), after the block is back with the player: where it is and what to do, then the
@@ -165,7 +178,7 @@ export function lostText(onBar: boolean, key: string, note?: string): string {
 	const base = onBar
 		? 'Your treasure fell! It is on your bar. Put it down again.'
 		: `Your treasure fell! It is in your bag. ${key === '' ? 'Open your bag' : `Open it with ${key}`} and put it on your bar.`;
-	return note === undefined || note === '' ? base : `${base} ${note}`.slice(0, TOAST_LIMIT);
+	return note === undefined || note === '' ? base : cutText(`${base} ${note}`, TOAST_LIMIT);
 }
 
 /** The bag words, built from the live key of the inventory action (`inventoryKeyText`). With no key they still say where it is. */

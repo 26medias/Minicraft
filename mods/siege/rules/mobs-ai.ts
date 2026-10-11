@@ -40,8 +40,8 @@ import { playOwnerOnly } from './sound-policy';
 export const ATTACK_TEXT = 'Your treasure is under attack!';
 /** Added to the engine's one "treasure fell" toast when a soft fall comes right before a hard one (ruling B9). */
 export const SOFT_NOTE = 'Next time it can break blocks near it.';
-/** What the other players of the world read when an owner's treasure falls (multiplayer). The name is cut at 16 characters. */
-export const friendFellText = (name: string): string => `${name.slice(0, 16)}'s treasure fell.`;
+/** What the other players of the world read when an owner's treasure falls (multiplayer). The name is cut at 16 characters (code points: a character outside the BMP is never cut in half). */
+export const friendFellText = (name: string): string => `${[...name].slice(0, 16).join('')}'s treasure fell.`;
 
 /** What the AI needs to know of the wave it is in. `treasure` is the placed cell (canonical x). */
 export type AiCtx = { wave: number; won: number; treasure: Cell };

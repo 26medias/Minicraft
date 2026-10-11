@@ -18,6 +18,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { CLIENT_MSG_TYPES, CLOSE, SERVER_MSG_TYPES } from './protocol';
 import { WIRE_FIELDS } from './wire-fields';
+import { BROADCAST_CODES, MOD_EVENT_CODES, PER_PLAYER_CODES } from './mod-wire';
 
 const DOC = 'docs/protocol.md';
 const GO_PROTO = 'server/internal/proto/proto.go';
@@ -166,6 +167,20 @@ describe('docs/protocol.md matches the implemented protocol', () => {
 			if (n.nested) checkFields(n.nested.sub, `${goldenKey}.${n.name}`, `${path}.${n.name}`, false);
 		}
 	}
+
+	it('the mod events table lists exactly MOD_EVENT_CODES, each with its audience', () => {
+		const rows = tableAfter(md, '### Mod events');
+		expect(sorted(rows.map((r) => r[0]))).toEqual(sorted(MOD_EVENT_CODES));
+		for (const [code, , audience] of rows) {
+			// `sd` is both: positional sounds go to all, a sound with a target goes to one player.
+			if (code === 'sd') expect(audience).toMatch(/all.*one player|one player.*all/);
+			else if (BROADCAST_CODES.has(code)) expect(audience, code).toBe('all');
+			else {
+				expect(PER_PLAYER_CODES.has(code), code).toBe(true);
+				expect(audience, code).toBe('one player');
+			}
+		}
+	});
 
 	describe('client → server fields', () => {
 		for (const [t, fieldsCell] of clientRows.map((r) => [r[0], r[1]] as const)) {

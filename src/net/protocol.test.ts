@@ -28,6 +28,7 @@ import {
 	type WorldListing,
 } from './protocol';
 import { WIRE_FIELDS } from './wire-fields';
+import { MOD_LIMITS } from './mod-wire';
 import { boxError } from './geotag-box';
 import { kingdomBox } from './kingdom-box';
 
@@ -222,6 +223,22 @@ describe('mod wire (spec C §5)', () => {
 		const codes = [...go.matchAll(/\bModErr\w+\s*=\s*"([a-z-]+)"/g)].map((m) => m[1]);
 		expect(codes).toHaveLength(10);
 		expect([...MOD_ACK_ERRS].sort()).toEqual(codes.sort());
+	});
+});
+
+describe('MOD_LIMITS (spec C §5)', () => {
+	it('equal the Go constants of proto/mods.go', () => {
+		const go = readFileSync('server/internal/proto/mods.go', 'utf8');
+		// `MaxModFrameBytes = 64 << 10` or a plain number; the value after the comment-free `=`.
+		const goConst = (name: string): number => {
+			const m = new RegExp(`\\b${name}\\s*=\\s*(\\d+)(?:\\s*<<\\s*(\\d+))?`).exec(go);
+			if (!m) throw new Error(`mods.go has no ${name}`);
+			return m[2] === undefined ? Number(m[1]) : Number(m[1]) * 2 ** Number(m[2]);
+		};
+		expect(MOD_LIMITS.maxFrameBytes).toBe(goConst('MaxModFrameBytes'));
+		expect(MOD_LIMITS.maxEvents).toBe(goConst('MaxModEvents'));
+		expect(MOD_LIMITS.maxCells).toBe(goConst('MaxModLoseCells'));
+		expect(MOD_LIMITS.maxToast).toBe(goConst('MaxModNote'));
 	});
 });
 

@@ -324,3 +324,31 @@ nothing of the mod.
 `MaxModEvents` 512, `MaxModScopeBytes` 96 KiB per (world, mod, scope), `MaxModScopes` 64 per (world, mod), `MaxModLoseCells`
 4,096, `MaxModNote` 120, `MaxModsPerWorld` 8. An over-size or over-rate `mod` frame closes the host with 1008 and sends
 `mod-reset` to the players.
+
+### Mod events
+
+The `ev` of a `mod` frame is a list of events. Each event is an array: the code first, then the items below. Numbers are
+rounded to 0.01 (`round2` in `src/net/mod-wire.ts`). `Vec` is `[x, y, z]`. The decoder is strict: it skips an event with a bad
+shape, an unknown code or a number that is not finite, cuts strings (names and keys to 64, texts to 120), reads at most 512
+events and at most 4,096 cells, and never throws. A `mm` event is at most 40 bytes.
+
+| Code | Event | Audience |
+|---|---|---|
+| `ms` | spawn a mob: `id, model, x, y, z, yaw, tint` (`tint` is `#rrggbb` or null) | all |
+| `mm` | move a mob: `id, x, y, z, yaw`; none is sent for an unchanged rounded pose | all |
+| `mh` | a mob was hit: `id` | all |
+| `mr` | remove a mob: `id, how` (0 silent, 1 puff) | all |
+| `mc` | remove every mob of this mod | all |
+| `fs` | a shot: `look, speed, arc, from, to` | all |
+| `fp` | particles: `x, y, z, color, n` | all |
+| `fb` | a burst: `x, y, z, radius` | all |
+| `fc` | cracks on cells: `key, cells, stage` (`cells` is a list of `Vec` or null) | all |
+| `fk` | clear the cracks whose key starts with `prefix` | all |
+| `sd` | a sound: `name, at, gain` (`at` is a `Vec` or null) | all, or one player when the frame has `to` |
+| `mk` | a map marker: `key, marker` (`[x, z, label, color]` or null to remove) | all |
+| `hl` | a HUD line: `row, text, color, big` (`text` null removes the row) | one player |
+| `hb` | a HUD bar: `row, fraction, color` (`fraction` null removes the bar) | one player |
+| `hc` | clear every HUD row of this mod | one player |
+| `to` | a toast: `text, merge` (the same `merge` key replaces the last toast) | one player |
+| `gv` | give items: `item, count, hotbar` | one player |
+| `lo` | the treasure is lost: `note` | one player |

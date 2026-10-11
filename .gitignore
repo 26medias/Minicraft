@@ -164,3 +164,6 @@ api/geo/
 
 # planet-shots screenshots (npm run smoke:planet)
 planet-shots-out/
+
+# The Node mod host bundle (npm run build:modhost)
+dist-modhost/

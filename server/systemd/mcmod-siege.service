@@ -1,0 +1,9 @@
+[Unit]
+Description=Treasure Siege rules host
+[Service]
+ExecStart=@NODE@ %h/minicraft-mp/modhost.mjs --mod siege --server http://127.0.0.1:8080 --token-file %h/minicraft-mp/mod-token
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+[Install]
+WantedBy=default.target

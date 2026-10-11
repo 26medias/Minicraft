@@ -36,6 +36,8 @@ export const ALLOWED_FILES = [
 	'src/game/safe-spawn.ts',
 	// The toy TNT blast shapes (landscaper bot): pure, reads a world through inBounds/getBlock only.
 	'src/game/blast-shapes.ts',
+	// The research ladder (pure): the Mod API's researchLevel imports it, so the mod host bundle (npm run build:modhost) needs it.
+	'src/game/research.ts',
 	// The crafted-only set of the compiled packs (the SDK's CRAFTED_ONLY): pure data work over the catalog and the recipes.
 	'src/game/inventory.ts',
 ] as const;

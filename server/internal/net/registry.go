@@ -5,6 +5,7 @@ import (
 	"log"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"minicraft/server/internal/hub"
 	"minicraft/server/internal/proto"
@@ -52,6 +53,10 @@ type Registry struct {
 
 	// used is set on every load; Busy reads and clears it.
 	used atomic.Bool
+
+	// clock is the one clock of the mod rules (budgets, gaps, reserves, host seen). Tests replace it with
+	// setClock; the 1 s host ticker reads it from its own goroutine, so it is an atomic pointer.
+	clock atomic.Pointer[func() time.Time]
 }
 
 func newRegistry(st *store.Store) *Registry {
@@ -65,6 +70,18 @@ func newRegistry(st *store.Store) *Registry {
 	go r.writer()
 	return r
 }
+
+// now is the registry's clock (time.Now unless a test set another one).
+func (r *Registry) now() time.Time {
+	if f := r.clock.Load(); f != nil {
+		return (*f)()
+	}
+	return time.Now()
+}
+
+// setClock replaces the clock of the mod rules. Tests only; worlds read r.now on every use, so it also
+// reaches a world that is already loaded.
+func (r *Registry) setClock(now func() time.Time) { r.clock.Store(&now) }
 
 // writer is the one goroutine that writes world state to the store. A failed flush is logged;
 // the loop never exits until flushCh is closed.
@@ -143,6 +160,10 @@ func (r *Registry) getLocked(uuid string) (*entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	mods, err := r.st.WorldMods(row.WID)
+	if err != nil {
+		return nil, err
+	}
 	if !r.idsSeeded {
 		seed, err := r.st.TagIDSeed()
 		if err != nil {
@@ -155,6 +176,8 @@ func (r *Registry) getLocked(uuid string) (*entry, error) {
 	e.w = hub.NewWorld(row, cells, r.st, r.flushCh,
 		hub.WithTags(tags, &r.tagIDs),
 		hub.WithKingdoms(kingdoms),
+		hub.WithMods(mods),
+		hub.WithClock(r.now),
 		hub.WithOnIdle(unloadDelay, func() { r.tryUnload(uuid, e) }))
 	r.loaded[uuid] = e
 	r.loads.Add(1)
@@ -184,6 +207,46 @@ func (r *Registry) Join(uuid string, h proto.Hello, s hub.Sender) (*hub.World, h
 		return nil, hub.JoinResult{}, err
 	}
 	return e.w, res, nil
+}
+
+// JoinMod joins a mod host to a loaded world. It never loads a world: a world that is not loaded is "mod off"
+// (4010), so a host that polls cannot keep a world in memory. The refusals of the world's own checks (unknown
+// pack, switch off, no human online, another bid) come back as JoinErrors.
+func (r *Registry) JoinMod(uuid string, h proto.Hello, s hub.Sender) (*hub.World, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, errClosed
+	}
+	e := r.loaded[uuid]
+	if e == nil {
+		return nil, &hub.JoinError{Code: proto.CloseModOff, Message: "mod_off"}
+	}
+	if err := e.w.JoinMod(h, s); err != nil {
+		return nil, err
+	}
+	return e.w, nil
+}
+
+// LoadedMods lists the enabled mods of a loaded world. False when the world is not loaded. For tests.
+func (r *Registry) LoadedMods(uuid string) ([]string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.loaded[uuid]
+	if e == nil {
+		return nil, false
+	}
+	return e.w.Mods(), true
+}
+
+// HumansOnline counts the online non-bot players of a loaded world (0 when it is not loaded). For tests.
+func (r *Registry) HumansOnline(uuid string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.loaded[uuid]; e != nil {
+		return e.w.HumanCount()
+	}
+	return 0
 }
 
 // tryUnload runs on the world's idle timer. Under mu it re-checks that e is still the loaded

@@ -54,6 +54,14 @@ CREATE TABLE IF NOT EXISTS kingdoms (
 	x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL, created INTEGER NOT NULL,
 	PRIMARY KEY (wid, owner)
 );
+CREATE TABLE IF NOT EXISTS world_mods (
+	wid INTEGER NOT NULL, mod TEXT NOT NULL, enabled INTEGER NOT NULL, since INTEGER NOT NULL,
+	PRIMARY KEY (wid, mod)
+);
+CREATE TABLE IF NOT EXISTS mod_store (
+	wid INTEGER NOT NULL, mod TEXT NOT NULL, scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+	PRIMARY KEY (wid, mod, scope, key)
+);
 `
 
 // CellKey addresses one cell of a world.
@@ -235,6 +243,8 @@ func (s *Store) DeleteWorld(wid int64) error {
 		`DELETE FROM players WHERE wid = ?`,
 		`DELETE FROM geotags WHERE wid = ?`,
 		`DELETE FROM kingdoms WHERE wid = ?`,
+		`DELETE FROM world_mods WHERE wid = ?`,
+		`DELETE FROM mod_store WHERE wid = ?`,
 		`DELETE FROM worlds WHERE wid = ?`,
 	} {
 		if _, err := tx.Exec(q, wid); err != nil {
@@ -242,6 +252,65 @@ func (s *Store) DeleteWorld(wid int64) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// SetWorldMods makes enabled the list of mods the world switch turns on (spec C §4.3): a listed name gets an
+// enabled row (its `since` is set when it turns on), and a name that leaves the list keeps its row with
+// enabled = 0. One transaction.
+func (s *Store) SetWorldMods(wid int64, enabled []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("store: set world mods: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE world_mods SET enabled = 0 WHERE wid = ?`, wid); err != nil {
+		return fmt.Errorf("store: set world mods: %w", err)
+	}
+	now := time.Now().UnixMilli()
+	for _, name := range enabled {
+		if _, err := tx.Exec(`INSERT INTO world_mods (wid, mod, enabled, since) VALUES (?, ?, 1, ?)
+			ON CONFLICT(wid, mod) DO UPDATE SET enabled = 1, since = CASE WHEN world_mods.enabled = 1 THEN world_mods.since ELSE excluded.since END`,
+			wid, name, now); err != nil {
+			return fmt.Errorf("store: set world mods: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// WorldMods lists the enabled mod names of a world, sorted. It is never nil.
+func (s *Store) WorldMods(wid int64) ([]string, error) {
+	all, err := s.queryWorldMods(wid)
+	if err != nil {
+		return nil, err
+	}
+	if l := all[wid]; l != nil {
+		return l, nil
+	}
+	return []string{}, nil
+}
+
+// AllWorldMods lists the enabled mod names of every world that has any, by wid (GET /worlds).
+func (s *Store) AllWorldMods() (map[int64][]string, error) {
+	return s.queryWorldMods(0)
+}
+
+// queryWorldMods reads the enabled rows of one world (wid > 0) or of every world (wid 0; wids start at 1).
+func (s *Store) queryWorldMods(wid int64) (map[int64][]string, error) {
+	rows, err := s.db.Query(`SELECT wid, mod FROM world_mods WHERE enabled = 1 AND (? = 0 OR wid = ?) ORDER BY wid, mod`, wid, wid)
+	if err != nil {
+		return nil, fmt.Errorf("store: world mods: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var w int64
+		var name string
+		if err := rows.Scan(&w, &name); err != nil {
+			return nil, fmt.Errorf("store: world mods: %w", err)
+		}
+		out[w] = append(out[w], name)
+	}
+	return out, rows.Err()
 }
 
 // LoadCells returns every stored cell of a world and the world's last flushed seq.

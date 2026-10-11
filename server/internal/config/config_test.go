@@ -188,3 +188,33 @@ func TestTurnKeyFromEnv(t *testing.T) {
 		t.Fatal("a key id without a token was accepted")
 	}
 }
+
+// ── mod role (spec C §4.2) ──
+
+func TestModTokenFromEnvOnly(t *testing.T) {
+	t.Setenv("MC_TOKEN", "")
+	t.Setenv("MC_MOD_TOKEN", "modtok")
+	c, err := FromFlags([]string{"-token", "t"})
+	if err != nil || c.ModToken != "modtok" {
+		t.Fatalf("ModToken = %q, err %v, want modtok", c.ModToken, err)
+	}
+	// There is no flag for it: the token must stay out of `ps`.
+	if _, err := FromFlags([]string{"-token", "t", "-mod-token", "x"}); err == nil {
+		t.Fatal("a -mod-token flag exists")
+	}
+	t.Setenv("MC_MOD_TOKEN", "")
+	if c, err := FromFlags([]string{"-token", "t"}); err != nil || c.ModToken != "" {
+		t.Fatalf("with MC_MOD_TOKEN unset: ModToken = %q, err %v, want the role off", c.ModToken, err)
+	}
+}
+
+func TestModTokenEqualToTokenRefused(t *testing.T) {
+	t.Setenv("MC_MOD_TOKEN", "same")
+	if _, err := FromFlags([]string{"-token", "same"}); err == nil {
+		t.Fatal("equal tokens must be refused")
+	}
+	t.Setenv("MC_TOKEN", "same")
+	if _, err := FromFlags(nil); err == nil {
+		t.Fatal("equal tokens (env) must be refused")
+	}
+}

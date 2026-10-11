@@ -55,6 +55,9 @@ func serve(cfg config.Config) error {
 		return err
 	}
 	srv := mcnet.NewServer(cfg, st)
+	if cfg.ModToken != "" {
+		log.Print("mod role on (MC_MOD_TOKEN is set)") // never print the token
+	}
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()

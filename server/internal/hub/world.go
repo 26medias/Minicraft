@@ -82,6 +82,9 @@ type Player struct {
 	// Tags: the client opted in to geotags (hello.tags), set from the hello at join and on takeover.
 	// Without it no tag frame of any kind is sent to the player.
 	Tags bool
+	// Ver is the client build version from the hello (missing counts as 0). The world switch kicks a player
+	// below proto.MinClientWithMods when a mod turns on.
+	Ver int
 	// VoiceOn: the player streams their microphone; VoiceReady: voice is on in their menu (the last
 	// Vstate they sent; On implies Ready). Both reset by a takeover.
 	VoiceOn, VoiceReady bool
@@ -101,6 +104,8 @@ type JoinResult struct {
 type JoinError struct {
 	Code    int
 	Message string
+	// Min is set with the "outdated" refusal: the lowest client version the world admits.
+	Min int
 }
 
 func (e *JoinError) Error() string { return fmt.Sprintf("join refused: %d %s", e.Code, e.Message) }
@@ -253,6 +258,13 @@ type World struct {
 	kingdoms     map[string]*proto.Kingdom
 	kingdomDirty map[string]*proto.Kingdom
 
+	// mods (mods.go): the enabled names live in an atomic pointer (read by Registry.Join under its own lock),
+	// the live host connections in run()'s map. now is the clock of the budgets, the gap and the reserve.
+	modList atomic.Pointer[[]string]
+	mods    map[string]*modConn
+	hosts   func() []string
+	now     func() time.Time
+
 	// options
 	onIdle    func()
 	idleDelay time.Duration
@@ -311,11 +323,14 @@ func NewWorld(row store.WorldRow, cells map[store.CellKey]proto.Cell, st PlayerL
 		tagLimits:    DefaultTagLimits,
 		kingdoms:     map[string]*proto.Kingdom{},
 		kingdomDirty: map[string]*proto.Kingdom{},
+		mods:         map[string]*modConn{},
+		now:          time.Now,
 		nextID:       proto.FirstPlayerID,
 		rnd:          rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), uint64(row.WID))),
 		idleDelay:    UnloadDelay,
 		tickers:      true,
 	}
+	w.setModList(nil)
 	for _, o := range opts {
 		o(w)
 	}
@@ -459,6 +474,7 @@ func (w *World) run() {
 			w.flush()
 		case cmd := <-w.inbox:
 			if _, ok := cmd.(cmdStop); ok {
+				w.stopMods()
 				w.final()
 				return
 			}
@@ -474,8 +490,12 @@ func (w *World) handle(cmd any) {
 	case CmdLeave:
 		if p := w.current(c.ID, c.S); p != nil {
 			w.remove(p)
-			w.broadcast(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
+			w.broadcastAll(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
 		}
+	case cmdModJoin:
+		w.modJoin(c)
+	case CmdModLeave:
+		w.modLeave(c)
 	case CmdEdit:
 		w.edit(c)
 	case CmdPos:
@@ -578,6 +598,7 @@ func (w *World) join(c cmdJoin) {
 			p.Bot = c.hello.Bot
 		}
 		p.Tags = c.hello.Tags
+		p.Ver = max(c.hello.Ver, 0)
 		c.reply <- joinReply{res: JoinResult{ID: p.ID, Takeover: true}}
 		return
 	}
@@ -604,6 +625,7 @@ func (w *World) join(c cmdJoin) {
 		Bid:     c.hello.Bid,
 		Bot:     c.hello.Bot,
 		Tags:    c.hello.Tags,
+		Ver:     max(c.hello.Ver, 0),
 		sender:  c.s,
 	}
 	w.nextID++
@@ -620,12 +642,12 @@ func (w *World) join(c cmdJoin) {
 	}
 	delete(w.known, c.key)
 
-	w.broadcast(enc(proto.Join{T: proto.TJoin, ID: p.ID, Name: p.Name, Skin: p.Skin, Bot: p.Bot}), 0)
+	w.broadcastAll(enc(proto.Join{T: proto.TJoin, ID: p.ID, Name: p.Name, Skin: p.Skin, Bot: p.Bot, Key: p.NameKey}), 0)
 	if !w.welcome(p, c.s, spawn, c.pre, tagView{bot: p.Bot, tags: p.Tags}) {
 		c.s.Kick(proto.CloseSlow, "slow")
 		w.known[c.key] = w.rowOf(p)
 		w.leftDirty[c.key] = struct{}{}
-		w.broadcast(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
+		w.broadcastAll(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
 		c.reply <- joinReply{err: &JoinError{Code: proto.CloseSlow, Message: "slow"}}
 		return
 	}
@@ -676,9 +698,9 @@ func (w *World) welcome(p *Player, s Sender, spawn proto.Spawn, pre *preSnapshot
 		// Kingdoms spec §5: always an array (never null), and the receiver's own name key.
 		Kingdoms: w.kingdomList(),
 		YouKey:   p.NameKey,
-		// Spec C §5: always arrays (never null). C1 fills them from the world switch and the host table.
-		Mods:  []string{},
-		Hosts: []string{},
+		// Spec C §5: always arrays (never null).
+		Mods:  w.Mods(),
+		Hosts: w.hostsNow(),
 	})
 	if !s.Send(msg) {
 		return false
@@ -708,7 +730,7 @@ func (w *World) edit(c CmdEdit) {
 	// within one batch ends with the new kingdom). An all-denied batch is not sequenced.
 	kept, denied, life := w.filterOps(p, c.Ops)
 	for _, f := range life {
-		w.broadcast(f, 0)
+		w.broadcastAll(f, 0)
 	}
 	if len(kept) > 0 {
 		w.seq++
@@ -717,7 +739,7 @@ func (w *World) edit(c CmdEdit) {
 			w.cells[k] = proto.Cell{X: o[0], Y: o[1], Z: o[2], ID: o[3], Fluid: o[4], Color: o[5]}
 			w.dirty[k] = struct{}{}
 		}
-		w.broadcast(enc(proto.EditOut{T: proto.TEdit, Seq: w.seq, By: p.ID, Cid: c.Cid, Ops: kept}), 0)
+		w.broadcastAll(enc(proto.EditOut{T: proto.TEdit, Seq: w.seq, By: p.ID, Cid: c.Cid, Ops: kept}), 0)
 	}
 	// A deny goes to the sender only and never closes the connection (a full queue still kicks 4002).
 	if len(denied) > 0 && w.players[p.ID] == p && !p.sender.Send(enc(proto.Deny{T: proto.TDeny, Cid: c.Cid, Cells: denied})) {
@@ -771,7 +793,7 @@ func (w *World) drop(p *Player, code int, reason string) {
 	p.sender.Send(enc(proto.ErrorMsg{T: proto.TError, Code: code, Message: reason}))
 	p.sender.Kick(code, reason)
 	w.remove(p)
-	w.broadcast(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
+	w.broadcastAll(enc(proto.Left{T: proto.TLeft, ID: p.ID}), 0)
 }
 
 // remove unsubscribes a player and persists its last pose and extras (as dirty).
@@ -820,6 +842,11 @@ func (w *World) stopIdle() {
 
 func (w *World) tick() {
 	w.ticks++
+	w.tickPlayers()
+	w.tickMods()
+}
+
+func (w *World) tickPlayers() {
 	if len(w.players) >= 2 {
 		poses := make([][6]float64, 0, len(w.players))
 		for _, p := range w.players {
@@ -957,7 +984,7 @@ func (w *World) infos(except int) []proto.PlayerInfo {
 	out := make([]proto.PlayerInfo, 0, len(w.players))
 	for id, p := range w.players {
 		if id != except {
-			out = append(out, proto.PlayerInfo{ID: p.ID, Name: p.Name, Skin: p.Skin, X: p.X, Y: p.Y, Z: p.Z, Yaw: p.Yaw, Pitch: p.Pitch, HasPos: p.HasPos, Bot: p.Bot, Voice: p.VoiceOn, VoiceReady: p.VoiceReady})
+			out = append(out, proto.PlayerInfo{ID: p.ID, Name: p.Name, Skin: p.Skin, X: p.X, Y: p.Y, Z: p.Z, Yaw: p.Yaw, Pitch: p.Pitch, HasPos: p.HasPos, Bot: p.Bot, Voice: p.VoiceOn, VoiceReady: p.VoiceReady, Key: p.NameKey})
 		}
 	}
 	return out

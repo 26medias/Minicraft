@@ -110,14 +110,52 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 // ── auth and CORS ──
 
-func (s *Server) tokenOK(r *http.Request) bool {
+// role is what a token lets a connection be. The zero value is "no valid token".
+type role int
+
+const (
+	rolePlayer role = iota + 1
+	roleMod
+)
+
+func tokenOf(r *http.Request) string {
 	tok := r.URL.Query().Get("token")
 	if tok == "" {
 		if a, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 			tok = a
 		}
 	}
-	return tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) == 1
+	return tok
+}
+
+// tokenRole compares the request's token, in constant time, with the player token and then the mod token
+// (spec C §4.2). The role comes from the token and nowhere else. With no MC_MOD_TOKEN the mod role is off.
+func (s *Server) tokenRole(r *http.Request) (role, bool) {
+	tok := tokenOf(r)
+	if tok == "" {
+		return 0, false
+	}
+	player := subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) == 1
+	mod := s.cfg.ModToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.ModToken)) == 1
+	switch {
+	case player:
+		return rolePlayer, true
+	case mod:
+		return roleMod, true
+	}
+	return 0, false
+}
+
+// tokenOK is true for the player token only: the routes that change things (POST /worlds, the world switch).
+func (s *Server) tokenOK(r *http.Request) bool {
+	rl, ok := s.tokenRole(r)
+	return ok && rl == rolePlayer
+}
+
+// roleOf is the role of a WebSocket request: 0 for a bad or missing token.
+func (s *Server) roleOf(r *http.Request) role {
+	rl, _ := s.tokenRole(r)
+	return rl
 }
 
 func (s *Server) cors(w http.ResponseWriter, r *http.Request) {
@@ -153,8 +191,12 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 // ── /worlds ──
 
-func listing(row store.WorldRow, online []proto.PlayerInfo) proto.WorldListing {
-	l := proto.WorldListing{UUID: row.UUID, Name: row.Name, MustMine: row.MustMine, CreatedAt: row.CreatedAt, Online: []proto.OnlinePlayer{}}
+// listing is one GET /worlds row. mods are the enabled mod names (the world switch); nil sends [].
+func listing(row store.WorldRow, online []proto.PlayerInfo, mods []string) proto.WorldListing {
+	if mods == nil {
+		mods = []string{}
+	}
+	l := proto.WorldListing{UUID: row.UUID, Name: row.Name, MustMine: row.MustMine, CreatedAt: row.CreatedAt, Online: []proto.OnlinePlayer{}, Mods: mods}
 	for _, p := range online {
 		l.Online = append(l.Online, proto.OnlinePlayer{Name: p.Name, Skin: p.Skin})
 	}
@@ -168,10 +210,16 @@ func (s *Server) listWorlds(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	mods, err := s.reg.st.AllWorldMods()
+	if err != nil {
+		log.Printf("GET /worlds: %v", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
 	online := s.reg.Online()
 	out := make([]proto.WorldListing, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, listing(row, online[row.UUID]))
+		out = append(out, listing(row, online[row.UUID], mods[row.WID]))
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if a, b := len(out[i].Online), len(out[j].Online); a != b {
@@ -210,7 +258,7 @@ func (s *Server) createWorld(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, listing(row, nil))
+	writeJSON(w, listing(row, nil, nil))
 }
 
 // ── /ws ──
@@ -232,7 +280,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if s.closing {
 		s.mu.Unlock()
 		// Too late: the registry refuses the join with 1001.
-		c.serve(s.tokenOK(r))
+		c.serve(s.roleOf(r))
 		return
 	}
 	s.conns[c] = struct{}{}
@@ -245,5 +293,5 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		s.wg.Done()
 	}()
 	// The token is checked after the upgrade: a browser only sees close codes, not HTTP statuses.
-	c.serve(s.tokenOK(r))
+	c.serve(s.roleOf(r))
 }

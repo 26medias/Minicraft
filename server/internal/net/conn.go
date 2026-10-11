@@ -232,15 +232,20 @@ func (c *Conn) refuseOutdated(min int) {
 }
 
 // serve runs the reader: hello, the join, then routing to the world until the socket ends.
-// It returns once the writer has finished too.
-func (c *Conn) serve(token bool) {
+// It returns once the writer has finished too. r is the role the token gave (0: a bad token); a mod host
+// has its own reader loop (serveMod).
+func (c *Conn) serve(r role) {
 	defer func() {
 		<-c.wdone
 	}()
 	defer c.Kick(int(websocket.StatusGoingAway), "")
-	if !token {
+	if r == 0 {
 		c.refuse(proto.CloseBadToken, "bad_token")
 		c.readUntilClosed()
+		return
+	}
+	if r == roleMod {
+		c.serveMod()
 		return
 	}
 	w, id, ok := c.hello()
@@ -280,6 +285,10 @@ func (c *Conn) hello() (*hub.World, int, bool) {
 		c.Kick(int(websocket.StatusPolicyViolation), "hello expected")
 		return nil, 0, false
 	}
+	if h.Mod != "" { // only a mod host sends it, and only with the mod token
+		c.refuse(proto.CloseBadToken, "bad_token")
+		return nil, 0, false
+	}
 	if h.Proto < proto.MinProto || h.Proto > proto.MaxProto {
 		c.refuse(proto.CloseProto, "proto")
 		return nil, 0, false
@@ -304,6 +313,8 @@ func (c *Conn) hello() (*hub.World, int, bool) {
 			c.refuse(proto.CloseUnknownWorld, "unknown_world")
 		case errors.Is(err, errClosed):
 			c.refuse(int(websocket.StatusGoingAway), "shutting down")
+		case errors.As(err, &je) && je.Min > 0:
+			c.refuseOutdated(je.Min)
 		case errors.As(err, &je):
 			c.refuse(je.Code, je.Message)
 		default:
@@ -370,4 +381,80 @@ func (c *Conn) route(w *hub.World, id int, b []byte) {
 		w.Submit(hub.CmdTagRm{ID: id, S: c, Rm: m, Err: code})
 	}
 	// ping and anything unknown: the read itself renewed the deadline.
+}
+
+// ── the mod host's reader (spec C §4.2) ──
+
+// serveMod runs a mod host's connection: the mod hello, the join, then a loop that accepts only ping, edit, mod,
+// mod-set and mod-lose. Every other frame is dropped and the connection stays open. The mod is not a player, so it
+// has its own leave: CmdModLeave.
+func (c *Conn) serveMod() {
+	w, ok := c.helloMod()
+	if !ok {
+		c.readUntilClosed()
+		return
+	}
+	defer w.Submit(hub.CmdModLeave{S: c})
+	for {
+		typ, b, err := c.read()
+		if err != nil {
+			return
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		c.routeMod(w, b)
+	}
+}
+
+func (c *Conn) helloMod() (*hub.World, bool) {
+	typ, b, err := c.read()
+	if err != nil {
+		return nil, false
+	}
+	var h proto.Hello
+	if typ != websocket.MessageText || json.Unmarshal(b, &h) != nil || h.T != proto.THello {
+		c.Kick(int(websocket.StatusPolicyViolation), "hello expected")
+		return nil, false
+	}
+	if h.Mod == "" { // the mod token needs a mod hello
+		c.Kick(int(websocket.StatusPolicyViolation), "mod hello expected")
+		return nil, false
+	}
+	if h.Proto < proto.MinProto || h.Proto > proto.MaxProto {
+		c.refuse(proto.CloseProto, "proto")
+		return nil, false
+	}
+	// A host sends the newest gen (the listing has none), so the gen check is skipped (plan A10).
+	if h.Ver < proto.MinClientWithMods {
+		c.refuseOutdated(proto.MinClientWithMods)
+		return nil, false
+	}
+	c.mu.Lock()
+	c.name = "mod:" + h.Mod
+	c.mu.Unlock()
+	w, err := c.srv.reg.JoinMod(h.World, h, c)
+	if err != nil {
+		var je *hub.JoinError
+		switch {
+		case errors.Is(err, errClosed):
+			c.refuse(int(websocket.StatusGoingAway), "shutting down")
+		case errors.As(err, &je):
+			c.refuse(je.Code, je.Message)
+		default:
+			log.Printf("conn %d: mod join %s: %v", c.id, h.World, err)
+			c.refuse(int(websocket.StatusTryAgainLater), "try again")
+		}
+		return nil, false
+	}
+	return w, true
+}
+
+// routeMod handles one frame of a mod host. Ping and anything unknown: the read itself renewed the deadline.
+func (c *Conn) routeMod(w *hub.World, b []byte) {
+	var env proto.Envelope
+	if json.Unmarshal(b, &env) != nil {
+		return
+	}
+	_ = w
 }

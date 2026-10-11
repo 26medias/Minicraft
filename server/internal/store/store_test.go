@@ -302,3 +302,58 @@ func TestConcurrentReadsDuringFlush(t *testing.T) {
 		}
 	}
 }
+
+// ── world switch rows (spec C §4.3) ──
+
+func TestWorldModsStore(t *testing.T) {
+	s, _ := openTemp(t)
+	defer s.Close()
+	w1 := mustCreate(t, s, "One")
+	w2 := mustCreate(t, s, "Two")
+	got, err := s.WorldMods(w1.WID)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("a world with no rows: %v, %v; want an empty non-nil list", got, err)
+	}
+	if err := s.SetWorldMods(w1.WID, []string{"siege", "zeta"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetWorldMods(w2.WID, []string{"siege"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.WorldMods(w1.WID); !reflect.DeepEqual(got, []string{"siege", "zeta"}) {
+		t.Fatalf("WorldMods = %v, want [siege zeta] (sorted)", got)
+	}
+	// A name that leaves the list keeps its row with enabled = 0.
+	if err := s.SetWorldMods(w1.WID, []string{"zeta"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.WorldMods(w1.WID); !reflect.DeepEqual(got, []string{"zeta"}) {
+		t.Fatalf("after off: %v, want [zeta]", got)
+	}
+	var rows, enabled int
+	if err := s.db.QueryRow(`SELECT count(*), coalesce(sum(enabled),0) FROM world_mods WHERE wid = ?`, w1.WID).Scan(&rows, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 2 || enabled != 1 {
+		t.Fatalf("rows %d enabled %d, want 2 rows kept and 1 enabled", rows, enabled)
+	}
+	all, err := s.AllWorldMods()
+	if err != nil || !reflect.DeepEqual(all[w1.WID], []string{"zeta"}) || !reflect.DeepEqual(all[w2.WID], []string{"siege"}) {
+		t.Fatalf("AllWorldMods = %v, %v", all, err)
+	}
+	// DeleteWorld removes the switch rows of that world only.
+	if _, err := s.db.Exec(`INSERT INTO mod_store (wid, mod, scope, key, value) VALUES (?, 'siege', '', 'ammo', '{}'), (?, 'siege', '', 'ammo', '{}')`, w1.WID, w2.WID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteWorld(w1.WID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tbl := range []string{"world_mods", "mod_store"} {
+		var n1, n2 int
+		s.db.QueryRow(`SELECT count(*) FROM `+tbl+` WHERE wid = ?`, w1.WID).Scan(&n1)
+		s.db.QueryRow(`SELECT count(*) FROM `+tbl+` WHERE wid = ?`, w2.WID).Scan(&n2)
+		if n1 != 0 || n2 == 0 {
+			t.Fatalf("%s: deleted world has %d rows, other world has %d", tbl, n1, n2)
+		}
+	}
+}

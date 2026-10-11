@@ -8,5 +8,8 @@
 			"name": "Emma",
 			"skin": "rose"
 		}
+	],
+	"mods": [
+		"siege"
 	]
 }

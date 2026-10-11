@@ -1,0 +1,13 @@
+{
+	"t": "mod-lose",
+	"rid": 8,
+	"owner": "noah",
+	"cells": [
+		[
+			505,
+			64,
+			100
+		]
+	],
+	"note": "Next time it can break blocks near it."
+}

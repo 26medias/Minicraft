@@ -42,6 +42,7 @@
 		"bid",
 		"bot?",
 		"gen",
+		"mod?",
 		"name",
 		"proto",
 		"resume",
@@ -54,6 +55,7 @@
 	"join": [
 		"bot?",
 		"id",
+		"key?",
 		"name",
 		"skin",
 		"t"
@@ -83,6 +85,60 @@
 	],
 	"left": [
 		"id",
+		"t"
+	],
+	"mod": [
+		"ev",
+		"mod",
+		"n",
+		"t",
+		"to?"
+	],
+	"mod-ack": [
+		"err?",
+		"ok",
+		"rid",
+		"t"
+	],
+	"mod-host": [
+		"mod",
+		"t",
+		"up"
+	],
+	"mod-lose": [
+		"cells",
+		"note?",
+		"owner",
+		"rid",
+		"t"
+	],
+	"mod-reset": [
+		"mod",
+		"t"
+	],
+	"mod-set": [
+		"key",
+		"mod",
+		"rid",
+		"scope",
+		"t",
+		"value"
+	],
+	"mod-store": [
+		"data",
+		"mod",
+		"scope",
+		"t"
+	],
+	"mod-up": [
+		"by?",
+		"data",
+		"kind",
+		"mod",
+		"t"
+	],
+	"mods": [
+		"mods",
 		"t"
 	],
 	"ping": [
@@ -195,7 +251,9 @@
 	"welcome": [
 		"catalogMax",
 		"extras",
+		"hosts",
 		"kingdoms",
+		"mods",
 		"players",
 		"seq",
 		"spawn",
@@ -219,6 +277,7 @@
 		"bot?",
 		"hasPos",
 		"id",
+		"key?",
 		"name",
 		"pitch",
 		"skin",
@@ -255,6 +314,7 @@
 	],
 	"worlds-row": [
 		"createdAt",
+		"mods",
 		"mustMine",
 		"name",
 		"online",

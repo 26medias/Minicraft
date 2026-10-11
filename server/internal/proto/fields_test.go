@@ -44,6 +44,15 @@ func wireRoots() map[string]any {
 		"kingdom":      KingdomMsg{},
 		"kingdom-gone": KingdomGone{},
 		"deny":         Deny{},
+		"mod-up":       ModUp{},
+		"mod-set":      ModSet{},
+		"mod-lose":     ModLose{},
+		"mod":          ModFrame{},
+		"mods":         Mods{},
+		"mod-host":     ModHost{},
+		"mod-reset":    ModReset{},
+		"mod-store":    ModStore{},
+		"mod-ack":      ModAck{},
 	}
 }
 
@@ -162,28 +171,29 @@ func TestWireFields(t *testing.T) {
 // that forgot to add a root, which TestWireFields alone wouldn't notice.
 func TestWireStructsReachable(t *testing.T) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "proto.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	var declared []string
-	for _, decl := range f.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.TYPE {
-			continue
+	for _, file := range []string{"proto.go", "mods.go"} {
+		f, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
-		for _, spec := range gen.Specs {
-			ts, ok := spec.(*ast.TypeSpec)
-			if !ok {
+		for _, decl := range f.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.TYPE {
 				continue
 			}
-			st, ok := ts.Type.(*ast.StructType)
-			if !ok {
-				continue
-			}
-			if hasJSONTag(st) {
-				declared = append(declared, ts.Name.Name)
+			for _, spec := range gen.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				st, ok := ts.Type.(*ast.StructType)
+				if !ok {
+					continue
+				}
+				if hasJSONTag(st) {
+					declared = append(declared, ts.Name.Name)
+				}
 			}
 		}
 	}
@@ -199,7 +209,7 @@ func TestWireStructsReachable(t *testing.T) {
 			continue
 		}
 		if !reached[name] {
-			t.Errorf("proto.go: struct %s has json tags but is not reachable from any wireRoots() entry; add a root (or exempt it in envelopeExempt with a reason)", name)
+			t.Errorf("proto.go/mods.go: struct %s has json tags but is not reachable from any wireRoots() entry; add a root (or exempt it in envelopeExempt with a reason)", name)
 		}
 	}
 }

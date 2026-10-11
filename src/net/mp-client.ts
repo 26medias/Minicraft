@@ -52,6 +52,7 @@ const FATAL = new Set<number>([
 	CLOSE.badToken,
 	CLOSE.badName,
 	CLOSE.nameTaken,
+	CLOSE.modOff,
 ]);
 
 const defaultClock: Clock = {

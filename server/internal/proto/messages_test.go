@@ -13,7 +13,7 @@ func sampleMessages() map[string]any {
 	kingdom := sampleKingdom()
 	return map[string]any{
 		"hello": Hello{T: THello, World: "7f3c2a1e-0000-4000-8000-000000000001", Name: "Noah",
-			Skin: "sky", Bid: "b-123", Proto: Proto, Gen: 3, Resume: true, Ver: 1, Bot: true, Tags: true},
+			Skin: "sky", Bid: "b-123", Proto: Proto, Gen: 3, Resume: true, Ver: 1, Bot: true, Tags: true, Mod: "siege"},
 		"pos":  Pos{T: TPos, X: 1.25, Y: 70, Z: -3.5, Yaw: 1.571, Pitch: -0.25},
 		"ping": Ping{T: TPing},
 		"edit": Edit{T: TEdit, Cid: 17, Ops: []Op{{1, 2, 3, 13, 0x80, 0}, {4, 5, 6, 1000, 0, 0x1FFF5E0}}},
@@ -28,20 +28,20 @@ func sampleMessages() map[string]any {
 				Seed: 123456789, Gen: 3, Height: 256, MustMine: true},
 			Spawn:   Spawn{Mode: SpawnNear, X: 10.5, Y: 70, Z: 20.5, Yaw: 0.5, Pitch: 0, Target: 1},
 			Extras:  json.RawMessage(`{}`),
-			Players: []PlayerInfo{{ID: 1, Name: "Emma", Skin: "rose", X: 11, Y: 70, Z: 21, Yaw: 3.14, Pitch: 0.1, HasPos: true, Bot: true, Voice: true, VoiceReady: true}},
+			Players: []PlayerInfo{{ID: 1, Name: "Emma", Skin: "rose", X: 11, Y: 70, Z: 21, Yaw: 3.14, Pitch: 0.1, HasPos: true, Bot: true, Voice: true, VoiceReady: true, Key: "emma"}},
 			Seq:     4242, CatalogMax: CatalogMax, Tags: &TagLimits{MaxPerWorld: MaxTagsPerWorld,
 				MaxPerTagger: MaxTagsPerTagger, MaxData: MaxTagData, MaxBytesWorld: MaxTagBytesWorld,
 				MaxBytesTagger: MaxTagBytesTagger},
-			Kingdoms: []Kingdom{kingdom}, YouKey: "emma"},
+			Kingdoms: []Kingdom{kingdom}, YouKey: "emma", Mods: []string{"siege"}, Hosts: []string{"siege"}},
 		"edit-out": EditOut{T: TEdit, Seq: 4243, By: 2, Cid: 17,
 			Ops: []Op{{1, 2, 3, 13, 0x8F, 0}, {4, 5, 6, 1000, 0, 0x1000000}}},
 		"tick":  Tick{T: TTick, Poses: [][6]float64{{1, 11.25, 70, 21.5, 3.142, -0.1}}},
-		"join":  Join{T: TJoin, ID: 3, Name: "Léa", Skin: "leaf", Bot: true},
+		"join":  Join{T: TJoin, ID: 3, Name: "Léa", Skin: "leaf", Bot: true, Key: "léa"},
 		"left":  Left{T: TLeft, ID: 3},
 		"error": ErrorMsg{T: TError, Code: CloseNameTaken, Message: "name_taken", Min: 2},
 		"worlds-row": WorldListing{UUID: "7f3c2a1e-0000-4000-8000-000000000001", Name: "Castle",
 			MustMine: false, CreatedAt: 1790000000000,
-			Online: []OnlinePlayer{{Name: "Emma", Skin: "rose"}}},
+			Online: []OnlinePlayer{{Name: "Emma", Skin: "rose"}}, Mods: []string{"siege"}},
 		"tag-set": TagSet{T: TTagSet, Rid: 9, ID: 42, Type: "road", Key: "city-1/seg-3/road",
 			Box: json.RawMessage(`[505,60,100,6,70,110]`), Visible: true, Label: "Main St",
 			Data: json.RawMessage(`{"segment":"s3","dir":"e","half":2}`), ExpectRev: 2},
@@ -53,6 +53,16 @@ func sampleMessages() map[string]any {
 		"kingdom":      KingdomMsg{T: TKingdom, Kingdom: kingdom},
 		"kingdom-gone": KingdomGone{T: TKingdomGone, Owner: "noah"},
 		"deny":         Deny{T: TDeny, Cid: 17, Cells: [][3]int{{1, 2, 3}, {505, 64, 100}}},
+		// Mods (spec C §5)
+		"mod-up":    ModUp{T: TModUp, Mod: "siege", Kind: "state", By: 2, Data: json.RawMessage(`{"on":true,"away":false,"research":["siege_shooters"],"fresh":true}`)},
+		"mod-set":   ModSet{T: TModSet, Mod: "siege", Scope: "noah", Key: "director", Rid: 7, Value: json.RawMessage(`{"v":1}`)},
+		"mod-lose":  ModLose{T: TModLose, Rid: 8, Owner: "noah", Cells: [][3]int{{505, 64, 100}}, Note: "Next time it can break blocks near it."},
+		"mod":       ModFrame{T: TMod, Mod: "siege", N: 1234, To: 2, Ev: json.RawMessage(`[["mm",5,12.5,64,30.25,1.57]]`)},
+		"mods":      Mods{T: TMods, Mods: []string{"siege"}},
+		"mod-host":  ModHost{T: TModHost, Mod: "siege", Up: true},
+		"mod-reset": ModReset{T: TModReset, Mod: "siege"},
+		"mod-store": ModStore{T: TModStore, Mod: "siege", Scope: "", Data: json.RawMessage(`{"ammo":{"v":1}}`)},
+		"mod-ack":   ModAck{T: TModAck, Rid: 8, Ok: false, Err: ModErrOutside},
 	}
 }
 
@@ -98,7 +108,7 @@ func normalizeRaw(v any) string {
 // Field names are lowercase and exact: a Go field without a tag would marshal as "X", "Yaw", ….
 func TestMessageFieldNames(t *testing.T) {
 	want := map[string][]string{
-		"hello":        {"t", "world", "name", "skin", "bid", "proto", "gen", "resume", "ver", "bot", "tags"},
+		"hello":        {"t", "world", "name", "skin", "bid", "proto", "gen", "resume", "ver", "bot", "tags", "mod"},
 		"pos":          {"t", "x", "y", "z", "yaw", "pitch"},
 		"ping":         {"t"},
 		"edit":         {"t", "cid", "ops"},
@@ -107,13 +117,13 @@ func TestMessageFieldNames(t *testing.T) {
 		"leaving":      {"t", "secondsLeft", "by"},
 		"voice":        {"t", "to", "by", "kind", "data"},
 		"vstate":       {"t", "on", "ready", "by"},
-		"welcome":      {"t", "you", "world", "spawn", "extras", "players", "seq", "catalogMax", "tags", "kingdoms", "youKey"},
+		"welcome":      {"t", "you", "world", "spawn", "extras", "players", "seq", "catalogMax", "tags", "kingdoms", "youKey", "mods", "hosts"},
 		"edit-out":     {"t", "seq", "by", "cid", "ops"},
 		"tick":         {"t", "poses"},
-		"join":         {"t", "id", "name", "skin", "bot"},
+		"join":         {"t", "id", "name", "skin", "bot", "key"},
 		"left":         {"t", "id"},
 		"error":        {"t", "code", "message", "min"},
-		"worlds-row":   {"uuid", "name", "mustMine", "createdAt", "online"},
+		"worlds-row":   {"uuid", "name", "mustMine", "createdAt", "online", "mods"},
 		"tag-set":      {"t", "rid", "id", "type", "key", "box", "visible", "label", "data", "expectRev"},
 		"tag-rm":       {"t", "rid", "id"},
 		"tag-ack":      {"t", "rid", "ok", "tag", "err"},
@@ -123,11 +133,20 @@ func TestMessageFieldNames(t *testing.T) {
 		"kingdom":      {"t", "kingdom"},
 		"kingdom-gone": {"t", "owner"},
 		"deny":         {"t", "cid", "cells"},
+		"mod-up":       {"t", "mod", "kind", "data", "by"},
+		"mod-set":      {"t", "mod", "scope", "key", "value", "rid"},
+		"mod-lose":     {"t", "rid", "owner", "cells", "note"},
+		"mod":          {"t", "mod", "n", "to", "ev"},
+		"mods":         {"t", "mods"},
+		"mod-host":     {"t", "mod", "up"},
+		"mod-reset":    {"t", "mod"},
+		"mod-store":    {"t", "mod", "scope", "data"},
+		"mod-ack":      {"t", "rid", "ok", "err"},
 	}
 	nested := map[string][]string{
 		"world":   {"uuid", "name", "seed", "gen", "height", "mustMine"},
 		"spawn":   {"mode", "x", "y", "z", "yaw", "pitch", "target"},
-		"player":  {"id", "name", "skin", "x", "y", "z", "yaw", "pitch", "hasPos", "bot", "voice", "voiceReady"},
+		"player":  {"id", "name", "skin", "x", "y", "z", "yaw", "pitch", "hasPos", "bot", "voice", "voiceReady", "key"},
 		"online":  {"name", "skin"},
 		"tag":     {"id", "type", "key", "box", "visible", "label", "tagger", "by", "rev", "created", "updated", "data"},
 		"limits":  {"maxPerWorld", "maxPerTagger", "maxData", "maxBytesWorld", "maxBytesTagger"},
@@ -242,6 +261,9 @@ func TestCloseCodes(t *testing.T) {
 		if c != 4001+i {
 			t.Errorf("close code %d = %d, want %d", i, c, 4001+i)
 		}
+	}
+	if CloseModOff != 4010 {
+		t.Errorf("CloseModOff = %d, want 4010", CloseModOff)
 	}
 	if Proto != 1 || MinProto != 1 || MaxProto != 1 {
 		t.Fatalf("proto range = %d [%d, %d]", Proto, MinProto, MaxProto)

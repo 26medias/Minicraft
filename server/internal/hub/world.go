@@ -676,6 +676,9 @@ func (w *World) welcome(p *Player, s Sender, spawn proto.Spawn, pre *preSnapshot
 		// Kingdoms spec §5: always an array (never null), and the receiver's own name key.
 		Kingdoms: w.kingdomList(),
 		YouKey:   p.NameKey,
+		// Spec C §5: always arrays (never null). C1 fills them from the world switch and the host table.
+		Mods:  []string{},
+		Hosts: []string{},
 	})
 	if !s.Send(msg) {
 		return false

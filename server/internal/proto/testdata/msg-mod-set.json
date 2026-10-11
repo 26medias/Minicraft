@@ -1,0 +1,10 @@
+{
+	"t": "mod-set",
+	"mod": "siege",
+	"scope": "noah",
+	"key": "director",
+	"value": {
+		"v": 1
+	},
+	"rid": 7
+}

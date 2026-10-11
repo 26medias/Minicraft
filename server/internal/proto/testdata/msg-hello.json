@@ -9,5 +9,6 @@
 	"resume": true,
 	"ver": 1,
 	"bot": true,
-	"tags": true
+	"tags": true,
+	"mod": "siege"
 }

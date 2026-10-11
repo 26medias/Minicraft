@@ -21,6 +21,7 @@ import { WIRE_FIELDS } from './wire-fields';
 
 const DOC = 'docs/protocol.md';
 const GO_PROTO = 'server/internal/proto/proto.go';
+const GO_MODS = 'server/internal/proto/mods.go';
 const FIELDS_JSON = 'server/internal/proto/testdata/fields.json';
 
 /**
@@ -102,7 +103,8 @@ const stripMarks = (marked: readonly string[]) => marked.map((f) => f.replace(/\
 
 describe('docs/protocol.md matches the implemented protocol', () => {
 	const md = readFileSync(DOC, 'utf8');
-	const go = readFileSync(GO_PROTO, 'utf8');
+	// The T… and Close… constants live in proto.go; the mod ones (spec C) in mods.go.
+	const go = readFileSync(GO_PROTO, 'utf8') + '\n' + readFileSync(GO_MODS, 'utf8');
 	const fieldsJson = JSON.parse(readFileSync(FIELDS_JSON, 'utf8')) as Record<string, string[]>;
 
 	const clientRows = tableAfter(md, '### Client → server');

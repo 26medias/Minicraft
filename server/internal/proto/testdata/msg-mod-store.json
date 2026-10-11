@@ -1,0 +1,10 @@
+{
+	"t": "mod-store",
+	"mod": "siege",
+	"scope": "",
+	"data": {
+		"ammo": {
+			"v": 1
+		}
+	}
+}

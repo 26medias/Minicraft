@@ -3,5 +3,6 @@
 	"id": 3,
 	"name": "Léa",
 	"skin": "leaf",
-	"bot": true
+	"bot": true,
+	"key": "léa"
 }

@@ -15,7 +15,7 @@ export const PROTO = 1;
  * clamped to 0. Bump this and the server's `MC_MIN_CLIENT` together to force stale clients to
  * update (spec §4, §8).
  */
-export const CLIENT_VERSION = 3;
+export const CLIENT_VERSION = 4;
 
 /** Ops per `edit` message. */
 export const MAX_OPS_PER_EDIT = 2000;
@@ -43,6 +43,8 @@ export const CLOSE = {
 	badName: 4008,
 	/** The name is online from another browser. */
 	nameTaken: 4009,
+	/** The world's mod switch went off: a mod host leaves the world (spec C §5). No reconnect. */
+	modOff: 4010,
 } as const;
 
 export type CloseCode = (typeof CLOSE)[keyof typeof CLOSE];
@@ -55,7 +57,12 @@ export type CloseCode = (typeof CLOSE)[keyof typeof CLOSE];
 export type Op = [x: number, y: number, z: number, id: number, fluid: number, color: number];
 
 /** The per-player state the server stores opaquely: `{inventory, tools, hotbar, selected}`. */
-export type ExtrasData = Partial<Pick<PlayerSave, 'inventory' | 'tools' | 'hotbar' | 'selected'>>;
+export type ExtrasData = Partial<Pick<PlayerSave, 'inventory' | 'tools' | 'hotbar' | 'selected'>> & {
+	/** Research ids the player learned for the listed packs (spec C R2). */
+	research?: string[];
+	/** The player's own mod switch: the names of the mods he turned on. */
+	mods?: { on: string[] };
+};
 
 export type FxKind = 'prime' | 'boom' | 'firework' | 'mine' | 'mine-stop';
 export type SpawnMode = 'first' | 'return' | 'near';
@@ -77,6 +84,8 @@ export type Hello = {
 	bot?: boolean;
 	/** Only `true`: opts in to geotags (`welcome.tags`, the tag frames). An older server ignores it. */
 	tags?: boolean;
+	/** The mod a host joins as (with the mod token). Only the mod host sends it; the game never does. */
+	mod?: string;
 };
 
 export type Pos = { t: 'pos'; x: number; y: number; z: number; yaw: number; pitch: number };
@@ -215,6 +224,8 @@ export type PlayerInfo = {
 	voice?: boolean;
 	/** Only `true`: the player has voice turned on in their game menu. */
 	voiceReady?: boolean;
+	/** The player's NameKey (spec C §5). Absent from an old server. */
+	key?: string;
 };
 
 /** A welcome player's pose, or null when they have none yet (their first tick places them). */
@@ -238,6 +249,10 @@ export type Welcome = {
 	kingdoms?: Kingdom[];
 	/** The receiver's own NameKey, which matches its kingdom's `owner`. Absent from an old server. */
 	youKey?: string;
+	/** The mods the world switch enables (spec C §5). Optional: an old server omits it. The Go server always sends an array. */
+	mods?: string[];
+	/** The mods that have a host process seen in the last 15 s. Optional like `mods`. */
+	hosts?: string[];
 };
 
 /** `welcome.tags`: the server's geotag limits (spec §3.3). */
@@ -258,7 +273,7 @@ export type Pose = [id: number, x: number, y: number, z: number, yaw: number, pi
 /** Every 100 ms; excludes the recipient's own pose. */
 export type Tick = { t: 'tick'; poses: Pose[] };
 
-export type Join = { t: 'join'; id: number; name: string; skin: string; bot?: boolean };
+export type Join = { t: 'join'; id: number; name: string; skin: string; bot?: boolean; key?: string };
 export type Left = { t: 'left'; id: number };
 
 /** Followed by a close with the same code. `min` (the server's minimum client version) is only sent with the "outdated" refusal. */
@@ -292,7 +307,35 @@ export type KingdomGoneMsg = { t: 'kingdom-gone'; owner: string };
 /** The cells of a batch's denied ops, to its sender only (`cid` is the batch's). Never closes the connection. */
 export type DenyMsg = { t: 'deny'; cid: number; cells: Array<[number, number, number]> };
 
-export type ClientMsg = Hello | Pos | Ping | EditMsg | FxMsg | ExtrasMsg | LeavingMsg | VoiceMsg | VstateMsg | TagSetMsg | TagRmMsg;
+// ── mods (spec C §5) ──
+
+/** A browser's state for the mod host: `on` is his own switch, `away` the Esc/idle rule, `fresh` true on the first report after a connection. */
+export type ModUpState = { on: boolean; away: boolean; research: string[]; fresh: boolean };
+/** A browser's craft of a pack recipe, for the host to apply. */
+export type ModUpCraft = { recipe: string; kind: 'block' | 'pickaxe' | 'research' };
+/** Browser to host, relayed by the server with `by` set. At most 1 KiB. */
+export type ModUpMsg = { t: 'mod-up'; mod: string; kind: 'state' | 'craft'; data: ModUpState | ModUpCraft; by?: number };
+/** Host to server: a write to the mod storage. `scope` `""` is the world scope. */
+export type ModSetMsg = { t: 'mod-set'; mod: string; scope: string; key: string; value: unknown; rid: number };
+/** Host to server: end an owner's kingdom (the treasure fell). */
+export type ModLoseMsg = { t: 'mod-lose'; rid: number; owner: string; cells: Array<[number, number, number]>; note?: string };
+/** Host to server and server to browsers: the mod events of one host tick (`to` is one player; absent is everyone). */
+export type ModMsg = { t: 'mod'; mod: string; n: number; to?: number; ev: unknown[] };
+/** The mods the world switch enables now. */
+export type ModsMsg = { t: 'mods'; mods: string[] };
+/** A mod's host came up or went down. */
+export type ModHostMsg = { t: 'mod-host'; mod: string; up: boolean };
+/** Drop everything drawn for a mod (the host went away or restarted). */
+export type ModResetMsg = { t: 'mod-reset'; mod: string };
+/** The stored data of one (mod, scope), to the host. */
+export type ModStoreMsg = { t: 'mod-store'; mod: string; scope: string; data: Record<string, unknown> };
+/** The reply to every `mod-set` and `mod-lose`. */
+export type ModAckMsg = { t: 'mod-ack'; rid: number; ok: boolean; err?: ModAckErr };
+/** Every `err` of a `mod-ack`; the same ten as the `ModErr…` constants of `server/internal/proto/mods.go`. */
+export const MOD_ACK_ERRS = ['no-owner', 'no-kingdom', 'outside', 'no-treasure', 'bedrock', 'too-many', 'rate', 'scope-full', 'too-big', 'bad-scope'] as const;
+export type ModAckErr = (typeof MOD_ACK_ERRS)[number];
+
+export type ClientMsg = Hello | Pos | Ping | EditMsg | FxMsg | ExtrasMsg | LeavingMsg | VoiceMsg | VstateMsg | TagSetMsg | TagRmMsg | ModUpMsg | ModSetMsg | ModLoseMsg | ModMsg;
 export type ServerMsg =
 	| Welcome
 	| EditOut
@@ -311,13 +354,19 @@ export type ServerMsg =
 	| TagGoneMsg
 	| KingdomMsg
 	| KingdomGoneMsg
-	| DenyMsg;
+	| DenyMsg
+	| ModMsg
+	| ModsMsg
+	| ModHostMsg
+	| ModResetMsg
+	| ModStoreMsg
+	| ModAckMsg;
 
 /** `true` only when A and B are the same union. */
 type SameUnion<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
 /** Every client → server `t`, at run time. `src/net/protocol-docs.test.ts` checks the docs table against it. */
-export const CLIENT_MSG_TYPES = ['hello', 'pos', 'ping', 'edit', 'fx', 'extras', 'leaving', 'voice', 'vstate', 'tag-set', 'tag-rm'] as const;
+export const CLIENT_MSG_TYPES = ['hello', 'pos', 'ping', 'edit', 'fx', 'extras', 'leaving', 'voice', 'vstate', 'tag-set', 'tag-rm', 'mod-up', 'mod-set', 'mod-lose', 'mod'] as const;
 /** Every server → client `t` (the binary snapshot frame has none). */
 export const SERVER_MSG_TYPES = [
 	'welcome',
@@ -338,6 +387,12 @@ export const SERVER_MSG_TYPES = [
 	'kingdom',
 	'kingdom-gone',
 	'deny',
+	'mod',
+	'mods',
+	'mod-host',
+	'mod-reset',
+	'mod-store',
+	'mod-ack',
 ] as const;
 
 /** Compile-time proof that the two lists above name exactly the `t` of each union. */
@@ -357,6 +412,8 @@ export type WorldListing = {
 	mustMine: boolean;
 	createdAt: number;
 	online: OnlinePlayer[];
+	/** The mods the world switch enables (spec C §5). Optional: an old server omits it. The Go server always sends an array. */
+	mods?: string[];
 };
 
 // ── packing ──

@@ -36,6 +36,7 @@ const (
 	CloseBadToken       = 4007 // wrong token
 	CloseBadName        = 4008 // name failed the name rule
 	CloseNameTaken      = 4009 // the name is online from another browser
+	CloseModOff         = 4010 // the world's mod switch went off (spec C §5); a mod host leaves the world
 )
 
 // Message types (the "t" field).
@@ -100,6 +101,8 @@ type Hello struct {
 	// Tags opts in to geotags: only true is sent. A server that supports tags then answers with
 	// Welcome.Tags and the tag frames; an older server ignores the field.
 	Tags bool `json:"tags,omitempty"`
+	// Mod names the mod a host joins as (spec C §5). Only the mod host sends it, with the mod token.
+	Mod string `json:"mod,omitempty"`
 }
 
 type Pos struct {
@@ -234,6 +237,10 @@ type Welcome struct {
 	// YouKey is the receiver's own NameKey: the client matches its kingdom by it, never by a key it
 	// computes (JS and Go case-fold some names differently).
 	YouKey string `json:"youKey"`
+	// Mods lists the mods the world switch enables, Hosts the ones with a host process seen in the
+	// last 15 s (spec C §5). Never nil: always arrays (no omitempty), so a null never reaches a client.
+	Mods  []string `json:"mods"`
+	Hosts []string `json:"hosts"`
 }
 
 type WorldInfo struct {
@@ -274,6 +281,8 @@ type PlayerInfo struct {
 	Voice bool `json:"voice,omitempty"`
 	// VoiceReady is true while the player has voice turned on (see Vstate). Only true is sent.
 	VoiceReady bool `json:"voiceReady,omitempty"`
+	// Key is the player's NameKey (spec C §5): the mod host and the browsers match players by it.
+	Key string `json:"key,omitempty"`
 }
 
 // EditOut is the server-ordered edit sent to everyone, author included.
@@ -298,6 +307,8 @@ type Join struct {
 	Skin string `json:"skin"`
 	// Bot marks a bot player (spec §4). Only true is sent.
 	Bot bool `json:"bot,omitempty"`
+	// Key is the player's NameKey (spec C §5).
+	Key string `json:"key,omitempty"`
 }
 
 type Left struct {
@@ -414,6 +425,8 @@ type WorldListing struct {
 	MustMine  bool           `json:"mustMine"`
 	CreatedAt int64          `json:"createdAt"`
 	Online    []OnlinePlayer `json:"online"`
+	// Mods lists the mods the world switch enables (spec C §5). The server always sends an array.
+	Mods []string `json:"mods"`
 }
 
 type OnlinePlayer struct {

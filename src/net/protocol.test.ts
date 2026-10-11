@@ -9,6 +9,7 @@ import {
 	intToColor,
 	welcomePose,
 	TAG_ERR_CODES,
+	MOD_ACK_ERRS,
 	type EditOut,
 	type DenyMsg,
 	type GeoTag,
@@ -73,6 +74,15 @@ describe('T1: Go golden messages parse with the TS types, field for field', () =
 		'msg-kingdom.json',
 		'msg-kingdom-gone.json',
 		'msg-deny.json',
+		'msg-mod-up.json',
+		'msg-mod-set.json',
+		'msg-mod-lose.json',
+		'msg-mod.json',
+		'msg-mods.json',
+		'msg-mod-host.json',
+		'msg-mod-reset.json',
+		'msg-mod-store.json',
+		'msg-mod-ack.json',
 	];
 	const cases: Record<string, readonly string[]> = {};
 	for (const file of files) cases[file] = WIRE_FIELDS[goldenKeyFromFile(file)];
@@ -187,11 +197,40 @@ describe('kingdom wire (kingdoms spec §5)', () => {
 	});
 });
 
+describe('mod wire (spec C §5)', () => {
+	it('the new golden frames have exactly the TS fields', () => {
+		for (const name of ['mod-up', 'mod-set', 'mod-lose', 'mod', 'mods', 'mod-host', 'mod-reset', 'mod-store', 'mod-ack']) {
+			expect(keysOf(golden(`msg-${name}.json`)), name).toEqual([...WIRE_FIELDS[name]].sort());
+		}
+	});
+	it('the Go server sends mods and hosts, players and join carry key, worlds-row carries mods, hello may carry mod', () => {
+		const w = golden<Welcome>('msg-welcome.json');
+		expect(w.mods).toEqual(['siege']);
+		expect(w.hosts).toEqual(['siege']);
+		expect(w.players[0].key).toBe('emma');
+		expect(golden<{ key?: string }>('msg-join.json').key).toBe('léa');
+		expect(golden<WorldListing>('msg-worlds-row.json').mods).toEqual(['siege']);
+		expect(golden<Hello>('msg-hello.json').mod).toBe('siege');
+	});
+	it('an old server welcome (no mods, no hosts) is a valid Welcome', () => {
+		// Fails `tsc` (and so `npm run typecheck`) if the fields are required.
+		const old: Welcome = { t: 'welcome', you: 1, world: { uuid: 'u', name: 'W', seed: 1, gen: 4, height: 256, mustMine: false }, spawn: { mode: 'first', x: 0, y: 0, z: 0, yaw: 0, pitch: 0 }, extras: {}, players: [], seq: 0, catalogMax: 1009 };
+		expect(old.mods ?? []).toEqual([]);
+	});
+	it('MOD_ACK_ERRS are exactly the ModErr constants of proto/mods.go', () => {
+		const go = readFileSync('server/internal/proto/mods.go', 'utf8');
+		const codes = [...go.matchAll(/\bModErr\w+\s*=\s*"([a-z-]+)"/g)].map((m) => m[1]);
+		expect(codes).toHaveLength(10);
+		expect([...MOD_ACK_ERRS].sort()).toEqual(codes.sort());
+	});
+});
+
 describe('protocol constants (spec §5)', () => {
-	it('CLIENT_VERSION is 3 and POS_EVERY_MS is 100', () => {
+	it('CLIENT_VERSION is 4 and POS_EVERY_MS is 100', () => {
 		// 2: planet worlds (gen 4, east–west wrap). 3: kingdoms (a client that ignores `deny` would drift; the server's
-		// MC_MIN_CLIENT is raised to 3 at the kingdoms rollout, kingdoms spec §5).
-		expect(CLIENT_VERSION).toBe(3);
+		// MC_MIN_CLIENT is raised to 3 at the kingdoms rollout, kingdoms spec §5). 4: mods (Treasure Siege in multiplayer;
+		// MC_MIN_CLIENT stays 3, the world switch gate is per world, spec C C10).
+		expect(CLIENT_VERSION).toBe(4);
 		expect(POS_EVERY_MS).toBe(100);
 	});
 
@@ -207,6 +246,7 @@ describe('protocol constants (spec §5)', () => {
 			badToken: 4007,
 			badName: 4008,
 			nameTaken: 4009,
+			modOff: 4010,
 		});
 	});
 });

@@ -1,0 +1,14 @@
+{
+	"t": "mod-up",
+	"mod": "siege",
+	"kind": "state",
+	"data": {
+		"on": true,
+		"away": false,
+		"research": [
+			"siege_shooters"
+		],
+		"fresh": true
+	},
+	"by": 2
+}

@@ -187,7 +187,7 @@ describe('MpClient liveness (spec §3.1)', () => {
 });
 
 describe('MpClient close codes (spec §5)', () => {
-	for (const code of [4001, 4004, 4005, 4006, 4007, 4008, 4009]) {
+	for (const code of [4001, 4004, 4005, 4006, 4007, 4008, 4009, 4010]) {
 		it(`close ${code} → fatal`, () => {
 			const { ws, states, clock } = make();
 			ws.open();

@@ -32,7 +32,8 @@
 			"hasPos": true,
 			"bot": true,
 			"voice": true,
-			"voiceReady": true
+			"voiceReady": true,
+			"key": "emma"
 		}
 	],
 	"seq": 4242,
@@ -63,5 +64,11 @@
 			"created": 1790000000000
 		}
 	],
-	"youKey": "emma"
+	"youKey": "emma",
+	"mods": [
+		"siege"
+	],
+	"hosts": [
+		"siege"
+	]
 }

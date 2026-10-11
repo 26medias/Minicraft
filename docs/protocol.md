@@ -16,7 +16,8 @@ For the higher-level design (architecture, the consistency model, connection/spa
 skins, the minimap, server internals, the running setup) see
 [`docs/multiplayer.md`](multiplayer.md). The geotag messages (`tag-set`, `tag-rm`, `tag-ack`, `tags`, `tag`,
 `tag-gone`) are specified in §3 below; their meaning, limits and the standard types are in
-[`docs/geotags.md`](geotags.md).
+[`docs/geotags.md`](geotags.md). The mod messages (`mod-up`, `mod-set`, `mod-lose`, `mod`, `mods`,
+`mod-host`, `mod-reset`, `mod-store`, `mod-ack`) are in §3 and §12.
 
 ## 1. Transport
 
@@ -57,7 +58,7 @@ skins, the minimap, server internals, the running setup) see
 
 | `t` | fields | notes |
 |---|---|---|
-| `hello` | `world, name, skin, bid, proto, gen, resume, ver, bot?, tags?` | first message; `skin` is a character id (`milo`, `jj`, …; unknown ids fall back to Milo on the client); a `skin` over 32 bytes, not UTF-8 or with a control character is stored as `""` (Milo); `gen` is the client's generator version; `resume: true` on a reconnect; `ver` is the client build (`CLIENT_VERSION`), missing counts as 0; `bot: true` marks a bot connection (the game never sends this field); `tags: true` opts in to [geotags](#10-geotags) (the site and the bot SDK send it; a server that predates tags ignores it) |
+| `hello` | `world, name, skin, bid, proto, gen, resume, ver, bot?, tags?, mod?` | first message; `skin` is a character id (`milo`, `jj`, …; unknown ids fall back to Milo on the client); a `skin` over 32 bytes, not UTF-8 or with a control character is stored as `""` (Milo); `gen` is the client's generator version; `resume: true` on a reconnect; `ver` is the client build (`CLIENT_VERSION`), missing counts as 0; `bot: true` marks a bot connection (the game never sends this field); `tags: true` opts in to [geotags](#10-geotags) (the site and the bot SDK send it; a server that predates tags ignores it); `mod` names the mod a host joins as, sent only by a mod host with the mod token (§12) |
 | `pos` | `x, y, z, yaw, pitch` | at most 10 Hz, only while moving or turning |
 | `ping` |  | every 2 s when nothing else was sent; driven by `setInterval`, so a hidden tab stays alive |
 | `edit` | `cid, ops` | ≤ 2,000 ops (`MAX_OPS_PER_EDIT`); `cid` increases per connection; a batch may touch one cell more than once and is applied in order |
@@ -68,15 +69,19 @@ skins, the minimap, server internals, the running setup) see
 | `tag-set` | `rid, id?, type, key?, box, visible?, label?, data?, expectRev?` | create or replace a geotag (§10): bot clients that sent `hello.tags: true` only. An opted-in client that is not a bot gets `tag-ack` `denied`; a client that did not send `hello.tags: true` gets no answer at all. `rid` (> 0) is echoed in the `tag-ack` (a missing or non-positive `rid` is answered with `rid: 0`); without `id` a `key` the sender already has replaces that tag; a replace is total; `expectRev` fails with `stale` unless it equals the stored `rev`. An opted-in bot's request is always answered with a `tag-ack`, even when the body is malformed |
 | `tag-rm` | `rid, id` | remove the sender's own geotag (§10); answered with a `tag-ack`. A missing or non-positive `id` is `bad-msg` (the ack still echoes a positive `rid`); an id already gone is `no-such-tag` |
 | `vstate` | `on, ready, by?` | the sender's voice state: `ready` = voice is turned on in their game menu (they hear the others and take part in the mesh), `on` = they stream their microphone (the V key); `on` implies `ready` (the server enforces it); ignored from a bot |
+| `mod-up` | `mod, kind, data, by?` | a browser's report to the mod host (§12): `kind` is `state` (`{on, away, research[], fresh}`) or `craft` (`{recipe, kind}`). The server relays it to the host with `by` set. At most `MaxModUpBytes` (1 KiB); dropped, not closed, over the rate. Sent only for a mod the world switch enables |
+| `mod-set` | `mod, scope, key, value, rid` | the mod host only: a write to the mod storage (§12). `scope` `""` is the world scope. Answered with a `mod-ack` |
+| `mod-lose` | `rid, owner, cells, note?` | the mod host only: end the kingdom of `owner` because its treasure fell (§12). At most `MaxModLoseCells` (4,096) cells and 120 characters of `note`; one per owner per 5 s. Answered with a `mod-ack` |
+| `mod` | `mod, n, to?, ev` | the mod host only: the events of one tick (§12). At most `MaxModFrameBytes` (64 KiB) and `MaxModEvents` (512) events. `to` is one player; absent is everyone |
 
 ### Server → client
 
 | `t` | fields | notes |
 |---|---|---|
-| `welcome` | `you, world{uuid,name,seed,gen,height,mustMine}, spawn{mode,x,y,z,yaw,pitch,target?}, extras, players[{id,name,skin,x,y,z,yaw,pitch,hasPos,bot?,voice?,voiceReady?}], seq, catalogMax, tags{maxPerWorld,maxPerTagger,maxData,maxBytesWorld,maxBytesTagger}?, kingdoms[{owner,name,skin,x,y,z,box,created}], youKey` | then one binary snapshot frame as of `seq` (§5); blocks with ids above `catalogMax` are hidden from the inventory; `kingdoms` is every [kingdom](kingdoms.md) of the world, always an array (an old server sends none, and the client then gives no treasure block and shows no kingdom); `youKey` is the receiver's own name key, which a kingdom's `owner` matches; `spawn.target` is the near-spawn player's id (`near` mode only); a `players[]` entry with `hasPos: false` has meaningless `x`..`pitch` — it hasn't sent `pos` yet; `voice: true` marks a player streaming their microphone, `voiceReady: true` one with voice turned on; `tags` (the geotag limits, §10) is present only when the hello had `tags: true` and the server supports tags |
+| `welcome` | `you, world{uuid,name,seed,gen,height,mustMine}, spawn{mode,x,y,z,yaw,pitch,target?}, extras, players[{id,name,skin,x,y,z,yaw,pitch,hasPos,bot?,voice?,voiceReady?,key?}], seq, catalogMax, tags{maxPerWorld,maxPerTagger,maxData,maxBytesWorld,maxBytesTagger}?, kingdoms[{owner,name,skin,x,y,z,box,created}], youKey, mods, hosts` | then one binary snapshot frame as of `seq` (§5); blocks with ids above `catalogMax` are hidden from the inventory; `kingdoms` is every [kingdom](kingdoms.md) of the world, always an array (an old server sends none, and the client then gives no treasure block and shows no kingdom); `youKey` is the receiver's own name key, which a kingdom's `owner` matches; `spawn.target` is the near-spawn player's id (`near` mode only); a `players[]` entry with `hasPos: false` has meaningless `x`..`pitch` — it hasn't sent `pos` yet; `voice: true` marks a player streaming their microphone, `voiceReady: true` one with voice turned on; `tags` (the geotag limits, §10) is present only when the hello had `tags: true` and the server supports tags; `mods` lists the mods the world switch enables and `hosts` the ones with a host process seen in the last 15 s (§12): the Go server always sends both as arrays, an older server sends neither, and the client reads a missing one as `[]`; `players[].key` is the player's name key (absent from an older server) |
 | `edit` | `seq, by, cid?, ops` | server order; sent to everyone, author included; `cid` (present only for the author's own echo) lets a client suppress it per the echo rule |
 | `tick` | `poses` | `poses: [[id, x, y, z, yaw, pitch], …]`, one entry per player with a pose; every 100 ms while 2 or more players are online; excludes the recipient's own pose |
-| `join` | `id, name, skin, bot?` | a new player (a same-browser takeover sends none) |
+| `join` | `id, name, skin, bot?, key?` | a new player (a same-browser takeover sends none); `key` is the player's name key |
 | `left` | `id` |  the avatar disappears; no toast |
 | `fx` | `by?, kind, x, y, z, tier?, dur?, tool?, face?` | relayed to the others, not echoed; `by` is the sender's player id, set here; the server strips a `face` it doesn't recognise (and `tool` with it) |
 | `leaving` | `by?, secondsLeft` | relayed to the others, not echoed; `by` is the sender's player id |
@@ -91,6 +96,12 @@ skins, the minimap, server internals, the running setup) see
 | `deny` | `cid, cells` | to the sender only: the cells (`[[x,y,z], …]`) of the ops of its batch `cid` that a kingdom refused. The rest of the batch is applied and echoed as usual; a fully denied batch is not broadcast and does not move `seq`. Never closes the connection |
 | `ping` |  | every 2 s while fewer than 2 players are online |
 | `error` | `code, message, min?` | followed by a close with the same code; `min` (the server's minimum client build) is present only on the "outdated" refusal (§5, §6) |
+| `mod` | `mod, n, to?, ev` | the events of one host tick, relayed unread by the server (§12). `to` is one player; absent is everyone. A tick with no events sends nothing |
+| `mods` | `mods` | the mods the world switch enables now (§12); sent when the switch changes |
+| `mod-host` | `mod, up` | the host of `mod` came up or went down (§12) |
+| `mod-reset` | `mod` | drop everything drawn for `mod`: the host went away, restarted, or sent an over-size frame (§12) |
+| `mod-store` | `mod, scope, data` | to the host: the stored data of one scope (§12) |
+| `mod-ack` | `rid, ok, err?` | the reply to every `mod-set` and `mod-lose`: `ok`, or `ok: false` with `err` one of `no-owner`, `no-kingdom`, `outside`, `no-treasure`, `bedrock`, `too-many`, `rate`, `scope-full`, `too-big`, `bad-scope` (§12). A rejection never closes the connection |
 
 Player ids start at 1 (`FirstPlayerID`), so `by` is never confused with an absent field.
 
@@ -163,8 +174,9 @@ An **op** (in `edit`/`edit-out`, and each row of the snapshot) is `[x, y, z, id,
 | 4007 | `badToken` | wrong token | back to the world list |
 | 4008 | `badName` | the name failed the name rule | back to the name screen |
 | 4009 | `nameTaken` | the name is online from a **different** bid | name screen: "Someone called Noah is already playing. Pick another name." |
+| 4010 | `modOff` | the world's switch for that mod went off, or the mod is not in the world: sent to a **mod host**, never to a player (§12) | the host leaves the world and goes back to polling `GET /mod/worlds` |
 
-A close with a code that does not reconnect (4001, 4004–4009) clears the client's autojoin flag
+A close with a code that does not reconnect (4001, 4004–4010) clears the client's autojoin flag
 **before** it shows anything or reloads, so a fatal close can never loop — except the outdated
 build's guarded automatic reload above, which deliberately keeps it so the reload rejoins the same
 world.
@@ -181,7 +193,8 @@ world.
   client below the minimum gets the "outdated" `error` (with `min`) then a 4004 close — see the
   runbook in `server/README.md` for forcing an update. `CLIENT_VERSION` 2 (planet worlds): see
   `server/README.md`, *Planet worlds rollout*. `CLIENT_VERSION` 3 (kingdoms): a client that does not
-  know `deny` would drift, so the kingdoms rollout raises `MC_MIN_CLIENT` to 3.
+  know `deny` would drift, so the kingdoms rollout raises `MC_MIN_CLIENT` to 3. `CLIENT_VERSION` 4 (mods, §12): `MC_MIN_CLIENT`
+  stays 3. A world whose mod switch is on refuses a client below version 4 (the per-world gate `MinClientWithMods`), and a world with the switch off is unchanged.
 - **All wire changes are additive**: a new field is optional (or has a safe default when omitted,
   like `ver: 0`) so that `proto` never has to bump for it. `ver`, `bot` and `min` were all added
   this way.
@@ -213,9 +226,11 @@ compare. CORS follows the same allowed-origins list as the WebSocket (§1).
 |---|---|
 | `GET /health` | `ok`, no token |
 | `GET /ws?token=…` | the WebSocket, one per player |
-| `GET /worlds` | `[{uuid, name, mustMine, createdAt, online[{name, skin}]}]`, busiest first, then newest. **Bots are excluded from `online`** — a companion bot never shows in the "who's playing" list |
+| `GET /worlds` | `[{uuid, name, mustMine, createdAt, online[{name, skin}], mods}]`, busiest first, then newest. `mods` lists the mods the world switch enables (an array, empty when none; an older server omits it). **Bots are excluded from `online`** — a companion bot never shows in the "who's playing" list |
 | `POST /worlds {name, seed, mustMine, gen}` | the new world, in the same shape as one row of `GET /worlds` (this request body is not in `fields.json`: it's plain HTTP, checked by hand against `server/internal/net/http.go`'s `createReq`). `name` is trimmed and must be 1–40 characters; `gen` must be one `supportedGen` (the game sends `NEWEST_GEN_VERSION`, 4) |
 | `DELETE /worlds/{uuid}` | 204, or 409 while a **human** is online in it; offered only from Parents |
+| `GET /mod/worlds?mod=` | the mod host only (the mod token, §12): the worlds where `mod` is enabled, with their humans online. A poll counts as "host seen" for 15 s |
+| `PUT /worlds/{uuid}/mods` | the Parents switch for a world (§12): the body lists the mods the world enables. Needs the player token |
 | `GET /ice` | `{iceServers: [{urls, username?, credential?}]}` for [voice](voice.md): STUN only, plus Cloudflare Realtime TURN credentials (valid ≥ 12 h) when the server has `MC_TURN_KEY_ID` / `MC_TURN_KEY_TOKEN` |
 | — | a world with only bots online is not refused: its bots are kicked first with 4006 `unknownWorld`, then the world is stopped. The kick is submitted to the same per-world command inbox as the stop, and that inbox is FIFO, so the kick has already run — the bot/human counts already updated — by the time the stop runs |
 
@@ -288,3 +303,24 @@ accepted no-op; 1009 elsewhere creates your kingdom when you are a player who ow
 `kingdom-gone` frames go out in op order, before the batch's `edit`; the kept ops are sequenced and echoed as one
 batch; the denied cells go back to the sender in one `deny`. No message goes up: a kingdom is made by placing the
 block. Player rules and the rollout: [`kingdoms.md`](kingdoms.md).
+
+## 12. Mods (Treasure Siege in multiplayer)
+
+Additive (`proto` stays 1). A *mod* is rules code that runs in one Node process, the **mod host**, and not in the browsers. The host
+joins a world as a client with a second token, sends the events to draw, and the server relays them unread. The browsers only
+draw. The design is `docs/superpowers/specs/2026-10-10-siege-multiplayer-design.md`.
+
+**Mod roles.** The server has a second secret, `MC_MOD_TOKEN`. A hello with that token and `hello.mod` set joins as the
+mod host of that mod: it is not a player (it is not in `players`, `join`, `left` or `GET /worlds`), it may send `mod`,
+`mod-set` and `mod-lose`, and it receives `mod-up`, `mod-store` and the roster frames. A mod host that joins a world where the mod is
+off is closed with 4007 for a wrong token, 1008 for a bad hello, or 4010 `modOff` when the switch is off. A player never
+receives 4010.
+
+**Two switches.** The world switch (Parents panel, `PUT /worlds/{uuid}/mods`) lists the enabled mods in `welcome.mods` and
+in each `GET /worlds` row. The player switch is each player's own (`extras.mods.on`). A player with the switch off sees
+nothing of the mod.
+
+**Limits** (`server/internal/proto/mods.go`, `src/net/mod-wire.ts`): `MaxModFrameBytes` 64 KiB per `mod` frame, `MaxModUpBytes` 1 KiB,
+`MaxModEvents` 512, `MaxModScopeBytes` 96 KiB per (world, mod, scope), `MaxModScopes` 64 per (world, mod), `MaxModLoseCells`
+4,096, `MaxModNote` 120, `MaxModsPerWorld` 8. An over-size or over-rate `mod` frame closes the host with 1008 and sends
+`mod-reset` to the players.

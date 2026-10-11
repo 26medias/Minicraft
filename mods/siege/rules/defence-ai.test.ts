@@ -7,6 +7,7 @@ import type { ModsState } from '../../../src/mods/host-browser';
 import { BLOCK_BY_NAME } from '../../../src/data/blocks.data';
 import { variantId } from '../../../src/mods/variants';
 import type { BlockEdit, ModApi, PackDef } from '../../../src/mods/types';
+import { lintKidString } from '../../../src/ui/kid-strings';
 import { defenceDefs, type DefenceDef } from '../defences';
 import { mobDefs, type MobDef } from '../mobs';
 import { DEFAULT_TUNING, type Tuning } from '../tuning';
@@ -654,12 +655,8 @@ describe('death, drop and the merged toast', () => {
 	});
 
 	it('every toast the defences write passes the kid word rules (<= 12 words a sentence, no banned word)', () => {
-		const banned = ['ammo', 'mod', 'mods', 'damage', 'health', 'kill', 'die', 'dead', 'blood', 'gore'];
 		const texts = [...defenceDefs(DEFAULT_TUNING).map((d) => emptyText(d.label)), ...mobDefs(DEFAULT_TUNING).map((m) => dropText(m.drop.count, m.drop.label))];
-		for (const t of texts) {
-			for (const s of t.split(/[.!?]+/)) expect(s.split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(12);
-			for (const w of t.toLowerCase().split(/[^a-z]+/)) expect(banned).not.toContain(w);
-		}
+		for (const t of texts) expect(lintKidString(t), t).toEqual([]);
 		expect(emptyText('Berry Turret')).toBe('Berry Turret is empty. Dig it up and put it down again.');
 	});
 });

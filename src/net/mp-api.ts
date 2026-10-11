@@ -31,6 +31,18 @@ export class MpApi {
 		return (await res.json()) as MpWorldRow;
 	}
 
+	/**
+	 * The world switch (`PUT /worlds/{uuid}/mods`, spec C section 4.3): the mods the world runs are exactly `mods`. It uses the player token. The
+	 * answer is the world's row, and its `mods` is the state to show. A refusal or a network failure throws, so the caller can put the switch back.
+	 */
+	async setWorldMods(uuid: string, mods: string[], timeoutMs = 8000): Promise<MpWorldRow> {
+		const res = await this.call('PUT', `/worlds/${encodeURIComponent(uuid)}/mods`, { mods }, timeoutMs);
+		if (!res.ok) throw new Error(`PUT /worlds/${uuid}/mods: ${res.status}`);
+		const row: unknown = await res.json();
+		if (typeof row !== 'object' || row === null) throw new Error(`PUT /worlds/${uuid}/mods: not a row`);
+		return row as MpWorldRow;
+	}
+
 	/** ICE servers for voice (`GET /ice`): STUN, plus short-lived TURN credentials when the server has a key. */
 	async iceServers(timeoutMs = 4000): Promise<RTCIceServer[]> {
 		const res = await this.call('GET', '/ice', undefined, timeoutMs);

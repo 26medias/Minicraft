@@ -1,7 +1,11 @@
 /**
- * The live mobs of one siege (spec B 6 and 8). One place holds them: the mob AI adds, moves and removes, the defences read
- * and hurt. The engine only draws a pose (`api.mobs`); everything the rules know about a mob (hp, wave, gate) lives here.
+ * The live mobs of one world (spec B 6 and 8, spec C section 9). One place holds them: the mob AI adds, moves and removes, the defences read
+ * and hurt. The engine only draws a pose (`api.mobs`); everything the rules know about a mob (hp, wave, gate, owner) lives here.
  * Positions are the FEET of the mob, with a canonical x.
+ *
+ * Multiplayer: every mob has an owner (the roster id of the player whose treasure it walks to; solo: 0). The book itself is the WORLD view
+ * (the defences read it: a friend's defences shoot at every mob). A siege gets `book.view(owner)`: the same calls, limited to its own mobs,
+ * so its count, its win test and its "N left" never see a friend's wave. Only the cap of 20 live mobs reads the world total (`worldCount`).
  */
 import type { ModApi } from '../../../src/mods/types';
 import type { MobDef } from '../mobs';
@@ -17,26 +21,80 @@ export type Mob = {
 	wave: number;
 	/** The gate it came from. */
 	gate: number;
+	/** The roster id of its owner (solo: 0). */
+	owner: number;
 };
+
+/** The calls of a siege on its mobs. `MobBook` is the world view of it (every mob), `MobBook.view(owner)` the view of one owner. */
+export interface MobView {
+	/** Spawns a mob for this view's owner; null when the engine refuses (box cap, no renderer). */
+	add(def: MobDef, x: number, y: number, z: number, yaw: number, wave: number, gate: number): Mob | null;
+	get(id: number): Mob | undefined;
+	/** The live mobs of this view in the order they were added. Do not keep the array across ticks. */
+	all(): readonly Mob[];
+	/** The live mobs of this view. */
+	count(): number;
+	/** The live mobs of the whole world (the cap of 20 reads this). */
+	worldCount(): number;
+	move(mob: Mob, x: number, y: number, z: number, yaw: number): void;
+	hurt(id: number, amount: number): { mob: Mob; killed: boolean } | null;
+	remove(id: number, how: 'puff' | 'silent'): void;
+	/** Removes every mob of this view without a puff. */
+	clear(): void;
+}
 
 export type BookApi = Pick<ModApi, 'mobs' | 'canonX'>;
 
-export class MobBook {
+export class MobBook implements MobView {
 	private readonly byId = new Map<number, Mob>();
+	private readonly perOwner = new Map<number, number>();
 	private list: Mob[] = [];
 	private dirty = false;
+	/** Counts every add and remove, so a view knows when its list is old. */
+	private version = 0;
 
 	constructor(private readonly api: BookApi) {}
 
-	/** Spawns a mob; null when the engine refuses (box cap, no renderer). */
-	add(def: MobDef, x: number, y: number, z: number, yaw: number, wave: number, gate: number): Mob | null {
+	/**
+	 * Spawns a mob; null when the engine refuses (box cap, no renderer). `owner` is the roster id (solo: 0); `tint` (`#rrggbb`) is the
+	 * owner's colour, passed to the renderer as a hint (absent: the model's own colours).
+	 */
+	add(def: MobDef, x: number, y: number, z: number, yaw: number, wave: number, gate: number, owner = 0, tint?: string): Mob | null {
 		const cx = this.api.canonX(x);
-		const id = this.api.mobs.spawn(def.model, cx, y, z, { yaw });
+		const id = this.api.mobs.spawn(def.model, cx, y, z, tint === undefined ? { yaw } : { yaw, tint });
 		if (id < 0) return null;
-		const mob: Mob = { id, def, x: cx, y, z, yaw, hp: def.hp, wave, gate };
+		const mob: Mob = { id, def, x: cx, y, z, yaw, hp: def.hp, wave, gate, owner };
 		this.byId.set(id, mob);
+		this.perOwner.set(owner, (this.perOwner.get(owner) ?? 0) + 1);
 		this.dirty = true;
+		this.version++;
 		return mob;
+	}
+
+	/** The view of one owner: the same calls, limited to his mobs. `tint` is read at each spawn (his colour may be set after the view is made). */
+	view(owner: number, tint?: () => string | undefined): MobView {
+		let cache: Mob[] = [];
+		let cacheAt = -1;
+		return {
+			add: (def, x, y, z, yaw, wave, gate) => this.add(def, x, y, z, yaw, wave, gate, owner, tint?.()),
+			get: (id) => {
+				const m = this.byId.get(id);
+				return m !== undefined && m.owner === owner ? m : undefined;
+			},
+			all: () => {
+				if (cacheAt !== this.version) {
+					cache = this.all().filter((m) => m.owner === owner);
+					cacheAt = this.version;
+				}
+				return cache;
+			},
+			count: () => this.perOwner.get(owner) ?? 0,
+			worldCount: () => this.byId.size,
+			move: (mob, x, y, z, yaw) => this.move(mob, x, y, z, yaw),
+			hurt: (id, amount) => (this.byId.get(id)?.owner === owner ? this.hurt(id, amount) : null),
+			remove: (id, how) => { if (this.byId.get(id)?.owner === owner) this.remove(id, how); },
+			clear: () => { for (const m of [...this.all()]) if (m.owner === owner) this.remove(m.id, 'silent'); },
+		};
 	}
 
 	get(id: number): Mob | undefined {
@@ -53,6 +111,10 @@ export class MobBook {
 	}
 
 	count(): number {
+		return this.byId.size;
+	}
+
+	worldCount(): number {
 		return this.byId.size;
 	}
 
@@ -81,15 +143,21 @@ export class MobBook {
 	}
 
 	remove(id: number, how: 'puff' | 'silent'): void {
-		if (!this.byId.delete(id)) return;
+		const mob = this.byId.get(id);
+		if (mob === undefined) return;
+		this.byId.delete(id);
+		this.perOwner.set(mob.owner, (this.perOwner.get(mob.owner) ?? 1) - 1);
 		this.dirty = true;
+		this.version++;
 		this.api.mobs.remove(id, how);
 	}
 
-	/** Removes every mob without a puff (the wave is over, the pack is off). */
+	/** Removes every mob of the world without a puff (the pack is off). A siege clears only its own mobs, through its view. */
 	clear(): void {
 		this.byId.clear();
+		this.perOwner.clear();
 		this.dirty = true;
+		this.version++;
 		this.api.mobs.clear();
 	}
 }

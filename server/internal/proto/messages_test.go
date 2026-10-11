@@ -249,7 +249,7 @@ func TestOpsRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(back, msg) {
 		t.Fatalf("round-trip: %+v", back)
 	}
-	if err := ValidateOps(back.Ops, 256, CatalogMax); err != nil {
+	if err := ValidateOps(back.Ops, 256, LegalIDs(nil)); err != nil {
 		t.Fatal(err)
 	}
 }

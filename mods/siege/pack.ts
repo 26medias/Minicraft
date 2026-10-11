@@ -27,6 +27,8 @@ function buildPack() {
 		idRange: [1100, 1299],
 		ids,
 		usesTreasure: true,
+		// Roster-aware from C2b on; no server enables the pack before then (spec C C26).
+		multiplayer: true,
 		blocks: content.blocks,
 		derivedTextures: content.derivedTextures,
 		research: siegeResearch(),

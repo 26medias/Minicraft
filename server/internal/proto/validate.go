@@ -14,7 +14,9 @@ import (
 // ValidateOps checks a whole batch (spec §5). Any invalid op rejects the batch: the caller closes
 // with CloseResync, because the author's screen is already wrong (G1: silent drops left an
 // invisible divergence).
-func ValidateOps(ops []Op, height int, catalogMax int) error {
+//
+// legal says which block ids the world allows: LegalIDs(enabledMods). Negative ids are always refused here.
+func ValidateOps(ops []Op, height int, legal func(id int32) bool) error {
 	if len(ops) > MaxOpsPerEdit {
 		return fmt.Errorf("%d ops in one edit, max %d", len(ops), MaxOpsPerEdit)
 	}
@@ -25,8 +27,8 @@ func ValidateOps(ops []Op, height int, catalogMax int) error {
 			return fmt.Errorf("op %d: x,z (%d,%d) out of range", i, x, z)
 		case y < 0 || int(y) >= height:
 			return fmt.Errorf("op %d: y %d out of [0,%d)", i, y, height)
-		case id < 0 || int(id) > catalogMax:
-			return fmt.Errorf("op %d: id %d out of [0,%d]", i, id, catalogMax)
+		case id < 0 || !legal(id):
+			return fmt.Errorf("op %d: id %d is not a legal block id for this world", i, id)
 		case fluid < 0 || fluid > 0xFF:
 			return fmt.Errorf("op %d: fluid %d is not a byte", i, fluid)
 		case color != 0 && (color < 0x1000000 || color > 0x1FFFFFF):

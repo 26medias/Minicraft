@@ -26,7 +26,7 @@ func TestValidateOpsRejectsOutOfRange(t *testing.T) {
 	}
 	for name, op := range bad {
 		// The bad op sits in the middle: any invalid op rejects the whole batch.
-		if err := ValidateOps([]Op{good, op, good}, testHeight, CatalogMax); err == nil {
+		if err := ValidateOps([]Op{good, op, good}, testHeight, LegalIDs(nil)); err == nil {
 			t.Errorf("%s: batch accepted", name)
 		}
 	}
@@ -41,16 +41,39 @@ func TestValidateOpsAcceptsValidBatch(t *testing.T) {
 		{11, 64, 10, 1000, 0, 0x1FFF5E0},
 		{12, 64, 10, 1000, 0, 0x1000000},
 	}
-	if err := ValidateOps(ops, testHeight, CatalogMax); err != nil {
+	if err := ValidateOps(ops, testHeight, LegalIDs(nil)); err != nil {
 		t.Fatal(err)
 	}
 	// Height is per world, not a constant.
-	if err := ValidateOps([]Op{{0, 300, 0, 1, 0, 0}}, 384, CatalogMax); err != nil {
+	if err := ValidateOps([]Op{{0, 300, 0, 1, 0, 0}}, 384, LegalIDs(nil)); err != nil {
 		t.Fatal(err)
 	}
-	// catalogMax is a parameter, not the constant.
-	if err := ValidateOps([]Op{{0, 1, 0, 50, 0, 0}}, testHeight, 49); err == nil {
-		t.Fatal("id above the given catalogMax accepted")
+	// The legal-id predicate is a parameter, not the constant.
+	if err := ValidateOps([]Op{{0, 1, 0, 50, 0, 0}}, testHeight, func(id int32) bool { return id <= 49 }); err == nil {
+		t.Fatal("id the predicate refuses was accepted")
+	}
+}
+
+func TestValidateOpsLegal(t *testing.T) {
+	op := func(id int32) []Op { return []Op{{1, 2, 3, id, 0, 0}} }
+	none, siege := LegalIDs(nil), LegalIDs([]string{"siege"})
+	for _, c := range []struct {
+		name  string
+		legal func(int32) bool
+		id    int32
+		ok    bool
+	}{
+		{"core id, no pack", none, 1009, true},
+		{"pack id, pack not listed", none, 1100, false},
+		{"pack id, pack listed", siege, 1100, true},
+		{"top of the siege range", siege, 1299, true},
+		{"above the siege range", siege, 1300, false},
+		{"gap between the core and the first pack", siege, 1010, false},
+		{"unknown pack name lists nothing", LegalIDs([]string{"nope"}), 1100, false},
+	} {
+		if err := ValidateOps(op(c.id), 256, c.legal); (err == nil) != c.ok {
+			t.Errorf("%s: id %d: err = %v, want ok = %v", c.name, c.id, err, c.ok)
+		}
 	}
 }
 
@@ -59,10 +82,10 @@ func TestValidateOpsBatchSize(t *testing.T) {
 	for i := range ops {
 		ops[i] = Op{int32(i % 512), 1, int32(i / 512), 1, 0, 0}
 	}
-	if err := ValidateOps(ops, testHeight, CatalogMax); err != nil {
+	if err := ValidateOps(ops, testHeight, LegalIDs(nil)); err != nil {
 		t.Fatalf("%d ops rejected: %v", MaxOpsPerEdit, err)
 	}
-	if err := ValidateOps(append(ops, Op{0, 1, 0, 1, 0, 0}), testHeight, CatalogMax); err == nil {
+	if err := ValidateOps(append(ops, Op{0, 1, 0, 1, 0, 0}), testHeight, LegalIDs(nil)); err == nil {
 		t.Fatalf("%d ops accepted", MaxOpsPerEdit+1)
 	}
 }

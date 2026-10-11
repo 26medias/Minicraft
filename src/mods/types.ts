@@ -61,6 +61,8 @@ export type PackDef = {
 	/** name -> first id of the row (ids.json, append-only). The pack module imports its own ids.json and passes it here. */
 	ids: Readonly<Record<string, number>>;
 	usesTreasure?: boolean;
+	/** True when the rules are roster-aware: they run in the multiplayer mod host with a roster of players (spec C C26). `definePack` defaults it to false. */
+	multiplayer?: boolean;
 	blocks: readonly PackBlock[];
 	derivedTextures: Readonly<Record<string, DerivedTexture>>;   // tile name -> row (the DERIVED_TEXTURES row type)
 	research: readonly ResearchDef[];
@@ -119,7 +121,7 @@ export function definePack(def: PackInput): PackDef {
 	const blocks = def.blocks.map((b) => ({ ...b, craftedOnly: b.craftedOnly ?? true, itemOnly: b.itemOnly ?? false }));
 	for (const k of ['mobModels', 'projectiles', 'sounds'] as const) must(def[k] === undefined || Array.isArray(def[k]), n, `${k} must be an array`);
 	return deepFreeze({
-		...def, usesTreasure: def.usesTreasure ?? false, blocks, trackedBlocks: def.trackedBlocks ?? [],
+		...def, usesTreasure: def.usesTreasure ?? false, multiplayer: def.multiplayer ?? false, blocks, trackedBlocks: def.trackedBlocks ?? [],
 		mobModels: def.mobModels ?? [], projectiles: def.projectiles ?? [], sounds: def.sounds ?? [],
 	});
 }

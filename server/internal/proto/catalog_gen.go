@@ -7,3 +7,6 @@ const CatalogMax = 1009
 
 // TreasureID is the treasure_block row's id: the block whose placement makes a kingdom.
 const TreasureID = 1009
+
+// BedrockID is the bedrock row's id: a mod edit may never replace it.
+const BedrockID = 33

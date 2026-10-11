@@ -338,3 +338,23 @@ describe('checkPack: the Mod API v2 rows (spec B §4)', () => {
 		expect(r('x'.repeat(121))).toMatch(/learnedText must be 1 to 120 characters/);
 	});
 });
+
+describe('checkPack: multiplayer packs (spec C C26)', () => {
+	it('a multiplayer pack has at most 16 research rows with ids of at most 32 characters', () => {
+		const rows = (n: number, id = (i: number) => `r${i}`) => Array.from({ length: n }, (_, i) => ({ id: id(i), label: 'R', tier: 1, needs: [one('dirt', 1)] }));
+		const base = fixturePack({ multiplayer: true });
+		expect(checkPack({ ...base, research: rows(17) }, ctx, { dev: false }).join('\n')).toMatch(/at most 16 research rows/);
+		expect(checkPack({ ...base, research: rows(2, () => 'x'.repeat(33)) }, ctx, { dev: false }).join('\n')).toMatch(/ids of at most 32 characters/);
+		expect(checkPack({ ...base, research: rows(17), multiplayer: false }, ctx, { dev: false }).join('\n')).not.toMatch(/at most 16/);
+	});
+	it('the limits are exact: 16 rows and a 32 character id pass', () => {
+		const rows = (n: number, id = (i: number) => `r${i}`) => Array.from({ length: n }, (_, i) => ({ id: id(i), label: 'R', tier: 1, needs: [one('dirt', 1)] }));
+		const base = fixturePack({ multiplayer: true });
+		expect(checkPack({ ...base, research: rows(16) }, ctx, { dev: false }).join('\n')).not.toMatch(/at most 16/);
+		expect(checkPack({ ...base, research: rows(1, () => 'x'.repeat(32)) }, ctx, { dev: false }).join('\n')).not.toMatch(/at most 32/);
+	});
+	it('a pack is not multiplayer unless it says so, and the siege pack says so', () => {
+		expect(fixturePack().multiplayer).toBe(false);
+		expect(packByName('siege').multiplayer).toBe(true);
+	});
+});

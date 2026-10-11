@@ -35,6 +35,9 @@ export const DEV_RANGE = [65000, 65099] as const;
 /** The one pack the dev range belongs to (mods/_test). Every other compiled pack, pending ones too, is checked as a shipped pack. */
 export const TEST_PACK_NAME = 'probe';
 export const RESEARCH_ID_MAX = 64;
+/** A multiplayer pack: its research rows travel in `mod-up` frames of at most 1 KiB (spec C C26), so rows and id length are capped. */
+export const MP_RESEARCH_ROWS_MAX = 16;
+export const MP_RESEARCH_ID_MAX = 32;
 /** Drawn boxes in total (the renderer refuses past it, spec B ruling B8) and the mob and gate counts the check budgets for. */
 export const MOB_BOX_CAP = 260;
 export const MOB_LIVE_MAX = 20;
@@ -227,6 +230,10 @@ export function checkPack(def: PackDef, ctx: CheckContext, opts: { dev: boolean;
 		ids.add(id);
 	};
 	const researchIds = new Set(def.research.map((r) => r.id));
+	if (def.multiplayer) {
+		if (def.research.length > MP_RESEARCH_ROWS_MAX) bad(`a multiplayer pack has at most ${MP_RESEARCH_ROWS_MAX} research rows (it has ${def.research.length})`);
+		for (const r of def.research) if (r.id.length > MP_RESEARCH_ID_MAX) bad(`a multiplayer pack has research ids of at most ${MP_RESEARCH_ID_MAX} characters (${r.id.slice(0, 12)}... has ${r.id.length})`);
+	}
 	const inputOk = (name: string) => ownNames.has(name) || ctx.isCounted(name);
 	for (const r of def.research) {
 		claim(r.id);

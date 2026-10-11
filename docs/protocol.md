@@ -140,7 +140,7 @@ An **op** (in `edit`/`edit-out`, and each row of the snapshot) is `[x, y, z, id,
 ## 5. Validation and close codes
 
 - **`ValidateOps`** (`server/internal/proto/validate.go`), for every op in a batch: `0 ≤ x, z <
-  512` (`WorldSize`), `0 ≤ y < height`, `0 ≤ id ≤ catalogMax`, `0 ≤ fluid ≤ 0xFF`, and `color` is
+  512` (`WorldSize`), `0 ≤ y < height`, `id ≥ 0` and legal (`id ≤ catalogMax`, or inside the id range of a pack the world enables: `LegalIDs`, §12), `0 ≤ fluid ≤ 0xFF`, and `color` is
   `0` or in `[0x1000000, 0x1FFFFFF]`. **Any invalid op rejects the whole batch** with 4003: the
   author's screen is already wrong, so a silent drop would leave a divergence nobody sees.
   Coordinates are canonical: on a wrap world (gen ≥ 3) the client wraps x into `0 … 511` before
@@ -319,6 +319,11 @@ receives 4010.
 **Two switches.** The world switch (Parents panel, `PUT /worlds/{uuid}/mods`) lists the enabled mods in `welcome.mods` and
 in each `GET /worlds` row. The player switch is each player's own (`extras.mods.on`). A player with the switch off sees
 nothing of the mod.
+
+**Pack ids.** A pack that runs in a mod host has `multiplayer: true` in its `PackDef`; `scripts/gen-server-catalog.ts` writes its id
+range to `server/internal/proto/mods_gen.go` (`ModPacks`) and the bedrock id to `catalog_gen.go` (`BedrockID`), and `--check` fails
+when either file is stale. `LegalIDs(enabled)` accepts a pack id only while the world lists that pack: an id above `catalogMax` in no
+listed pack's range is refused, so the whole batch is rejected with 4003.
 
 **Limits** (`server/internal/proto/mods.go`, `src/net/mod-wire.ts`): `MaxModFrameBytes` 64 KiB per `mod` frame, `MaxModUpBytes` 1 KiB,
 `MaxModEvents` 512, `MaxModScopeBytes` 96 KiB per (world, mod, scope), `MaxModScopes` 64 per (world, mod), `MaxModLoseCells`

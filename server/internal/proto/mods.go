@@ -135,3 +135,30 @@ const (
 	ModReserve  = 2 * time.Minute  // the old box of a fallen treasure stays reserved
 	HostSeenFor = 15 * time.Second // a host process is "seen" this long after a poll or a connection
 )
+
+// KnownPackOf returns the shipped multiplayer pack whose id range [Lo, Hi] holds id (mods_gen.go).
+func KnownPackOf(id int32) (ModPack, bool) {
+	for _, p := range ModPacks {
+		if id >= p.Lo && id <= p.Hi {
+			return p, true
+		}
+	}
+	return ModPack{}, false
+}
+
+// LegalIDs returns the block-id predicate of a world whose enabled mods are the given names: an id is legal when it is a core
+// id (at most CatalogMax) or lies in the range of an enabled known pack. A name that is not a known pack lists nothing. An id
+// in the gap between the core and the first pack, or between two packs, is never legal (ValidateOps then rejects the batch).
+func LegalIDs(enabled []string) func(id int32) bool {
+	on := make(map[string]bool, len(enabled))
+	for _, n := range enabled {
+		on[n] = true
+	}
+	return func(id int32) bool {
+		if id <= CatalogMax {
+			return true
+		}
+		p, ok := KnownPackOf(id)
+		return ok && on[p.Name]
+	}
+}

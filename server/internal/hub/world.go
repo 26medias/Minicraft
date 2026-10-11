@@ -698,7 +698,7 @@ func (w *World) edit(c CmdEdit) {
 	if p == nil {
 		return
 	}
-	if err := proto.ValidateOps(c.Ops, w.row.Height, proto.CatalogMax); err != nil {
+	if err := proto.ValidateOps(c.Ops, w.row.Height, proto.LegalIDs(nil)); err != nil {
 		// The author's screen is already wrong; it reconnects and resyncs (spec §5).
 		w.drop(p, proto.CloseResync, "resync")
 		return

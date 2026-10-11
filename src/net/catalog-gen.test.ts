@@ -1,6 +1,6 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BASE_BLOCKS } from '../data/blocks.base.data';
@@ -84,6 +84,9 @@ describe('gen-server-catalog --check (subprocess)', () => {
 		copyFileSync('scripts/gen-server-catalog.ts', join(dir, 'scripts/gen-server-catalog.ts'));
 		for (const f of ['blocks.base.data.ts', 'blocks.catalog.data.ts', 'blocks.extra.data.ts']) copyFileSync(`src/data/${f}`, join(dir, 'src/data', f));
 		cpSync('server/internal/proto', join(dir, 'server/internal/proto'), { recursive: true });
+		// The script also reads the shipped packs (mods_gen.go, C0a.3): link the pack code, which this test does not change.
+		symlinkSync(resolve('src/mods'), join(dir, 'src/mods'));
+		symlinkSync(resolve('mods'), join(dir, 'mods'));
 		const extra = join(dir, 'src/data/blocks.extra.data.ts');
 		const rogue = `{ id: 65000, name: 'rogue_pack_block', label: 'Rogue', solid: true, transparent: false, translucent: false, group: 'basics', hardness: 1, lightLevel: 0, lightFilter: 15, liquid: 'none', textures: null },\n\t`;
 		writeFileSync(extra, readFileSync(extra, 'utf8').replace('export const EXTRA_BLOCKS: BlockDef[] = [\n\t', `export const EXTRA_BLOCKS: BlockDef[] = [\n\t${rogue}`));

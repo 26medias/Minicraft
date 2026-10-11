@@ -1,7 +1,7 @@
 // Mod system S6.5 (spec §7.5, §7.6): the fake host runs the shared API suite, and keeps its own promises.
 import { describe, it, expect } from 'vitest';
 import { createFakeHost, type FakeHost } from './host-fake';
-import { runApiSuite, SUITE_V2_ROWS, type RigOpts, type SuiteRig } from './api-suite';
+import { runApiSuite, runRosterSuite, SUITE_V2_ROWS, type MultiRig, type RigOpts, type SuiteCap, type SuiteRig } from './api-suite';
 import { ACTIVE_PACKS, packByName, packRecipes } from './registry';
 import { applyCraft } from '../game/craft-apply';
 import { RECIPES } from '../data/recipes.data';
@@ -23,6 +23,7 @@ export function fakeRig(opts: RigOpts = {}): SuiteRig & { fake: FakeHost } {
 	if (!opts.wraps) fake.loadFlat(16, 16);
 	return {
 		fake,
+		caps: ALL_CAPS,
 		host: fake,
 		core: fake.core,
 		api: () => api!,
@@ -51,7 +52,50 @@ export function fakeRig(opts: RigOpts = {}): SuiteRig & { fake: FakeHost } {
 	};
 }
 
-runApiSuite('fake host', fakeRig);
+/** The fake host holds every capability of the suite: it skips no case. */
+const ALL_CAPS: ReadonlySet<SuiteCap> = new Set<SuiteCap>(['inventory', 'aim', 'hotbar', 'soloTreasure', 'guard', 'playerMove']);
+
+runApiSuite('fake host', fakeRig, { expectSkipped: 0 });
+
+// The skipping machinery itself: a rig without `aim` and `guard` skips exactly the cases tagged with them (1 + 2), and the suite counts them.
+runApiSuite('fake host without aim and guard', (o) => ({ ...fakeRig(o), caps: new Set<SuiteCap>(['inventory', 'hotbar', 'soloTreasure', 'playerMove']) }), { expectSkipped: 3 });
+
+/** The fake MULTI host over the probe pack, on a planet world (the seam cases need it); the pack starts on. */
+export function fakeMultiRig(): MultiRig {
+	const hooks: ModInstance = {};
+	let api: ModApi | undefined, onInit: ((a: ModApi) => void) | null = null;
+	const instance: ModInstance = {
+		tick: (d) => hooks.tick?.(d), onJoin: (p) => hooks.onJoin?.(p), onLeave: (p, why) => hooks.onLeave?.(p, why), dispose: () => hooks.dispose?.(),
+	};
+	const pack: PackDef = { ...probe, ...SUITE_V2_ROWS, rules: () => ({ init: (a) => { api = a; onInit?.(a); return instance; } }) };
+	const fake = createFakeHost({ packs: [pack], active: ['probe'], multi: true, wraps: true, seed: 3 });
+	return {
+		host: fake,
+		core: fake.core,
+		api: () => api!,
+		hooks,
+		onInit: (fn) => { onInit = fn; },
+		setPackOn: (on) => fake.setPackEnabled('probe', on),
+		addPlayer: (o) => fake.addPlayer(o),
+		removePlayer: (id, why) => fake.removePlayer(id, why),
+		setAway: (id, away) => fake.setAway(id, away),
+		movePlayer: (id, x, y, z) => fake.movePlayer(id, x, y, z),
+		setCount: (id, item, n) => fake.setCount(id, item, n),
+		setResearch: (id, ids) => fake.setResearch(id, ids),
+		refuseScope: (scope) => fake.refuseScope(scope),
+		hudOf: (id) => fake.hudOf(id),
+		toastsOf: (id) => fake.toastsOf(id),
+		givenTo: (id) => fake.givenTo(id),
+		soundsFor: (id) => fake.soundsFor(id),
+		loadChunk: (cx, cz) => fake.loadFlat(cx, cz),
+		edit: (x, y, z, id, kind) => fake.edit(x, y, z, id, kind),
+		placeTreasure: (x, y, z, playerId) => fake.placeTreasure(x, y, z, playerId),
+		rec: fake.rec,
+		log: fake.log,
+	};
+}
+
+runRosterSuite('fake host', fakeMultiRig);
 
 describe('fake host: its own promises', () => {
 	it('loseTreasure writes nothing when the treasure\'s own chunk is not loaded (the loop\'s rule)', () => {

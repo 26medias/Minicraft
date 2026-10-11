@@ -3,7 +3,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { makeLoop } from '../game/test-loop';
 import { createBrowserHost, createHostFor, ModsStore, type HostDeps } from './host-browser';
-import { runApiSuite, SUITE_V2_ROWS, type RigOpts, type SuiteRig } from './api-suite';
+import { runApiSuite, SUITE_V2_ROWS, type RigOpts, type SuiteCap, type SuiteRig } from './api-suite';
 import { createPortRecorder } from './port-recorder';
 import { ACTIVE_PACKS, activePackNames } from './registry';
 import { probeCalls, resetProbeCalls } from '../../mods/_test/rules';
@@ -102,6 +102,7 @@ export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
 	deps.loseTreasure = (_id, cells, note) => solo.lose(cells, note);
 	const rig: SuiteRig & { h: Harness; deps: HostDeps; clock: { ms: number }; mods: ModsStore } = {
 		h, deps, clock, mods,
+		caps: new Set<SuiteCap>(['inventory', 'aim', 'hotbar', 'soloTreasure', 'guard', 'playerMove']),
 		host, core: host,
 		api: () => api!,
 		height: h.world.height,
@@ -135,7 +136,7 @@ export function browserRig(opts: RigOpts = {}, extra: { pack?: PackDef } = {}) {
 	return rig;
 }
 
-runApiSuite('browser host', browserRig);
+runApiSuite('browser host', browserRig, { expectSkipped: 0 });
 
 describe('browser host: the GameLoop wiring (S6.3)', () => {
 	function wired(on = true) {

@@ -33,6 +33,27 @@ function rig(opts: { wraps?: boolean; boxCap?: number; over?: Partial<PackDef> }
 	return { fake, api: () => api!, pack };
 }
 
+describe('Mod API v3: players() adds the away flag from the port', () => {
+	it('a player the port says is away shows away: true; the others have no `away` key', () => {
+		const port: ApiPort = {
+			height: 64, canonX: (x) => x, dx: (a, b) => b - a, read: () => 0, isLoaded: () => true, surfaceY: () => 5,
+			setCell: () => true, setCells: () => 0, aim: () => null, me: () => ({ id: 0, key: '', name: 'host', x: 0, y: 0, z: 0 }),
+			players: () => [{ id: 1, key: 'a', name: 'A', x: 0, y: 0, z: 0 }, { id: 2, key: 'b', name: 'B', x: 0, y: 0, z: 0 }],
+			count: () => 0, research: () => new Set(), give: () => true, away: (id) => id === 2, zones: () => [], treasure: () => null, loseTreasure: () => false,
+		};
+		const api = createModApi(port, {
+			pack: fixturePack(), isPackOn: () => true, tracked: () => [], now: () => 0, random: () => 0.5,
+			hud: { line: () => undefined, bar: () => undefined, toast: () => undefined },
+			storage: { get: () => undefined, set: () => true, keys: () => [], bytes: () => 0 },
+			playerStorage: () => ({ get: () => undefined, set: () => true, keys: () => [], bytes: () => 0 }),
+		});
+		const ps = api.players();
+		expect(ps[0]).not.toHaveProperty('away');
+		expect(ps[1].away).toBe(true);
+		expect(api.me().name).toBe('fix');                       // the host itself (key ''): named after the pack
+	});
+});
+
 describe('Mod API v3 hints: mobs.spawn tint and sound.play to', () => {
 	it('a good tint is kept on the call and on the live mob; a bad tint is dropped and the mob still spawns', () => {
 		const { fake, api } = rig();

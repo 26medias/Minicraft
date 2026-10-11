@@ -13,10 +13,10 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { BLOCK_BY_NAME } from '../data/blocks.data';
-import type { ModApi, ModInstance, ModPlayer, BlockEdit, EditKind, MobModelDef, PackDef } from './types';
+import type { ModApi, ModInstance, ModPlayer, BlockEdit, EditKind, LeaveWhy, MobModelDef, PackDef } from './types';
 import type { ModHost } from './host-browser';
 import type { HostCore } from './host-core';
-import type { PortRecorder } from './port-recorder';
+import type { HudRowState, PortRecorder, SoundCall } from './port-recorder';
 
 // The Mod API v2 rows every suite pack carries (the rigs add them to the probe pack): two models of 4 and 1 boxes, a look and a sound.
 const SUITE_ZED: MobModelDef = {
@@ -47,7 +47,20 @@ export type RigOpts = {
 	boxCap?: number;
 };
 
+/**
+ * What a host's rig can do for the suite. A case that needs a capability the rig lacks is SKIPPED and counted (never silently): the
+ * fake host and the browser host hold all of them; the Node host (no inventory, no aim, no solo treasure, no edit guard) skips the rest.
+ * - `inventory`: `setCount` / `setResearch` change what the player holds and has learned.
+ * - `aim`: `setAim`. `hotbar`: `setHotbar` / `hotbar()`. `soloTreasure`: `placeTreasure` / `staleTreasure` / `treasureToasts` (the solo engine's treasure).
+ * - `guard`: `world.editGuard`. `playerMove`: `movePlayer` moves the one local player.
+ */
+export type SuiteCap = 'inventory' | 'aim' | 'hotbar' | 'soloTreasure' | 'guard' | 'playerMove';
+
+const ALL_SUITE_CAPS: readonly SuiteCap[] = ['inventory', 'aim', 'hotbar', 'soloTreasure', 'guard', 'playerMove'];
+
 export interface SuiteRig {
+	/** Which engine-side moves this rig supports (see `SuiteCap`). */
+	readonly caps: ReadonlySet<SuiteCap>;
 	readonly host: ModHost;
 	readonly core: HostCore;
 	/** The API the pack received at its latest init. */
@@ -108,8 +121,27 @@ const SHOOTER = id('probe_shooter'), MINE = id('probe_mine');
 const AIR = 0;
 const FAR = { x: 264, z: 264 };
 
-export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig): void {
+/**
+ * `opts.expectSkipped`: how many cases this host is expected to skip for lack of a capability. When given, one test asserts the count, so a
+ * host that loses a capability (or a case that gains a tag) is a red test, not a silent hole. The fake and the browser host pass 0.
+ */
+export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig, opts: { expectSkipped?: number } = {}): void {
 	afterEach(() => vi.restoreAllMocks());
+	const have = makeRig().caps;
+	const skipped: string[] = [];
+	/** A case that needs capabilities: it runs when the rig has them all, else it is skipped and listed. */
+	const needs = (caps: readonly SuiteCap[], name: string, fn: () => void): void => {
+		if (caps.every((c) => have.has(c))) it(name, fn);
+		else { skipped.push(name); it.skip(name, fn); }
+	};
+	if (opts.expectSkipped !== undefined) {
+		describe(`${label}: capabilities`, () => {
+			it(`skips exactly ${opts.expectSkipped} case(s), all declared`, () => {
+				const lacking = ALL_SUITE_CAPS.filter((c) => !have.has(c));
+				expect(skipped, `skipped cases; the rig lacks: ${lacking.join(', ') || 'nothing'}`).toHaveLength(opts.expectSkipped!);
+			});
+		});
+	}
 	const frames = (rig: SuiteRig, n: number, dt = 0.1) => { for (let i = 0; i < n; i++) rig.host.step(dt); };
 	/** Collects the edits and tracked events the pack hears. */
 	const listen = (rig: SuiteRig) => {
@@ -233,7 +265,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.get(FAR.x, 23, FAR.z)).toBe(TREASURE);
 		});
 
-		it('refuses when the editGuard says no', () => {
+		needs(['guard'], 'refuses when the editGuard says no', () => {
 			const rig = makeRig(), api = rig.api();
 			rig.guard((x) => x !== FAR.x);
 			expect(api.setBlock(FAR.x, 22, FAR.z, STONE)).toBe(false);
@@ -276,7 +308,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 	});
 
 	describe(`${label}: items, players, treasure`, () => {
-		it('me() is the one player (id 0, key = name); players() lists him; onJoin ran once with him', () => {
+		needs(['playerMove'], 'me() is the one player (id 0, key = name); players() lists him; onJoin ran once with him', () => {
 			const rig = makeRig({ on: false });
 			const joined: ModPlayer[] = [];
 			rig.hooks.onJoin = (p) => { joined.push(p); };
@@ -291,7 +323,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(joined).toHaveLength(1);
 		});
 
-		it('count maps a variant name to its item; unknown names and other players read 0', () => {
+		needs(['inventory'], 'count maps a variant name to its item; unknown names and other players read 0', () => {
 			const rig = makeRig(), api = rig.api();
 			rig.setCount('probe_shooter', 3);
 			expect(api.count(0, 'probe_shooter')).toBe(3);
@@ -301,7 +333,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(api.count(1, 'probe_shooter')).toBe(0);
 		});
 
-		it('aim, researchLevel and hasResearch', () => {
+		needs(['inventory', 'aim'], 'aim, researchLevel and hasResearch', () => {
 			const rig = makeRig(), api = rig.api();
 			expect(api.aim(0)).toBeNull();
 			rig.setAim({ x: FAR.x, y: 19, z: FAR.z });
@@ -335,7 +367,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.out.given).toEqual([{ item: 'probe_ingredient', count: 5, hotbar: false }]);
 		});
 
-		it('give refuses: unknown name, air, counts that are not positive integers, another player, the treasure (always), a pack that is off', () => {
+		needs(['inventory', 'soloTreasure'], 'give refuses: unknown name, air, counts that are not positive integers, another player, the treasure (always), a pack that is off', () => {
 			const rig = makeRig(), api = rig.api();
 			expect(api.give(0, 'no_such', 1)).toBe(false);
 			expect(api.give(0, 'air', 1)).toBe(false);
@@ -358,7 +390,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.out.given).toEqual([{ item: 'dirt', count: 1, hotbar: false }]);
 		});
 
-		it('give with hotbar: the first EMPTY slot, never an occupied one; a full bar keeps the inventory count only', () => {
+		needs(['hotbar'], 'give with hotbar: the first EMPTY slot, never an occupied one; a full bar keeps the inventory count only', () => {
 			const rig = makeRig(), api = rig.api();
 			const DIRT = id('dirt'), SAND = id('sand');
 			rig.setHotbar([STONE, STONE, DIRT, 0, 0, 0, 0, 0, 0], 1);
@@ -384,7 +416,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 		/** n cells in the loaded chunk, 256 per layer from y 2 up (the treasure sits at y 22, and is not among them). */
 		const cellsOf = (n: number) => Array.from({ length: n }, (_, i) => ({ x: 256 + (i & 15), y: 2 + (i >> 8), z: 256 + ((i >> 4) & 15) }));
 
-		it('treasure() is null until the player places one, then its cell; another player reads null', () => {
+		needs(['soloTreasure'], 'treasure() is null until the player places one, then its cell; another player reads null', () => {
 			const rig = makeRig(), api = rig.api();
 			expect(api.treasure(0)).toBeNull();
 			rig.placeTreasure(T.x, T.y, T.z);
@@ -393,14 +425,14 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.get(T.x, T.y, T.z)).toBe(TREASURE);
 		});
 
-		it('treasure() hands out a copy', () => {
+		needs(['soloTreasure'], 'treasure() hands out a copy', () => {
 			const rig = makeRig(), api = rig.api();
 			rig.placeTreasure(T.x, T.y, T.z);
 			(api.treasure(0) as { x: number }).x = 0;
 			expect(api.treasure(0)).toEqual(T);
 		});
 
-		it('a mod write onto the treasure cell stays refused, old id or new (A11): setBlock and setBlocks', () => {
+		needs(['soloTreasure'], 'a mod write onto the treasure cell stays refused, old id or new (A11): setBlock and setBlocks', () => {
 			const rig = makeRig(), api = rig.api();
 			rig.placeTreasure(T.x, T.y, T.z);
 			expect(api.setBlock(T.x, T.y, T.z, AIR)).toBe(false);
@@ -411,7 +443,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(api.treasure(0)).toEqual(T);
 		});
 
-		it('loseTreasure writes ONLY the given cells to air, returns the block to the player, and treasure() is null', () => {
+		needs(['soloTreasure'], 'loseTreasure writes ONLY the given cells to air, returns the block to the player, and treasure() is null', () => {
 			const rig = makeRig(), api = rig.api();
 			rig.placeTreasure(T.x, T.y, T.z);
 			const side = { x: T.x + 1, y: T.y, z: T.z }, below = { x: T.x, y: T.y - 1, z: T.z }, other = { x: T.x - 1, y: T.y, z: T.z }, above = { x: T.x, y: T.y + 1, z: T.z };
@@ -430,7 +462,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.out.dirty).toBeGreaterThan(0);
 		});
 
-		it('loseTreasure is false, and writes nothing, when the treasure is not among the cells, nothing is placed, or the player is not 0', () => {
+		needs(['soloTreasure'], 'loseTreasure is false, and writes nothing, when the treasure is not among the cells, nothing is placed, or the player is not 0', () => {
 			const rig = makeRig(), api = rig.api();
 			const side = { x: T.x + 1, y: T.y, z: T.z };
 			fill(rig, [side]);
@@ -446,7 +478,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.treasureToasts()).toEqual([]);
 		});
 
-		it('loseTreasure accepts 4096 cells (more than the 2048 of a tick) and refuses 4097 without writing', () => {
+		needs(['soloTreasure'], 'loseTreasure accepts 4096 cells (more than the 2048 of a tick) and refuses 4097 without writing', () => {
 			const rig = makeRig(), api = rig.api();
 			rig.placeTreasure(T.x, T.y, T.z);
 			const big = cellsOf(4096);
@@ -459,7 +491,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.get(big[4095].x, big[4095].y, big[4095].z)).toBe(STONE);
 		});
 
-		it('loseTreasure keeps the other write refusals: bedrock, an unloaded chunk, the edit guard, a malformed cell', () => {
+		needs(['soloTreasure', 'guard'], 'loseTreasure keeps the other write refusals: bedrock, an unloaded chunk, the edit guard, a malformed cell', () => {
 			const rig = makeRig(), api = rig.api();
 			rig.placeTreasure(T.x, T.y, T.z);
 			const guarded = { x: T.x + 2, y: T.y, z: T.z };
@@ -474,7 +506,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.chunks()).toBe(before);
 		});
 
-		it('loseTreasure with a STALE treasure (the cell no longer holds it) writes nothing, forgets the treasure and returns false', () => {
+		needs(['soloTreasure'], 'loseTreasure with a STALE treasure (the cell no longer holds it) writes nothing, forgets the treasure and returns false', () => {
 			const rig = makeRig(), api = rig.api();
 			const DIRT = id('dirt');
 			const side = { x: T.x + 1, y: T.y, z: T.z };
@@ -491,7 +523,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(api.loseTreasure(0, [T])).toBe(false);
 		});
 
-		it('a lost treasure can be placed again: treasure() follows', () => {
+		needs(['soloTreasure'], 'a lost treasure can be placed again: treasure() follows', () => {
 			const rig = makeRig(), api = rig.api();
 			rig.placeTreasure(T.x, T.y, T.z);
 			expect(api.loseTreasure(0, [T])).toBe(true);
@@ -1117,7 +1149,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.rec.hud.has('probe:wave')).toBe(false);
 		});
 
-		it('loseTreasure with a note: the engine\'s one toast ends with the note (the whole toast is cut at 120 characters); no note, no extra text', () => {
+		needs(['soloTreasure'], 'loseTreasure with a note: the engine\'s one toast ends with the note (the whole toast is cut at 120 characters); no note, no extra text', () => {
 			const rig = makeRig(), api = rig.api();
 			const cell = { x: 264, y: 22, z: 264 };
 			rig.placeTreasure(cell.x, cell.y, cell.z);
@@ -1195,6 +1227,269 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			rig.log.length = 0;
 			rig.host.setPackEnabled('probe', false);
 			expect(rig.log).toEqual(['hud.clearRows:probe', 'hud.setLine:probe:null', 'hud.setBar:probe:null']);
+		});
+	});
+}
+
+// ---- the roster suite (Mod API v3, spec C section 6) ----------------------------------------------------------------------------------------
+
+/**
+ * A multiplayer host with ONE pack ("probe", the suite rows), a planet world (256 high, wraps east-west, nothing loaded), and the pack ON.
+ * Players have roster ids from 1; id 0 is the host itself. The fake multi host builds one in host-fake.test.ts; the Node host (C2a.4) builds
+ * another, so the same cases run on both.
+ */
+export interface MultiRig {
+	readonly host: ModHost;
+	readonly core: HostCore;
+	/** The API the pack received at its latest init. */
+	api(): ModApi;
+	/** The pack's hooks (`onJoin`, `onLeave`, `dispose`, `tick`...): assign any of them. */
+	readonly hooks: ModInstance;
+	/** Runs inside the pack's `init` with the API, at every init from now on (null: nothing). */
+	onInit(fn: ((api: ModApi) => void) | null): void;
+	/** Switches the pack on or off, the way the Parents / player switch does (`host.setPackEnabled('probe', on)`). */
+	setPackOn(on: boolean): void;
+	addPlayer(o: { name: string; key?: string; x?: number; y?: number; z?: number }): number;
+	removePlayer(id: number, why?: LeaveWhy): void;
+	setAway(id: number, away: boolean): void;
+	movePlayer(id: number, x: number, y: number, z: number): void;
+	setCount(id: number, item: string, n: number): void;
+	setResearch(id: number, ids: string[]): void;
+	/** The server refuses writes of this storage scope (a player key) from now on. */
+	refuseScope(scope: string): void;
+	/** What each player's HUD shows now (rows keyed `probe:<row>`). */
+	hudOf(id: number): Map<string, HudRowState>;
+	toastsOf(id: number): { text: string; merge?: string }[];
+	givenTo(id: number): { item: string; count: number; hotbar: boolean }[];
+	/** The sounds that player hears: the ones sent to him and the ones sent to everybody. */
+	soundsFor(id: number): SoundCall[];
+	loadChunk(cx: number, cz: number): void;
+	edit(x: number, y: number, z: number, id: number, kind: EditKind | null): void;
+	/** The player puts his treasure down: the block is written and his kingdom exists. */
+	placeTreasure(x: number, y: number, z: number, playerId: number): void;
+	readonly rec: PortRecorder['rec'];
+	/** The ordered calls a stopping pack makes (port-recorder.ts); a test may add its own entries. */
+	readonly log: string[];
+}
+
+export function runRosterSuite(label: string, makeRig: () => MultiRig): void {
+	afterEach(() => vi.restoreAllMocks());
+	const T = { x: 506, y: 22, z: 260 };   // 6 blocks from the east edge of a 512 world: its kingdom box crosses the seam
+	const two = () => {
+		const rig = makeRig();
+		return { rig, a: rig.addPlayer({ name: 'Noah' }), b: rig.addPlayer({ name: 'Ben' }) };
+	};
+
+	describe(`${label}: roster`, () => {
+		it('players() lists the roster in join order, each with a distinct palette colour; me() is the host itself; bots and unknown ids are not there', () => {
+			const { rig, a, b } = two();
+			const ps = rig.api().players();
+			expect(ps.map((p) => p.id)).toEqual([a, b]);
+			expect(ps.map((p) => p.name)).toEqual(['Noah', 'Ben']);
+			expect(ps.map((p) => p.key)).toEqual(['noah', 'ben']);
+			expect(ps.map((p) => p.color)).toEqual(['#ff8a00', '#3a5bff']);
+			expect(rig.api().me()).toMatchObject({ id: 0, key: '' });
+			expect(ps.map((p) => p.id)).not.toContain(0);
+		});
+
+		it('a position is canonical; movePlayer moves one player only', () => {
+			const { rig, a, b } = two();
+			rig.movePlayer(a, 515.5, 21, 270.5);
+			const ps = rig.api().players();
+			expect(ps.find((p) => p.id === a)).toMatchObject({ x: 3.5, y: 21, z: 270.5 });
+			expect(ps.find((p) => p.id === b)?.x).not.toBe(3.5);
+		});
+
+		it('away shows in players() for that player only, and clears', () => {
+			const { rig, a, b } = two();
+			rig.setAway(a, true);
+			expect(rig.api().players().map((p) => p.away === true)).toEqual([true, false]);
+			rig.setAway(a, false);
+			expect(rig.api().players().some((p) => p.away === true)).toBe(false);
+			void b;
+		});
+
+		it('onJoin and onLeave run once per player, with the reason, and stop() leaves every player still on the roster', () => {
+			const rig = makeRig();
+			const log: string[] = [];
+			rig.hooks.onJoin = (p) => { log.push(`join:${p.name}`); };
+			rig.hooks.onLeave = (p, why) => { log.push(`leave:${p.name}:${why}`); };
+			const a = rig.addPlayer({ name: 'Noah' });
+			rig.addPlayer({ name: 'Ben' });
+			rig.removePlayer(a, 'off');
+			rig.host.dispose();                            // the host stops: the players still there leave with 'exit'
+			expect(log).toEqual(['join:Noah', 'join:Ben', 'leave:Noah:off', 'leave:Ben:exit']);
+		});
+
+		it('a pack switched on later hears onJoin for every player already there, AFTER its init, and an init-time HUD line reaches them (the roster joins first)', () => {
+			const rig = makeRig();
+			rig.setPackOn(false);
+			const a = rig.addPlayer({ name: 'Noah' }), b = rig.addPlayer({ name: 'Ben' });
+			const log: string[] = [];
+			rig.hooks.onJoin = (p) => { log.push(`join:${p.name}`); };
+			rig.onInit((api) => {
+				log.push(`init:${api.players().length}`);
+				for (const p of api.players()) api.hud.line(p.id, `hello ${p.name}`, { row: 'main' });
+			});
+			rig.setPackOn(true);
+			expect(log).toEqual(['init:2', 'join:Noah', 'join:Ben']);
+			expect(rig.hudOf(a).get('probe:main')?.text).toBe('hello Noah');
+			expect(rig.hudOf(b).get('probe:main')?.text).toBe('hello Ben');
+		});
+
+		it('a player who leaves loses his HUD rows and his merge toasts; the other keeps his', () => {
+			const { rig, a, b } = two();
+			for (const id of [a, b]) { rig.api().hud.line(id, 'x', { row: 'wave' }); rig.api().toast(id, 'hi', { merge: 'k' }); }
+			rig.removePlayer(a, 'exit');
+			expect(rig.hudOf(a).size).toBe(0);
+			expect(rig.hudOf(b).get('probe:wave')?.text).toBe('x');
+			rig.api().hud.line(a, 'late', { row: 'wave' });          // a is not on the roster any more: dropped
+			expect(rig.hudOf(a).size).toBe(0);
+		});
+	});
+
+	describe(`${label}: per-player verbs`, () => {
+		it("A's HUD line and bar never reach B, and a HUD call for an id that is not on the roster (0, 99) is dropped", () => {
+			const { rig, a, b } = two();
+			rig.api().hud.line(a, 'Wave 1', { row: 'wave', color: '#ff8a00' });
+			rig.api().hud.bar(a, 0.5, { row: 'wave' });
+			expect(rig.hudOf(a).get('probe:wave')).toMatchObject({ text: 'Wave 1', bar: 0.5, color: '#ff8a00' });
+			expect(rig.hudOf(b).size).toBe(0);
+			rig.api().hud.line(99, 'ghost', { row: 'wave' });
+			rig.api().hud.line(0, 'host', { row: 'wave' });
+			expect(rig.hudOf(99).size).toBe(0);
+			expect(rig.hudOf(0).size).toBe(0);
+		});
+
+		it('a toast goes to one player; the merge key is private to the mod', () => {
+			const { rig, a, b } = two();
+			rig.api().toast(a, 'Hello', { merge: 'w' });
+			rig.api().toast(a, 'Plain');
+			expect(rig.toastsOf(a)).toEqual([{ text: 'Hello', merge: 'probe:w' }, { text: 'Plain' }]);
+			expect(rig.toastsOf(b)).toEqual([]);
+		});
+
+		it('give goes to one inventory; an unknown id (and the host, id 0) is refused', () => {
+			const { rig, a, b } = two();
+			expect(rig.api().give(a, 'dirt', 2)).toBe(true);
+			expect(rig.givenTo(a)).toEqual([{ item: 'dirt', count: 2, hotbar: false }]);
+			expect(rig.givenTo(b)).toEqual([]);
+			expect(rig.api().give(99, 'dirt', 2)).toBe(false);
+			expect(rig.api().give(0, 'dirt', 2)).toBe(false);
+			expect(rig.api().give(a, 'treasure_block', 1)).toBe(false);   // resolveGive runs on the host
+		});
+
+		it('count, research and aim are per player; an unknown id reads 0, nothing and null', () => {
+			const { rig, a, b } = two();
+			rig.setCount(a, 'dirt', 5);
+			rig.setResearch(a, ['probe_research']);
+			expect(rig.api().count(a, 'dirt')).toBe(5);
+			expect(rig.api().count(b, 'dirt')).toBe(0);
+			expect(rig.api().count(99, 'dirt')).toBe(0);
+			expect(rig.api().hasResearch(a, 'probe_research')).toBe(true);
+			expect(rig.api().hasResearch(b, 'probe_research')).toBe(false);
+			expect(rig.api().hasResearch(99, 'probe_research')).toBe(false);
+			expect(rig.api().researchLevel(99)).toBe(0);
+			expect(rig.api().aim(99)).toBeNull();
+		});
+
+		it('sound.play with `to` is heard by that player only; a sound with no `to` by both; a `to` that is not a whole number is dropped', () => {
+			const { rig, a, b } = two();
+			rig.api().sound.play('pop', undefined, undefined, undefined, { to: a });
+			rig.api().sound.play('pop');
+			rig.api().sound.play('pop', undefined, undefined, undefined, { to: 1.5 });
+			expect(rig.soundsFor(a)).toHaveLength(2);
+			expect(rig.soundsFor(b)).toHaveLength(1);
+		});
+	});
+
+	describe(`${label}: playerStorage`, () => {
+		it('is a separate scope per player, never the world storage; an unknown id reads empty and refuses writes', () => {
+			const { rig, a, b } = two();
+			expect(rig.api().playerStorage(a).set('director', { v: 1 })).toBe(true);
+			expect(rig.api().playerStorage(a).get('director')).toEqual({ v: 1 });
+			expect(rig.api().playerStorage(b).get('director')).toBeUndefined();
+			expect(rig.api().storage.get('director')).toBeUndefined();
+			expect(rig.api().playerStorage(99).set('x', 1)).toBe(false);
+			expect(rig.api().playerStorage(99).get('x')).toBeUndefined();
+			expect(rig.api().playerStorage(0).set('x', 1)).toBe(false);
+			expect(() => rig.api().playerStorage(a).set('bad key', 1)).toThrow(TypeError);
+		});
+
+		it('survives a leave: the same player comes back (a new roster id) and reads what he wrote; onLeave can still write his scope', () => {
+			const rig = makeRig();
+			rig.hooks.onLeave = (p) => { rig.api().playerStorage(p.id).set('flushed', true); };
+			const a = rig.addPlayer({ name: 'Noah' });
+			rig.api().playerStorage(a).set('director', { v: 1 });
+			rig.removePlayer(a, 'exit');
+			const again = rig.addPlayer({ name: 'Noah' });
+			expect(again).not.toBe(a);
+			expect(rig.api().playerStorage(again).get('director')).toEqual({ v: 1 });
+			expect(rig.api().playerStorage(again).get('flushed')).toBe(true);
+		});
+
+		it('set returns false for a refused scope and stores nothing; other scopes and the world storage still work', () => {
+			const { rig, a, b } = two();
+			rig.refuseScope('noah');
+			expect(rig.api().playerStorage(a).set('x', 1)).toBe(false);
+			expect(rig.api().playerStorage(a).get('x')).toBeUndefined();
+			expect(rig.api().playerStorage(b).set('x', 1)).toBe(true);
+			expect(rig.api().storage.set('x', 1)).toBe(true);
+		});
+	});
+
+	describe(`${label}: treasure and zones`, () => {
+		it('treasure(id) and zones() follow the block: mined back they are gone; across the seam the box has x0 > x1', () => {
+			const { rig, a, b } = two();
+			rig.loadChunk(31, 16); rig.loadChunk(0, 16);
+			rig.placeTreasure(T.x, T.y, T.z, a);
+			expect(rig.api().treasure(a)).toMatchObject({ x: T.x, y: T.y, z: T.z });
+			expect(rig.api().treasure(b)).toBeNull();
+			const z = rig.api().zones().find((q) => q.ownerId === a)!;
+			expect(z.ownerKey).toBe('noah');
+			expect(z.box[0]).toBeGreaterThan(z.box[3]);                 // x0 > x1: the seam box
+			rig.edit(T.x, T.y, T.z, 0, 'mine');                        // the owner digs it up
+			expect(rig.api().treasure(a)).toBeNull();
+			expect(rig.api().zones().some((q) => q.ownerId === a)).toBe(false);
+		});
+
+		it('loseTreasure is by player: not the owner or a cell outside his box gives false and writes nothing; the owner gets true', () => {
+			const { rig, a, b } = two();
+			rig.loadChunk(31, 16); rig.loadChunk(0, 16);
+			rig.placeTreasure(T.x, T.y, T.z, a);
+			expect(rig.api().loseTreasure(b, [T])).toBe(false);
+			expect(rig.api().loseTreasure(a, [T, { x: 100, y: T.y, z: T.z }])).toBe(false);
+			expect(rig.api().block(T.x, T.y, T.z)).toBe(TREASURE);
+			expect(rig.api().loseTreasure(a, [T])).toBe(true);
+		});
+
+		it("a kingdom outlives its owner's visit: zones() still lists it with ownerId null", () => {
+			const { rig, a } = two();
+			rig.loadChunk(31, 16); rig.loadChunk(0, 16);
+			rig.placeTreasure(T.x, T.y, T.z, a);
+			rig.removePlayer(a, 'exit');
+			const z = rig.api().zones();
+			expect(z).toHaveLength(1);
+			expect(z[0]).toMatchObject({ ownerKey: 'noah', ownerId: null });
+		});
+	});
+
+	describe(`${label}: cleanup`, () => {
+		it("a pack switched off: every player's onLeave first (join order), then dispose, then what it drew, then every player's HUD rows and the lines clear", () => {
+			const { rig, a, b } = two();
+			rig.api().hud.line(a, 'A', { row: 'wave' });
+			rig.api().hud.line(b, 'B', { row: 'wave' });
+			rig.hooks.onLeave = (p, why) => { rig.log.push(`rules.onLeave:${p.name}:${why}`); };
+			rig.hooks.dispose = () => { rig.log.push('rules.dispose'); };
+			rig.log.length = 0;
+			rig.setPackOn(false);
+			expect(rig.log).toEqual([
+				'rules.onLeave:Noah:off', 'rules.onLeave:Ben:off', 'rules.dispose',
+				'mobs.clear:probe', 'cracks.clear:mod:probe:',
+				'hud.clearRows:probe', 'hud.setLine:probe:null', 'hud.setBar:probe:null',
+			]);
+			expect(rig.hudOf(a).size).toBe(0);
+			expect(rig.hudOf(b).size).toBe(0);
 		});
 	});
 }

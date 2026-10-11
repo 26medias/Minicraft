@@ -185,9 +185,9 @@ A browser that sees its pack leave `mods` clears every drawing, HUD row, marker 
 **Parents control.** On the home screen, the Parents card asks for the PIN when one is set (as today). Its body (`renderParentsBody`) gets a panel "Treasure Siege":
 - It lists the worlds from `GET /worlds`, with one switch per world.
 - It calls the `PUT` on a change and shows the state from `mods`.
-- If the site has no multiplayer address, or the server is asleep, the panel shows "The multiplayer server is sleeping." and no list.
+- If the server does not answer, the panel shows "The multiplayer server is sleeping." and no list. If the site has no multiplayer address, the panel is not drawn at all (a "sleeping" line there would be a false alarm; found by playtest 1).
 - Under a schedule, `renderPlanParents` shows the same panel. A parent can switch a locked world.
-- Strings of the panel (each one is in `src/mods/mp-text.ts` and passes the kid-string lint): the title "Treasure Siege" and the pack blurb; "On" and "Off"; "Could not change it. Try again." (a failed `PUT`: the switch goes back); "Players reload once when you turn it on."; and, only when no PIN is set, "Anyone can use this. Set a PIN first."
+- Strings of the panel (each one is in `src/mods/mp-text.ts` and passes the kid-string lint): the title "Treasure Siege" and the pack blurb; "On" and "Off"; "Could not change it. Try again." (a failed `PUT`: the switch goes back); "Players with an old page reload once." (a page that already runs the new build does not reload); and, only when no PIN is set, "Anyone can use this. Set a PIN first."
 
 **Plain statement.** "Parents only" holds only where a PIN is set. The PIN is per browser. A family device with no PIN lets anyone flip a world switch.
 The server cannot tell a parent from a child (kingdoms R12). The player switch protects each child.

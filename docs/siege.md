@@ -81,13 +81,13 @@ The siege's own steps:
    An old bundle with the new atlas works: tiles are looked up by name.
    **The skew window** runs from the atlas upload to the end of the purge. An edge that still holds the old `atlas.json` can serve it under the new `index.html`; then every world fails to start until the purge reaches that edge (a reload then works).
    So do not wait between the `index.html` upload and the purge.
-   This window is accepted; the procedure above (atlas first, purge at once after `index.html`) is the whole mitigation. A placeholder tile for packs that are off, or a hash in the atlas file name, would remove it; neither is done.
+   This window is an open risk for Julien to accept or remove. Today the procedure above (atlas first, purge at once after `index.html`) is the whole mitigation. A placeholder tile for packs that are off, or a hash in the atlas file name, would remove it; neither is built.
 5. Verify: `curl .../atlas.json | grep -c '"siege_pebble_shooter_front"'` prints 1 (the unquoted word also matches the `_empty` key and prints 2).
 6. The siege is OFF by default; "Treasure Siege" appears in the Esc menu of every solo world.
 
 ### Rollback
 
-Rollback keeps the terrain and the research. It does **not** keep the pack items. Julien has accepted this loss (2026-10-10), so no code protects the counts.
+Rollback keeps the terrain and the research. It does **not** keep the pack items. No code protects the counts. Julien has not yet decided whether this loss is acceptable (open question).
 
 1. Put the previous `index.html` back **first**, then purge `/minicraft/`. The new atlas may stay: the old bundle reads tiles by name.
    **Never put an old atlas back under the new `index.html`**: the new bundle throws "Atlas missing tile" at start and every world fails (siege on or off).

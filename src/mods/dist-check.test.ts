@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { checkDist, checkShipped, pendingNeedles, tileNames } from '../../scripts/check-dist';
+import { buildCanary, canaryEnv, checkCanary, checkDist, checkShipped, MOD_CANARY, MOD_TOKEN_ENV_NAMES, pendingNeedles, PLAYER_CANARY, tileNames } from '../../scripts/check-dist';
 import { PENDING_PACKS } from './pending';
 import { SHIPPED_ALL } from './shipped';
 import type { PackDef } from './types';
@@ -217,4 +217,79 @@ describe('check-dist (spec §3.1)', () => {
 		expect(r.status).toBe(1);
 		expect(r.stderr).toMatch(/contains "probe_"/);
 	}, 120_000);
+});
+
+
+// ---- The canary check (siege spec C section 11, plan C5.2): the mod token must reach no bundle ----
+
+describe('check-dist --canary (siege spec C section 11)', () => {
+	/** Three canary output folders that pass: the site holds the player canary, the host holds its label. */
+	function clean(): { site: string; sdk: string; host: string } {
+		const site = temp('can-site'), sdk = temp('can-sdk'), host = temp('can-host');
+		writeFileSync(join(site, 'index.js'), `const t = "${PLAYER_CANARY}";`);
+		writeFileSync(join(sdk, 'index.js'), 'export const x = 1;');
+		writeFileSync(join(host, 'modhost.mjs'), 'const label = "Treasure Siege";');
+		return { site, sdk, host };
+	}
+
+	it('the canary values and the names a source could use are the ones of the plan', () => {
+		expect(PLAYER_CANARY).toBe('player-canary');
+		expect(MOD_CANARY).toBe('mod-canary-7f3a');
+		expect([...MOD_TOKEN_ENV_NAMES].sort()).toEqual(['MC_MOD_TOKEN', 'VITE_MC_MOD_TOKEN', 'VITE_MINICRAFT_MOD_TOKEN', 'VITE_MOD_TOKEN']);
+		const env = canaryEnv({ PATH: '/bin' });
+		expect(env.VITE_MINICRAFT_MP_TOKEN).toBe(PLAYER_CANARY);
+		for (const n of MOD_TOKEN_ENV_NAMES) expect(env[n], n).toBe(MOD_CANARY);
+		// A token already in the shell never leaks into the canary build as a real value.
+		expect(canaryEnv({ MC_TOKEN: 'real', MC_MOD_TOKEN: 'real-mod', VITE_MINICRAFT_API_URL: 'https://x' }).MC_MOD_TOKEN).toBe(MOD_CANARY);
+		expect(canaryEnv({ VITE_MINICRAFT_API_URL: 'https://x' }).VITE_MINICRAFT_API_URL).toBe('');
+	});
+
+	it('passes three clean folders', () => {
+		expect(checkCanary(clean())).toEqual([]);
+	});
+
+	it('reports the mod canary in the site, the SDK or the host (js, map, json, html alike)', () => {
+		for (const [where, file] of [['site', 'a.js'], ['site', 'a.js.map'], ['sdk', 'b.mjs'], ['host', 'c.json'], ['site', 'index.html']] as const) {
+			const dirs = clean();
+			writeFileSync(join(dirs[where], file), `x = "${MOD_CANARY}"`);
+			const errs = checkCanary(dirs).join('\n');
+			expect(errs, `${where}/${file}`).toContain(`${file}: contains the mod token canary`);
+		}
+	});
+
+	it('the positive control: a site without the player canary fails (the build may not inline values, or the search may be blind)', () => {
+		const dirs = clean();
+		writeFileSync(join(dirs.site, 'index.js'), 'const t = "";');
+		expect(checkCanary(dirs).join('\n')).toMatch(/positive control missing/);
+	});
+
+	it('fails closed: a missing or empty folder is an error, for each of the three', () => {
+		for (const where of ['site', 'sdk', 'host'] as const) {
+			const dirs = clean();
+			dirs[where] = join(temp('gone'), 'nope');
+			expect(checkCanary(dirs).join('\n'), where).toMatch(/does not exist \(fail closed/);
+			const empty = clean();
+			empty[where] = temp('can-empty');
+			expect(checkCanary(empty).join('\n'), where).toMatch(/holds no file \(fail closed\)/);
+		}
+	});
+
+	it('the host bundle must be modhost.mjs, hold the label "Treasure Siege" and no probe_ name', () => {
+		const noFile = clean();
+		rmSync(join(noFile.host, 'modhost.mjs'));
+		writeFileSync(join(noFile.host, 'other.mjs'), '// "Treasure Siege"');
+		expect(checkCanary(noFile).join('\n')).toMatch(/modhost\.mjs: does not exist/);
+		const noLabel = clean();
+		writeFileSync(join(noLabel.host, 'modhost.mjs'), 'const label = "Mods";');
+		expect(checkCanary(noLabel).join('\n')).toMatch(/modhost\.mjs: does not hold the label "Treasure Siege"/);
+		const probe = clean();
+		writeFileSync(join(probe.host, 'modhost.mjs'), 'const label = "Treasure Siege"; const t = "probe_shooter";');
+		expect(checkCanary(probe).join('\n')).toMatch(/modhost\.mjs: contains "probe_"/);
+	});
+
+	it('a real build of the site, the SDK and the host with the canary values leaks no mod token, and the site holds the player canary', () => {
+		const root = temp('can-real');
+		const dirs = buildCanary(root);
+		expect(checkCanary(dirs)).toEqual([]);
+	}, 300_000);
 });

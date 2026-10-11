@@ -14,8 +14,17 @@
  *   - POSITIVE: for every SHIPPED pack, `dist/atlas.json` holds each of its tiles (literal `"tile"` needles) and the site bundle (and,
  *     without --site-only, the SDK bundle) holds its label. Run with `MC_NO_SHIPPED=1` in the environment the check reads the full list
  *     anyway (`SHIPPED_ALL`), so a bad build cannot hide by emptying the list.
+ *
+ * Siege spec C section 11, plan C5.2:
+ *   npx tsx scripts/check-dist.ts --canary         (builds the site, the SDK and the mod host into temp folders; run `npm run build-atlas` first)
+ * The mod token must reach no bundle. Vite writes a `VITE_` variable into a bundle, so a name check alone would miss it. This build sets the player token to
+ * `player-canary` (the one name the site reads) and the mod token to `mod-canary-7f3a` under every `VITE_` name a source could use and under `MC_MOD_TOKEN`.
+ * The player canary MUST be in the site bundle (the positive control: the build writes values, and the search sees them). The mod canary must be in none of the
+ * three outputs. `modhost.mjs` must exist, hold the label of every shipped multiplayer pack and hold no test-pack name. A missing folder is an error (fail closed).
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PENDING_PACKS } from '../src/mods/pending';
@@ -120,8 +129,91 @@ export function checkShipped(packs: readonly PackDef[], site: string, sdk: strin
 	return errs;
 }
 
+// ---- The canary check (siege spec C section 11, plan C5.2) ----
+
+export const PLAYER_CANARY = 'player-canary';
+export const MOD_CANARY = 'mod-canary-7f3a';
+/** Every name a source could read the mod token from: three `VITE_` names (Vite inlines them) and the plain variable. */
+export const MOD_TOKEN_ENV_NAMES = ['VITE_MC_MOD_TOKEN', 'VITE_MINICRAFT_MOD_TOKEN', 'VITE_MOD_TOKEN', 'MC_MOD_TOKEN'] as const;
+
+/**
+ * The environment of a canary build: `base` with the player token set to the player canary (and a loopback server address, so the code that reads it is not dead code),
+ * the mod canary under every name above, and the real tokens and addresses replaced, so a token in the shell can never reach a build log or a bundle.
+ */
+export function canaryEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = { ...base, MC_DEVPACK: '', MC_NO_SHIPPED: '', MC_TOKEN: '', VITE_MINICRAFT_API_URL: '', VITE_MINICRAFT_MP_URL: 'http://127.0.0.1:1', VITE_MINICRAFT_MP_TOKEN: PLAYER_CANARY };
+	for (const name of MOD_TOKEN_ENV_NAMES) env[name] = MOD_CANARY;
+	return env;
+}
+
+export type CanaryDirs = { site: string; sdk: string; host: string };
+
+const readText = (dir: string): { file: string; text: string }[] => files(dir).filter((f) => TEXT.test(f)).map((file) => ({ file, text: readFileSync(file, 'utf8') }));
+
+/**
+ * The problems in the three canary outputs (empty = clean). The mod canary must be in no text file of any of them. The player canary must be in the site (the control).
+ * The host folder must hold `modhost.mjs` with the label of every shipped multiplayer pack and no test-pack name. A missing or empty folder is an error.
+ */
+export function checkCanary(dirs: CanaryDirs, packs: readonly PackDef[] = SHIPPED_ALL): string[] {
+	const errs: string[] = [];
+	const read = {} as Record<keyof CanaryDirs, { file: string; text: string }[]>;
+	for (const key of ['site', 'sdk', 'host'] as const) {
+		const dir = dirs[key];
+		if (!existsSync(dir) || !statSync(dir).isDirectory()) { errs.push(`${dir}: does not exist (fail closed: build the ${key} first)`); continue; }
+		if (files(dir).length === 0) { errs.push(`${dir}: holds no file (fail closed)`); continue; }
+		read[key] = readText(dir);
+		for (const { file, text } of read[key]) if (text.includes(MOD_CANARY)) errs.push(`${file}: contains the mod token canary (${key} bundle)`);
+	}
+	if (read.site !== undefined && !read.site.some((f) => f.text.includes(PLAYER_CANARY))) errs.push(`${dirs.site}: positive control missing (the player canary is in no site file: the build does not write values, or the search is blind)`);
+	if (read.host !== undefined) {
+		const mjs = read.host.find((f) => f.file === join(dirs.host, 'modhost.mjs'));
+		if (mjs === undefined) errs.push(`${join(dirs.host, 'modhost.mjs')}: does not exist`);
+		else {
+			for (const pack of packs.filter((p) => p.multiplayer === true)) if (!mjs.text.includes(pack.label)) errs.push(`${mjs.file}: does not hold the label "${pack.label}" (pack ${pack.name} runs in the host)`);
+			for (const needle of NEEDLES) if (mjs.text.includes(needle)) errs.push(`${mjs.file}: contains "${needle}" (the test pack is in the host bundle)`);
+		}
+	}
+	return errs;
+}
+
+/**
+ * Builds the site, the SDK and the host with the canary environment into `<root>/{site,sdk,host}`. Plain `vite build`: no atlas step, no type check, no `dist/` write
+ * (run `npm run build-atlas` first, as the other checks do). Throws with the build output when a build fails.
+ */
+export function buildCanary(root: string): CanaryDirs {
+	const dirs: CanaryDirs = { site: join(root, 'site'), sdk: join(root, 'sdk'), host: join(root, 'host') };
+	const env = canaryEnv();
+	const vite = resolve('node_modules/.bin/vite');
+	const runs: [keyof CanaryDirs, string[]][] = [
+		['site', []],
+		['sdk', ['-c', 'packages/minicraft-bot/vite.config.ts']],
+		['host', ['-c', 'packages/minicraft-bot/vite.modhost.config.ts']],
+	];
+	for (const [key, extra] of runs) {
+		mkdirSync(dirs[key], { recursive: true });
+		const r = spawnSync(vite, ['build', ...extra, '--outDir', dirs[key], '--emptyOutDir', '--logLevel', 'error'], { env, encoding: 'utf8', maxBuffer: 64 << 20 });
+		if (r.status !== 0) throw new Error(`canary build of the ${key} failed (exit ${r.status}):\n${(r.stdout + r.stderr).slice(-2000)}`);
+	}
+	return dirs;
+}
+
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
 	const args = process.argv.slice(2);
+	if (args.includes('--canary')) {
+		if (args.length !== 1) { console.error('check-dist --canary takes no other argument'); process.exit(2); }
+		const root = mkdtempSync(join(tmpdir(), 'mc-canary-'));
+		let errs: string[];
+		try {
+			errs = checkCanary(buildCanary(root));
+		} catch (e) {
+			errs = [(e as Error).message];
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+		if (errs.length) { console.error(errs.slice(0, 20).join('\n')); process.exit(1); }
+		console.log('check-dist --canary: ok (the mod token canary is in no bundle; the player canary is in the site bundle)');
+		process.exit(0);
+	}
 	const siteOnly = args.includes('--site-only');
 	const given = args.filter((a) => a !== '--site-only');
 	const dirs = given.length ? given : siteOnly ? ['dist'] : ['dist', 'packages/minicraft-bot/dist'];

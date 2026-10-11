@@ -146,6 +146,7 @@ npm test                root vitest (flag on, test pack compiled in) and the nop
 npm run test:bot        the bot SDK build and its suites (no test pack)
 npm run bots:test       the bots' suites
 npx tsx scripts/check-dist.ts   a production build must hold no test-pack name (dist/ and the SDK dist)
+npx tsx scripts/check-dist.ts --canary   builds the site, the SDK and the host with canary token values; the mod token must be in no bundle (run npm run build-atlas first)
 ```
 
 `npm run build` runs `scripts/check-dist.ts --site-only` as its `postbuild` step, so a shell with `MC_DEVPACK=test` exported cannot ship the test pack in `dist/`. The

@@ -264,7 +264,7 @@ describe('checkPack: the Mod API v2 rows (spec B §4)', () => {
 		expect(one({ pivot: [0, 0] as never })).toMatch(/box 0: pivot must be three whole numbers/);
 		expect(one({ color: -1 })).toMatch(/box 0: color must be a whole number/);
 		expect(one({ accent: 0x1000000 })).toMatch(/box 0: accent must be a whole number/);
-		expect(one({ marks: [{ face: 'back' as never, rect: [0, 0, 1, 1], color: 1 }] })).toMatch(/mark face back/);
+		expect(one({ marks: [{ face: 'bottom' as never, rect: [0, 0, 1, 1], color: 1 }] })).toMatch(/mark face bottom/);
 		expect(one({ marks: [{ face: 'front', rect: [0, 0, 1] as never, color: 1 }] })).toMatch(/mark rect must be four whole numbers/);
 		expect(one({ marks: [{ face: 'top', rect: [0, 0, 1, 1], color: 1.5 }] })).toMatch(/mark color must be a whole number/);
 		expect(one({})).toBe('');

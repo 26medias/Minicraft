@@ -11,7 +11,7 @@ import { faceRects, FACE_ORDER, FACE_CORNERS, cornerPx, type Rect, type FaceName
  * - A box with no marks and no accent is flat: it uses ONE texel (every face maps to that texel's centre), and
  *   flat boxes of the same colour share it whatever their size. So a 24-block beam costs a texel, not a net.
  * - `accent` paints the top and bottom faces. `marks` paint a rect (face-local px, from the face's top-left) on
- *   the front face (-z), the top face, or the two side faces (left and right). A mark is clipped to its face.
+ *   the front face (-z), the back face (+z), the top face, or the two side faces (left and right). A mark is clipped to its face.
  * - The hurt texture is a whitened copy of the same layout (a white flash reads on every mob, the red one too, and not as
  *   blood). Static boxes never flash: their rects are copied unchanged, and a model of only static boxes has no hurt texture.
  */
@@ -140,7 +140,7 @@ export function packModel(boxes: readonly MobBox[]): PackedModel {
 		for (const f of FACE_ORDER) fill(r[f], it.box.color);
 		if (it.box.accent !== undefined) { fill(r.top, it.box.accent); fill(r.bottom, it.box.accent); }
 		for (const m of it.box.marks ?? []) {
-			const faces: FaceName[] = m.face === 'front' ? ['front'] : m.face === 'top' ? ['top'] : ['left', 'right'];
+			const faces: FaceName[] = m.face === 'front' ? ['front'] : m.face === 'back' ? ['back'] : m.face === 'top' ? ['top'] : ['left', 'right'];
 			for (const f of faces) fill(clipped(r[f], m.rect), m.color);
 		}
 	}

@@ -138,6 +138,14 @@ describe('packModel: painting', () => {
 		expect(px(p, r.back.x, r.back.y + 1)).toEqual(rgb(0x101010));
 	});
 
+	it('a back mark lands on the back face only', () => {
+		const q = packModel([{ ...box, marks: [{ face: 'back', rect: [2, 1, 1, 1], color: 0xff00ff }] }]);
+		const f = faceRects(q.rects[0].x, q.rects[0].y, 4, 2, 3);
+		expect(px(q, f.back.x + 2, f.back.y + 1)).toEqual(rgb(0xff00ff));
+		expect(px(q, f.back.x, f.back.y)).toEqual(rgb(0x101010));
+		expect(px(q, f.front.x + 2, f.front.y + 1)).toEqual(rgb(0x101010));
+	});
+
 	it('clips a mark to its face', () => {
 		const q = packModel([{ ...box, marks: [{ face: 'front', rect: [3, 1, 9, 9], color: 0xff0000 }] }]);
 		const f = faceRects(q.rects[0].x, q.rects[0].y, 4, 2, 3).front;

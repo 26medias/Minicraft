@@ -9,10 +9,12 @@ import { AIR, BLOCKS, type BlockId } from '../data/blocks.data';
 import type { Action } from '../data/keybindings.data';
 import { TREASURE_ID } from '../net/kingdom-box';
 import type { KingdomStore } from '../net/kingdoms';
+import type { ModMsg } from '../net/protocol';
 import { ACTIVE_PACKS } from '../mods/registry';
 import type { Cell, PackDef } from '../mods/types';
 import { variantInfo } from '../mods/variants';
 import { keyText } from '../ui/controls-model';
+import { craftedBlockSlot } from './craft-apply';
 import { countOf } from './inventory';
 import { buildKeyToAction } from './input-gate';
 import type { Player } from './player';
@@ -34,6 +36,101 @@ export function treasureGrant(inv: Inventory, store: KingdomStore, ownsInFlight:
 	const count = owns ? 0 : 1;
 	return { count, granted: count > countOf(inv, TREASURE), hint: count === 1 };
 }
+
+/**
+ * The one idempotent grant (siege spec C section 4.5, plan C3b.1). It is the same rule as `treasureGrant`: one block while the player owns no
+ * kingdom and has no treasure op in flight, none else. A second call with the same facts changes nothing. `changed` says the count is not what it
+ * was; `count` is the count to set (null: the store is off, leave the inventory alone). Pure: it writes nothing.
+ */
+export function applyTreasureGrant(inv: Inventory, store: KingdomStore, ownsInFlight: boolean): { changed: boolean; count: number | null } {
+	const g = treasureGrant(inv, store, ownsInFlight);
+	if (g.count === null) return { changed: false, count: null };
+	return { changed: countOf(inv, TREASURE) !== g.count, count: g.count };
+}
+
+/** What the multiplayer grant reads and writes. */
+export type MpGrantPlayer = Pick<Player, 'inventory' | 'hotbar' | 'selected'>;
+
+/**
+ * `applyTreasureGrant` applied to a player: the count is set and, when the block was granted, it goes on the bar the way a crafted block does.
+ * Mutates `player`. `changed` says the inventory or the bar changed (the caller refreshes the HUD and marks the save dirty); `hint` is the
+ * first-time hint rule of `treasureGrant`. A call a second time, with the same facts, returns `changed: false` and leaves the bar alone.
+ */
+export function grantMpTreasure(player: MpGrantPlayer, store: KingdomStore, ownsInFlight: boolean, mustMine: boolean): { changed: boolean; hint: boolean } {
+	const g = treasureGrant(player.inventory, store, ownsInFlight);
+	if (g.count === null) return { changed: false, hint: false };
+	const changed = countOf(player.inventory, TREASURE) !== g.count;
+	if (changed) player.inventory = { ...player.inventory, [TREASURE]: g.count };
+	if (g.granted) {
+		const slot = craftedBlockSlot(player.hotbar, player.selected, TREASURE_ID, player.inventory, mustMine);
+		player.hotbar = player.hotbar.map((b, i) => (i === slot ? TREASURE_ID : b));
+	}
+	return { changed, hint: g.hint };
+}
+
+/**
+ * The toast when the player makes a kingdom in multiplayer. With the siege on and no research learned yet, the siege hint is part of the SAME
+ * toast (the next step: open the bag, then Craft); else it is the kingdom words alone. The key is the live inventory key ('' when unbound).
+ */
+export function kingdomMadeText(kingdomName: string, siege: { on: boolean; research: ReadonlySet<string> | undefined; key: string }): string {
+	const base = `You made the Kingdom of ${kingdomName}!`;
+	if (!siege.on || siege.research === undefined || siege.research.size > 0) return base;
+	return `${base} Open ${siege.key === '' ? 'your bag' : siege.key}, then Craft, to make shooters.`;
+}
+
+/**
+ * The `lo` events of a `mod` frame that are for this player, taken out of the frame. The server cuts `to` before the relay, so a frame that still
+ * holds `to` is for that id only. `rest` is the frame without them (the link gets `rest`, so a note is never shown twice); `notes` are their notes
+ * in order. A bad `lo` (no string note) is dropped and not shown. A frame that is not for this player is returned as it is, with no notes.
+ */
+export function takeLostNotes(m: ModMsg, myId: number): { rest: ModMsg; notes: string[] } {
+	if (m.to !== undefined && m.to !== myId) return { rest: m, notes: [] };
+	if (!Array.isArray(m.ev)) return { rest: m, notes: [] };
+	const notes: string[] = [];
+	const keep: unknown[] = [];
+	for (const e of m.ev) {
+		if (Array.isArray(e) && e[0] === 'lo') {
+			if (e.length === 2 && typeof e[1] === 'string') notes.push(e[1]);
+		} else keep.push(e);
+	}
+	return notes.length === 0 && keep.length === m.ev.length ? { rest: m, notes } : { rest: { ...m, ev: keep }, notes };
+}
+
+export type MpTreasureEnv = {
+	player: MpGrantPlayer;
+	store: KingdomStore;
+	/** True when a treasure op of mine is in flight (sent or not): it may still make my kingdom. */
+	inFlight(): boolean;
+	mustMine: boolean;
+	/** The live inventory key (`inventoryKeyText` over the current bindings). */
+	inventoryKey(): string;
+	toast(text: string): void;
+	/** The counts or the bar changed: refresh the HUD and mark the save dirty. */
+	changed(): void;
+};
+
+/**
+ * The glue main.ts builds for a multiplayer world that lists a pack (siege spec C section 4.5). The owner never loses the block: it comes back on the
+ * owner's own `kingdom-gone` and again on `lo`, so a lost `lo` frame costs the words and nothing else. Every call is idempotent.
+ */
+export function createMpTreasure(env: MpTreasureEnv) {
+	/** The idempotent grant. True when it changed the inventory or the bar. */
+	const regrant = (): boolean => {
+		const g = grantMpTreasure(env.player, env.store, env.inFlight(), env.mustMine);
+		if (g.changed) env.changed();
+		return g.changed;
+	};
+	return {
+		regrant,
+		/** The `lo` event: the block is back on the bar first, then ONE toast with where it is and the note. */
+		onLost(note: string): void {
+			regrant();
+			env.toast(lostText(env.player.hotbar.includes(TREASURE_ID), env.inventoryKey(), note));
+		},
+	};
+}
+
+export type MpTreasure = ReturnType<typeof createMpTreasure>;
 
 // ---- The solo treasure (mod system spec §8, §7.3 "Treasure bookkeeping") ----------------------------------------------------
 // Single player has no KingdomStore: `player.treasure` is the whole state (undefined = never granted, null = granted and not

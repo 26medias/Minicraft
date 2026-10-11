@@ -60,7 +60,7 @@ import { resolveMods } from './mods/resolve-mods';
 import { countOf } from './game/inventory';
 import { RECIPES } from './data/recipes.data';
 import { MpLink } from './game/mp-link';
-import { applyCraft, applyModGive, craftedBlockSlot } from './game/craft-apply';
+import { applyCraft, applyModGive } from './game/craft-apply';
 import { learnedToast } from './game/research';
 import { hotbarBadges, keycapLabel } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
@@ -84,7 +84,7 @@ import { Reconnector } from './game/mp-reconnect';
 import { LeavingCountdown, leavingText } from './game/leaving';
 import { resolveMpSpawn } from './game/mp-spawn';
 import { safeSpawn, surfaceFinder } from './game/kingdom-exit';
-import { createSoloTreasure, inventoryKeyText, treasureGrant, treasurePackOn } from './game/treasure-grant';
+import { createMpTreasure, createSoloTreasure, grantMpTreasure, inventoryKeyText, kingdomMadeText, takeLostNotes, treasurePackOn } from './game/treasure-grant';
 import { tntKey } from './game/tnt';
 import { MpClient } from './net/mp-client';
 import { GeotagStore } from './net/geotags';
@@ -523,18 +523,8 @@ async function main() {
 		 * (or has a treasure op in flight, which may still make one). A grant also puts it on the hotbar, the way a
 		 * crafted block goes there. Returns whether the count changed, and whether the first-time hint applies.
 		 */
-		const applyTreasureGrant = (ownsInFlight: boolean): { changed: boolean; hint: boolean } => {
-			const g = kingdoms ? treasureGrant(player.inventory, kingdoms, ownsInFlight) : null;
-			if (!g || g.count === null) return { changed: false, hint: false };
-			const name = BLOCKS[TREASURE_ID].name;
-			const changed = (player.inventory[name] ?? 0) !== g.count;
-			if (changed) player.inventory = { ...player.inventory, [name]: g.count };
-			if (g.granted) {
-				const slot = craftedBlockSlot(player.hotbar, player.selected, TREASURE_ID, player.inventory, mustMine);
-				player.hotbar = player.hotbar.map((b, i) => (i === slot ? TREASURE_ID : b));
-			}
-			return { changed, hint: g.hint };
-		};
+		const applyTreasureGrant = (ownsInFlight: boolean): { changed: boolean; hint: boolean } =>
+			kingdoms ? grantMpTreasure(player, kingdoms, ownsInFlight, mustMine) : { changed: false, hint: false };
 		// At join: after resolvePlayerExtras and the stash override above. Saved with the extras once MpSync exists.
 		const joinTreasure = applyTreasureGrant(false);
 		// First paint of the bar, now that counts and the mode are known (the badges need both).
@@ -1056,6 +1046,22 @@ async function main() {
 			}
 			return false;
 		};
+		/**
+		 * The multiplayer treasure glue (siege spec C section 4.5): the block comes back on the owner's own `kingdom-gone` and on `lo`, every
+		 * call idempotent. null in solo (the solo glue owns the treasure there) and against a server with no kingdoms.
+		 */
+		const mpTreasure = kingdoms !== null ? createMpTreasure({
+			player,
+			store: kingdoms,
+			inFlight: treasureInFlight,
+			mustMine,
+			inventoryKey: () => inventoryKeyText(opts.keybindings, hasFacingBlocks()),
+			toast: (text) => toasts.show(text, CHEAT_TOAST_COLOR, 'cheat'),
+			changed: () => {
+				syncHotbar();
+				autosave.markDirty();
+			},
+		}) : null;
 		/** Is any listed pack switched on for this player? */
 		const mpSwitchOn = (): boolean => mpActivePacks(mpListed, { on: mpModsOn }).length > 0;
 		/** Away (spec C section 8): the tab is hidden, the Esc menu is open, the play-time timer froze the game, or the connection is lost. */
@@ -1077,13 +1083,8 @@ async function main() {
 					autosave.markDirty();
 					return true;
 				},
-				// The idempotent grant: it gives the block only while the player owns no kingdom and holds no block (C3b.1 refines it).
-				regrantTreasure: () => {
-					if (applyTreasureGrant(treasureInFlight()).changed) {
-						syncHotbar();
-						autosave.markDirty();
-					}
-				},
+				// The idempotent grant (C3b.1): the block comes back only while the player owns no kingdom and has no treasure op in flight.
+				regrantTreasure: () => { mpTreasure?.regrant(); },
 				// The pack left the world's list: its recipes, tabs and rows go with the next refreshPacks; C3b.2 adds the toast.
 				onPackOff: () => { for (const p of ACTIVE_PACKS) toasts.clearMod(p.name); },
 				research: () => [...player.research],
@@ -1613,7 +1614,11 @@ async function main() {
 						if (!kingdoms.enabled) break;
 						kingdoms.upsert(m.kingdom);
 						if (kingdoms.isMine(m.kingdom)) {
-							ui.toast(`You made the Kingdom of ${m.kingdom.name}!`, skinColor(me.skin));
+							// With the siege on, the siege hint is part of this one toast (C3b.1).
+							ui.toast(
+								kingdomMadeText(m.kingdom.name, { on: mpSwitchOn(), research: player.research, key: inventoryKeyText(opts.keybindings, hasFacingBlocks()) }),
+								skinColor(me.skin),
+							);
 							// A welcome built before an old connection's treasure op landed granted one: owning a kingdom means none.
 							if (applyTreasureGrant(false).changed) {
 								syncHotbar();
@@ -1626,9 +1631,14 @@ async function main() {
 						// The treasure fell (or was mined): the block comes back on our own kingdom-gone, even if the `lo` frame was lost.
 						if (welcome.youKey !== undefined) mpModLink?.onKingdomGone(m.owner, welcome.youKey);
 						break;
-					case 'mod':
-						mpModLink?.onFrame(m);
+					case 'mod': {
+						// `lo` (the treasure fell) is taken out here: the block is back first, then ONE toast with where it is and the note (C3b.1).
+						// It runs with the player switch off too, and only for a pack the world lists. The link gets the frame without it.
+						const lost = mpModLink !== null && mpTreasure !== null && mpListed?.includes(m.mod) === true ? takeLostNotes(m, welcome.you) : null;
+						for (const note of lost?.notes ?? []) mpTreasure?.onLost(note);
+						if (lost === null || lost.notes.length === 0 || lost.rest.ev.length > 0) mpModLink?.onFrame(lost?.rest ?? m);
 						break;
+					}
 					case 'mods':
 						onMpMods(m.mods);
 						break;

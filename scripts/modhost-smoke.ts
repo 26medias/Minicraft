@@ -9,7 +9,7 @@
 //
 // SAFETY (plan, Global Constraints): its own mcserver on a free port, a temp database, the tokens `e2e` and `e2e-mod`, a scrubbed environment (no bucket,
 // no live token, no live minimum client). Every URL goes through `assertLocalUrl`. A port is killed only when this script started it
-// (`fuser -k <port>/tcp`, never by name). It never touches minicraft-server.leap-forward.ca, ~/minicraft-mp, bots/.env.live or a `minicraft-*` unit.
+// (`fuser -k <port>/tcp`, never by name). It never touches minicraft-server.leap-forward.ca, ~/minicraft-mp, bots/.env.live or a live unit.
 // Exit 0 = ALL PASS; 1 = a check failed.
 import { spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';

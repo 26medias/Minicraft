@@ -14,7 +14,7 @@ describe('mp-text: the child strings of the multiplayer link', () => {
 	it('holds the Parents panel strings of the plan, word for word', () => {
 		expect(text.PARENTS_SLEEPING).toBe('The multiplayer server is sleeping.');
 		expect(text.PARENTS_FAILED).toBe('Could not change it. Try again.');
-		expect(text.PARENTS_RELOAD).toBe('Players reload once when you turn it on.');
+		expect(text.PARENTS_RELOAD).toBe('Players with an old page reload once.');
 		expect(text.PARENTS_NO_PIN).toBe('Anyone can use this. Set a PIN first.');
 		expect(lintKidString(text.PARENTS_LOADING)).toEqual([]);
 	});

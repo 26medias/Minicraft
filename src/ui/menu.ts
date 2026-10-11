@@ -1161,11 +1161,12 @@ export class MainMenu {
 
 	/**
 	 * The panel "Treasure Siege": a loading line while `GET /worlds` runs, then one switch per world (the row's `mods`). A press sends
-	 * `PUT /worlds/{uuid}/mods` and shows the state from the answer; a failed PUT puts the switch back and says so. With no multiplayer
-	 * address, or a server that does not answer, it shows the sleeping line and no list. It sits inside the PIN gate of its screen, so a
-	 * press never asks for the PIN again.
+	 * `PUT /worlds/{uuid}/mods` and shows the state from the answer; a failed PUT puts the switch back and says so. A server that does
+	 * not answer shows the sleeping line and no list. A site with no multiplayer address has no panel at all (found by playtest 1: a
+	 * "sleeping" line there would be a false alarm). It sits inside the PIN gate of its screen, so a press never asks for the PIN again.
 	 */
 	private siegePanel(body: HTMLElement, pack: PackDef): void {
+		if (this.mp === null) return;
 		const id = (part: string): string => `parents-${pack.name}-${part}`;
 		const panel = document.createElement('section');
 		panel.className = 'parents-panel';
@@ -1192,7 +1193,6 @@ export class MainMenu {
 			status.id = id('sleeping');
 			status.textContent = PARENTS_SLEEPING;
 		};
-		if (api === null) { sleeping(); return; }
 		// A screen drawn again replaces `body`, so an old answer can only paint into a panel that is no longer on the page.
 		void api.listWorlds().then((rows) => {
 			status.remove();

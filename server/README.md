@@ -30,7 +30,9 @@ Every command below is run by Julien. Nothing here runs from a test or from an a
 | Worlds | `~/minicraft-mp/mc.sqlite` (plus its `-wal`/`-shm` files while running) |
 | Backup | `~/minicraft-mp/backup.sqlite` (see [Backups at home](#backups-at-home)) |
 | Token | `~/minicraft-mp/token` and `~/minicraft-mp/env` (`MC_TOKEN=…`, mode 600) |
-| Services | `~/.config/systemd/user/minicraft-server.service` and `minicraft-tunnel.service` |
+| Mod token | `~/minicraft-mp/mod-token` and `MC_MOD_TOKEN=…` in `~/minicraft-mp/env` (mode 600; both hold the same value; only after the siege rollout) |
+| Mod host | `~/minicraft-mp/modhost.mjs` and the unit `~/.config/systemd/user/mcmod-siege.service` ([the runbook](#treasure-siege-in-multiplayer-rollout-and-the-host)) |
+| Services | `~/.config/systemd/user/minicraft-server.service` and `minicraft-tunnel.service` (and `mcmod-siege.service` after the siege rollout) |
 
 Both services are systemd **user** units: no sudo. They start with Julien's login session and
 restart on failure. When the machine sleeps or he logs out, the server is gone. The kids then see
@@ -454,6 +456,202 @@ journalctl --user -u minicraft-server -n 20
 The old server ignores the `kingdoms` table; its rows (and the treasure blocks in the world, ordinary blocks to the
 old server) are still there if kingdoms is deployed again.
 
+### Treasure Siege in multiplayer: rollout and the host
+
+The Treasure Siege (`docs/siege.md`) runs in multiplayer in a separate program, the **mod host** `mcmod-siege`. It is a Node process on this machine. It joins a world as a client with a second token,
+runs the rules and sends events. `mcserver` relays them and checks the few blocks the host may write. The design is
+`docs/superpowers/specs/2026-10-10-siege-multiplayer-design.md`; the plan is `docs/superpowers/plans/2026-10-10-siege-multiplayer.md`. The wire is in `docs/protocol.md` section 12.
+Julien runs every command here by hand. No test and no agent touches the live server, its units, `~/minicraft-mp` or any token.
+
+#### What the server has for it
+
+| Thing | Detail |
+|---|---|
+| `MC_MOD_TOKEN` | The second secret. It is an environment variable only, never a flag, so it stays out of `ps`. It goes in `~/minicraft-mp/env` beside `MC_TOKEN`. The server refuses to start when the two are equal. With it unset, the `mod` role is off. With it set, the server logs `mod role on (MC_MOD_TOKEN is set)` at start; it never prints the token |
+| `GET /mod/worlds?mod=siege` | The mod token only (the player token gets 401). It lists the loaded worlds that enable the mod and have a human online. A call for a known mod marks the host *seen* for 15 s. An unknown or missing `mod` gives `[]` |
+| `PUT /worlds/{uuid}/mods` | The player token only. Body `{"mods":["siege"]}`, at most 4096 bytes and 8 names, each a known pack. It is the world switch that Parents calls. The answer is the world's row (400 bad body or unknown name, 404 unknown world, 503 while the server stops) |
+| `GET /worlds` | Each row has `mods` (the enabled names; `[]` when none). It accepts both tokens |
+| The `mod` role | A `hello` on the mod token with `hello.mod` set. The host is not a player: it is not in `players`, `join`, `left`, `GET /worlds`, voice or spawn targets. One live connection per (world, mod) |
+| Version gate | `CLIENT_VERSION` is **4**. `MC_MIN_CLIENT` **stays 3**. A world whose switch is on refuses a client below version 4 ("outdated", 4004) and kicks the online ones when the switch turns on. A world whose switch is off is unchanged |
+| Tables | `world_mods` and `mod_store`, both `CREATE TABLE IF NOT EXISTS`. No `ALTER`, no migration. The old binary opens the new database and ignores them |
+
+Close codes that matter to the host (the full table is in `docs/protocol.md` section 5):
+
+| Code | Meaning | What the host does |
+|---|---|---|
+| 4010 `modOff` | The switch is off, the world is not loaded, or no human is online | Back to the poll |
+| 4007 | Wrong token (also: a `mod` hello on the player token) | Logs an error, reads the token file again, waits 60 s |
+| 1008 | A bad `hello`, a `mod` hello without `mod`, or a `mod` frame over 64 KiB or over the rate | Back to the poll. Players get `mod-reset` |
+| 4001 | The same `bid` connected again (a newer host took over) | Waits 10 s. The third in 60 s makes it exit with code 4 |
+| 4009 | Another host with another `bid` holds the world | Waits 10 s |
+| 4002 | The host was too slow (1 MiB queue) | Back to the poll |
+| 1001 | The world unloaded or the server stops | Back to the poll |
+
+#### Order of the release
+
+1. **A and B first, from the tag `siege-ab-21bdf8f`**, by the steps in `docs/siege.md` ("Release"). They need no server step. The tag is local and is never pushed.
+2. **Then C**, from a clean worktree of the exact merge commit of the final `mobs` tip. Only Julien merges it into `staging`. The sentence "a merge ships A and B only: no server step" is false for this commit.
+3. Run the canary check before the site build is uploaded (see "The canary check" below).
+4. Run the rollout script. It does the server part. Then do the manual steps.
+
+#### The rollout script
+
+`server/scripts/siege-mp-rollout.sh`. A bare run does nothing on the real machine: it refuses and exits 2. Use `--live`.
+
+| Option | Effect |
+|---|---|
+| `--live` | Needed for the real home (`~/minicraft-mp`) and the real server at `127.0.0.1:8080` |
+| `--dry-run` | Prints each step. It changes nothing. It reads no token and calls neither `curl` nor `systemctl` |
+| `--yes` | Skips the prompts. At the end of input, without `--yes`, the script prints `FAIL no answer on stdin` |
+| `--rotate-token` | Makes a new mod token. Without it, an existing token is kept |
+| `--rollback` | Undoes the server part (see "Rollback") |
+
+Tests set `ROLLOUT_HOME` and `ROLLOUT_STUBS`. In that mode the script needs `systemctl journalctl curl sqlite3 go npm npx` to resolve inside the stub folder, and exits 2 otherwise.
+The knobs `ROLLOUT_SKIP_CHECKS`, `ROLLOUT_HEARTBEAT_WAIT`, `ROLLOUT_HEALTH_WAIT` and `ROLLOUT_SERVER_URL` are ignored in a live run. A secret reaches `curl` through a config on stdin, never in the arguments.
+
+Each step prints `OK` or stops with `FAIL`:
+
+1. Checks. First, `node` must be Node 22 or newer with `WebSocket` (the script stops before it changes anything if not). Then `go test -race ./...`, `npm test`, `npm run test:bot`, `npm run bots:test`, `npm run e2e:mp`, `npm run e2e:siege`, `npm run e2e:siege-mp`, `gen-server-catalog --check`.
+2. Back up. `sqlite3 ... VACUUM INTO ~/minicraft-mp-backups/mc-preswitch-<date>.sqlite`. Copy the live binary to `mcserver.bak-premods` (the **first** copy is kept and never overwritten) and to `mcserver.bak-premods-<timestamp>`.
+3. Print who is online. Ask for a yes. A "no" leaves only the backups of step 2.
+4. Build the new binary and rename it into place.
+5. Mod token. Make a random one only if `~/minicraft-mp/mod-token` does not exist (or with `--rotate-token`). Write it to `~/minicraft-mp/mod-token` (mode 600) and to `~/minicraft-mp/env` as `MC_MOD_TOKEN=`. Check that both files hold the same token.
+6. Restart `minicraft-server` by its exact name (`MC_MIN_CLIENT` stays 3). Wait up to 30 s for `/health`.
+7. Build `modhost.mjs` and copy it to `~/minicraft-mp/`.
+8. Fill the unit template (`@NODE@` becomes the absolute path of `node`, which must be Node 22 or newer with `WebSocket`). Install it as `~/.config/systemd/user/mcmod-siege.service`. Run `daemon-reload`, `enable` and `restart` (a running host must read the token again).
+9. Wait up to 65 s for a `heartbeat ` line in the log. Require `is-active`. Probe `GET /mod/worlds?mod=siege` with the mod token: it must answer 200. Then it prints the log command.
+
+Manual steps after the script:
+
+10. Deploy the site (A and B steps 3 to 5 of `docs/siege.md`, with the new bundle).
+11. In a **new** world, switch the siege on in Parents. Open it in two browsers on a real GPU, with headphones. Use the human checklist below.
+12. **Before the family world:** check that the backup file of step 2 exists. It is the proof.
+13. Tell the friend's family. The message is three lines: "The page reloads once. Monsters now live in the world. Set a PIN in every browser that can open Parents."
+14. Switch the family world on in Parents.
+
+**The PIN.** The PIN belongs to one browser. The friend's browser has its own store, so it has no PIN until someone sets one there. A device with no PIN lets anyone flip a world switch.
+"Parents only" holds only where a PIN is set. The server cannot tell a parent from a child (kingdoms R12). The player switch protects each child: it starts OFF.
+
+**Human checklist for step 11** (two browsers on a real GPU, headphones):
+- Owner colours: each player's monsters carry his colour band (grass, stone and at dusk; two default skins).
+- The sound level of a friend's fight (half of your own, gain 0.5).
+- A parent flips the world switch off in the middle of a wave. Within 2 s the monsters, HUD rows, markers and cracks are gone, a player with his switch on sees "The siege is off. Your blocks stay.", and building works.
+- A friend joins in the middle of a wave. He starts OFF. After he switches on, he sees the monsters and not the other player's HUD.
+- The friend's device (Q8): does it show the colour bands and 20 monsters without lag?
+- The time from the switch to the first monster, on real timers.
+
+#### Questions only Julien can answer (Q1 to Q10)
+
+Without an answer, the default applies. Q2 and Q3 are fixed behaviour, not switches: a "no" needs new code. The defaults of Q8 to Q10 hold until Julien answers.
+
+| Q | Question | Default |
+|---|---|---|
+| Q1 | Who may switch the siege on for a world? | Parents only (a PIN helps) |
+| Q2 | May a friend see Noah's monsters? | Yes (fixed) |
+| Q3 | Do a friend's turrets shoot Noah's monsters? | Yes (fixed) |
+| Q4 | Will more than two people play in a siege world at once, Julien included? | No. If Julien's own switch is ON, he is a third player and his wave waits |
+| Q5 | Is the first live test in a new world? | Yes. The family world comes after |
+| Q6 | Does Julien tell the friend's family before the first live test? | Yes |
+| Q7 | Keep `MC_MIN_CLIENT` at 3? | Yes. The version gate covers siege worlds only |
+| Q8 | Which device does the friend use? | A laptop browser. A weaker device may show the bands and 20 monsters slowly; the checklist tests it |
+| Q9 | Does a hard fall break blocks around the treasure in multiplayer? | No (`mp.blastRadius` 0) |
+| Q10 | How loud is another player's fight? | Half (gain 0.5). A human decides at step 11 |
+
+#### The host `mcmod-siege`
+
+**The unit.** `server/systemd/mcmod-siege.service` is a template. The script fills it and installs it as `~/.config/systemd/user/mcmod-siege.service`. It is a user unit, like the other two.
+
+```ini
+[Unit]
+Description=Treasure Siege rules host
+[Service]
+ExecStart=@NODE@ %h/minicraft-mp/modhost.mjs --mod siege --server http://127.0.0.1:8080 --token-file %h/minicraft-mp/mod-token
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+[Install]
+WantedBy=default.target
+```
+
+- `%h` is the home folder. `@NODE@` becomes the **absolute path** of `node`. The host needs **Node 22 or newer** with a global `WebSocket`. `/usr/bin/node` may be v20: the script checks and stops. After a Node upgrade, run the script again.
+- The unit has no `After=` and no `Requires=`. The host polls, so it needs no order. Its name is `mcmod-siege`. **Never name or glob a unit of this host `minicraft-*`**: that pattern also matches `minicraft-server` and `minicraft-tunnel`. To list units, use `systemctl --user list-units 'mcmod-*'`.
+- **The token.** The host reads it from the environment variable `MC_MOD_TOKEN`, or from the file named by `--token-file` (the unit passes the flag). **The host never reads a token file without `--token-file`**, and it has no default path.
+  After a 4007 or a 401, it reads the file again. `--server` is required: there is no default.
+- `--tuning-file` (fast waves) is a test option. The host refuses it without `--test-server`, and refuses it for a server on port 8080. Never use it on the live host.
+
+**Commands.**
+
+```bash
+systemctl --user status mcmod-siege
+journalctl --user -u mcmod-siege -n 20 --no-pager          # the log: the first thing to read
+journalctl --user -u mcmod-siege -f                        # follow it
+systemctl --user restart mcmod-siege                       # SIGTERM, then start: safe. A running wave is lost
+systemctl --user stop mcmod-siege                          # SIGTERM: the host clears what it drew and exits 0
+```
+
+**Never stop the host with SIGKILL** (`kill -9`, `fuser -k`). SIGTERM lets it clear the screens of the players and close its sockets. After SIGKILL the host cannot clear anything. The server then clears the screens itself (`mod-reset`), and a running wave is lost.
+Never kill it by a name pattern.
+
+**The heartbeat.** The host writes one line at the start and then every 60 s. It never holds a token.
+
+```
+heartbeat node=v22.x up=3600s poll=ok worlds=1 worlds=1 roster=2 waves=[noah=..., friend=...] mobs=7 tick_p95=2.1ms rss=140MB restarts=0
+```
+
+| Field | Meaning |
+|---|---|
+| `node` | The Node version that runs the host |
+| `up` | Seconds since the host started |
+| `poll=ok worlds=N` | The last `GET /mod/worlds` worked. `N` is the number of worlds it listed (worlds that enable the mod and have a human online) |
+| `poll=error 401` | The server refused the mod token. The two token files differ, or the server runs without `MC_MOD_TOKEN`. Fix the token (see below) |
+| `poll=error 404` | The server is too old (no `/mod/worlds`). The host polls again after 60 s |
+| `poll=error <name>` | The server is down or does not answer. The host keeps polling |
+| `poll=pending` | The first heartbeat comes before the first poll. Normal at the start only |
+| `worlds` (second) | The number of worlds the host has joined |
+| `roster`, `waves` | The players with the switch on, and the wave line of each |
+| `mobs`, `tick_p95` | The live monsters, and the 95th percentile of the tick time. The budget is 8 ms with two waves |
+| `rss` | Memory in MB. **The budget is 250 MB** with two worlds and four windows (the smoke test measures about 190 MB). If it passes 250, tell the developers. A restart frees it and ends any running wave |
+| `restarts` | `NRestarts` of systemd. A number that grows means the host keeps exiting. `-` means it does not run under systemd |
+
+**Exit codes and what to do.** `Restart=on-failure` restarts the host after 5 s for every code except 0.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 0 | SIGTERM or SIGINT. The host stopped on purpose | Nothing. systemd does not restart it |
+| 2 | A start-up error: Node below 22, no global `WebSocket`, a bad flag, no token, an unknown pack. The log says which | systemd retries every 5 s and fails every time. Stop the unit, fix the cause, start it |
+| 3 | A pack stopped after 5 throws in a row. The host cleared what it drew and exited | systemd starts it again after 5 s. Players see "The siege is sleeping." after 15 s. If `restarts` keeps growing, stop the unit, switch the world off in Parents, keep the log lines and tell the developers |
+| 4 | Another host runs (3 closes with 4001 in 60 s) | Find the other one: `systemctl --user list-units 'mcmod-*'`, and look for a host started by hand. Stop it. This unit starts again after 5 s |
+
+**When the host sleeps.** A host is *seen* for 15 s after each poll. When the host is stopped, crashed or exited, the server sends `mod-reset`: every browser clears the monsters, HUD rows, markers and cracks at once.
+After 15 s without a poll the server sends `mod-host { up: false }`. A player with his switch on then sees one toast, "The siege is sleeping.", and the Esc panel shows
+"The siege is sleeping. Ask a parent to wake it up." (a browser with a PIN) or "... Try again later." (any other browser). When the host is back, a player who saw the "sleeping" toast sees "The siege is awake again."
+A host that restarts in under 15 s causes no toast. Building and mining are never affected. A wave in progress is gone: after a restart `warn`, `active` and `won` read as `idle` with the first countdown halved. `armed` stays.
+A treasure is safe: blocks go only at the instant a treasure falls.
+
+**Memory and CPU.** The host builds light-free chunk windows around each treasure (about 100 chunks each, dropped 60 s after the owner leaves). The budget is 250 MB RSS and a tick p95 of at most 8 ms with two waves.
+
+**Rotate the token.** Run the script with `--live --rotate-token`. It writes both files, restarts `minicraft-server` and restarts `mcmod-siege`. Do it if the token may have leaked. A thief with the mod token can edit only pack blocks.
+It can run `mod-lose` once per kingdom (4,096 cells at most, never y = 0, owner online, one call per 5 s). It can read worlds that enable the mod and have a human online. It cannot change a switch.
+
+#### The canary check
+
+The mod token must never reach a browser or the SDK. Vite writes a `VITE_` variable into the bundle, so a name check is not enough. `npx tsx scripts/check-dist.ts --canary` builds the site, the SDK and the host
+into temporary folders. It sets the player token to `player-canary` (the one name the site reads) and the mod token to `mod-canary-7f3a` under every `VITE_` name a source could use
+(`VITE_MC_MOD_TOKEN`, `VITE_MINICRAFT_MOD_TOKEN`, `VITE_MOD_TOKEN`) and under `MC_MOD_TOKEN`. Then it searches every text file (js, mjs, map, json, html) of the three outputs.
+The player canary **must** be in the site bundle (the control: it proves the build writes values and the search works). The mod canary must be in **none** of them.
+`modhost.mjs` must exist, hold the label "Treasure Siege" and hold no `probe_`. A missing folder is an error (the check fails closed). Run it before the site upload.
+
+#### Rollback
+
+Smallest first. Do (a) and (b) before (c) or (d).
+
+- **(a)** Parents: switch the siege off in the world. The gate lifts. The host leaves the world. The blocks stay.
+- **(b)** `systemctl --user stop mcmod-siege`. Waves stop. Everything else works.
+- **(c)** `server/scripts/siege-mp-rollout.sh --live --rollback`. It stops and disables `mcmod-siege`, puts the **first** backup `~/minicraft-mp/mcserver.bak-premods` back (the script keeps it on the first run and never overwrites it;
+  the timestamped copies of a second run hold the new binary), and restarts `minicraft-server` last, by its exact name. The new tables stay and are unused. The host idles on 404 or 4007.
+  What the kids see after (c): the pack blocks are invisible, walk-through cells. Their builds are intact otherwise. **Research of a client below version 4 is lost.** Julien accepted this loss; it is not an open question.
+- **(d)** Put the previous `index.html` back first. Purge `/minicraft/`. Never put an old atlas under the new site. The atlas skew window is also accepted (`docs/siege.md`, "Release").
+
 ### Voice (TURN relay)
 
 Voice ([`docs/voice.md`](../docs/voice.md)) connects the players' browsers directly; the audio never
@@ -545,6 +743,23 @@ RestartSec=5
 WantedBy=default.target
 ```
 
+`~/.config/systemd/user/mcmod-siege.service` (made by `server/scripts/siege-mp-rollout.sh` from `server/systemd/mcmod-siege.service`; see
+[Treasure Siege in multiplayer](#treasure-siege-in-multiplayer-rollout-and-the-host)):
+
+```ini
+[Unit]
+Description=Treasure Siege rules host
+
+[Service]
+ExecStart=/absolute/path/to/node %h/minicraft-mp/modhost.mjs --mod siege --server http://127.0.0.1:8080 --token-file %h/minicraft-mp/mod-token
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target
+```
+
 ## Local development
 
 ```bash
@@ -568,6 +783,7 @@ In the site's `.env.local`, set `VITE_MINICRAFT_MP_URL=http://localhost:8080` an
 | `-min-client` | env `MC_MIN_CLIENT`, else `0` | lowest client build (`hello.ver`) admitted; the flag wins only when explicitly passed (see [Forcing a client update](#forcing-a-client-update)) |
 | `-backup-dir` | the `-db` directory | where `backup.sqlite` is written |
 | `-gcs-bucket` | env `MC_GCS_BUCKET` | backup upload bucket; empty disables the upload |
+| (env only) | `MC_MOD_TOKEN` | the mod host's token; it must differ from `MC_TOKEN` (the server refuses to start otherwise); unset: the `mod` role is off (see [Treasure Siege in multiplayer](#treasure-siege-in-multiplayer-rollout-and-the-host)) |
 | (env only) | `MC_TURN_KEY_ID`, `MC_TURN_KEY_TOKEN` | a Cloudflare Realtime TURN key for voice; both or neither (see [Voice](#voice-turn-relay)) |
 
 ## Alternative: on a VM (not in use)

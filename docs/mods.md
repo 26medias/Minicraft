@@ -7,7 +7,7 @@ file itself (blocks, tiles, recipes) is in `mods/README.md`.
 The mod system is built for the siege (spec B). It is also a small, general part of the engine. One real pack ships: Treasure Siege, `mods/siege/`
 (`docs/siege.md`). It is in the production bundle and **off by default in every world**; a world that never switches it on plays as before.
 The test pack, `mods/_test/`, exists only when the dev flag is on. So does every **pending** pack (see "Pending packs"); none is pending now.
-The engine side the siege needs, Mod API v2, is built and wired (see "Mod API v2").
+The engine side the siege needs, Mod API v2, is built and wired (see "Mod API v2"). Mod API v3 adds the roster for multiplayer (see "Multiplayer: Mod API v3 and the host").
 
 ## What a pack is
 
@@ -22,10 +22,11 @@ A pack is **compiled in**. There is no loading at run time. The engine always kn
 (ruling A1). A pack is **on or off per world**. When it is off, its recipes, research, tabs, inventory rows and rules are
 hidden. Blocks already placed stay, still draw and can still be mined. Counts are kept.
 
-In a multiplayer world every pack is off (ruling A2). `activePackNames(save, true)` returns `[]`.
+In a multiplayer world the save never lists a pack (ruling A2): `activePackNames(save, true)` returns `[]` and the browser runs no rules. A pack with `multiplayer: true` runs in the
+Node host instead, and each player switches it on for himself (see "Multiplayer: Mod API v3 and the host").
 
-The player switches a pack on in the **Mods** panel of the Esc menu (single player only). The panel is shown only when
-at least one pack is compiled in. Its words avoid "mod" and "game". They use the pack's `label` and `blurb`.
+The player switches a pack on in the **Mods** panel of the Esc menu (single player). In multiplayer the Esc entry is the player switch, and it shows only in a world that lists a
+pack this build knows. The panel is shown only when at least one pack is compiled in. Its words avoid "mod" and "game". They use the pack's `label` and `blurb`.
 
 ## The layout
 
@@ -145,6 +146,7 @@ npm test                root vitest (flag on, test pack compiled in) and the nop
 npm run test:bot        the bot SDK build and its suites (no test pack)
 npm run bots:test       the bots' suites
 npx tsx scripts/check-dist.ts   a production build must hold no test-pack name (dist/ and the SDK dist)
+npx tsx scripts/check-dist.ts --canary   builds the site, the SDK and the host with canary token values; the mod token must be in no bundle (run npm run build-atlas first)
 ```
 
 `npm run build` runs `scripts/check-dist.ts --site-only` as its `postbuild` step, so a shell with `MC_DEVPACK=test` exported cannot ship the test pack in `dist/`. The
@@ -215,11 +217,13 @@ No box is made. Mining it back returns it. See `docs/kingdoms.md` for the multip
 | `src/mods/host-fake.ts` | the fake host: the same API over an in-memory `World`, for tests of rules code (specs B and C) |
 | `src/mods/port-recorder.ts` | `createPortRecorder`: the recording ports of Mod API v2 (`rec`, `liveMobs`, `log`); the fake host and the browser rig of the shared suite both plug it in |
 | `src/mods/mod-drawing.ts` | `createModDrawing`: the browser ports of Mod API v2 over the mob renderer, particles, crack overlay and audio (`main.ts` hands it the real ones; the tests, spies) |
-| `src/mods/api-suite.ts` | `runApiSuite(label, makeRig)`: the shared cases, run on both hosts |
+| `src/mods/api-suite.ts` | `runApiSuite(label, makeRig)`: the shared cases, run on the browser host, the fake host and (with its caps) the Node host |
 | `src/mods/edit-queue.ts`, `tracked.ts` | the event queue (cap 4096 + one `overflow`) and the tracked index |
 | `src/ui/mod-hud.ts`, `src/ui/toasts.ts` | the HUD rows (a line and a bar per mod and row) per mod; the `mod` toast kind |
 
 ## The Mod API (spec §7.2)
+
+This table is Mod API v1. Mod API v2 and v3 are below.
 
 All calls are synchronous. Positions are canonical: x is wrapped on a planet world, so **never use `|dx|` on raw x**; use `api.dx(a, b)`.
 Solo has one player, id 0. Any other player id reads as "nobody" (0, null, false).
@@ -324,7 +328,7 @@ pack is switched off and on, and the mod's HUD line reads `<label> stopped. Swit
 ### Zero cost with no pack
 
 With no pack on in a world the host has no queue, no World listener and no tracked index, and `step` returns at once. With no pack compiled
-in (production today) there is no host at all and `loop.modHost` is null. In multiplayer there is never a host (`activePackNames(save, true)` is `[]`, ruling A2).
+in (production today) there is no host at all and `loop.modHost` is null. In multiplayer the browser has no rules host (`activePackNames(save, true)` is `[]`, ruling A2): the rules run in the Node host, and the browser holds only the link, which it builds only when the world lists a pack this build knows.
 Tests: `host-browser.test.ts` ("ruling A2 and the zero-cost rule") and `host.nopack.test.ts`.
 
 ## The hosts
@@ -348,9 +352,67 @@ The fake host also **records** the Mod API v2 calls (`fake.rec`) and has what th
 - `fake.player.tools` (`{ owned: [0], equipped: 0 }`): the real `applyCraft` works on `fake.player`, so a simulation crafts through the game's own code.
 - `fake.step(dt)` is the **only** thing that advances mod time (`api.now()` is ticks x 100). `fake.clock.advance` moves only the clock that times a tick.
 
+## Multiplayer: Mod API v3 and the host (spec C)
+
+Spec C runs the siege in multiplayer. The design is `docs/superpowers/specs/2026-10-10-siege-multiplayer-design.md`; the siege side is `docs/siege.md` ("Multiplayer"); the wire is
+`docs/protocol.md` section 12; the runbook is `server/README.md` ("Treasure Siege in multiplayer: rollout and the host").
+
+**One rules code base (R7).** The rules in `mods/siege/rules/` run on three hosts. The browser host runs them in solo. The fake host runs them in tests. The **Node host** runs them in multiplayer.
+`createModApi` builds the same API object over the three `ApiPort`s, so the rules cannot tell them apart. A pack that is ready for several players has `multiplayer: true` in its `PackDef`
+(`definePack` defaults it to false). Only such a pack is listed in `server/internal/proto/mods_gen.go` (`ModPacks`) and gets a panel in Parents.
+
+**Mod API v3 (the roster).** Solo has one player, id 0, and nothing in solo changes. In the host the roster is the online humans whose player switch is on. Their ids start at 1.
+
+| Member | Meaning in multiplayer |
+|---|---|
+| `players()`, `me()` | The roster. `ModPlayer` is `{ id, key, name, x, y, z, away?, color? }`. `key` is the player's `NameKey`. `color` is his palette colour (`#rrggbb`). `away` is true while the host cannot count him as playing |
+| `onJoin(p)`, `onLeave(p, why)` | Called for every roster player. A player joins the roster before the `init` of a pack that starts later. `stop()` calls `onLeave` for every roster player, then `dispose` |
+| `playerStorage(playerId)` | A `storage` object for one player (his own scope). In solo it is the same object as `storage`. An unknown id reads empty and `set` returns false |
+| `zones()` | Every kingdom, online or not: `{ ownerKey, ownerId, box }`. `ownerId` is null while the owner is offline. A box across the east-west seam has `x0 > x1`. Solo: `[]` |
+| `treasure(playerId)`, `loseTreasure(playerId, cells)` | The treasure cell of the kingdom of that player. `loseTreasure` sends `mod-lose` and waits for the server (the fall ack, 2 s) |
+| `give`, `hud.*`, `toast` | Go to the player with that id. A call for an id that is not on the roster is dropped |
+| `mobs.spawn(..., { tint })` | `tint` (`#rrggbb`) is the colour band of the mob. The renderer keeps at most 4 variants per model |
+| `sound.play(..., { to })` | `to` (a roster id) limits a sound to that player. Solo ignores it |
+| `count`, `aim` | Return 0 and null in multiplayer |
+
+The cleanup order of "Mod API v2" holds for a world that ends: the host calls `onLeave(p, 'exit')` for every roster player, then `dispose`, then it takes down what the pack drew.
+
+**What the Node host is.** A Node 22 (or newer) process, `dist-modhost/modhost.mjs`, built by `npm run build:modhost` from the game's own modules. It is one process for all worlds.
+It polls `GET /mod/worlds?mod=siege` every 3 s with the mod token, and joins each listed world as a client with `hello.mod`. It never creates a world and never loads one. Its parts:
+
+| File | What it is |
+|---|---|
+| `packages/minicraft-bot/src/mod-client.ts` | `ModClient`: one connection to one world. The only edit path (C38): it never builds an `edit` frame itself. It redacts the token in every text it logs |
+| `.../node-port.ts` | `NodePort`: the third `ApiPort`. Reads go through `worldReads`. Writes go to the local world inside `withKind('mod')`; `MpSync` sends the `edit` frames. It builds the `mod` frames and holds the effects of a fall until the ack |
+| `.../node-host.ts` | `createNodeHost`: `HostCore` over `NodePort` for one world (roster, drawn state, windows, storage, tick times) |
+| `.../node-feed.ts`, `.../drawn-state.ts` | The feed turns server `edit` frames into rules events (`inferKind`). The drawn state is the memory behind a baseline |
+| `.../chunk-window.ts` | The light-free chunk windows: chunks within 80 blocks of a treasure, built by `World.ensureChunkBare`. At most 6 ms of loading per tick |
+| `.../host-loop.ts`, `.../host-runner.ts` | A 100 ms grid without catch-up. The runner owns the poll, the close codes, the 15 s player grace and the restart rule |
+| `.../host-ops.ts`, `.../modhost.ts` | The flags, the token rule, the Node check, the heartbeat line, the exit codes. `scripts/modhost.ts` is a dev runner for the same `main` |
+| `.../guard-plugin.ts`, `vite.modhost.config.ts` | The import allow-list and the env isolation of the build (`envPrefix` that nothing uses, so no `VITE_` value reaches the bundle) |
+| `src/mods/mp-link.ts`, `mp-text.ts`, `mp-away.ts`, `palette.ts` | The browser end: `MpModLink` decodes each `mod` frame and draws it. It builds nothing when the world lists no known pack or the player switch is off |
+| `src/mods/loopback.ts`, `decode-frames.ts`, `infer-kind.ts`, `src/ui/kid-strings.ts` | The in-memory link for tests, the frame decoder, the edit-kind rule, the one lint for kid strings |
+
+**Run it for a test.** Never against the live server.
+
+```bash
+npm run build:modhost
+MC_MOD_TOKEN=<test token> node dist-modhost/modhost.mjs --mod siege --server http://127.0.0.1:<port>
+```
+
+`--server` is required. The token comes from `MC_MOD_TOKEN`, or from the file named by `--token-file`. The host never reads a token file without `--token-file`, and it has no default path.
+`--tuning-file <json>` (fast waves) needs `--test-server`, and the server port must not be 8080. Exit codes: 0 after SIGTERM or SIGINT; 2 for a start-up error (Node below 22,
+no global `WebSocket`, a bad flag, no token, an unknown pack); 3 when a pack stopped after 5 throws; 4 when another host runs (3 closes with 4001 in 60 s).
+`systemd` restarts a host that exits with 3 or 4 after 5 s (`Restart=on-failure`); see the runbook for what to do about each.
+
+**Tests for the host.** `npm run smoke:modhost` (the real server, the real client, the built bundle), `npm run e2e:siege-mp` (two browsers; slice C4b), the shared API suite on the loopback rig
+(`packages/minicraft-bot/test/node-host.suite.devpack.test.ts`), `mods/siege/siege.mp.sim.test.ts` (the named multi-owner tests on the fake multi host) and `src/mods/roster.fake.test.ts`.
+
 ## How to add a verb
 
-A new Mod API member changes **four places together**. Do all four in one commit; the shared suite is what keeps the two hosts equal.
+A new Mod API member changes **four places together**. Do all four in one commit; the shared suite is what keeps the hosts equal.
+For a host that runs in multiplayer there is a **fifth place**: `NodePort` (`packages/minicraft-bot/src/node-port.ts`). A verb that draws or plays something also needs an event
+in `src/net/mod-wire.ts`, a row in `docs/protocol.md` section 12 and a case in `MpModLink`. The loopback rig runs the shared suite on `NodePort`.
 
 1. **`HostDeps`** (`src/mods/host-browser.ts`): what the browser host needs from the game for it (a new member; make it optional if the game does not fill it yet), and the
    matching member of `ApiPort` (`src/mods/api.ts`) with its adapter in `browserPort`. A verb that draws or plays something also gets its line in `createModDrawing`
@@ -385,8 +447,9 @@ order of a release is in `docs/persistence.md` (API first, then the site by hand
 - No mobs, paths, shots, blast effects, gates, map markers or sounds in spec A. They belong to the siege (spec B): that is Mod API v2, above.
 - Spec A shipped no pack; the siege ships since spec B (off by default). With no pack compiled in (the nopack project), the Mods entry is hidden in the Esc menu, the R row is hidden,
   and a world plays exactly as before (the nopack tests pin this).
-- No multiplayer. In a multiplayer world every pack is off. Multiplayer packs are spec C.
-- No change to the wire protocol, the server, `CLIENT_VERSION` or `MC_MIN_CLIENT`. The bot SDK does not host packs.
+- No multiplayer in spec A. In a multiplayer world the browser runs no pack. Spec C adds the Node host (see "Multiplayer: Mod API v3 and the host").
+- Spec A changed no wire protocol, no server, no `CLIENT_VERSION` and no `MC_MIN_CLIENT`. Spec C adds the `mod` role, the mod frames and `CLIENT_VERSION` 4 (`MC_MIN_CLIENT` stays 3; `docs/protocol.md` section 12).
+  The bot SDK does not run packs in a bot. It hosts them only in the Node mod host.
 - No packs loaded at run time, no mod loading by the player, no resource packs. Packs are compiled in by hand.
 - No pack key bindings. R is a core action.
 - A mod cannot give counts directly, cannot touch the inventory except through `give`, cannot write bedrock, cannot write

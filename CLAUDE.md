@@ -16,8 +16,9 @@ Minicraft is a **deliberately minimal** Minecraft-style voxel sandbox for a 7-ye
 - Mod loading by players, custom resource packs
 - Achievements, quests
 
-**Mobs exist only as the optional, default-off Treasure Siege mod.** Treasure Siege exists in solo; multiplayer planned (spec C). It ships in the bundle and is off in every world until
-the child switches it on (Esc menu, "Treasure Siege"). Overview and release steps: `docs/siege.md`; the mod system: `docs/mods.md`. Mobs never hurt players; players cannot hit them; only defence blocks do.
+**Mobs exist only as the optional, default-off Treasure Siege mod.** Treasure Siege exists in solo (specs A and B, released from the local tag `siege-ab-21bdf8f`) and in private
+multiplayer worlds (spec C: built on branch `mobs`, **not released**; only Julien merges and deploys it). It ships in the bundle and is off in every world until
+the child switches it on (Esc menu, "Treasure Siege"; in multiplayer a parent also turns the world on in Parents). Overview and release steps: `docs/siege.md`; the mod system: `docs/mods.md`. Mobs never hurt players; players cannot hit them; only defence blocks do.
 Mods are folders in the repo (`mods/`), built into the site. The siege's research tree is the one progression system. Do not add other mobs, combat or progression outside the Treasure Siege pack.
 
 **Multiplayer exists as a private two-family feature** (Noah and a friend in the same world, on a server Julien starts by hand). It is not a platform: keep it that small. See `docs/multiplayer.md` (design and UX) and `docs/protocol.md` (the wire protocol).
@@ -35,7 +36,9 @@ liquids, TNT), `src/ui/`, `src/persistence/`, `src/data/` (`*.data.ts` are pure
 data), `src/net/` (multiplayer client: protocol, snapshot codec, socket, sync).
 `api/` holds the Cloud Function for cloud saves and deploys separately. `server/`
 holds `mcserver`, the Go + SQLite multiplayer relay (runbook: `server/README.md`;
-Go is at `~/.local/go/bin`). `bots/` holds local TypeScript bots that join a
+Go is at `~/.local/go/bin`). The multiplayer siege rules run in the Node mod host `mcmod-siege`
+(`packages/minicraft-bot/src/`, built by `npm run build:modhost` into `dist-modhost/modhost.mjs`; runbook: `server/README.md`, "Treasure Siege in multiplayer").
+`bots/` holds local TypeScript bots that join a
 world as players (brain2 companion, builders, decorator, village, town, city, smartcity, mansion, roman, helper,
 architect, foreman, landscaper; overview: `docs/bots.md`; runbook:
 `bots/README.md`). `bots/panel/` is their local control panel
@@ -56,6 +59,10 @@ server runs on Julien's desktop (systemd user units `minicraft-server` and
 `server/README.md`. Multiplayer tests start their own local `mcserver` on a temp
 database. Never write the live multiplayer URL or token to `.env.local`: they are
 passed to the production build only. Never stop the live server with SIGKILL.
+
+⚠ **The mod host is a live unit too.** It is `mcmod-siege` (user unit, token in `~/minicraft-mp/mod-token`). Never name a new unit `minicraft-*`, never glob `minicraft-*`,
+never stop the host with SIGKILL, and never read a token file in a test. The server steps of the multiplayer siege are one script, `server/scripts/siege-mp-rollout.sh`
+(`--live` is for Julien only; tests use stubs). `CLIENT_VERSION` is 4 and `MC_MIN_CLIENT` stays 3.
 
 ⚠ `bots/` holds local bots (never deployed); the live token for bots is
 `bots/.env.live` or `~/minicraft-mp/token` (read by the bot at runtime for

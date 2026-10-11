@@ -357,3 +357,17 @@ events and at most 4,096 cells, and never throws. A `mm` event is at most 40 byt
 | `to` | a toast: `text, merge` (the same `merge` key replaces the last toast). The host sends `merge` with its pack prefix (`<pack>:<key>`, for example `siege:wave`). The browser uses it as it is and adds no prefix | one player |
 | `gv` | give items: `item, count, hotbar` | one player |
 | `lo` | the treasure is lost: `note` | one player |
+
+## 13. Rollout of the mods (appendix)
+
+Nothing in this section is done by the branch. Julien runs every step. The full runbook is in `server/README.md`, "Treasure Siege in multiplayer: rollout and the host".
+
+- **Version.** `CLIENT_VERSION` is 4. `MC_MIN_CLIENT` stays 3. The per-world gate is `MinClientWithMods` (4): a world whose mod switch is on refuses a client below version 4 with the "outdated" error and 4004.
+  When a switch turns on, the server kicks the online clients below version 4 in the same way (their pages reload once).
+- **Secrets.** `MC_MOD_TOKEN` is an environment variable of the server, never a flag. It must differ from `MC_TOKEN`: the server refuses to start when they are equal. With `MC_MOD_TOKEN` unset the `mod` role is off: no token matches it, and `GET /mod/worlds` answers 401.
+- **Order.** Back up the database. Back up the binary (the first copy is `mcserver.bak-premods` and is never overwritten). Build the server. Make the mod token. Restart `minicraft-server` by its exact name.
+  Build `modhost.mjs`. Install and restart the unit `mcmod-siege`. Check that a heartbeat line appears and that `GET /mod/worlds?mod=siege` with the mod token answers 200.
+  One script does these steps: `server/scripts/siege-mp-rollout.sh` (it needs `--live` on the real machine).
+- **Database.** Two new tables, `world_mods` and `mod_store`, both `CREATE TABLE IF NOT EXISTS`. There is no `ALTER` and no migration. An older binary opens the new database and ignores the tables.
+- **Rollback.** Switch the world off in Parents. Stop `mcmod-siege`. Put `mcserver.bak-premods` back with `--rollback`. Put the previous `index.html` back and purge `/minicraft/`, in that order.
+  After the rollback, pack blocks are invisible, walk-through cells to the older server and client. Research of a client below version 4 is lost. Julien accepted this loss.

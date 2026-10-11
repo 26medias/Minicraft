@@ -15,6 +15,9 @@ Treasure Siege: monsters walk to the Treasure Block and the child builds defence
 | `refs.ts` | the model, look and sound names the rules data uses (the pack check proves each has a row) |
 | `rules/` | the rules code: `index.ts` composes the director and mob AI (`siege.ts`), the defences (`defence-ai.ts`), the navigator and the mob book; `siege.sim.test.ts` plays whole waves on a generated world |
 
+**Multiplayer (spec C).** The same rules run in the Node host with a roster. `rules/index.ts` keeps one director per owner; the navigator is shared. `siege.mp.sim.test.ts` holds the named
+multi-owner tests (each is red on a build that uses player id 0 for everyone). The pack has `multiplayer: true`, so the server lists its id range (`mods_gen.go`). See `docs/siege.md` ("Multiplayer").
+
 Rules code imports only `src/mods/types`, `src/mods/tiles` and type-only `src/data/*`. Keep top-level code free of calls in every
 file the rules reach, so a production build can drop the pack.
 

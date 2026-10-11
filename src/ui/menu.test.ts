@@ -180,7 +180,7 @@ describe('the Parents panel "Treasure Siege"', () => {
 		expect(m.switchOf('u-1')?.dataset.state).toBe('on');
 	});
 
-	it('a server that is asleep, or no multiplayer address, shows the sleeping line and no list', async () => {
+	it('a server that is asleep shows the sleeping line and no list', async () => {
 		const down: FakeMp = { listWorlds: vi.fn(async () => { throw new Error('timed out'); }), setWorldMods: vi.fn() };
 		const a = mount(down);
 		a.parents();
@@ -189,18 +189,28 @@ describe('the Parents panel "Treasure Siege"', () => {
 		expect(a.byId('parents-siege-sleeping')?.textContent).toBe(PARENTS_SLEEPING);
 		expect(a.container.find((e) => e.id.startsWith('parents-siege-switch-'))).toEqual([]);
 		expect(a.byId('parents-siege-reload')).toBeUndefined();
-		const b = mount(null);
-		b.parents();
-		expect(b.byId('parents-siege-sleeping')?.textContent).toBe(PARENTS_SLEEPING);   // at once: there is nothing to ask
-		expect(b.byId('parents-siege-status')).toBeUndefined();
-		expect(b.container.find((e) => e.id.startsWith('parents-siege-switch-'))).toEqual([]);
 	});
 
-	it('says "Players reload once..." always, and "Anyone can use this. Set a PIN first." only when no PIN is set', async () => {
+	it('a site with no multiplayer address shows no siege panel at all, in Parents and under a schedule', () => {
+		const b = mount(null);
+		b.parents();
+		expect(b.byId('parents-siege-panel')).toBeUndefined();     // nothing to ask: a "sleeping" line would be a false alarm
+		expect(b.byId('parents-siege-sleeping')).toBeUndefined();
+		expect(b.byId('parents-siege-status')).toBeUndefined();
+		expect(b.container.find((e) => e.tag === 'h2' && e.textContent === siege.label)).toEqual([]);
+		expect(b.container.find((e) => e.id.startsWith('parents-siege-switch-'))).toEqual([]);
+		savePlan(PLAN);
+		const c = mount(null);
+		c.planParents(true);
+		expect(c.byId('parents-siege-panel')).toBeUndefined();
+		expect(c.byId('parents-siege-sleeping')).toBeUndefined();
+	});
+
+	it('says "Players with an old page reload once." always, and "Anyone can use this. Set a PIN first." only when no PIN is set', async () => {
 		const m = mount(fakeMp([world('u-1', 'Big World', [])]));
 		m.parents();
 		await m.flush();
-		expect(m.byId('parents-siege-reload')?.textContent).toBe('Players reload once when you turn it on.');
+		expect(m.byId('parents-siege-reload')?.textContent).toBe('Players with an old page reload once.');
 		expect(m.byId('parents-siege-reload')?.textContent).toBe(PARENTS_RELOAD);
 		expect(m.byId('parents-siege-nopin')?.textContent).toBe('Anyone can use this. Set a PIN first.');
 		expect(m.byId('parents-siege-nopin')?.textContent).toBe(PARENTS_NO_PIN);

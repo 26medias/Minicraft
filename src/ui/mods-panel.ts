@@ -7,7 +7,7 @@
 import { TREASURE_TEXT, bagText } from '../game/treasure-grant';
 import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import { mpActivePacks, packRecipes } from '../mods/registry';
-import { SLEEPING_LINE_FRIEND, SLEEPING_LINE_PARENT } from '../mods/mp-text';
+import { OFF_TOAST, SLEEPING_LINE_FRIEND, SLEEPING_LINE_PARENT } from '../mods/mp-text';
 import type { PackDef } from '../mods/types';
 import { worldCraftTabs } from './craft-model';
 
@@ -346,6 +346,12 @@ export function buildMpModsPanel(card: HTMLElement, deps: MpModsPanelDeps): { re
 				render();
 			});
 			kids.push(sw);
+		}
+		// A parent switched the world off while the panel is open: no pack is left to show. A box with only a title would look broken.
+		if (kids.length === 0) {
+			const el = text('p', 'mods-off', OFF_TOAST);
+			el.id = 'mods-off';
+			kids.push(el);
 		}
 		const host = deps.hostLine();
 		if (host !== null) {

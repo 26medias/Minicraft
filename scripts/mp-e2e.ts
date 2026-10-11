@@ -556,9 +556,11 @@ async function sampleJoint(viewer: Page, name: string, pivot: string, ms: number
 		if (!av) throw new Error(`no avatar named ${name}`);
 		const out: number[] = [];
 		const t = performance.now();
+		// One sample per frame. Two pages share one software GL pipeline (about 100 ms a frame), and timers
+		// starve behind the frames, so a 50 ms timer samples about every 150 ms and misses the peak.
 		while (performance.now() - t < ms) {
 			out.push(av.group.getObjectByName(pivot).rotation.x);
-			await new Promise((r) => setTimeout(r, 50));
+			await new Promise((r) => requestAnimationFrame(() => r(null)));
 		}
 		return out;
 	}, [name, pivot, ms] as const);
@@ -697,6 +699,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 			const a = A, b = B;
 			await scenario('E9', "A mines a block: B sees it crack stage by stage, then air, and the cracks go away", async () => {
 				// Hang A in the air (flying) so the aimed cell has only air around it; aim straight ahead (yaw 0 → −z).
+				// The block is stone (id 3, 1.2 s by hand): grass (0.3 s) is over before a slow friend's second frame.
 				const cell = await a.evaluate(() => {
 					const mc = (window as any).__mc;
 					mc.player.flying = true;
@@ -706,12 +709,12 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 					const e = mc.player.eyePosition();
 					return [Math.floor(e[0]), Math.floor(e[1]), Math.floor(e[2]) - 2];
 				});
-				await a.evaluate((c) => (window as any).__mc.world.setBlock(c[0], c[1], c[2], 1), cell);
+				await a.evaluate((c) => (window as any).__mc.world.setBlock(c[0], c[1], c[2], 3), cell);
 				// B must have the stone before A starts, or B's "block changed" rule ends the mine at once.
 				check(await b.evaluate(async (c) => {
 					const t = performance.now();
 					while (performance.now() - t < 3000) {
-						if ((window as any).__mc.world.getBlock(c[0], c[1], c[2]) === 1) return true;
+						if ((window as any).__mc.world.getBlock(c[0], c[1], c[2]) === 3) return true;
 						await new Promise((r) => setTimeout(r, 10));
 					}
 					return false;
@@ -733,7 +736,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 						}
 						if (mc.world.getBlock(c[0], c[1], c[2]) === 0) air = true;
 						if (air && keys.length === 0) { clearedAfterAir = true; break; }
-						await new Promise((r) => setTimeout(r, 30));
+						await new Promise((r) => requestAnimationFrame(() => r(null))); // one look per drawn frame (timers starve behind frames)
 					}
 					return { sawCrack, stages: [...stages].sort((x, y) => x - y), air, clearedAfterAir };
 				}, cell);
@@ -1370,11 +1373,16 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				await sleep(1_500);
 				const walk = b.evaluate(() => new Promise<void>((done) => {
 					const mc = (window as any).__mc;
+					// 4.2 blocks/s (0.07 a frame at 60 fps) by the clock: a fixed step per frame makes B 6 times slower at the
+					// 10 fps two software-rendered pages give, and the leg swing follows speed.
 					const t0 = performance.now();
+					let last = t0;
 					const tick = () => {
+						const now = performance.now();
 						const p = mc.player.position;
-						mc.player.position = [p[0] - 0.07, p[1], p[2]];
-						if (performance.now() - t0 < 1_500) requestAnimationFrame(tick);
+						mc.player.position = [p[0] - 4.2 * ((now - last) / 1000), p[1], p[2]];
+						last = now;
+						if (now - t0 < 1_500) requestAnimationFrame(tick);
 						else done();
 					};
 					requestAnimationFrame(tick);
@@ -1394,32 +1402,35 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				const idleMean = idle.reduce((s, v) => s + v, 0) / idle.length;
 				const idleRange = Math.max(...idle) - Math.min(...idle);
 				check(idleRange < 0.1, `standing still, B's right arm does not swing on A (rotation.x range ${idleRange.toFixed(3)} < 0.1)`);
-				// B mines the block under its feet (nothing comes between B and A).
+				// B mines a stone at eye level, level with its gaze (pitch 0). The swing layer subtracts the head's pitch from the
+				// arm's chop, so a B that looks straight down (pitch −1.5) shows a forward
+				// peak only in the first 90 ms of each swing, and a viewer with 100 ms frames never samples it. Stone (1.2 s by hand), not grass (0.3 s): at 10 fps the friend's mining
+				// message needs 0.3 to 0.5 s to show on A, and a grass mine is over by then.
 				const cell = await b.evaluate(() => {
 					const mc = (window as any).__mc;
-					const p = mc.player.position;
-					const c = [Math.floor(p[0]), Math.floor(p[1]) - 1, Math.floor(p[2])];
-					mc.world.setBlock(c[0], c[1], c[2], 1);
-					mc.cam.pitch = -1.5;
+					const e = mc.player.eyePosition();
+					const c = [Math.floor(e[0]) + Math.round(-Math.sin(mc.cam.yaw)), Math.floor(e[1]), Math.floor(e[2]) + Math.round(-Math.cos(mc.cam.yaw))];
+					mc.world.setBlock(c[0], c[1], c[2], 3);
+					mc.cam.pitch = 0;
 					return c;
 				});
 				check(await a.evaluate(async (c) => {
 					const t = performance.now();
 					while (performance.now() - t < 3000) {
-						if ((window as any).__mc.world.getBlock(c[0], c[1], c[2]) === 1) return true;
+						if ((window as any).__mc.world.getBlock(c[0], c[1], c[2]) === 3) return true;
 						await new Promise((r) => setTimeout(r, 10));
 					}
 					return false;
-				}, cell), `A has B's stone under B at (${cell})`);
+				}, cell), `A has B's stone in front of B at (${cell})`);
 				await sleep(600);
 				await b.evaluate(() => (window as any).__mc.loop.setLeftMouseDown(true));
-				const swingP = sampleJoint(a, B_WHO.name, 'rightArmPivot', 500);
+				const swingP = sampleJoint(a, B_WHO.name, 'rightArmPivot', 1_500);
 				await sleep(250);
 				await shot(a, out('e10-swing.png'));
 				const swing = await swingP;
 				await b.evaluate(() => (window as any).__mc.loop.setLeftMouseDown(false));
 				const peak = Math.max(...swing);
-				check(peak > idleMean + 0.3, `once B mines, A sees B's right arm chop forward within 500 ms (peak rotation.x ${peak.toFixed(2)} vs idle mean ${idleMean.toFixed(2)}, need > +0.3)`);
+				check(peak > idleMean + 0.3, `once B mines, A sees B's right arm chop forward within 1.5 s (peak rotation.x ${peak.toFixed(2)} vs idle mean ${idleMean.toFixed(2)}, need > +0.3)`);
 				await b.evaluate(() => { (window as any).__mc.cam.pitch = 0; });
 
 				await hud(a, '');
@@ -1711,7 +1722,10 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				await sleep(6_000);
 				// 1. I, then type (the box has focus: J1).
 				await a.keyboard.press('KeyI');
-				await a.keyboard.type('Big Boom');
+				// Every type() here has a 300 ms delay between keys. An unbroken burst of 34 keys keeps A's main thread on input for
+				// about 6 s (about 100 ms a frame, two pages); its timers and socket reads starve, it hears nothing from the server
+				// for 6 s and closes as 'lost' (mp-client SILENCE_MS), and B never sees it join.
+				await a.keyboard.type('Big Boom', { delay: 300 });
 				// 2. The real instrument: Enter and the stash read in ONE evaluate.
 				const s = await a.evaluate(() => {
 					const m = (window as any).__mc;
@@ -1729,9 +1743,9 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				check(s.toasts.some((t) => (t ?? '').includes('Big Boom!')), `A sees the Big Boom toast (${JSON.stringify(s.toasts)})`);
 				// 3. Two more codes, real keys.
 				const emeraldBefore = await a.evaluate(() => (window as any).__mc.player.inventory.deepslate_emerald_ore ?? 0);
-				await a.keyboard.type('I am Mole Man');
+				await a.keyboard.type('I am Mole Man', { delay: 300 });
 				await a.keyboard.press('Enter');
-				await a.keyboard.type('I am so rich!');
+				await a.keyboard.type('I am so rich!', { delay: 300 });
 				await a.keyboard.press('Enter');
 				const lastGrantAt = Date.now();
 				const want0 = await a.evaluate(() => {
@@ -1802,9 +1816,12 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				check(after.errors.length === 0, `no server error, no 4003 (${JSON.stringify(after.errors)})`);
 				// Clean up for the scenarios after this one (E3 compares hashes).
 				await a.evaluate(() => document.exitPointerLock());
-				// The unlock opens the Esc menu (judged 150 ms later), which pauses A's own movement; E14 needs A running.
-				await sleep(400);
-				if (await a.locator('#pause-resume').isVisible()) await a.click('#pause-resume');
+				// The unlock opens the Esc menu (judged by a 150 ms timer, which a slow page runs late), which pauses A's own movement;
+				// E14 and E16 need A running. Wait for the menu (a fixed 400 ms sleep missed it under load), then close it.
+				if (await a.waitForSelector('#pause-resume', { state: 'visible', timeout: 3_000 }).then(() => true, () => false)) {
+					await a.click('#pause-resume');
+					await a.waitForSelector('#pause-resume', { state: 'hidden', timeout: 5_000 }).catch(() => undefined);
+				}
 				await a.evaluate((c) => (window as any).__mc.world.setBlock(c[0], c[1], c[2], 0), cell);
 				await b.waitForFunction((c) => (window as any).__mc.world.getBlock(c[0], c[1], c[2]) === 0, cell, { timeout: 5_000 });
 			});
@@ -2059,7 +2076,10 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 				const solo = await newPage(ctx, null, 'solo-dead');
 				await soloPlay(solo, BASE2);
 				check(await solo.evaluate(() => (window as any).__wsCount as number) === 0, 'solo with the multiplayer URL on a dead port: no WebSocket, and the world loads');
-				const multi = await newPage(ctx, { name: 'Cy', skin: 'mikey' }, 'multi-dead');
+				// Its own context: a solo game saves a blank Multiplayer record (loadMpPrefs makes the browser id), and newPage's
+				// "set the name only if there is no record" would then leave Cy without a name, on the name screen.
+				const ctxMulti = await browser.newContext();
+				const multi = await newPage(ctxMulti, { name: 'Cy', skin: 'mikey' }, 'multi-dead');
 				await multi.goto(BASE2);
 				await multi.click('#home-multi');
 				await multi.waitForSelector('#mp-sleeping:not(.hidden)', { timeout: 15_000 });
@@ -2076,6 +2096,7 @@ const B_WHO: Who = { name: 'Bo', skin: 'jj' };
 					check(aShown, "A's sleeping screen woke too, with A's world preselected");
 				}
 				check(await multi.evaluate(() => (window as any).__wsCount as number) === 0, 'the Multiplayer screen opened no WebSocket');
+				await ctxMulti.close();
 				await ctx.close();
 			});
 		}

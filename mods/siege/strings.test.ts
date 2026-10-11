@@ -3,8 +3,8 @@ import pack from './pack';
 import { defenceDefs } from './defences';
 import { mobDefs } from './mobs';
 import { DEFAULT_TUNING } from './tuning';
-import { BLAST_WARNING_TEXT, firstDefenceText, WAITING_TEXT, WARN_TEXT, WON_TEXT } from './rules/director';
-import { ATTACK_TEXT, SOFT_NOTE } from './rules/mobs-ai';
+import { BLAST_WARNING_TEXT, firstDefenceText, OTHER_WAVES_TEXT, WAITING_TEXT, WARN_TEXT, WON_TEXT } from './rules/director';
+import { ATTACK_TEXT, friendFellText, SOFT_NOTE } from './rules/mobs-ai';
 import { placedText, TREASURE_TEXT } from '../../src/game/treasure-grant';
 import { KID_BANNED as BANNED, KID_MAX_WORDS as MAX_WORDS, lintKidString as lint } from '../../src/ui/kid-strings';
 
@@ -19,6 +19,8 @@ function kidStrings(): string[] {
 		...defenceDefs(DEFAULT_TUNING).map((d) => d.label),
 		// The words the rules show: the toasts and the HUD rows of the wave.
 		...defenceDefs(DEFAULT_TUNING).map((d) => firstDefenceText(d.label)), BLAST_WARNING_TEXT, `${WON_TEXT} ${BLAST_WARNING_TEXT}`, WON_TEXT, WARN_TEXT, WAITING_TEXT, ATTACK_TEXT, SOFT_NOTE,
+		// Multiplayer (spec C section 9): the row of a wave that must wait, and the toast a friend reads (the name is at most 16 characters).
+		OTHER_WAVES_TEXT, friendFellText('Noah'), friendFellText('x'.repeat(16)), friendFellText('x'.repeat(40)),
 		// The engine toasts of the treasure that this pack uses (first placement with the next step, the short one, the bag words).
 		placedText(new Set(), 'I'), placedText(new Set(), ''), placedText(new Set(['siege_shooters']), 'I'), TREASURE_TEXT.onBar, TREASURE_TEXT.pickedUp,
 	];
@@ -61,6 +63,14 @@ describe('the string lint (spec B section 9)', () => {
 		expect(BLAST_WARNING_TEXT).toBe('Big waves can break blocks near your treasure.');
 		expect(BLAST_WARNING_TEXT).not.toMatch(/\bnow\b/i);
 		expect(`${WON_TEXT} ${BLAST_WARNING_TEXT}`.length).toBeLessThanOrEqual(120);
+	});
+
+	it('the multiplayer words: the waiting row and the friend toast', () => {
+		expect(OTHER_WAVES_TEXT).toBe('Other waves go first. Yours is next.');
+		expect(friendFellText('Noah')).toBe("Noah's treasure fell.");
+		expect(friendFellText('x'.repeat(16))).toBe(`${'x'.repeat(16)}'s treasure fell.`);
+		expect(friendFellText('x'.repeat(40))).toBe(`${'x'.repeat(16)}'s treasure fell.`);   // a long name is cut at 16 characters
+		expect(friendFellText('Mary Ann Smith Jones').length).toBeLessThanOrEqual(120);          // the whole toast fits the 120-character cut of the host
 	});
 
 	it('the pack texts are exactly those the spec names', () => {

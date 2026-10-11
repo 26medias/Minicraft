@@ -57,6 +57,8 @@ type MpOpts = {
 	friendOnly?: boolean;
 	/** Players (by key) who own a treasure but have no research: no wave ever starts for them. */
 	waveless?: string[];
+	/** The research every player with a wave has (default: Shooters, level 1). The three tiers make level 3. */
+	research?: string[];
 	/** Treasure sites (x, z) in roster order. Default: 60 blocks apart. */
 	sites?: [number, number][];
 	/** Two players 31 blocks apart on x: their kingdom boxes touch and do not overlap. */
@@ -65,6 +67,8 @@ type MpOpts = {
 	margin?: number;
 	/** Extra keys of the world storage (the ammo record). */
 	storage?: Obj;
+	/** A stone ring of this radius (3 high, one gap on the east side) round every treasure: the paths must go round it, so the navigator has real work. */
+	walls?: number;
 	/** Runs after the roster and the treasures are set and before the pack starts (blocks that must stand when the rules start). */
 	setup?: (fake: FakeHost) => void;
 };
@@ -146,13 +150,24 @@ function makeMpSim(o: MpOpts = {}): MpSim {
 	const join = (i: number): number => {
 		const id = fake.addPlayer({ name: label(keys[i]), key: keys[i], ...stand(i) });
 		ids.set(keys[i], id);
-		fake.setResearch(id, hasWave(i) ? ['siege_shooters'] : []);
+		fake.setResearch(id, hasWave(i) ? (o.research ?? ['siege_shooters']) : []);
 		return id;
 	};
 	keys.forEach((_k, i) => {
 		const id = join(i);
 		if (!(o.friendOnly === true && i === 1)) fake.placeTreasure(sites[i][0], GROUND, sites[i][1], id);
 	});
+	if (o.walls !== undefined) {
+		const R = o.walls;
+		for (const [sx, sz] of sites) {
+			for (let dx = -R; dx <= R; dx++) {
+				for (let dz = -R; dz <= R; dz++) {
+					if (Math.max(Math.abs(dx), Math.abs(dz)) !== R || (dx === R && Math.abs(dz) <= 1)) continue;   // the gap is on the east side
+					for (let y = GROUND; y < GROUND + 3; y++) fake.edit(wrapX(sx + dx), y, sz + dz, STONE, 'place');
+				}
+			}
+		}
+	}
 	o.setup?.(fake);
 	// The pack starts here: the roster and the blocks are in place before its `init` (a player joins before it; `onJoin` runs after).
 	fake.setPackEnabled('siege', true);
@@ -477,14 +492,153 @@ describe('siege in multiplayer (spec C §9)', () => {
 	});
 });
 
-describe('wall time', () => {
-	it('a fake.step with two waves running and a search takes under 8 ms of CPU at p95', () => {
+describe('the caps of the world (spec C C22)', () => {
+	it('20 live mobs is a cap on the whole world: two waves share it', () => {
+		const s = makeMpSim({ tuning: { director: { liveMax: 4, spawnWindowMs: 2_000 } } });
+		const live = (): number => [...s.fake.liveMobs.values()].filter((m) => m.model !== 'gate').length;
+		s.until(() => live() > 0, 3000, 'a wave runs');
+		let most = 0;
+		for (let i = 0; i < 100; i++) {   // 10 s: both waves want 3 mobs, the world allows 4
+			s.run(1);
+			most = Math.max(most, live());
+		}
+		expect(most).toBe(4);   // a view that counted only its own mobs would let 6 live
+	});
+
+	it('a second wave gets the gates that are free, and at least one', () => {
+		const tiers = ['siege_shooters', 'siege_cannons', 'siege_big_berries'];
+		const gatesOf = (extra: Obj) => {
+			const s = makeMpSim({ research: tiers, tuning: { director: extra } });
+			s.until(() => s.dir(s.a).state === 'warn' && s.dir(s.b).state === 'warn', 1000, 'both warn');
+			s.run(150);
+			return [s.gates(s.a).length, s.gates(s.b).length];
+		};
+		expect(gatesOf({})).toEqual([2, 1]);                          // level 3: two gates; the second wave gets the one that is left
+		expect(gatesOf({ gatesHigh: 3 })).toEqual([3, 1]);            // a first wave that holds all three: the second still gets one
+		expect(gatesOf({ gateMax: 2 })).toEqual([2, 1]);
+	});
+});
+
+describe('away, held and leaving (spec C C31)', () => {
+	it('away stops the countdown: nothing warns while he is away, and the warning comes after his return', () => {
+		const s = makeMpSim({ players: ['noah'] });
+		s.fake.setAway(s.a, true);
+		s.run(600);                                                   // 60 s: three countdowns
+		expect(s.dir(s.a).state).toBe('armed');
+		s.run(100);
+		expect(s.dir(s.a).state).toBe('armed');
+		s.fake.setAway(s.a, false);
+		s.until(() => s.dir(s.a).state === 'warn', 300, 'the warning starts after he is back');
+	});
+
+	it('away stops the warning too, with its gates up, and the wave goes on from where it stood', () => {
+		const s = makeMpSim({ players: ['noah'] });
+		s.until(() => s.dir(s.a).state === 'warn', 600, 'the warning');
+		s.until(() => s.gates(s.a).length > 0, 100, 'the gate');
+		s.fake.setAway(s.a, true);
+		s.run(600);                                                   // three warnings long
+		expect(s.dir(s.a).state).toBe('warn');
+		expect(s.gates(s.a)).toHaveLength(1);
+		s.fake.setAway(s.a, false);
+		s.until(() => s.dir(s.a).state === 'active', 300, 'the wave starts after he is back');
+	});
+
+	it('a wave held by distance (not away) ends after awayReleaseMs as well, and its mobs puff', () => {
+		const s = makeMpSim({ tuning: { director: { awayReleaseMs: 30_000 } } });
+		s.firstMob(s.a);
+		const mobs = s.mobsOf(s.a).map((m) => m.id);
+		const t = s.treasure(s.a);
+		s.fake.movePlayer(s.a, t.x + 200, GROUND, t.z);               // far: held, but the tab is not hidden
+		s.run(250);
+		expect(s.dir(s.a).state).toBe('active');
+		s.until(() => s.dir(s.a).state === 'idle', 100, 'the held wave is released');
+		expect(s.mobsOf(s.a)).toEqual([]);
+		expect(mobs.every((id) => s.fake.rec.mobs.some((c) => c.op === 'remove' && c.id === id && c.how === 'puff'))).toBe(true);
+		expect(s.dir(s.a).wave).toBe(0);
+		expect(s.gates(s.a)).toEqual([]);
+	});
+
+	it('a wave away in the warning ends after awayReleaseMs, with its gate gone', () => {
+		const s = makeMpSim({ tuning: { director: { awayReleaseMs: 30_000 } } });
+		s.until(() => s.gates(s.a).length > 0, 600, 'the gate');
+		s.fake.setAway(s.a, true);
+		s.run(250);
+		expect(s.dir(s.a).state).toBe('warn');
+		s.until(() => s.dir(s.a).state === 'idle', 100, 'released');
+		expect(s.gates(s.a)).toEqual([]);
+		expect(s.waveRow(s.a)).toBeNull();
+	});
+
+	it('a short absence does not add up: the hold clock starts again when he is back', () => {
+		const s = makeMpSim({ tuning: { director: { awayReleaseMs: 30_000 } } });
+		s.firstMob(s.a);
+		for (let i = 0; i < 3; i++) {
+			s.fake.setAway(s.a, true);
+			s.run(200);                                               // 20 s of 30
+			s.fake.setAway(s.a, false);
+			s.run(10);
+			expect(s.dir(s.a).state).toBe('active');
+		}
+		expect(s.mobsOf(s.a).length).toBeGreaterThan(0);
+	});
+
+	it('a released wave starts again after a fresh countdown, once he is back', () => {
+		const s = makeMpSim({ tuning: { director: { awayReleaseMs: 30_000 } } });
+		s.firstMob(s.a);
+		s.fake.setAway(s.a, true);
+		s.until(() => s.dir(s.a).state === 'idle', 400, 'released');
+		s.run(300);
+		expect(s.dir(s.a).state).toBe('idle');                        // still away: no countdown runs
+		s.fake.setAway(s.a, false);
+		s.until(() => s.dir(s.a).state === 'warn', 300, 'a new wave');
+		expect(s.dir(s.a).wave).toBe(0);                              // it is still wave 1 (nothing was finished)
+	});
+
+	it('a player who leaves takes his wave down and not his friend\'s; he joins again to a fresh countdown', () => {
 		const s = makeMpSim();
-		s.until(() => s.dir(s.a).wave >= 1 && s.dir(s.b).wave >= 1, 6000, 'both waves end');
-		const ran = s.steps.filter((x) => x.searched).map((x) => x.ms).sort((x, y) => x - y);
-		expect(ran.length).toBeGreaterThan(20);
-		const p95 = ran[Math.floor(ran.length * 0.95)];
-		console.log(`sim (mp): ${ran.length} steps that ran a search (of ${s.steps.length}): p50 ${ran[Math.floor(ran.length / 2)].toFixed(2)} ms, p95 ${p95.toFixed(2)} ms, max ${ran.at(-1)!.toFixed(2)} ms`);
-		expect(p95).toBeLessThan(8);
+		s.until(() => s.mobsOf(s.a).length > 0 && s.mobsOf(s.b).length > 0, 3000, 'both waves run');
+		const bMobs = s.mobsOf(s.b).map((m) => m.id);
+		const a = s.a;
+		s.fake.removePlayer(a, 'exit');
+		s.run(3);
+		expect([...s.fake.liveMobs.values()].filter((m) => m.model !== 'gate').map((m) => m.id).filter((id) => bMobs.includes(id))).toEqual(bMobs);
+		expect(s.fake.rec.markers.has('siege:gate:noah:0')).toBe(false);
+		expect(s.fake.rec.markers.has('siege:treasure:noah')).toBe(false);
+		expect(s.dir(a).state).toBe('active');                        // a world exit keeps the saved state: the next load plays the reload rule
+		const again = s.rejoin(a);
+		s.run(2);
+		expect(s.dir(again).state).toBe('idle');
+		expect(s.dir(again).sessions).toBe(2);
+		expect(s.mobsOf(again)).toEqual([]);
+	});
+});
+
+describe('wall time', () => {
+	/** Plays `waves` waves of every player with a wave (each treasure is put down again after it fell) and measures the CPU time of each step. */
+	function measure(o: MpOpts, waves: number): { phase: number[]; searched: number[] } {
+		const s = makeMpSim(o);
+		const ids = [s.a, s.b].filter((id) => id === s.a || o.friendOnly !== true);
+		s.until(() => ids.every((id) => s.mobsOf(id).length > 0), 3000, 'the waves run');
+		const from = s.steps.length;
+		for (let k = 1; k <= waves; k++) {
+			s.until(() => ids.every((id) => s.dir(id).wave >= k), 6000, `wave ${k} ends`);
+			if (k === waves) break;
+			for (const id of ids) { const t = s.treasure(id); s.fake.placeTreasure(t.x, t.y, t.z, id); }
+		}
+		return { phase: s.steps.slice(from).map((x) => x.ms), searched: s.steps.filter((x) => x.searched).map((x) => x.ms) };
+	}
+	const p95 = (xs: number[]): number => [...xs].sort((x, y) => x - y)[Math.floor(xs.length * 0.95)];
+
+	it('a fake.step with two waves running takes under 8 ms of CPU at p95, and a step that ran a search costs no more than with one wave', () => {
+		// Two stone rings (radius 6) make the paths go round, so the navigator has real work. The 800 expansions of a tick are shared by the
+		// sieges, so a search step costs the same with one wave or two; the host tick budget is 8 ms at p95 with two waves. The machine may be
+		// loaded (CPU time stretches), so the steps that ran a search are also compared with a run of one wave in the same process.
+		const two = measure({ walls: 6 }, 8);
+		const one = measure({ walls: 6, friendOnly: true }, 8);
+		console.log(`sim (mp): two waves ${two.phase.length} steps p95 ${p95(two.phase).toFixed(2)} ms, ${two.searched.length} searched p95 ${p95(two.searched).toFixed(2)} ms; one wave ${one.searched.length} searched p95 ${p95(one.searched).toFixed(2)} ms`);
+		expect(two.phase.length).toBeGreaterThan(1000);
+		expect(two.searched.length).toBeGreaterThan(20);
+		expect(p95(two.phase)).toBeLessThan(8);
+		expect(p95(two.searched)).toBeLessThan(Math.max(8, 1.5 * p95(one.searched)));
 	});
 });

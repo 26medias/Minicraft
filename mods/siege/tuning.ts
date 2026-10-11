@@ -3,10 +3,12 @@
  * never as literals, so a test (or the e2e run) can make the waves fast. The defaults below are the shipped values.
  *
  * Shape: `director` (waves, timers, distances, the crater), `ai` (stuck and fall rules), `nav` (path search), `combat` (line of sight),
- * `mobs.<name>` and `defences.<block>` (the tables of 5.2 and 5.3). Times are ms of mod time, distances are blocks, speeds blocks/s.
+ * `mobs.<name>` and `defences.<block>` (the tables of 5.2 and 5.3), `mp` (multiplayer only). Times are ms of mod time, distances are blocks,
+ * speeds blocks/s.
  *
  * `resolveTuning(raw)` validates the override and clamps it to the ranges of ruling B11: a value that is not a finite number (or not
  * a boolean where the default is one) falls back to the default; a number outside the range is clamped; unknown keys are ignored.
+ * A range is found by the key's dotted path first (`mp.blastRadius`), then by the leaf key alone (`blastRadius`).
  * A raw object whose `v` is present and not 1 is malformed and reads as the defaults. The record may leave `v` out.
  *
  * Plain literals only, no top-level calls: this module is reached from the pack only through its rules, and a production
@@ -60,6 +62,16 @@ export type DirectorTuning = {
 	blastBreaksFromWave: number;
 	blastNeedsWin: boolean;
 	blastRadius: number;
+	/** Multiplayer: a wave whose player is away (or held) this long ends with no loss and frees its share of the caps (spec C C31). */
+	awayReleaseMs: number;
+	/** Multiplayer: waves that run at once in one world. A further wave waits (spec C C22). */
+	wavesMax: number;
+};
+
+/** Numbers that only a multiplayer world reads (a director whose owner is not the solo player 0). */
+export type MpTuning = {
+	/** The blast radius of a hard fall in multiplayer. 0: only the treasure goes (spec C C37). Solo keeps `director.blastRadius`. */
+	blastRadius: number;
 };
 
 export type AiTuning = {
@@ -109,6 +121,7 @@ export type Tuning = {
 	ai: AiTuning;
 	nav: NavTuning;
 	combat: CombatTuning;
+	mp: MpTuning;
 	mobs: { zombie: MobTuning; runner: MobTuning; crawler: MobTuning };
 	defences: {
 		pebble_shooter: ShooterTuning;
@@ -149,6 +162,8 @@ export const DEFAULT_TUNING: Tuning = {
 		blastBreaksFromWave: 3,
 		blastNeedsWin: true,
 		blastRadius: 3,
+		awayReleaseMs: 180_000,
+		wavesMax: 2,
 	},
 	ai: {
 		stuckMs: 75_000,
@@ -165,6 +180,9 @@ export const DEFAULT_TUNING: Tuning = {
 	},
 	combat: {
 		losStep: 0.5,
+	},
+	mp: {
+		blastRadius: 0,
 	},
 	mobs: {
 		zombie: { hp: 10, speed: 1.4, fromLevel: 1, weight: 10, height: 2 },
@@ -215,6 +233,10 @@ export const TUNING_RANGES: Readonly<Record<string, Range>> = {
 	attackMs: [1_000, 120_000, true],
 	blastBreaksFromWave: [1, 99, true],
 	blastRadius: [1, 6, false],
+	// multiplayer: away release 30 s - 30 min, 1 - 3 waves at once, a hard fall of radius 0 - 3 (whole numbers)
+	awayReleaseMs: [30_000, 1_800_000, true],
+	wavesMax: [1, 3, true],
+	'mp.blastRadius': [0, 3, true],
 	// ai
 	stuckMs: [10_000, 1_800_000, true],
 	stuckProgress: [0.1, 4, false],
@@ -251,25 +273,25 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const own = (o: Obj, k: string): unknown => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
 
-function clampNumber(key: string, def: number, raw: unknown): number {
-	const r = TUNING_RANGES[key];
+function clampNumber(path: string, key: string, def: number, raw: unknown): number {
+	const r = TUNING_RANGES[path] ?? TUNING_RANGES[key];
 	if (typeof raw !== 'number' || !Number.isFinite(raw)) return def;
 	const n = r[2] ? Math.round(raw) : raw;
 	return Math.min(r[1], Math.max(r[0], n));
 }
 
-function resolveGroup(def: Obj, raw: unknown): Obj {
+function resolveGroup(def: Obj, raw: unknown, prefix = ''): Obj {
 	const src: Obj = isObj(raw) ? raw : {};
 	const out: Obj = {};
 	for (const key of Object.keys(def)) {
-		const d = def[key], r = own(src, key);
+		const d = def[key], r = own(src, key), path = `${prefix}${key}`;
 		if (Array.isArray(d)) {
-			const lo = Array.isArray(r) && r.length === 2 ? clampNumber(key, d[0] as number, r[0]) : (d[0] as number);
-			const hi = Array.isArray(r) && r.length === 2 ? clampNumber(key, d[1] as number, r[1]) : (d[1] as number);
+			const lo = Array.isArray(r) && r.length === 2 ? clampNumber(path, key, d[0] as number, r[0]) : (d[0] as number);
+			const hi = Array.isArray(r) && r.length === 2 ? clampNumber(path, key, d[1] as number, r[1]) : (d[1] as number);
 			out[key] = lo <= hi ? [lo, hi] : [d[0], d[1]];
-		} else if (isObj(d)) out[key] = resolveGroup(d, r);
+		} else if (isObj(d)) out[key] = resolveGroup(d, r, `${path}.`);
 		else if (typeof d === 'boolean') out[key] = typeof r === 'boolean' ? r : d;
-		else out[key] = clampNumber(key, d as number, r);
+		else out[key] = clampNumber(path, key, d as number, r);
 	}
 	return out;
 }

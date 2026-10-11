@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { catalogBlocks, catalogHotbar, catalogRecipes } from './catalog-filter';
+import { catalogBlocks, catalogHotbar, catalogRecipes, listedPackRanges } from './catalog-filter';
 import { AIR, BLOCKS, BLOCK_BY_NAME, DEFAULT_HOTBAR } from '../data/blocks.data';
+import { packByName, packRecipes } from '../mods/registry';
 import { RECIPES } from '../data/recipes.data';
 import { resolveHotbar } from '../game/hotbar';
 import { inventoryRows } from '../ui/craft-model';
@@ -72,5 +73,60 @@ describe('catalog filter: recipes (review of I1)', () => {
 		}
 		// At or above the whole catalog, nothing is dropped.
 		expect(catalogRecipes(RECIPES, 1e9)).toHaveLength(RECIPES.length);
+	});
+});
+
+// Spec C section 8 (plan C3a.3): the ids of the packs a world lists are legal besides `catalogMax`, which stays 1009 on the wire.
+describe('catalog filter: the packs the world lists', () => {
+	const siege = packByName('siege');
+	const TURRET = BLOCK_BY_NAME['berry_turret'].id;
+
+	it('a listed pack range keeps its blocks, its hotbar ids and its recipes', () => {
+		const ranges = listedPackRanges(['siege'], [siege]);
+		expect(ranges).toEqual([[1100, 1299]]);
+		expect(TURRET).toBeGreaterThanOrEqual(1100);
+		expect(catalogBlocks(BLOCKS, 1009, ranges)[TURRET].retired).not.toBe(true);
+		expect(catalogBlocks(BLOCKS, 1009)[TURRET].retired).toBe(true);             // no pack listed: today's behaviour
+		expect(catalogHotbar([1, 2, TURRET], 1009, ranges)).toEqual([1, 2, TURRET]);
+		expect(catalogHotbar([1, 2, TURRET], 1009)![2]).not.toBe(TURRET);
+		const turret = packRecipes([siege]).find((r) => r.output.kind === 'block' && r.output.name === 'berry_turret')!;
+		expect(turret).toBeDefined();
+		expect(catalogRecipes([turret], 1009, ranges)).toHaveLength(1);
+		expect(catalogRecipes([turret], 1009)).toHaveLength(0);
+		expect(listedPackRanges(undefined, [siege])).toEqual([]);                  // an old server
+		expect(listedPackRanges(['nope'], [siege])).toEqual([]);
+	});
+
+	it('an id in the gap above the core and outside every listed range is replaced in a saved bar', () => {
+		expect(catalogHotbar([1050], 1009, [[1100, 1299]])![0]).not.toBe(1050);
+	});
+
+	it('the blocks of the range are kept one by one, and the gap and the ids above the range stay retired', () => {
+		const ranges = listedPackRanges(['siege'], [siege]);
+		const blocks = catalogBlocks(BLOCKS, 1009, ranges);
+		expect(blocks.length).toBe(BLOCKS.length);
+		let inRange = 0;
+		for (let i = 0; i < blocks.length; i++) {
+			if (!BLOCKS[i]) continue;
+			expect(blocks[i].id).toBe(BLOCKS[i].id);
+			const legal = i <= 1009 || (i >= 1100 && i <= 1299);
+			if (legal) expect(blocks[i]).toBe(BLOCKS[i]);                           // untouched, the same object
+			else expect(blocks[i].retired).toBe(true);
+			if (i >= 1100 && i <= 1299) inRange++;
+		}
+		expect(inRange).toBeGreaterThan(5);
+	});
+
+	it('an empty range list is the same as no ranges, and a catalog with no id above the maximum is returned as it is', () => {
+		expect(catalogBlocks(BLOCKS, 1009, [])).toEqual(catalogBlocks(BLOCKS, 1009));
+		expect(catalogBlocks(BLOCKS, BLOCKS.length, [[1100, 1299]])).toBe(BLOCKS);
+		expect(catalogHotbar(undefined, 1009, [[1100, 1299]])).toBeUndefined();
+	});
+
+	it('only the ranges of the listed packs count; a recipe of a pack that is not listed is still dropped', () => {
+		const turret = packRecipes([siege]).find((r) => r.output.kind === 'block' && r.output.name === 'berry_turret')!;
+		expect(listedPackRanges(['siege', 'siege'], [siege])).toEqual([[1100, 1299]]);
+		expect(catalogRecipes([turret], 1009, listedPackRanges([], [siege]))).toHaveLength(0);
+		expect(catalogRecipes([turret], 1009, [[1000, 1050]])).toHaveLength(0);     // a range that does not hold the output
 	});
 });

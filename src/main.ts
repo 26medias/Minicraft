@@ -94,7 +94,7 @@ import { MpSync } from './net/mp-sync';
 import { mpApiFromEnv } from './net/mp-api';
 import { decodeSnapshot } from './net/snapshot';
 import { CLIENT_VERSION, intToColor, POS_EVERY_MS, PROTO, welcomePose, type DenyMsg, type ExtrasData, type FxKind, type FxMsg, type Hello, type Kingdom, type Op, type Welcome } from './net/protocol';
-import { catalogBlocks, catalogHotbar, catalogRecipes } from './net/catalog-filter';
+import { catalogBlocks, catalogHotbar, catalogRecipes, listedPackRanges } from './net/catalog-filter';
 import { ChunkOverlay } from './engine/world/overlay';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z, WORLD_CHUNKS_X, WORLD_CHUNKS_Z, indexOf, worldToChunk, type WorldHeight } from './engine/world/coords';
 import { generateChunk, NEWEST_GEN_VERSION } from './engine/world/generation';
@@ -493,9 +493,11 @@ async function main() {
 		// Nine slots, saved per world. Saves from before the inventory hold the
 		// whole block pool and get the default bar (see resolveHotbar).
 		const opts = loadOptions();
-		// Multiplayer: ids above the server's catalog are hidden for this session (spec §5 catalogMax).
-		const blocks = mp ? catalogBlocks(BLOCKS, mp.welcome.catalogMax) : BLOCKS;
-		const resolved = resolveHotbar(mp ? catalogHotbar(savedHotbar, mp.welcome.catalogMax) : savedHotbar, savedSelected, blocks);
+		// Multiplayer: ids above the server's catalog are hidden for this session (spec §5 catalogMax), except the id ranges of the packs the
+		// world lists (spec C section 8: catalogMax stays 1009, the siege ids are 1100-1299). An old server lists none.
+		const packRanges = mp ? listedPackRanges(mp.welcome.mods, ACTIVE_PACKS) : [];
+		const blocks = mp ? catalogBlocks(BLOCKS, mp.welcome.catalogMax, packRanges) : BLOCKS;
+		const resolved = resolveHotbar(mp ? catalogHotbar(savedHotbar, mp.welcome.catalogMax, packRanges) : savedHotbar, savedSelected, blocks);
 		player.hotbar = resolved.hotbar;
 		player.selected = resolved.selected;
 		// Counts, pickaxes and the world mode (crafting spec §10). A save from before
@@ -563,7 +565,7 @@ async function main() {
 			keys.forward = keys.back = keys.left = keys.right = keys.jump = keys.sneak = false;
 		};
 		// Multiplayer: no recipe for a block the server would reject (spec §5 catalogMax).
-		const recipes = mp ? catalogRecipes(RECIPES, mp.welcome.catalogMax) : RECIPES;
+		const recipes = mp ? catalogRecipes(RECIPES, mp.welcome.catalogMax, packRanges) : RECIPES;
 		/** The recipes the Craft button resolves: the core ones plus those of the packs on in this world (refreshPacks keeps it right). */
 		const craftView = createCraftView(recipes, ACTIVE_PACKS);
 		const inventory = new Inventory(app, atlas, blocks, recipes);

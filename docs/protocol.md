@@ -69,10 +69,10 @@ skins, the minimap, server internals, the running setup) see
 | `tag-set` | `rid, id?, type, key?, box, visible?, label?, data?, expectRev?` | create or replace a geotag (§10): bot clients that sent `hello.tags: true` only. An opted-in client that is not a bot gets `tag-ack` `denied`; a client that did not send `hello.tags: true` gets no answer at all. `rid` (> 0) is echoed in the `tag-ack` (a missing or non-positive `rid` is answered with `rid: 0`); without `id` a `key` the sender already has replaces that tag; a replace is total; `expectRev` fails with `stale` unless it equals the stored `rev`. An opted-in bot's request is always answered with a `tag-ack`, even when the body is malformed |
 | `tag-rm` | `rid, id` | remove the sender's own geotag (§10); answered with a `tag-ack`. A missing or non-positive `id` is `bad-msg` (the ack still echoes a positive `rid`); an id already gone is `no-such-tag` |
 | `vstate` | `on, ready, by?` | the sender's voice state: `ready` = voice is turned on in their game menu (they hear the others and take part in the mesh), `on` = they stream their microphone (the V key); `on` implies `ready` (the server enforces it); ignored from a bot |
-| `mod-up` | `mod, kind, data, by?` | a browser's report to the mod host (§12): `kind` is `state` (`{on, away, research[], fresh}`) or `craft` (`{recipe, kind}`). The server relays it to the host with `by` set. At most `MaxModUpBytes` (1 KiB); dropped, not closed, over the rate. Sent only for a mod the world switch enables |
+| `mod-up` | `mod, kind, data, by?` | a browser's report to the mod host (§12): `kind` is `state` (`{on, away, research[], fresh}`) or `craft` (`{recipe, kind}`). The server relays it to the host with `by` set; with no host connected it drops it, so a block craft also leaves its recipe id in `research` (the *craft mark*, `docs/siege.md`) and the host learns it from the next `state`. At most `MaxModUpBytes` (1 KiB); dropped, not closed, over the rate. Sent only for a mod the world switch enables |
 | `mod-set` | `mod, scope, key, value, rid` | the mod host only: a write to the mod storage (§12). `scope` `""` is the world scope. Answered with a `mod-ack` |
 | `mod-lose` | `rid, owner, cells, note?` | the mod host only: end the kingdom of `owner` because its treasure fell (§12). At most `MaxModLoseCells` (4,096) cells and 120 characters of `note`; one per owner per 5 s. Answered with a `mod-ack` |
-| `mod` | `mod, n, to?, ev` | the mod host only: the events of one tick (§12). At most `MaxModFrameBytes` (64 KiB) and `MaxModEvents` (512) events. `to` is one player; absent is everyone |
+| `mod` | `mod, n, to?, ev` | the mod host only: the events of one tick (§12). At most `MaxModFrameBytes` (64 KiB). The host sends at most `MaxModEvents` (512) events in a frame: the encoder in `mod-wire.ts` groups by that number and the client decoder cuts at it. The server does not count events (it reads only the envelope), so the byte limit is the one it enforces. `to` is one player; absent is everyone |
 
 ### Server → client
 
@@ -327,7 +327,7 @@ when either file is stale. `LegalIDs(enabled)` accepts a pack id only while the 
 listed pack's range is refused, so the whole batch is rejected with 4003.
 
 **Limits** (`server/internal/proto/mods.go`, `src/net/mod-wire.ts`): `MaxModFrameBytes` 64 KiB per `mod` frame, `MaxModUpBytes` 1 KiB,
-`MaxModEvents` 512, `MaxModScopeBytes` 96 KiB per (world, mod, scope), `MaxModScopes` 64 per (world, mod), `MaxModLoseCells`
+`MaxModEvents` 512 (kept by the host's encoder and the client's decoder, not counted by the server), `MaxModScopeBytes` 96 KiB per (world, mod, scope), `MaxModScopes` 64 per (world, mod), `MaxModLoseCells`
 4,096, `MaxModNote` 120, `MaxModsPerWorld` 8. An over-size or over-rate `mod` frame closes the host with 1008 and sends
 `mod-reset` to the players.
 

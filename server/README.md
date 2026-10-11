@@ -493,6 +493,7 @@ Close codes that matter to the host (the full table is in `docs/protocol.md` sec
 2. **Then C**, from a clean worktree of the exact merge commit of the final `mobs` tip. Only Julien merges it into `staging`. The sentence "a merge ships A and B only: no server step" is false for this commit.
 3. Run the canary check before the site build is uploaded (see "The canary check" below).
 4. Run the rollout script. It does the server part. Then do the manual steps.
+5. **Rebuild the bots** (`npm run build:bot`) before you restart any bot in a siege world. A bot built before this release sends client version 3, and a siege world kicks it (`MC_MIN_CLIENT` stays 3 for the other worlds, but a world with the siege on needs version 4).
 
 #### The rollout script
 
@@ -501,7 +502,7 @@ Close codes that matter to the host (the full table is in `docs/protocol.md` sec
 | Option | Effect |
 |---|---|
 | `--live` | Needed for the real home (`~/minicraft-mp`) and the real server at `127.0.0.1:8080` |
-| `--dry-run` | Prints each step. It changes nothing. It reads no token and calls neither `curl` nor `systemctl` |
+| `--dry-run` | Prints each step. It changes nothing. It reads no token and calls neither `curl` nor `systemctl`. **A dry run on the real machine is `--live --dry-run`**: a plain `--dry-run` exits 2, like a bare run |
 | `--yes` | Skips the prompts. At the end of input, without `--yes`, the script prints `FAIL no answer on stdin` |
 | `--rotate-token` | Makes a new mod token. Without it, an existing token is kept |
 | `--rollback` | Undoes the server part (see "Rollback") |
@@ -577,6 +578,7 @@ WantedBy=default.target
 - The unit has no `After=` and no `Requires=`. The host polls, so it needs no order. Its name is `mcmod-siege`. **Never name or glob a unit of this host `minicraft-*`**: that pattern also matches `minicraft-server` and `minicraft-tunnel`. To list units, use `systemctl --user list-units 'mcmod-*'`.
 - **The token.** The host reads it from the environment variable `MC_MOD_TOKEN`, or from the file named by `--token-file` (the unit passes the flag). **The host never reads a token file without `--token-file`**, and it has no default path.
   After a 4007 or a 401, it reads the file again. `--server` is required: there is no default.
+- **Run one host only.** The host names itself with the `bid` `modhost:siege:<host name of the machine>`. Two hosts on the same machine (or on two machines with the same host name) have the same `bid`: each one connects, kicks the other with 4001, and they take turns in a loop. The third close in 60 s makes a host exit with code 4, but systemd starts it again. If you see this in the log, stop one of them.
 - `--tuning-file` (fast waves) is a test option. The host refuses it without `--test-server`, and refuses it for a server on port 8080. Never use it on the live host.
 
 **Commands.**

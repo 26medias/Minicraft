@@ -36,6 +36,7 @@ Mobs: Zombie (walker), Runner (fast walker, from research level 2), Crawler (cli
 - **The first waves cannot hurt the base** (B9). The treasure "falls" (sound, puff, the block returns), but no block is removed, unless it is wave 3 or later **and** he has won a wave.
   Then the blast is a radius-3 **hemisphere** (the treasure's level and above, so the ground stays flat). It keeps every defence block and the block directly under each of them.
   The first won wave warns: "Big waves can break blocks near your treasure." A soft fall just before a hard one says "Next time it can break blocks near it."
+  In multiplayer the blast radius is `mp.blastRadius`, 0 by default: a fall removes only the treasure, so the win toast and the soft-fall note leave these sentences out. They show again when the radius is above 0.
   `blastBreaksFromWave: 1` and `blastNeedsWin: false` bring back the original dynamite.
 - **Distance** (B4): a wave starts only while he is within 50 blocks of the treasure (horizontal). A running wave holds while he is farther than 50 and resumes within 40.
 - **A wave is dropped when the game closes** (B6): mobs are not saved; a reload keeps `armed` and turns the rest into `idle` with a halved first countdown.

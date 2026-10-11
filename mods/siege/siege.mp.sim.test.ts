@@ -19,6 +19,7 @@ import type { LiveMob } from '../../src/mods/port-recorder';
 import siege from './pack';
 import { Navigator } from './rules/nav';
 import { SOUND } from './sounds';
+import { BLAST_WARNING_TEXT, WON_TEXT } from './rules/director';
 
 vi.setConfig({ testTimeout: 300_000 });
 
@@ -288,6 +289,24 @@ describe('siege in multiplayer (spec C §9)', () => {
 		expect(s.dir(s.b).flags.won).toBe(0);
 		expect(s.mobsOf(s.b).length).toBeGreaterThan(0);              // a's win test must ignore b's mobs
 		expect(s.dir(s.b).state).toBe('active');
+	});
+
+	it('the win toast warns about big waves only where a fall can break blocks (mp.blastRadius above 0)', () => {
+		const winToast = (extra: Obj) => {
+			const s = makeMpSim({ tuning: merge({ director: { awayReleaseMs: 1_800_000 } }, extra) });
+			s.craftAndPlaceTurret(s.a);
+			s.until(() => s.mobsOf(s.b).length > 0, 3000, "b's wave starts");
+			const bt = s.treasure(s.b);
+			s.fake.movePlayer(s.b, bt.x + 300, GROUND, bt.z);
+			s.until(() => s.dir(s.a).flags.won >= 1, 6000, 'a wins');
+			return { toasts: s.fake.toastsOf(s.a).map((t) => t.text).filter((t) => t.startsWith(WON_TEXT)), warned: s.dir(s.a).flags.blastWarned };
+		};
+		const narrow = winToast({});
+		expect(narrow.toasts).toEqual([WON_TEXT]);                     // radius 0: the words would be false
+		expect(narrow.warned).toBe(false);                             // and the one-time warning stays for a later, wider world
+		const wide = winToast({ mp: { blastRadius: 3 } });
+		expect(wide.toasts).toEqual([`${WON_TEXT} ${BLAST_WARNING_TEXT}`]);
+		expect(wide.warned).toBe(true);
 	});
 
 	it("a's treasure mined back while b's mobs live", () => {

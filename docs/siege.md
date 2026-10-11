@@ -137,7 +137,7 @@ After 15 s without a poll, the players with the switch on see "The siege is slee
 |---|---|
 | `npm run build:modhost` | builds `dist-modhost/modhost.mjs`, the one file the unit runs |
 | `npm run smoke:modhost` | the real Go server, the real `ModClient` and the built bundle meet (no browser). Needs `MODS_E2E_SCRATCH=<dir>` |
-| `npm run e2e:siege-mp` | two headless browsers, a local server and the built host run scenarios M1 to M12. Needs `MODS_E2E_SCRATCH=<dir>`. The script comes from slice C4b |
+| `npm run e2e:siege-mp` | two headless browsers, a local server and the built host run scenarios M1 to M13. Needs `MODS_E2E_SCRATCH=<dir>`. The script comes from slice C4b |
 | `npx tsx scripts/check-dist.ts --canary` | builds the site, the SDK and the host with canary token values. The mod canary must be in no bundle (see `server/README.md`, "The canary check") |
 | `server/scripts/compat-check.sh <dir>` | builds the server from before the mods (commit `ff27317`) into `<dir>`. The Go test `TestSchemaCompat` opens a new database with it (R8) |
 

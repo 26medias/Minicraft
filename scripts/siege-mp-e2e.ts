@@ -1,4 +1,4 @@
-// scripts/siege-mp-e2e.ts: the end-to-end test of the multiplayer Treasure Siege (spec C section 13.3, plan C4b). Scenarios M1 to M12.
+// scripts/siege-mp-e2e.ts: the end-to-end test of the multiplayer Treasure Siege (spec C section 13.3, plan C4b). Scenarios M1 to M13.
 //
 //   npm run build:modhost && MODS_E2E_SCRATCH=<your scratch dir> npm run e2e:siege-mp [-- --only M1,M2]
 //
@@ -17,12 +17,17 @@
 // about 10 frames a second, and every menu action takes seconds under load. So no step uses a fixed sleep to wait for a result. Each waits with
 // `until` for a condition on data (a state, a block, a toast) and has a time-out of its own.
 //
+// M13 (mutation MC4b-16) guards the craft mark: a defence crafted while the host is down must still arm the siege. It also reads two things no page
+// can show: the host's stored director record (a read-only look at the temp database of OUR mcserver, table `mod_store`, scope = the player key)
+// and the saved extras of a player (table `players`). The tap also keeps the text of every `to` event a page RECEIVED (`__wire.toasts`).
+//
 // SAFETY (plan, Global Constraints). Its own mcserver on a free port, a scrubbed environment (no bucket, no live token, no live minimum client),
 // every URL through `assertLocalUrl`. Each page aborts any request that is not to localhost: such a request FAILS the run (exit 2). A request to
 // another local port is aborted and listed. A port is killed only when this script started it (`fuser -k <port>/tcp`). The host is stopped by
 // its handle. It never reads ~/minicraft-mp or a token file. It never touches the live server or noah.leap-forward.ca. Chromium is headless and
 // started with --mute-audio. Exit 0 = all pass; 1 = a check failed; 2 = a request left localhost.
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { DatabaseSync } from 'node:sqlite';
 import { type ChildProcess } from 'node:child_process';
 import { loadavg } from 'node:os';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -30,6 +35,8 @@ import { join } from 'node:path';
 import { CLIENT_VERSION, PROTO } from '../src/net/protocol';
 import { NEWEST_GEN_VERSION } from '../src/engine/world/generation';
 import { OWNER_PALETTE } from '../src/mods/palette';
+import { SLEEPING_LINE_FRIEND } from '../src/mods/mp-text';
+import { firstDefenceText } from '../mods/siege/rules/director';
 import { skinColor } from '../src/data/skins.data';
 import { assertLocalUrl, buildMcserver, freePort, startMcserver, startModhost, startVite, stopAllPorts, stopChild, waitHttp } from './lib/mp-harness';
 import { buildNormalAtlas } from './lib/atlas';
@@ -132,6 +139,7 @@ let host: ChildProcess | null = null;
 let hostKey = '';
 let SERVER = '';
 let SITE = '';
+let DB_PATH = ''; // the temp database of OUR mcserver (M13 reads it, read-only)
 const serverErr: string[] = [];
 type HostLine = { at: number; line: string };
 let hostLog: HostLine[] = [];
@@ -266,7 +274,7 @@ const INIT = `(() => {
 	new MutationObserver(scan).observe(document, { childList: true, subtree: true, characterData: true });
 	setInterval(scan, 250);
 	// The tap on the page's own socket: what this page RECEIVED.
-	w.__wire = { msgs: {}, codes: {}, markers: {}, sounds: [], mod: 0 };
+	w.__wire = { msgs: {}, codes: {}, markers: {}, sounds: [], toasts: [], mod: 0 };
 	const Native = w.WebSocket;
 	const Tap = function (...a) {
 		const ws = new Native(...a);
@@ -274,7 +282,7 @@ const INIT = `(() => {
 			if (typeof e.data !== 'string') return;
 			let m; try { m = JSON.parse(e.data); } catch { return; }
 			w.__wire.msgs[m.t] = (w.__wire.msgs[m.t] || 0) + 1;
-			if (m.t === 'welcome') w.__wire.welcome = { mods: m.mods, hosts: m.hosts, you: m.you };
+			if (m.t === 'welcome') w.__wire.welcome = { mods: m.mods, hosts: m.hosts, you: m.you, research: m.extras && Array.isArray(m.extras.research) ? m.extras.research : null };
 			if (m.t !== 'mod' || !Array.isArray(m.ev)) return;
 			w.__wire.mod++;
 			for (const ev of m.ev) {
@@ -282,6 +290,7 @@ const INIT = `(() => {
 				w.__wire.codes[ev[0]] = (w.__wire.codes[ev[0]] || 0) + 1;
 				if (ev[0] === 'mk') { if (ev[2] === null) delete w.__wire.markers[ev[1]]; else w.__wire.markers[ev[1]] = ev[2]; }
 				if (ev[0] === 'sd') w.__wire.sounds.push({ name: ev[1], gain: ev[5] });
+				if (ev[0] === 'to') w.__wire.toasts.push(ev[1]);
 			}
 		});
 		return ws;
@@ -348,7 +357,7 @@ const stateOrNull = (p: Player): Promise<LinkState | null> => state(p).catch(() 
 const toasts = (p: Player): Promise<string[]> => p.page.evaluate(() => ((window as any).__toastLog ?? []) as string[]);
 const hasToast = async (p: Player, needle: string): Promise<boolean> => (await toasts(p)).some((t) => t.includes(needle));
 const waitToast = (p: Player, needle: string, ms = 20_000): Promise<boolean> => until(() => hasToast(p, needle), ms, 250);
-const wire = (p: Player): Promise<{ welcome?: { mods?: string[]; hosts?: string[]; you?: number }; msgs: Record<string, number>; codes: Record<string, number>; markers: Record<string, [number, number, string, string]>; sounds: Array<{ name: string; gain: number }>; mod: number }> =>
+const wire = (p: Player): Promise<{ welcome?: { mods?: string[]; hosts?: string[]; you?: number; research?: string[] | null }; toasts: string[]; msgs: Record<string, number>; codes: Record<string, number>; markers: Record<string, [number, number, string, string]>; sounds: Array<{ name: string; gain: number }>; mod: number }> =>
 	p.page.evaluate(() => (window as any).__wire);
 const snd = (p: Player): Promise<Array<{ name: string; gain: number }>> => p.page.evaluate(() => (window as any).__snd ?? []);
 const inv = (p: Player): Promise<Record<string, number>> => mc(p, (m) => ({ ...m.player.inventory }) as Record<string, number>);
@@ -1291,12 +1300,147 @@ async function m12(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// M13 reads the database of OUR server. Read-only, a new connection for each read, null when the file cannot be read just now.
+
+function dbRows(sql: string, ...params: string[]): Array<Record<string, unknown>> | null {
+	let db: DatabaseSync | null = null;
+	try {
+		db = new DatabaseSync(DB_PATH, { readOnly: true });
+		return db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+	} catch {
+		return null;
+	} finally {
+		try { db?.close(); } catch { /* closed */ }
+	}
+}
+type DirectorRec = { v: number; state: string; wave: number; sessions: number; flags: { won: number; crafted: boolean; defenceToast: boolean; blastWarned: boolean } };
+/** The director record the host stored for a player (`mod_store`: mod `siege`, scope = the player key, key `director`), or null. */
+function directorRecord(world: string, key: string): DirectorRec | null {
+	const rows = dbRows("SELECT value FROM mod_store WHERE wid = (SELECT wid FROM worlds WHERE uuid = ?) AND mod = 'siege' AND scope = ? AND key = 'director'", world, key);
+	if (rows === null || rows.length !== 1) return null;
+	try { return JSON.parse(String(rows[0].value)) as DirectorRec; } catch { return null; }
+}
+/** The research list the server holds in the saved extras of a player, or null. */
+function savedResearch(world: string, key: string): string[] | null {
+	const rows = dbRows('SELECT extras FROM players WHERE wid = (SELECT wid FROM worlds WHERE uuid = ?) AND name_key = ?', world, key);
+	if (rows === null || rows.length !== 1) return null;
+	try { return (JSON.parse(String(rows[0].extras)) as { research?: string[] }).research ?? []; } catch { return null; }
+}
+const research_ = (p: Player): Promise<string[]> => mc(p, (m) => [...m.player.research] as string[]);
+/** How many times the text came to the page: as a `to` event on the socket, and as a toast in the DOM. */
+async function toastCount(p: Player, text: string): Promise<{ wire: number; dom: number }> {
+	return { wire: (await wire(p)).toasts.filter((t) => t === text).length, dom: (await toasts(p)).filter((t) => t === text).length };
+}
+/** The Esc panel line about the host (`#mods-host`), or null when the panel has none. */
+async function hostLineOf(p: Player): Promise<string | null> {
+	await openEscPanel(p);
+	const t = await p.page.locator('#mods-host').textContent({ timeout: 3_000 }).catch(() => null);
+	await closeEsc(p);
+	return t;
+}
+
+/**
+ * M13 (mutation MC4b-16). A defence crafted while the host is NOT connected still arms the siege. A crafts a Berry Turret with no host (the
+ * `mod-up craft` frame is lost), reloads, and the host starts: the craft mark in the research list makes A's director arm, with one toast.
+ * B has the research and a treasure and never crafts: he stays off. The host is killed in the middle of A's first countdown and started again:
+ * A is still armed (one toast in all), B still off. Then A's wave warns.
+ */
+async function m13(): Promise<void> {
+	const MARK = 'siege_berry_turret';
+	const FIRST = firstDefenceText('Berry Turret');
+	// The first countdown is 40 s: time to read the record, kill the host and start it again before the warning.
+	const tuning = fastTuning({ director: { armedMs: [40_000, 40_000] } });
+	await hostStop(); // the previous scenario may have left its host running
+	check(host === null, 'no host runs: the siege host is stopped');
+	const world = await newWorld('M13 craft mark', true);
+	const a = await player('Noah');
+	const b = await player('Ben');
+	await joinWorld(a, world);
+	await joinWorld(b, world);
+	// A host that was seen less than 15 s ago still counts as up: wait for the 15 s rule.
+	await must(async () => (await state(a)).hostUp === false && (await state(b)).hostUp === false, 60_000, 'both pages know the host is down (the 15 s rule)');
+	await switchSiege(a, true);
+	await switchSiege(b, true);
+	check((await hostLineOf(a)) === SLEEPING_LINE_FRIEND, `A's Esc panel shows the sleeping line "${SLEEPING_LINE_FRIEND}"`);
+
+	// A: a treasure, the Shooters research, one Berry Turret, all with no host.
+	const T = await placeTreasure(a);
+	if (!check(T.length === 3, `A puts the treasure down at ${T.join(',')}`)) throw new Abort('treasure A');
+	await research(a);
+	check(!(await research_(a)).includes(MARK), 'before the craft A has no craft mark');
+	await craftTurrets(a, 1);
+	check(((await inv(a)).berry_turret ?? 0) === 1, 'A holds one Berry Turret');
+	check((await research_(a)).includes(MARK), `the craft leaves the mark "${MARK}" in A's research list`, await research_(a));
+	check(host === null && (await state(a)).hostUp === false, 'the host is still down after the craft');
+	await must(() => savedResearch(world, 'noah')?.includes(MARK) === true, 30_000, "the server holds the mark in A's saved extras");
+
+	// B: a treasure and the Shooters research, no craft.
+	const P = await treasureNear(b, T[0] + 40, T[2], 'z');
+	if (!check(P.length === 3, `B puts his treasure down at ${P.join(',')}`)) throw new Abort('treasure B');
+	await research(b);
+	check((await research_(b)).includes('siege_shooters') && !(await research_(b)).includes(MARK) && ((await inv(b)).berry_turret ?? 0) === 0, 'B has the Shooters research, no mark and no turret');
+	await must(() => savedResearch(world, 'ben')?.includes('siege_shooters') === true, 30_000, "the server holds B's research");
+
+	// A reloads while the host is still down: the mark comes back from the saved extras.
+	await joinWorld(a, world, false);
+	await must(async () => (await stateOrNull(a))?.on === true, 60_000, "after the reload A's switch is still ON");
+	check(((await wire(a)).welcome?.research ?? []).includes(MARK), "after the reload the welcome carries the mark (the saved extras)", (await wire(a)).welcome);
+	check((await research_(a)).includes(MARK), "after the reload A's research list holds the mark");
+	check(await until(() => ownsTreasure(a), 30_000, 250), "A's treasure stands after the reload");
+	check((await stateOrNull(a))?.hostUp === false && host === null, 'the host is still down after the reload');
+	check(directorRecord(world, 'noah') === null, 'no director record exists for A: the host never ran');
+
+	// The host starts.
+	const started = Date.now();
+	await ensureHost('m13', tuning);
+	await must(() => directorRecord(world, 'noah')?.state === 'armed' && directorRecord(world, 'ben') !== null, 60_000, "A's director record reads armed (and B's record exists)", 250);
+	const armedIn = (Date.now() - started) / 1000;
+	note(`A's record read armed ${armedIn.toFixed(1)} s after the host started`);
+	check(armedIn <= 30, `A is armed within 30 s of the host start (${armedIn.toFixed(1)} s)`);
+	const rA = directorRecord(world, 'noah')!;
+	check(rA.flags.crafted === true && rA.flags.defenceToast === true, "A's flags: crafted and defenceToast", rA);
+	await must(async () => (await toastCount(a, FIRST)).wire >= 1, 20_000, `A receives the toast "${FIRST}"`);
+	await must(async () => (await toastCount(a, FIRST)).dom >= 1, 20_000, 'A\'s page shows it');
+	await sleep(1_500); // a second copy of the toast would come in the same frame or the next poll
+	const n1 = await toastCount(a, FIRST);
+	check(n1.wire === 1 && n1.dom === 1, `the toast came exactly once so far (wire ${n1.wire}, page ${n1.dom})`, n1);
+	const rB = directorRecord(world, 'ben')!;
+	check(rB.state === 'off' && rB.flags.crafted === false && rB.flags.defenceToast === false, "B's record: off, no crafted flag, no toast flag", rB);
+	check(!(await wire(b)).toasts.some((t) => t.includes('Waves are coming')) && !(await hasToast(b, 'Waves are coming')), 'B got no "Waves are coming" toast');
+
+	// The host dies in the middle of A's first countdown and starts again.
+	await hostStop('SIGKILL');
+	await ensureHost('m13', tuning);
+	await must(() => (directorRecord(world, 'noah')?.sessions ?? 0) >= 2 && (directorRecord(world, 'ben')?.sessions ?? 0) >= 2, 60_000, 'the new host has loaded both records (sessions 2)', 250);
+	const rA2 = directorRecord(world, 'noah')!, rB2 = directorRecord(world, 'ben')!;
+	check(rA2.state === 'armed' && rA2.flags.crafted && rA2.flags.defenceToast, "after the restart A is still armed", rA2);
+	await sleep(1_500);
+	const n2 = await toastCount(a, FIRST);
+	check(n2.wire === 1 && n2.dom === 1, `after the restart A got no second toast (wire ${n2.wire}, page ${n2.dom})`, n2);
+	check(rB2.state === 'off' && !rB2.flags.crafted && !rB2.flags.defenceToast, 'after the restart B is still off', rB2);
+
+	// A's wave warns once the countdown (restarted by the load) ends.
+	await must(async () => (await state(a)).hud.includes('wave'), 120_000, "A's wave warns: the wave row shows");
+	await shot(a, 'm13-a-warning');
+	await must(() => ['warn', 'active'].includes(directorRecord(world, 'noah')?.state ?? ''), 15_000, "A's record reads warn or active");
+	const sb = await state(b);
+	const rB3 = directorRecord(world, 'ben')!;
+	check(rB3.state === 'off' && !rB3.flags.crafted, 'B stays off while A\'s wave warns', rB3);
+	check(sb.hud.length === 0, "B's HUD never holds a row of his own", sb.hud);
+	check(!(await wire(b)).toasts.some((t) => t.includes('Waves are coming')) && !(await hasToast(b, 'Waves are coming')), 'B still got no "Waves are coming" toast');
+	const n = await toastCount(a, FIRST);
+	check(n.wire === 1 && n.dom === 1, `A got the first-defence toast exactly once in all (wire ${n.wire}, page ${n.dom})`, n);
+	check(pageErrors.length === 0, `no page error (${pageErrors.length})`);
+}
+
+// ---------------------------------------------------------------------------------------------
 
 async function main(): Promise<void> {
 	console.log(`siege-mp-e2e: scratch ${SCRATCH}; load ${loadavg().map((x) => x.toFixed(2)).join(' ')}`);
 	buildNormalAtlas();
 	const bin = buildMcserver(SCRATCH);
 	const dbDir = mkdtempSync(join(SCRATCH, 'e2e-db-'));
+	DB_PATH = join(dbDir, 'mc.sqlite');
 	const sport = await freePort();
 	const vport = await freePort();
 	SERVER = `http://127.0.0.1:${sport}`;
@@ -1322,6 +1466,7 @@ async function main(): Promise<void> {
 		await scenario('M10', 'a friend joins in the middle of a wave', m10);
 		await scenario('M11', 'a friend leaves in the middle of a wave', m11);
 		await scenario('M12', 'real timers', m12);
+		await scenario('M13', 'a defence crafted while the host is down arms the siege (the craft mark)', m13);
 	} finally {
 		await closeScenarioPages();
 		await browser.close().catch(() => undefined);

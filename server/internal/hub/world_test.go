@@ -166,13 +166,15 @@ func (f *fakeSender) welcome(t *testing.T) proto.Welcome {
 }
 
 type fakeLoader struct {
-	mu   sync.Mutex
-	rows map[string]store.PlayerRow
+	mu    sync.Mutex
+	rows  map[string]store.PlayerRow
+	loads int // LoadPlayer calls
 }
 
 func (l *fakeLoader) LoadPlayer(wid int64, key string) (store.PlayerRow, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.loads++
 	r, ok := l.rows[key]
 	return r, ok, nil
 }

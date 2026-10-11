@@ -142,6 +142,32 @@ func TestModStoreWritesAndCaps(t *testing.T) {
 	}
 }
 
+// A mod-set to a scope that cannot be a player key is refused before any DB read. A well-formed key of nobody still reads once.
+func TestModSetUnknownScopeCostsNoRead(t *testing.T) {
+	r := newStoreRig(t)
+	loader := r.w.loader.(*fakeLoader)
+	count := func() int {
+		loader.mu.Lock()
+		defer loader.mu.Unlock()
+		return loader.loads
+	}
+	base := count()
+	for _, scope := range []string{"Stranger", "a/b", strings.Repeat("a", 17), " stranger", "a\tb", strings.Repeat("z", 5000)} {
+		if a, ok := r.set(scope, "k", `1`); !ok || a.Err != proto.ModErrBadScope {
+			t.Fatalf("scope %.20q: %+v %v, want bad-scope", scope, a, ok)
+		}
+	}
+	if n := count() - base; n != 0 {
+		t.Fatalf("%d DB reads for scopes that are no name key, want 0", n)
+	}
+	if a, ok := r.set("stranger", "k", `1`); !ok || a.Err != proto.ModErrBadScope {
+		t.Fatalf("a well-formed unknown key: %+v %v, want bad-scope", a, ok)
+	}
+	if n := count() - base; n != 1 {
+		t.Fatalf("%d DB reads for a well-formed unknown key, want 1", n)
+	}
+}
+
 // The scope cap is 96 KiB of key plus value bytes, to the byte: a scope that holds exactly 96 KiB is full, and one more byte is refused.
 func TestModStoreScopeCapIsExact(t *testing.T) {
 	big := func(n int) string { return `"` + strings.Repeat("x", n-2) + `"` }

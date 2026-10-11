@@ -5,7 +5,8 @@
  *
  * - Zero cost: `buildMpLink` makes no object unless the world lists a pack this build knows. Even then the link registers no listener of its own
  *   (main.ts routes the frames) and builds no drawing object until the player switch turns on.
- * - Switch off: the link parses frames only to handle `lo`, and the calls `onMods`, `onHost` and `onReset`. It draws nothing.
+ * - Switch off: the link reads no frame. It answers the calls `onMods`, `onHost` and `onReset`. It draws nothing. A `lo` event never reaches
+ *   the link: main.ts takes it out first (`takeLostNotes`), because the treasure glue shows the one lost-treasure toast.
  * - Who a frame is for: the server routes each frame and CUTS `to` before the relay (protocol.md, `mod`). So every frame this link gets is
  *   for this player: a world frame (everybody) or his own per-player frame (`hl hb hc to gv lo sd`), and the two look alike. The link
  *   therefore applies every code from any frame. A `to` that is still on a frame (a test, a loopback) must be this player's id, else the frame is dropped.
@@ -174,13 +175,12 @@ export class MpModLink {
 		if (typeof m.n !== 'number' || !Number.isSafeInteger(m.n) || m.n < 0) return;
 		const mine = this.deps.welcome.you;
 		if (m.to !== undefined && m.to !== mine) return;
-		if (!this.on && !hasLost(m.ev)) return;
+		if (!this.on) return;
 		const st = this.stateOf(pack);
 		// Every frame keeps the clock, with or without moves (the first one sets the anchor).
 		const due = this.on ? this.schedule(st, m.n) : 0;
 		let moves: Due['moves'] | null = null;
 		for (const e of decodeEvents(m.ev)) {
-			if (!this.on && e.c !== 'lo') continue;
 			if (e.c === 'mm') {
 				(moves ??= []).push(e);
 				continue;
@@ -260,7 +260,7 @@ export class MpModLink {
 				if (give !== null) this.deps.give(give.item, e.count, give.hotbar);
 				break;
 			}
-			case 'lo': this.deps.toast(e.note); break;
+			case 'lo': break;                                           // main.ts took it out already; a second toast would double the first
 			case 'mm': break;
 		}
 	}
@@ -400,13 +400,6 @@ export class MpModLink {
 		for (const st of this.states.values()) this.clearPack(st);
 		this.lastN = -1;
 	}
-}
-
-/** True when `ev` may hold a `lo` event (cheap check, so a switched-off link does not decode the events of a frame it will ignore). */
-function hasLost(ev: unknown): boolean {
-	if (!Array.isArray(ev)) return false;
-	for (const e of ev) if (Array.isArray(e) && e[0] === 'lo') return true;
-	return false;
 }
 
 /** The link, or null when the world lists no pack this build knows (a missing `mods` field is an empty list). Nothing else is built or sent. */

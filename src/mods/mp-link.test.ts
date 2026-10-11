@@ -146,18 +146,24 @@ describe('MpModLink', () => {
 		expect(r.sent.at(-1)).toMatchObject({ kind: 'state', data: { away: true, fresh: false } });
 	});
 
-	it('handles lo with the switch off, and re-grants on its own kingdom-gone', () => {
+	it('re-grants on its own kingdom-gone, with the switch off', () => {
 		const r = linkRig({ on: false });
-		r.link.onFrame({ t: 'mod', mod: 'siege', n: 2, to: 1, ev: [['lo', 'Your treasure fell!']] });
-		expect(r.toasts).toHaveLength(1);
-		expect(r.toasts[0].text).toBe('Your treasure fell!');
 		r.link.onKingdomGone('noah', 'noah');
 		expect(r.regrants).toBe(1);
 		r.link.onKingdomGone('friend', 'noah');                        // someone else's kingdom: no grant
 		expect(r.regrants).toBe(1);
 	});
 
-	it('with the switch off only lo is handled: toast, give, hud and sound frames are dropped', () => {
+	it('a lo event shows no toast in the link, with the switch on or off: main.ts takes it out and the treasure glue shows the one toast', () => {
+		for (const on of [false, true]) {
+			const r = linkRig({ on });
+			r.link.onFrame({ t: 'mod', mod: 'siege', n: 2, to: 1, ev: [['lo', 'Your treasure fell!']] });
+			r.link.onFrame(frame(3, [['lo', 'Yours']]));
+			expect(r.toasts).toEqual([]);
+		}
+	});
+
+	it('with the switch off every frame is dropped: toast, give, hud and sound frames are dropped', () => {
 		const r = linkRig({ on: false });
 		r.link.onFrame(frame(1, [['to', 'Hi', null], ['gv', 'bone', 2, false], ['hl', 'wave', 'Wave 1', null, false], ['hb', 'wave', 0.5, null], ['sd', 'pop', null, 1]], ME));
 		r.link.onFrame(frame(2, [['sd', 'pop', null, 1], ['mk', 'g', [1, 2, 'Gate', '#ff8a00']], ['fc', 'k', [[1, 2, 3]], 1], ['fb', 1, 2, 3, 4]]));
@@ -169,14 +175,6 @@ describe('MpModLink', () => {
 		expect(r.cracks).toEqual([]);
 		expect(r.blasts).toEqual([]);
 		expect(r.link.debugState()).toMatchObject({ markers: 0, cracks: 0 });
-	});
-
-	it('a lo with a `to` that is not mine is not shown; one with no `to` is (the relay cut it)', () => {
-		const r = linkRig({ on: false });
-		r.link.onFrame(frame(1, [['lo', 'Not yours']], 2));
-		expect(r.toasts).toEqual([]);
-		r.link.onFrame(frame(2, [['lo', 'Yours']]));
-		expect(r.toasts).toEqual([{ text: 'Yours' }]);
 	});
 
 	it('gv obeys resolveGive: an unknown item is not given', () => {

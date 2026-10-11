@@ -6,6 +6,7 @@ import { siegeModels, siegeProjectiles, GATE } from './models';
 import { SOUND, siegeSounds } from './sounds';
 import { DEFAULT_TUNING } from './tuning';
 import { packModel } from '../../src/engine/render/mob-skin';
+import { faceRects } from '../../src/engine/render/skin-uv';
 
 const model = (name: string) => pack.mobModels.find((m) => m.name === name)!;
 /** Lowest and highest point of a model in blocks, by the bottom-centre convention of models.ts. */
@@ -94,41 +95,124 @@ describe('mob models (spec B 4 and 5.3)', () => {
 		expect(span('crawler').hi).toBeLessThanOrEqual(1);
 	});
 
-	it('the gate is a portal doorway of at most 10 boxes: a beam 6/16 block wide and a lighter panel in the doorway, all static, bright purple, seen through fog', () => {
+	/** The look of the gate (an end-portal style arch): dark stone-green frame, glowing eyes, a black-teal doorway with pale stars, a bright beam. */
+	describe('the gate', () => {
 		const g = model(GATE);
-		expect(GATE).toBe('gate');
-		expect(g.boxes.length).toBeLessThanOrEqual(10);
-		expect(g.boxes.every((b) => b.role === 'static')).toBe(true);
-		expect(g.fog).toBe(false);
-		const beams = g.boxes.filter((b) => b.size[1] === 384);
-		expect(beams, 'one beam').toHaveLength(1);
-		const beam = beams[0];
-		expect(beam.size).toEqual([6, 384, 6]);
-		// The lighter panel fills the doorway (a box inside the beam would be hidden by it): thin, wide, lighter than the beam.
-		const lum = (c: number) => 0.3 * ((c >> 16) & 255) + 0.59 * ((c >> 8) & 255) + 0.11 * (c & 255);
-		const panel = g.boxes.find((b) => b.size[2] <= 2 && b.size[0] >= 32 && b.size[1] >= 32);
-		expect(panel, 'a thin panel in the doorway').toBeDefined();
-		expect(lum(panel!.color), 'the panel is lighter than the beam').toBeGreaterThan(lum(beam.color));
-		expect(span(GATE).hi).toBe(24);
-		for (const b of g.boxes) {
-			const [r, gr, bl] = [(b.color >> 16) & 255, (b.color >> 8) & 255, b.color & 255];
-			expect(bl, `box ${b.color.toString(16)}`).toBeGreaterThan(gr + 60);
-			expect(r, `box ${b.color.toString(16)}`).toBeGreaterThan(gr + 20);
-		}
-		// The arch is about twice the old one: at least 4 blocks across the outside and 4 blocks tall, with a doorway between the pillars.
+		const lum = (c: number) => 0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 255) + 0.0722 * (c & 255);
+		const beam = g.boxes.find((b) => b.size[1] === 384)!;
 		const pillars = g.boxes.filter((b) => b.size[1] >= 40 && b.size[1] < 384 && b.size[2] > 2);
-		expect(pillars).toHaveLength(2);
-		const outer = Math.max(...pillars.map((p) => p.pos[0] + p.size[0] / 2)) - Math.min(...pillars.map((p) => p.pos[0] - p.size[0] / 2));
-		expect(outer / 16).toBeGreaterThanOrEqual(4);
-		const archTop = Math.max(...g.boxes.filter((b) => b.size[1] < 384).map((b) => b.pos[1] + b.size[1]));
-		expect(archTop / 16).toBeGreaterThanOrEqual(4);
-		// Flat boxes (no marks, no accent) cost one texel each: the beam must not ask for a net, and the whole model stays tiny.
-		for (const b of g.boxes) expect(b.marks === undefined && b.accent === undefined).toBe(true);
+		const panel = g.boxes.find((b) => b.size[2] <= 2 && b.size[0] >= 32 && b.size[1] >= 32)!;
 		const packed = packModel(g.boxes);
-		expect(packed.width * packed.height).toBeLessThanOrEqual(16);
-		// The draw budget of the pack check (20 x the biggest mob model + 3 x gate boxes <= 260) still holds.
-		const biggest = Math.max(...pack.mobModels.filter((m) => m.name !== GATE).map((m) => m.boxes.length));
-		expect(20 * biggest + 3 * g.boxes.length).toBeLessThanOrEqual(260);
+		/** Mean luminance of one face of a box (face-local px), read from the packed texture, so a mark that is clipped or missing shows. */
+		const face = (b: (typeof g.boxes)[number], f: 'front' | 'back'): { mean: number; bright: number; px: number } => {
+			const r = packed.rects[packed.rectOf[g.boxes.indexOf(b)]];
+			const [w, h, d] = b.size;
+			const fr = faceRects(r.x, r.y, w, h, d)[f];
+			let sum = 0, bright = 0;
+			for (let y = fr.y; y < fr.y + fr.h; y++) for (let x = fr.x; x < fr.x + fr.w; x++) {
+				const k = (y * packed.width + x) * 4;
+				const l = 0.2126 * packed.data[k] + 0.7152 * packed.data[k + 1] + 0.0722 * packed.data[k + 2];
+				sum += l;
+				if (l > 150) bright++;
+			}
+			return { mean: sum / (fr.w * fr.h), bright, px: fr.w * fr.h };
+		};
+
+		it('is the model "gate", at most 10 boxes, all static, seen through the fog, and has no hurt look', () => {
+			expect(GATE).toBe('gate');
+			expect(g.boxes.length).toBeLessThanOrEqual(10);
+			expect(g.boxes.every((b) => b.role === 'static')).toBe(true);
+			expect(g.fog).toBe(false);
+			expect(packed.hurtData).toBeNull();
+			// The draw budget of the pack check (20 x the biggest mob model + 3 x gate boxes <= 260) still holds.
+			const biggest = Math.max(...pack.mobModels.filter((m) => m.name !== GATE).map((m) => m.boxes.length));
+			expect(20 * biggest + 3 * g.boxes.length).toBeLessThanOrEqual(260);
+		});
+
+		it('has one beam, 6/16 block wide and 24 blocks tall, bright and flat (a texel, not a net)', () => {
+			expect(g.boxes.filter((b) => b.size[1] === 384)).toHaveLength(1);
+			expect(beam.size).toEqual([6, 384, 6]);
+			expect(span(GATE).hi).toBe(24);
+			expect(beam.marks === undefined && beam.accent === undefined).toBe(true);
+			expect(lum(beam.color), 'the beam is bright').toBeGreaterThan(180);
+		});
+
+		it('wears the owner colour on the beam: the beam is box 0 and shares its colour with no other flat box', () => {
+			// The owner band of a tinted gate paints box 0 (a gate has no body box). The beam is that box, so the whole beam takes the owner colour.
+			expect(g.boxes[0]).toBe(beam);
+			const flatColours = g.boxes.filter((b) => b.marks === undefined && b.accent === undefined).map((b) => b.color);
+			expect(flatColours.filter((c) => c === beam.color)).toHaveLength(1);
+		});
+
+		it('has a dark stone-green frame, darker than the beam and the eyes', () => {
+			const frame = g.boxes.filter((b) => b !== beam && b !== panel);
+			expect(frame.length).toBeGreaterThanOrEqual(5);
+			for (const b of frame) {
+				const [r, gr, bl] = [(b.color >> 16) & 255, (b.color >> 8) & 255, b.color & 255];
+				expect(lum(b.color), `frame box ${b.color.toString(16)} is dark`).toBeLessThan(80);
+				expect(lum(b.color), 'and well under the beam').toBeLessThan(lum(beam.color) / 2);
+				expect(gr, 'green stone: green over red').toBeGreaterThan(r);
+				expect(gr, 'green stone: green over blue').toBeGreaterThan(bl);
+			}
+			// What is drawn on the pillars is dark too (the mean of the whole face, eye included), and the eye is bright.
+			expect(pillars).toHaveLength(2);
+			for (const p of pillars) for (const f of ['front', 'back'] as const) {
+				const s = face(p, f);
+				expect(s.mean, `pillar ${f} is dark on the whole`).toBeLessThan(90);
+				expect(s.bright, `pillar ${f} has a bright eye of at least 16 px`).toBeGreaterThanOrEqual(16);
+				expect(s.bright / s.px, `pillar ${f}: the eye is a small part of the face`).toBeLessThan(0.2);
+			}
+		});
+
+		it('has a dark teal doorway with pale star specks on both sides', () => {
+			const [r, gr, bl] = [(panel.color >> 16) & 255, (panel.color >> 8) & 255, panel.color & 255];
+			expect(lum(panel.color)).toBeLessThan(30);
+			expect(bl).toBeGreaterThan(r);
+			expect(gr).toBeGreaterThan(r);
+			for (const f of ['front', 'back'] as const) {
+				const s = face(panel, f);
+				expect(s.mean, `doorway ${f}: dark`).toBeLessThan(45);
+				expect(s.mean, `doorway ${f}: darker than the beam`).toBeLessThan(lum(beam.color) / 3);
+				const stars = (panel.marks ?? []).filter((k) => k.face === f && lum(k.color) > 180);
+				expect(stars.length, `doorway ${f}: a few star specks, not a crowd`).toBeGreaterThanOrEqual(4);
+				expect(stars.length).toBeLessThanOrEqual(24);
+				expect(s.bright / s.px, `doorway ${f}: the stars are a few px`).toBeLessThan(0.03);
+			}
+		});
+
+		it('keeps the footprint: an arch at least 4 blocks across and 4 tall, and a doorway between the pillars that nothing but the thin surface fills', () => {
+			const outer = Math.max(...pillars.map((p) => p.pos[0] + p.size[0] / 2)) - Math.min(...pillars.map((p) => p.pos[0] - p.size[0] / 2));
+			expect(outer / 16).toBeGreaterThanOrEqual(4);
+			const archTop = Math.max(...g.boxes.filter((b) => b.size[1] < 384).map((b) => b.pos[1] + b.size[1]));
+			expect(archTop / 16).toBeGreaterThanOrEqual(4);
+			const inner = Math.max(...pillars.map((p) => Math.min(Math.abs(p.pos[0] - p.size[0] / 2), Math.abs(p.pos[0] + p.size[0] / 2))));
+			expect(inner * 2 / 16, 'the opening is at least 2 blocks wide').toBeGreaterThanOrEqual(2);
+			for (const b of g.boxes) {
+				if (b === beam || b === panel || pillars.includes(b)) continue;
+				const inDoor = Math.abs(b.pos[0]) + b.size[0] / 2 <= inner && b.pos[1] < 56 && b.pos[1] + b.size[1] > 8;
+				expect(inDoor, `box ${b.size.join('x')} must not fill the doorway`).toBe(false);
+			}
+			expect(panel.size[2], 'the surface is thin').toBeLessThanOrEqual(2);
+			expect(panel.size[0] / 2, 'and sits between the pillars').toBeLessThanOrEqual(inner);
+		});
+
+		it('is drawn on both sides, with every mark inside its face, and stays small', () => {
+			for (const b of [...pillars, panel]) {
+				for (const f of ['front', 'back'] as const) expect((b.marks ?? []).some((k) => k.face === f), `${b.size.join('x')} has a ${f} mark`).toBe(true);
+			}
+			for (const b of g.boxes) {
+				const [w, h, d] = b.size;
+				const dims = { front: [w, h], back: [w, h], top: [w, d], side: [d, h] } as const;
+				for (const k of b.marks ?? []) {
+					const [fw, fh] = dims[k.face];
+					expect(k.rect[2] > 0 && k.rect[3] > 0, 'a mark has an area').toBe(true);
+					expect(k.rect[0] + k.rect[2] <= fw && k.rect[1] + k.rect[3] <= fh, `a ${k.face} mark ${k.rect.join(',')} of ${b.size.join('x')} is inside its face`).toBe(true);
+				}
+			}
+			// The whole gate is one small texture: a few thousand texels and about a thousand marks.
+			expect(packed.width * packed.height).toBeLessThanOrEqual(256 * 256);
+			expect(g.boxes.reduce((n, b) => n + (b.marks?.length ?? 0), 0)).toBeLessThanOrEqual(1000);
+		});
 	});
 
 	it('the hurt flash of the real models (the red runner too) is brighter than the mob, and the gate has none', () => {

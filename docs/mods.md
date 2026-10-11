@@ -305,7 +305,7 @@ quit, `main.ts` calls `modHost.dispose()` and then `drawing.dispose()`, which fr
 `hud.clearRows:<mod>`, ...).
 
 The pack rows for it (`PackDef`, all defaulted to `[]` by `definePack`): `mobModels` (`MobModelDef`: boxes in 1/16 block with a `role` for the animation, optional
-`marks`, `fog: false` for the gate beam), `projectiles` (`ProjectileDef`: `name`, `size`, `color`, `glow?`) and `sounds` (`SoundDef`: up to 8 segments of
+`marks` (on the `front`, `back`, `top` or `side` faces), `fog: false` for the gate beam), `projectiles` (`ProjectileDef`: `name`, `size`, `color`, `glow?`) and `sounds` (`SoundDef`: up to 8 segments of
 `sine | square | sawtooth | noise` with `f0`, `f1?`, `dur`, `gain`, `delay?`). `check.ts` checks them: unique well-formed names, whole-number box sizes 1..512,
 valid roles, colours, sound ranges (20-8000 Hz, 0.01-2 s, gain 0-1), the gate model (`gate`, at most 10 boxes) and the draw budget
 **`20 x (boxes of the biggest mob model) + 3 x (gate boxes) <= 260`**. With `refs` (the names the rules data uses: models, looks, sounds) it also checks that each one exists

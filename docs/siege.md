@@ -17,7 +17,7 @@ Text that says "solo" describes spec B. The section "Multiplayer" describes spec
 1. Esc, then **Treasure Siege**: the switch. Switching it on gives one Treasure Block (on the bar, or in the bag with a hint). He puts it down where his base is.
 2. In the Craft screen two tabs appear: Research and Defence. **Shooters** is the first research (8 iron ore, 24 stone). The toast names what he learned.
 3. He crafts a Berry Turret (the Defence tab lists it first). The first defence craft says "Waves are coming! Put your <block> next to your treasure."
-4. A horn, a tall purple beam where the gate is, and "A wave is coming!" in big letters. The M map shows the Gate and the Treasure.
+4. A horn, a tall mint-green beam over a stone-green portal arch where the gate is, and "A wave is coming!" in big letters. The M map shows the Gate and the Treasure.
 5. Zombies walk out of the gate. His defences pop them into smoke; they drop bones (and later string). A won wave says so, fills the defences again, and starts a new countdown.
 6. A wave that mines the treasure for 10 s makes it fall: the block comes back to his bar (or bag). He puts it down again.
 

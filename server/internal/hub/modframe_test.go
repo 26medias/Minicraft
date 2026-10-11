@@ -162,3 +162,45 @@ func TestModFrameLimits(t *testing.T) {
 		})
 	}
 }
+
+// A human with a full send queue is kicked 4002 and the world goes on: the host keeps its connection and the other
+// human still gets the frame (spec C §12, the world goroutine never blocks on a slow client).
+func TestSlowHumanIsKickedNotTheHost(t *testing.T) {
+	clk := &testClock{t: time.Unix(1_700_000_000, 0)}
+	w, host, hs, ids := newModWorld(t, clk)
+	hs["Ben"].full.Store(true)
+	w.Submit(CmdModFrame{S: host, Raw: modFrameOf(1, 100, 0)})
+	w.Online()
+	if k := hs["Ben"].kicked(); len(k) != 1 || k[0] != proto.CloseSlow {
+		t.Fatalf("Ben (full queue) kicks = %v, want [4002]", k)
+	}
+	if n := len(modFramesOf(hs["Noah"])); n != 1 {
+		t.Fatalf("Noah got %d mod frames, want 1", n)
+	}
+	if len(host.kicked()) != 0 || !w.HasHost("siege") {
+		t.Fatalf("the host lost its connection: kicks %v", host.kicked())
+	}
+	if host.count(proto.TLeft) != 1 {
+		t.Fatalf("the host got %d left frames, want 1 (Ben)", host.count(proto.TLeft))
+	}
+	_ = ids
+}
+
+// A host with a full send queue is kicked 4002 like a bot, and every human gets mod-reset: it returns to the poll.
+func TestSlowHostIsKicked(t *testing.T) {
+	clk := &testClock{t: time.Unix(1_700_000_000, 0)}
+	w, host, hs, _ := newModWorld(t, clk)
+	resets := hs["Noah"].count(proto.TModReset)
+	host.full.Store(true)
+	w.Submit(CmdTick{}) // the tick goes to the host: its queue is full
+	w.Online()
+	if k := host.kicked(); len(k) != 1 || k[0] != proto.CloseSlow {
+		t.Fatalf("slow host kicks = %v, want [4002]", k)
+	}
+	if hs["Noah"].count(proto.TModReset) != resets+1 {
+		t.Fatalf("Noah got %d mod-reset frames after the kick, want 1", hs["Noah"].count(proto.TModReset)-resets)
+	}
+	if w.HasHost("siege") {
+		t.Fatal("the kicked host is still registered")
+	}
+}

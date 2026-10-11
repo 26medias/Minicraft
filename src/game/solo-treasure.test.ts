@@ -15,7 +15,7 @@ import { TREASURE_ID } from '../net/kingdom-box';
 import type { VoxelHit } from '../engine/input/raycast';
 import { TREASURE_LOSE_MAX } from './loop';
 import {
-	TREASURE_TEXT, bagText, createSoloTreasure, firstEmptyHotbarSlot, grantSoloTreasure, inventoryKeyText, lostText, treasurePackOn,
+	TREASURE_TEXT, bagText, createSoloTreasure, firstEmptyHotbarSlot, grantSoloTreasure, inventoryKeyText, cutText, lostText, treasurePackOn,
 	type SoloTreasure,
 } from './treasure-grant';
 
@@ -78,6 +78,25 @@ describe('lostText: the one toast when a mod takes the treasure (spec B §4)', (
 		expect(long.startsWith('Your treasure fell! It is on your bar. Put it down again. x')).toBe(true);
 		expect(lostText(false, 'Shift+Tab', 'Next time it can break blocks near it.').length).toBeLessThanOrEqual(120);
 		expect(lostText(true, 'I', 'Next time it can break blocks near it.')).toBe('Your treasure fell! It is on your bar. Put it down again. Next time it can break blocks near it.');
+	});
+
+	it('a long note is cut at a whole word when one is near, else where the limit falls, and never inside a surrogate pair', () => {
+		const note = 'Next time it can break blocks near it. '.repeat(4).trim();          // spaces every few characters
+		const cut = lostText(true, 'I', note);
+		expect(cut.length).toBeLessThanOrEqual(120);
+		expect(cut.length).toBeGreaterThan(120 - 24);
+		expect(`${'Your treasure fell! It is on your bar. Put it down again. '}${note}`.startsWith(cut)).toBe(true);
+		expect(`${'Your treasure fell! It is on your bar. Put it down again. '}${note}`[cut.length], 'the cut ends before a space').toBe(' ');
+		// the limit falls exactly after a word
+		expect(cutText(`${'a'.repeat(9)} bbbb`, 9)).toBe('a'.repeat(9));
+		// no space near: a hard cut at the limit
+		expect(cutText('x'.repeat(300), 120)).toHaveLength(120);
+		expect(cutText('Put it down. ' + 'x'.repeat(300), 120)).toHaveLength(120);
+		// a pair outside the BMP that the limit would split is dropped whole
+		const emoji = '\u{1F600}';                                                       // two UTF-16 units
+		const cutPair = cutText('x'.repeat(119) + emoji + 'yy', 120);
+		expect(cutPair).toBe('x'.repeat(119));
+		expect(cutText('short', 120)).toBe('short');
 	});
 
 	it('on the bar it says so; in the bag it names the live key; unbound it still says where', () => {

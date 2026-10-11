@@ -50,3 +50,37 @@ describe('zero cost: no link object without a listed pack', () => {
 		expect(main).toMatch(/mpModLink !== null\) mpModLink\.onMods\(/);   // a `mods` message with no link builds one only when the world lists a pack
 	});
 });
+
+describe('away: the four reasons reach computeAway from main.ts (rule C31)', () => {
+	const away = main.match(/const pushMpAway = \(\): void => \{([\s\S]*?)\n\t\t\};/);
+
+	it('pushMpAway passes the hidden tab, the open Esc menu, the play-time freeze and the lost connection', () => {
+		expect(away).not.toBeNull();
+		const body = away![1];
+		expect(body).toMatch(/tabHidden: document\.visibilityState !== 'visible'/);
+		expect(body).toMatch(/escOpen: pauseOpen\b/);                        // an open Esc menu counts as away
+		expect(body).toMatch(/playTimeFrozen: loop\.frozenByTimer/);
+		expect(body).toMatch(/connected: !loop\.mpDisconnected/);
+	});
+
+	it('every change of the Esc menu goes through updatePaused, which pushes the away flag', () => {
+		const paused = main.match(/const updatePaused = \(\) => \{([\s\S]*?)\n\t\t\};/);
+		expect(paused).not.toBeNull();
+		expect(paused![1]).toMatch(/\bpushMpAway\(\)/);
+		expect(paused![1]).toMatch(/pauseOpen/);
+	});
+});
+
+describe('the craft mark: main.ts adds the recipe id to the research list and saves', () => {
+	it('markCrafted adds to player.research once and marks the save dirty', () => {
+		const mark = main.match(/markCrafted: \(recipe\) => \{([\s\S]*?)\n\t\t\t\t\},/);
+		expect(mark).not.toBeNull();
+		expect(mark![1]).toMatch(/if \(player\.research\.has\(recipe\)\) return;/);
+		expect(mark![1]).toMatch(/player\.research\.add\(recipe\);/);
+		expect(mark![1]).toMatch(/autosave\.markDirty\(\);/);
+	});
+
+	it('a craft reaches the link after applyCraft (the link marks, then sends)', () => {
+		expect(main).toMatch(/applyCraft\(player, recipe[\s\S]{0,900}mpModLink\?\.sendCraft\(recipeId, out\.kind\)/);
+	});
+});

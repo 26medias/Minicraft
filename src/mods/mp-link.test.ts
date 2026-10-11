@@ -34,6 +34,7 @@ function linkRig(opts: RigOpts = {}) {
 	const crackPrefixes: string[] = [];
 	const shots: unknown[] = [], puffs: unknown[] = [], blasts: unknown[] = [], sounds: { name: string; gain: number | undefined }[] = [];
 	const order: string[] = [];
+	const marked: string[] = [];
 	let regrants = 0, packOffs = 0, cleared = 0, prepared = 0;
 	const tick = <A extends unknown[], R>(f: (...a: A) => R) => (...a: A): R => { calls++; return f(...a); };
 
@@ -85,12 +86,13 @@ function linkRig(opts: RigOpts = {}) {
 		regrantTreasure: tick(() => { regrants++; }),
 		onPackOff: tick(() => { packOffs++; }),
 		research: tick(() => opts.research ?? []),
+		markCrafted: tick((recipe) => { marked.push(recipe); }),
 		nowMs: () => t,
 	};
 	const link = opts.link === false ? (null as unknown as MpModLink) : new MpModLink(deps);
 	if (opts.link !== false && opts.on !== undefined) link.setSwitch(opts.on);
 	const rig = {
-		link, deps, sent, sentTimes, spawned, moves, hurts, removed, hudLines, hudBars, hudCleared, toasts, given, cracks, crackPrefixes, shots, puffs, blasts, sounds, order,
+		link, deps, sent, sentTimes, marked, spawned, moves, hurts, removed, hudLines, hudBars, hudCleared, toasts, given, cracks, crackPrefixes, shots, puffs, blasts, sounds, order,
 		get regrants() { return regrants; }, get packOffs() { return packOffs; }, get cleared() { return cleared; }, get prepared() { return prepared; },
 		advance: (ms: number) => { t += ms; },
 		advanceTo: (ms: number) => { t = ms; },
@@ -400,6 +402,33 @@ describe('MpModLink', () => {
 		const m = off.sent.length;
 		off.link.sendCraft('siege_pebble_shooter', 'block');
 		expect(off.sent).toHaveLength(m);
+	});
+
+	it('a block craft of a pack recipe leaves the craft mark; a research craft, a recipe of no pack, or a switch that is off leaves none', () => {
+		const r = linkRig({ on: true });
+		r.advance(2000);
+		r.link.sendCraft('siege_berry_turret', 'block');
+		expect(r.marked).toEqual(['siege_berry_turret']);
+		r.link.sendCraft('siege_shooters', 'research');
+		r.link.sendCraft('siege_berry_turret', 'research');        // a recipe of the pack, but not a block craft
+		r.link.sendCraft('siege_berry_turret', 'pickaxe');
+		r.link.sendCraft('tnt', 'block');                         // a core recipe: the host has no use for it
+		r.link.sendCraft('siege_nothing', 'block');
+		expect(r.marked).toEqual(['siege_berry_turret']);
+		const off = linkRig({ on: false });
+		off.link.sendCraft('siege_berry_turret', 'block');
+		expect(off.marked).toEqual([]);
+	});
+
+	it('the craft mark rides in the research of every state: a state after a reset carries it, so a host that comes up later learns it', () => {
+		const research = ['siege_shooters'];
+		const r = linkRig({ on: true, research });
+		r.advance(2000);
+		r.link.sendCraft('siege_berry_turret', 'block');         // the host is down: the server drops this frame
+		research.push(...r.marked);                                // main.ts adds the mark to player.research
+		r.advance(2000);
+		r.link.onReset();                                          // the host's connection opened: the page reports with fresh: true
+		expect((r.states().at(-1) as { data: { research: string[]; fresh: boolean } }).data).toMatchObject({ research: ['siege_shooters', 'siege_berry_turret'], fresh: true });
 	});
 
 	it('the tint of an ms reaches the drawing port and debugState; a null tint is no tint', () => {

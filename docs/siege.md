@@ -91,7 +91,8 @@ same rules code as solo. It sends events. The Go server relays them unread. The 
 `docs/protocol.md` section 12 (the wire) and `server/README.md` ("Treasure Siege in multiplayer: rollout and the host", the runbook).
 
 **What each player has.** His own Treasure Block (a kingdom), waves, research and HUD. A friend's defences shoot at every monster. A monster has a colour band of its owner
-(Orange, Blue, Pink, Cyan, by roster order). A drop and its toast go to the owner of the monster, even when a friend's turret killed it. A friend's fight sounds half as loud as your own.
+(Orange, Blue, Pink, Cyan). The host gives each player the first colour that no other player on its roster has, so a colour is not tied to the join order.
+A colour stays with the player while the host runs; after a host restart the players get colours again, and a player can get another colour. A drop and its toast go to the owner of the monster, even when a friend's turret killed it. A friend's fight sounds half as loud as your own.
 
 **Rule changes for several owners** (solo is unchanged; the spec B sim guards it):
 
@@ -105,8 +106,14 @@ same rules code as solo. It sends events. The Go server relays them unread. The 
 | A defence refill after a won wave | Only defences within `nearDistance` of the winner's treasure |
 | An owner mines his treasure back | Only his wave ends. A friend's wave goes on |
 
-**The treasure falls.** The host sends `mod-lose`. The server writes air to the cells, ends the kingdom and keeps the old box reserved for the owner for 2 minutes. The owner's
+**The treasure falls.** The host sends `mod-lose`. The server writes air to the cells, ends the kingdom and keeps the old box reserved for the owner for 2 minutes, while the owner is online. The owner's
 browser puts the block back on his bar. Three events still end with the block on the bar: a lost `lo` frame, a reload between `mod-lose` and the answer, and a host crash during the fall.
+
+**A defence made while the host sleeps.** `mod-up craft` is one frame. The server drops it when no host is connected, and the host ignores a craft of a player who is not on its roster. So a block craft of a
+siege recipe also puts the recipe id (for example `siege_berry_turret`) in the player's research list (the *craft mark*; `MpModLink.sendCraft`, `markCrafted` in `main.ts`). The list is saved with the extras and
+sent in every `mod-up state`. The host reads it with `hasResearch`: a mark of a defence recipe counts as the craft that was missed (the same flags, the same first-defence toast, one write). The player is armed when
+the host comes up, when he joins its roster, and after a host restart, with no new craft. A player who never crafted a defence has no mark and stays off. Solo has no mark. The mark is an ordinary string in `research`:
+an older build keeps it and ignores it, and no record changes its shape.
 
 **The host stops.** These events clear the monsters, HUD rows, markers and cracks in the browsers (`mod-reset`): SIGTERM, SIGKILL, a dropped socket, a pack that stops, and an unloaded world.
 After 15 s without a poll, the players with the switch on see "The siege is sleeping." A restart that takes under 15 s shows no toast. A running wave is gone after a restart:

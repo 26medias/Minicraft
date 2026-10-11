@@ -82,6 +82,9 @@ describe('the string lint (spec B section 9)', () => {
 		expect(friendFellText('Noah')).toBe("Noah's treasure fell.");
 		expect(friendFellText('x'.repeat(16))).toBe(`${'x'.repeat(16)}'s treasure fell.`);
 		expect(friendFellText('x'.repeat(40))).toBe(`${'x'.repeat(16)}'s treasure fell.`);   // a long name is cut at 16 characters
+		const faces = '\u{1F600}'.repeat(20);                                                      // 20 characters outside the BMP, two UTF-16 units each
+		expect(friendFellText(faces)).toBe(`${'\u{1F600}'.repeat(16)}'s treasure fell.`);            // cut by characters: no half of a pair is left
+		expect(friendFellText(faces)).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
 		expect(friendFellText('Mary Ann Smith Jones').length).toBeLessThanOrEqual(120);          // the whole toast fits the 120-character cut of the host
 	});
 

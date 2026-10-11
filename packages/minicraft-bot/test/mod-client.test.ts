@@ -220,6 +220,28 @@ describe('ModClient: the mod frames', () => {
 		expect(refused).toEqual([['ben', 'director', 'scope-full']]);
 	});
 
+	it('the memory of mod-set requests is bounded: the 1,024 latest are kept, the oldest is forgotten at the 1,025th', async () => {
+		// Writes that no ack ever answers must not grow the map for ever. An ack for a forgotten rid finds nothing (no `refused`); a kept one does.
+		const { mc, ws, session } = await joined();
+		const refused: unknown[] = [];
+		session.on('refused', (scope, key) => refused.push([scope, key]));
+		const KEPT = 1024;
+		for (let i = 0; i < KEPT; i++) mc.set('noah', `k${i}`, i);
+		const rids = ws.sent.filter((m) => m.t === 'mod-set').map((m) => m.rid as number);
+		expect(rids).toHaveLength(KEPT);
+		ws.recv({ t: 'mod-ack', rid: rids[0], ok: false, err: 'rate' });
+		expect(refused, 'exactly 1,024 requests are all kept').toEqual([['noah', 'k0']]);
+		mc.set('noah', 'k-new-1', 0);                              // 1,024 are held again (k0 is answered)
+		mc.set('noah', 'k-new-2', 0);                              // 1,025: the oldest unanswered (k1) goes
+		const all = ws.sent.filter((m) => m.t === 'mod-set').map((m) => m.rid as number);
+		ws.recv({ t: 'mod-ack', rid: rids[1], ok: false, err: 'rate' });
+		expect(refused, 'the oldest request was forgotten, so its refusal says nothing').toEqual([['noah', 'k0']]);
+		ws.recv({ t: 'mod-ack', rid: rids[2], ok: false, err: 'rate' });
+		expect(refused.at(-1), 'the next one is still kept').toEqual(['noah', 'k2']);
+		ws.recv({ t: 'mod-ack', rid: all.at(-1)!, ok: false, err: 'rate' });
+		expect(refused.at(-1), 'the newest is kept').toEqual(['noah', 'k-new-2']);
+	});
+
 	it('an ok ack of a mod-set does nothing', async () => {
 		const { mc, ws, session } = await joined();
 		const refused: unknown[] = [];

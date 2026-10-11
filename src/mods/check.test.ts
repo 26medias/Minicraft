@@ -350,8 +350,22 @@ describe('checkPack: multiplayer packs (spec C C26)', () => {
 	it('the limits are exact: 16 rows and a 32 character id pass', () => {
 		const rows = (n: number, id = (i: number) => `r${i}`) => Array.from({ length: n }, (_, i) => ({ id: id(i), label: 'R', tier: 1, needs: [one('dirt', 1)] }));
 		const base = fixturePack({ multiplayer: true });
-		expect(checkPack({ ...base, research: rows(16) }, ctx, { dev: false }).join('\n')).not.toMatch(/at most 16/);
+		expect(checkPack({ ...base, research: rows(16), recipes: [] }, ctx, { dev: false }).join('\n')).not.toMatch(/at most 16/);
 		expect(checkPack({ ...base, research: rows(1, () => 'x'.repeat(32)) }, ctx, { dev: false }).join('\n')).not.toMatch(/at most 32/);
+	});
+	it('the block recipes share the 16 ids with the research rows (a block craft leaves its recipe id in the research list), and their ids are at most 32 characters', () => {
+		const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `r${i}`, label: 'R', tier: 1, needs: [one('dirt', 1)] }));
+		const base = fixturePack({ multiplayer: true });
+		const blockRecipe = (id: string) => ({ id, output: { kind: 'block' as const, name: base.blocks[0].name, count: 1 }, needs: [one('dirt', 1)], tab: 'research' });
+		const together = (n: number, m: number, id = (i: number) => `b${i}`) =>
+			checkPack({ ...base, research: rows(n), recipes: Array.from({ length: m }, (_, i) => blockRecipe(id(i))) }, ctx, { dev: false }).join('\n');
+		expect(together(10, 6)).not.toMatch(/research rows and block recipes/);     // 16 in all: exact
+		expect(together(10, 7)).toMatch(/at most 16 research rows and block recipes together/);
+		expect(together(0, 17)).toMatch(/at most 16 research rows and block recipes together/);
+		expect(together(0, 1, () => 'x'.repeat(33))).toMatch(/block recipe ids of at most 32 characters/);
+		expect(together(0, 1, () => 'x'.repeat(32))).not.toMatch(/block recipe ids of at most 32/);
+		// not a multiplayer pack: no limit
+		expect(checkPack({ ...base, multiplayer: false, research: rows(10), recipes: Array.from({ length: 7 }, (_, i) => blockRecipe(`b${i}`)) }, ctx, { dev: false }).join('\n')).not.toMatch(/research rows and block recipes/);
 	});
 	it('a pack is not multiplayer unless it says so, and the siege pack says so', () => {
 		expect(fixturePack().multiplayer).toBe(false);

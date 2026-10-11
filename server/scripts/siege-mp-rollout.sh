@@ -60,6 +60,9 @@ if [ "$ROLLBACK" = 1 ]; then
 fi
 
 step "1 checks"
+# The script must run from a clean worktree of the exact merge commit. `--no-optional-locks`: this read never writes the index (`git diff` would). Untracked files (a build folder) do not count.
+DIRTY="$(git --no-optional-locks status --porcelain --untracked-files=no)" || die "this is not a git worktree. Run the script from a clean worktree of the exact merge commit"
+[ -z "$DIRTY" ] || die "the git worktree is not clean (commit or stash first). Run the script from a clean worktree of the exact merge commit"
 check_node   # first, so a wrong Node stops the run before anything changes (step 8 needs it for the unit)
 if [ "${ROLLOUT_SKIP_CHECKS:-0}" != 1 ]; then
 	( cd server && run "$GO" test -race -count=1 ./... )

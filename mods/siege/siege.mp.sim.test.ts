@@ -19,7 +19,7 @@ import type { LiveMob } from '../../src/mods/port-recorder';
 import siege from './pack';
 import { Navigator } from './rules/nav';
 import { SOUND } from './sounds';
-import { BLAST_WARNING_TEXT, WON_TEXT } from './rules/director';
+import { BLAST_WARNING_TEXT, OTHER_WAVES_TEXT, WAITING_TEXT, WON_TEXT } from './rules/director';
 
 vi.setConfig({ testTimeout: 300_000 });
 
@@ -66,6 +66,8 @@ type MpOpts = {
 	pair?: boolean;
 	/** Blocks of flat ground loaded round each treasure (default 38). */
 	margin?: number;
+	/** Nobody has crafted a defence yet: the directors start with `crafted: false` and `defenceToast: false` (the default is a world that crafted already). */
+	uncrafted?: boolean;
 	/** Extra keys of the world storage (the ammo record). */
 	storage?: Obj;
 	/** A stone ring of this radius (3 high, one gap on the east side) round every treasure: the paths must go round it, so the navigator has real work. */
@@ -132,7 +134,7 @@ function makeMpSim(o: MpOpts = {}): MpSim {
 	const tuning = merge(FAST, (o.tuning ?? {}) as Obj);
 	const storage: Obj = { tuning, ...(o.storage ?? {}) };
 	// Every player's director record is preseeded with `crafted: true`: a director stays `off` until a defence is crafted.
-	const scopes = Object.fromEntries(keys.map((k) => [k, { director: record() }]));
+	const scopes = Object.fromEntries(keys.map((k) => [k, { director: o.uncrafted === true ? { ...record(), flags: { won: 0, crafted: false, defenceToast: false, blastWarned: false } } : record() }]));
 	const fake = createFakeHost({ multi: true, packs: [siege], mods: { enabled: ['siege'], storage: { siege: storage }, scopes: { siege: scopes } }, seed: 1, wraps: true });
 	// Flat chunks round every treasure: the gate ring, the lanes and the kingdoms. Only these exist (a chunk costs 20 ms to build).
 	const loaded = new Set<string>();
@@ -603,6 +605,39 @@ describe('away, held and leaving (spec C C31)', () => {
 		s.until(() => s.dir(s.a).state === 'idle', 100, 'released');
 		expect(s.gates(s.a)).toEqual([]);
 		expect(s.waveRow(s.a)).toBeNull();
+	});
+
+	it('a player who is far away at the end of his warning keeps the wave waiting only for awayReleaseMs, then his slot goes to the friend', () => {
+		const s = makeMpSim({ tuning: { director: { awayReleaseMs: 30_000, wavesMax: 1 } } });
+		s.until(() => s.gates(s.a).length > 0, 600, 'the gate of a');
+		expect(s.waveRow(s.b)).toBe(OTHER_WAVES_TEXT);                // one slot: a has it, b is next
+		const t = s.treasure(s.a);
+		s.fake.movePlayer(s.a, t.x + 200, GROUND, t.z);               // far, with the tab open (not away): only the distance holds the wave
+		s.until(() => s.waveRow(s.a) === WAITING_TEXT, 400, 'the warning ends and the wave waits for him');
+		s.run(250);                                                   // 25 s of 30
+		expect(s.dir(s.a).state).toBe('warn');
+		expect(s.waveRow(s.b)).toBe(OTHER_WAVES_TEXT);                // a still holds the slot
+		s.until(() => s.dir(s.a).state === 'idle', 100, 'the waiting wave is released');
+		expect(s.dir(s.a).wave).toBe(0);                              // nothing was finished: no loss
+		expect(s.gates(s.a)).toEqual([]);
+		s.until(() => /warn|active/.test(s.dir(s.b).state), 100, "b's wave takes the slot");
+	});
+
+	it('the first-defence toast goes to the player who crafted, and to nobody else (not to the solo player 0)', () => {
+		const s = makeMpSim({ uncrafted: true });
+		s.run(30);
+		expect(s.dir(s.a).state).toBe('off');
+		expect(s.dir(s.b).state).toBe('off');
+		s.fake.notifyCraft(s.b, 'siege_berry_turret', 'block');
+		const first = (id: number) => s.fake.toastsOf(id).map((t) => t.text).filter((t) => t.startsWith('Waves are coming'));
+		expect(first(s.b)).toEqual(['Waves are coming! Put your Berry Turret next to your treasure.']);
+		expect(first(s.a)).toEqual([]);
+		expect(s.fake.toastsOf(0)).toEqual([]);
+		expect(s.dir(s.b).flags).toMatchObject({ crafted: true, defenceToast: true });
+		expect(s.dir(s.a).flags).toMatchObject({ crafted: false, defenceToast: false });   // his craft did not arm his friend
+		s.until(() => s.dir(s.b).state === 'armed', 30, 'b armed');
+		s.run(100);
+		expect(s.dir(s.a).state).toBe('off');
 	});
 
 	it('a short absence does not add up: the hold clock starts again when he is back', () => {

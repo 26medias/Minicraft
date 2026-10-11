@@ -26,7 +26,7 @@ function rig() {
 		welcome: { you: 1, mods: ['siege'], hosts: ['siege'] }, packs: [siege], send: () => true, drawing,
 		hud: { setLine: () => undefined, setBar: () => undefined, clearMod: () => undefined },
 		toast: () => undefined, give: () => true, regrantTreasure: () => undefined, onPackOff: () => undefined,
-		research: () => [], nowMs: () => t,
+		research: () => [], markCrafted: () => undefined, nowMs: () => t,
 	};
 	const link = new MpModLink(deps);
 	link.setSwitch(true);

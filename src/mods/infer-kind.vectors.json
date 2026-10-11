@@ -1,0 +1,12 @@
+{
+	"rows": [
+		["air", "stone", "place"],
+		["stone", "air", "mine"],
+		["stone", "dirt", "replace"],
+		["air", "berry_turret", "place"],
+		["berry_turret", "air", "mine"],
+		["berry_turret", "berry_turret__e", "rotate"],
+		["berry_turret", "berry_turret__n_empty", "replace"],
+		["stone", "stone", "world"]
+	]
+}

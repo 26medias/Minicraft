@@ -6,21 +6,7 @@ import { DEFAULT_TUNING } from './tuning';
 import { BLAST_WARNING_TEXT, firstDefenceText, WAITING_TEXT, WARN_TEXT, WON_TEXT } from './rules/director';
 import { ATTACK_TEXT, SOFT_NOTE } from './rules/mobs-ai';
 import { placedText, TREASURE_TEXT } from '../../src/game/treasure-grant';
-
-/** Words a seven-year-old's screen must not hold (spec B section 9). */
-const BANNED = ['ammo', 'mod', 'mods', 'damage', 'health', 'kill', 'die', 'dead', 'blood', 'gore'];
-const MAX_WORDS = 12;
-
-/** The problems with one kid-facing string: a sentence over 12 words, or a banned word. */
-export function lint(s: string): string[] {
-	const errs: string[] = [];
-	for (const sentence of s.split(/[.!?]+/)) {
-		const words = sentence.split(/\s+/).filter(Boolean);
-		if (words.length > MAX_WORDS) errs.push(`sentence of ${words.length} words: "${sentence.trim()}"`);
-	}
-	for (const w of s.toLowerCase().split(/[^a-z]+/)) if (BANNED.includes(w)) errs.push(`banned word "${w}" in "${s}"`);
-	return errs;
-}
+import { KID_BANNED as BANNED, KID_MAX_WORDS as MAX_WORDS, lintKidString as lint } from '../../src/ui/kid-strings';
 
 /** Every string of the pack a child can read: labels, the blurb, tab titles, learnedText, mob and defence names, drop names. */
 function kidStrings(): string[] {

@@ -198,6 +198,30 @@ target and a "nope", not a correction. A kingdom shows as a faint force field in
 "Kingdom of {name}" on the minimap and the M map; Esc → "Leave this kingdom" gets a walled-in friend out. Single-player
 has none. Rules, rulings and rollout: [`kingdoms.md`](kingdoms.md).
 
+### Treasure Siege (mods)
+
+A private world can run the Treasure Siege (`docs/siege.md`). The rules do not run in the browsers and not in the Go server. They run in a Node process, the **mod host** `mcmod-siege`,
+on the same machine as `mcserver`:
+
+```
+browser A ──┐
+browser B ──┼─ wss ─ Cloudflare ─ tunnel ─ mcserver 127.0.0.1:8080 ◀── ws + poll (mod token) ── mcmod-siege
+bots ───────┘
+```
+
+- The host has a second secret, `MC_MOD_TOKEN`. It joins a world as a **client with the `mod` role**. It is not a player: it is not in `players`, `join`, `left`, `GET /worlds`, voice or spawn targets.
+  It never uses the tunnel. The browsers never see its token.
+- The server relays the host's `mod` frames unread. It checks the few writes of the host: a pack block may change only into another block of the same pack. It also stores the world switch and the mod storage.
+- **Two switches.** A parent sets the **world switch** in Parents (`PUT /worlds/{uuid}/mods`). Each player has his own **player switch** in the Esc menu. It starts OFF.
+  A player with the switch OFF sees nothing of the siege. A world with the world switch OFF is unchanged: same frames, same menu, same saves.
+- **Version gate.** `CLIENT_VERSION` is 4. `MC_MIN_CLIENT` stays 3. A world whose switch is on refuses a client below version 4 (the page reloads once). Bots count: an old bot is refused in such a world.
+  Bots never join the roster and never receive a `mod` frame.
+- The host polls `GET /mod/worlds?mod=siege` every 3 s. A poll or a connection counts as "host seen" for 15 s. After 15 s without one, players with the switch on see "The siege is sleeping." Building and mining go on.
+- Pack blocks (ids from 1100) are ordinary cells. `CatalogMax` stays 1009. The server accepts a pack id only while the world lists that pack.
+
+The wire is in [`protocol.md`](protocol.md) section 12. The pack side is in [`mods.md`](mods.md) ("Multiplayer: Mod API v3 and the host"). The rules and the parent text are in [`siege.md`](siege.md).
+The runbook (token, unit, rollout, rollback, log) is in [`../server/README.md`](../server/README.md), "Treasure Siege in multiplayer: rollout and the host".
+
 ## Server internals, in one paragraph each
 
 - **Concurrency:** one goroutine per loaded world owns its cells, players and `seq`. Joins,
@@ -214,7 +238,8 @@ has none. Rules, rulings and rollout: [`kingdoms.md`](kingdoms.md).
 
 Schema (`server/internal/store/store.go`): `worlds` (one row per world, keyed by a compact
 `wid`), `cells` (the latest value of every edited cell), `players` (position, extras and
-`last_seen` per name). A cell mined back to its generated value keeps its row; it replays the
+`last_seen` per name), and, since the mods, `world_mods` (the world switch) and `mod_store` (the
+storage of a mod per world and scope). Both are `CREATE TABLE IF NOT EXISTS`: an old binary opens a new database. A cell mined back to its generated value keeps its row; it replays the
 same id.
 
 ## Running it
@@ -253,6 +278,7 @@ production build, never written to `.env.local`.
 - `npx vitest run src/net src/game src/engine/world`: the client codec (against the Go
   fixtures), the echo rule, MpSync and MpClient, remote batches and liquid convergence, spawn,
   the leaving countdown, the reconnect schedule and boot.
+- `npm run smoke:modhost` and `npm run e2e:siege-mp` (the mod host; `docs/siege.md`, "Checks for multiplayer").
 - `npm run e2e:mp`: two headless browsers against a local `mcserver`. It blocks every
   non-local host. Its scenario E17 is geotags end to end (bots and a player-flagged client, no browser), and E18
   kingdoms (a treasure placed, mined and placed against, a denied raw write, a quick rejoin).

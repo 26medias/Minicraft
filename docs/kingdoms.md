@@ -82,6 +82,19 @@ Messages (`docs/protocol.md`): `welcome.kingdoms` (always an array) and `welcome
 to the sender only. On a `deny` the client restores each denied cell it has not written since, to the overlay's value
 or else the seed's (a scratch chunk, never written into the overlay), through the remote-apply path.
 
+## The treasure falls (`mod-lose`, the Treasure Siege)
+
+In a world that runs a mod, the **mod host** can make an owner's treasure fall (`docs/siege.md`). The host sends `mod-lose { rid, owner, cells, note? }`. The server accepts it only when:
+the owner is a human online with a kingdom; there are at most 4,096 cells; every cell is inside the owner's 31³ box; no cell has y = 0 or holds bedrock; the cells include the treasure cell;
+and at least 5 s have passed since the last accepted call for that owner (`rate`).
+
+Then the server writes id 0 to every cell (`edit` frames of at most 2,000 ops, `by: 0`). It sends `kingdom-gone` before them (the same effect as the owner changing the treasure cell).
+It sends the owner a `mod` frame with `["lo", note]`, and answers the host with `mod-ack`. **The old box stays reserved for its owner for 2 minutes while he is online.** Another player's treasure that overlaps
+it is denied. The owner's own placement ends the reserve. The reserve is in memory only. R11 still holds: a hard fall may break a friend's blocks inside the box. The first multiplayer version has
+blast radius 0 (`mp.blastRadius`), so a fall returns only the treasure.
+
+The owner's browser handles `lo` at all times. It also puts the block back when it sees its own `kingdom-gone`, so a lost `lo` frame costs nothing.
+
 ## Client
 
 - `src/net/kingdoms.ts`: `KingdomStore`, the one pure rule (`mayEdit`, `treasureRefusal`); the bot SDK uses it too.

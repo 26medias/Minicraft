@@ -449,6 +449,19 @@ describe('NodePort: mute and the sets', () => {
 		expect(server.frames.sets).toHaveLength(2);
 	});
 
+	it('a baseline holds the live markers (a reload or a late join must get the gate and the treasure on the map)', () => {
+		const { port, server } = rig();
+		port.markers!.set('siege:treasure.1', { x: 3, z: 4, label: 'Treasure', color: '#ff8a00' });
+		port.markers!.set('siege:gate.1', { x: 5, z: 6, label: 'Gate', color: '#ff8a00' });
+		port.markers!.set('siege:gate.1', null);
+		port.flush(5);
+		server.frames.mods.length = 0;
+		port.sendBaseline(2);
+		const mk = evs(server.frames.mods).filter((e) => e.c === 'mk');
+		expect(mk).toHaveLength(1);
+		expect(mk[0]).toMatchObject({ key: 'treasure.1', marker: { x: 3, z: 4, label: 'Treasure', color: '#ff8a00' } });
+	});
+
 	it('baseline sends the drawn state to one player at once, as one frame with to', () => {
 		const { port, server } = rig();
 		port.mobs!.spawn('siege', 'zombie', 1, 2, 3, 0);

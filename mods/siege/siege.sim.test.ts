@@ -822,3 +822,54 @@ describe('the pack switched off in the middle of a wave', () => {
 	});
 });
 
+
+// ---- the test codes for parents (docs/siege.md): a whole code wave on the generated world ----
+
+describe('a wave started by a test code', () => {
+	it('"Small wave": 3 zombies after a 5 s warning, won against one Berry Turret, and the normal schedule goes on after it', () => {
+		const s = makeSim({ tuning: fast() });   // the shipped warning is 20 s here; the code's is 5 s
+		learnShooters(s);
+		s.stock({ moss_block: 6, iron_ore: 4 });
+		expect(s.craft('siege_berry_turret')).toBe(true);
+		s.run(20);
+		expect(s.dir().state).toBe('armed');
+		const sizeBefore = s.fake.rec.mobs.length;
+		expect(s.fake.notifyCode(0, 'small wave!')).toBe('A small wave is coming!');
+		expect(s.dir().state).toBe('warn');
+		const warnAt = s.ticks();
+		s.until(() => s.gates().length === 1, 200, 'the gate');
+		const { ux, uz } = lane(s);
+		const T = s.treasure;
+		s.place('berry_turret', Math.round(T.x + ux * 3), Math.round(T.z + uz * 3));
+		s.until(() => s.dir().state === 'active', 300, 'the wave to begin');
+		expect(s.ticks() - warnAt).toBeLessThan(120);   // about 5 s, not the 20 s of a normal warning
+		expect(s.ticks() - warnAt).toBeGreaterThanOrEqual(49);
+		expect(playWave(s)).toBe(true);
+		expect(s.fake.rec.mobs.slice(sizeBefore).filter((c) => c.op === 'spawn' && c.model === 'zombie')).toHaveLength(3);
+		expect(s.dir()).toMatchObject({ state: 'idle', wave: 1, flags: { won: 1, crafted: true } });
+		// The normal schedule: a 20 s idle countdown, then a normal warning of 20 s (400 ticks of the code's 50) for wave 2.
+		const idleAt = s.ticks();
+		s.until(() => s.dir().state === 'warn', 400, 'wave 2 to warn');
+		expect(s.ticks() - idleAt).toBeGreaterThanOrEqual(190);
+		const warn2 = s.ticks();
+		s.until(() => s.dir().state === 'active', 600, 'wave 2 to begin');
+		expect(s.ticks() - warn2).toBeGreaterThanOrEqual(190);
+		expect(s.events.map((e) => e.state)).toEqual(['off', 'armed', 'warn', 'active', 'idle', 'warn', 'active']);
+	});
+
+	it('a code while the wave runs does nothing: the record and the mobs are untouched', () => {
+		const s = makeSim({ tuning: fast() });
+		learnShooters(s);
+		s.stock({ moss_block: 6, iron_ore: 4 });
+		expect(s.craft('siege_berry_turret')).toBe(true);
+		s.run(20);
+		expect(s.fake.notifyCode(0, 'Big wave')).toBe('A big wave is coming!');
+		s.until(() => s.dir().state === 'active', 400, 'the wave to begin');
+		s.until(() => s.fake.liveMobs.size >= 5, 400, 'five mobs out');
+		const before = JSON.stringify(s.fake.mods.get());
+		const calls = s.fake.rec.mobs.length;
+		expect(s.fake.notifyCode(0, 'Small wave')).toBe('A wave is already coming!');
+		expect(JSON.stringify(s.fake.mods.get())).toBe(before);
+		expect(s.fake.rec.mobs.length).toBe(calls);
+	});
+});

@@ -24,6 +24,12 @@ file the rules reach, so a production build can drop the pack.
 A model box is written by the bottom-centre of the box (`pos`), in whole units of 1/16 block, from the middle of the mob's feet;
 the front looks toward -z. A `pivot` is a point in the same frame.
 
+## Test codes for parents
+
+"Small wave" (3 mobs), "Medium wave" (8), "Big wave" (20) and "Wave now" (the normal size) typed in the I screen's search box start a wave now, with a warning of about 5 s.
+Single player only, and only with the siege on. The code table and the texts are in `rules/director.ts` (`WAVE_CODES`, `Director.code`); the sizes and the warning are `codeSmall`, `codeMedium`, `codeBig` and `codeWarnMs`
+in `tuning.ts`. The hook is `onCode` in `rules/index.ts`. Tests: `rules/codes.test.ts` and the last block of `siege.sim.test.ts`. The player-facing list is in `docs/siege.md` ("Test codes for parents").
+
 ## Rules a child (and a reader) can trip on
 
 - **A won wave fills every defence again**, with no menu and no toast: gray ones are swapped back to their loaded block (facing kept),

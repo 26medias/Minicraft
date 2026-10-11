@@ -32,6 +32,8 @@ export type Siege = {
 	onBlockEdit(e: BlockEdit): void;
 	/** A siege defence recipe crafted arms the siege (craft-before-place) and shows the first-defence toast once. */
 	onCraft(e: { playerId: number; recipeId: string; kind: CraftKind }): void;
+	/** A test code for parents (a folded key like `smallwave`): the toast text, or undefined when the key is no wave code. See `Director.code`. */
+	code(key: string): string | undefined;
 	/** Writes the director record again if the last write failed. */
 	flush(): void;
 	/** The player leaves or the pack goes off: flush, take the wave and its drawings down. Default `'off'` (= `dispose`): state -> off. `'exit'` (a world exit) keeps the saved state, so the next load runs the B6 reload rule. */
@@ -57,6 +59,7 @@ export function createSiege(api: ModApi, tuning: Tuning, book: MobView, nav: Nav
 		tick: () => director.tick(),
 		onBlockEdit: (e) => director.onBlockEdit(e),
 		onCraft: (e) => director.onCraft(e),
+		code: (key) => director.code(key),
 		flush: () => director.flush(),
 		onLeave: (why) => director.shutdown(why === 'exit'),
 		dispose: () => director.shutdown(),

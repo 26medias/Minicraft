@@ -79,6 +79,7 @@ export function makeRig(o: RigOpts = {}): Rig {
 					tick: () => { s.tick(); nav.step(tuning.nav.pool); },   // the composer steps the navigator once a tick (no siege does)
 					onBlockEdit: (e) => { hooks.edits.push(e); s.onBlockEdit(e); },
 					onCraft: (e) => s.onCraft(e),
+					onCode: (e) => s.code(e.key),
 					onLeave: (_p, why) => s.onLeave(why),
 					dispose: () => s.dispose(),
 				};

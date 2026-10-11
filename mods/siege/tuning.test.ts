@@ -137,6 +137,12 @@ describe('resolveTuning clamps every class of value', () => {
 		expect(resolveTuning({ director: { sizeBase: 0 } }).director.sizeBase).toBe(1);
 		expect(resolveTuning({ director: { sizeBase: 3.6 } }).director.sizeBase).toBe(4);
 		expect(resolveTuning({ director: { liveMax: 500 } }).director.liveMax).toBe(20);
+		// The test codes: a warning of 5 s - 300 s, a wave of 1 - 20 mobs.
+		expect(resolveTuning({ director: { codeWarnMs: 1 } }).director.codeWarnMs).toBe(5_000);
+		expect(resolveTuning({ director: { codeWarnMs: 1e9 } }).director.codeWarnMs).toBe(300_000);
+		expect(resolveTuning({ director: { codeSmall: 0 } }).director.codeSmall).toBe(1);
+		expect(resolveTuning({ director: { codeMedium: 4.4 } }).director.codeMedium).toBe(4);
+		expect(resolveTuning({ director: { codeBig: 99 } }).director.codeBig).toBe(20);
 		expect(resolveTuning({ director: { gateMax: 9 } }).director.gateMax).toBe(3);
 		expect(resolveTuning({ mobs: { zombie: { speed: 100 } } }).mobs.zombie.speed).toBe(6);
 		expect(resolveTuning({ mobs: { zombie: { speed: 0 } } }).mobs.zombie.speed).toBe(0.2);

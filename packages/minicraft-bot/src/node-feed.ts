@@ -21,7 +21,7 @@ import type { EditQueue } from '../../../src/mods/edit-queue';
 import { inferKind } from '../../../src/mods/infer-kind';
 import { BLOCKS, BLOCK_BY_NAME } from '../../../src/data/blocks.data';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z, WORLD_CHUNKS_Z } from '../../../src/engine/world/coords';
-import type { Cell } from '../../../src/mods/types';
+import type { Cell, EditKind } from '../../../src/mods/types';
 
 const ID_SPACE = 65536;
 /** One number per cell: x and z are below 512 and y below 256 in every world. */
@@ -45,7 +45,7 @@ export function createNodeFeed(session: ModSession, windows: ChunkWindows, opts:
 	};
 
 	/** One change of one cell, from any author. `oldId` null: the chunk is not built (the old value is unknown). */
-	const change = (x: number, y: number, z: number, oldId: number | null, newId: number, by: number): void => {
+	const change = (x: number, y: number, z: number, oldId: number | null, newId: number, by: number, label?: EditKind): void => {
 		if (queue === null) return;
 		const key = cellKey(x, y, z);
 		const held = table.get(key);
@@ -55,7 +55,7 @@ export function createNodeFeed(session: ModSession, windows: ChunkWindows, opts:
 		if (!windows.covers(x, z) && was < 0 && now < 0) return;
 		if (old === null && now < 0) return;
 		const oldKnown = old ?? 0;
-		const kind = by === opts.ownAuthor ? 'mod' : inferKind(oldKnown, newId);
+		const kind: EditKind = label ?? (by === opts.ownAuthor ? 'mod' : inferKind(oldKnown, newId));
 		if (queue.full) queue.noteDropped();
 		else queue.push({ x, y, z, oldId: oldKnown, newId, kind });
 		if (was < 0 && now < 0) return;
@@ -94,8 +94,8 @@ export function createNodeFeed(session: ModSession, windows: ChunkWindows, opts:
 			queue = q;
 			offs = [
 				session.on('edit', (e: { x: number; y: number; z: number; oldId: number | null; newId: number; by: number }) => change(e.x, e.y, e.z, e.oldId, e.newId, e.by)),
-				// The host's own labelled writes (NodePort writes inside withKind('mod')).
-				world.addEditListener((x, y, z, oldId, newId) => change(x, y, z, oldId, newId, opts.ownAuthor)),
+				// The host's own labelled writes. NodePort writes inside withKind('mod'), so the label is `mod`; a test may write with another label.
+				world.addEditListener((x, y, z, oldId, newId, kind) => change(x, y, z, oldId, newId, opts.ownAuthor, kind)),
 			];
 		},
 		detach() {

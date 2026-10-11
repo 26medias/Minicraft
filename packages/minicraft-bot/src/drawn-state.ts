@@ -70,12 +70,21 @@ export class DrawnState {
 		else this.markers.set(key, { x: round2(m.x), z: round2(m.z), label: m.label, color: m.color });
 	}
 
-	setCracks(key: string, cells: ReadonlyArray<{ x: number; y: number; z: number }> | null, stage: number): void {
+	/** True when the group changed (send an `fc`). The same cells and stage again, and a clear of a group that is not there, give false. */
+	setCracks(key: string, cells: ReadonlyArray<{ x: number; y: number; z: number }> | null, stage: number): boolean {
+		const had = this.cracks.get(key);
+		if (cells === null) {
+			if (had === undefined) return false;
+			this.cracks.delete(key);
+			return true;
+		}
+		const next = cells.map((c) => [c.x, c.y, c.z] as [number, number, number]);
+		if (had !== undefined && had.stage === stage && had.cells.length === next.length && had.cells.every((c, i) => c[0] === next[i][0] && c[1] === next[i][1] && c[2] === next[i][2])) return false;
 		this.crackKeys.delete(key);
 		this.crackKeys.add(key);                      // most recent last
 		if (this.crackKeys.size > CRACK_KEYS_KEPT) this.crackKeys.delete(this.crackKeys.values().next().value as string);
-		if (cells === null) this.cracks.delete(key);
-		else this.cracks.set(key, { cells: cells.map((c) => [c.x, c.y, c.z] as [number, number, number]), stage });
+		this.cracks.set(key, { cells: next, stage });
+		return true;
 	}
 
 	/** Removes the live crack groups whose key starts with `prefix`. */

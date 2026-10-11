@@ -114,6 +114,17 @@ describe('DrawnState: the baseline', () => {
 		expect(codes(d.baseline(1))).toEqual(['mc', 'fk', 'hc']);      // fk: the browser may still hold group 'k'
 	});
 
+	it('setCracks says whether the group changed: the same cells and stage again sends nothing', () => {
+		const d = new DrawnState();
+		const cells = [{ x: 1, y: 2, z: 3 }, { x: 4, y: 5, z: 6 }];
+		expect(d.setCracks('k', cells, 2)).toBe(true);
+		expect(d.setCracks('k', cells.map((c) => ({ ...c })), 2)).toBe(false);
+		expect(d.setCracks('k', cells, 3)).toBe(true);                      // the stage moved
+		expect(d.setCracks('k', [cells[0]], 3)).toBe(true);                 // a cell went
+		expect(d.setCracks('k', null, 0)).toBe(true);
+		expect(d.setCracks('k', null, 0)).toBe(false);                      // nothing to clear
+	});
+
 	it('clearCracks removes the live groups under a prefix, and the baseline still clears that prefix', () => {
 		const d = new DrawnState();
 		d.setCracks('treasure.1', [{ x: 1, y: 1, z: 1 }], 2);

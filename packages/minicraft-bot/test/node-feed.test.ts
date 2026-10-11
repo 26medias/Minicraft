@@ -156,6 +156,12 @@ describe('createNodeFeed: the host\'s own writes', () => {
 		expect(tracked().find((c) => c.x === 259)?.id).toBe(EMPTY);
 	});
 
+	it('a labelled write that is not `mod` keeps its label (a test, or an engine write, labels its own)', async () => {
+		const { queue, session } = await rig();
+		session.world.withKind('blast', () => session.world.setBlock(260, 90, 260, BLOCK_BY_NAME['stone'].id));
+		expect(queue.drain()).toEqual([{ x: 260, y: 90, z: 260, oldId: AIR, newId: BLOCK_BY_NAME['stone'].id, kind: 'blast' }]);
+	});
+
 	it('a server-made edit (by 0, no cid: the lost treasure) is queued as kind mod', async () => {
 		const { queue, remote } = await rig();
 		remote(0, [259, 70, 260, AIR, 0, 0]);

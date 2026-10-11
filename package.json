@@ -39,6 +39,7 @@
 		"e2e:mp": "tsx scripts/mp-e2e.ts",
 		"e2e:mods": "tsx scripts/mods-e2e.ts",
 		"e2e:siege": "tsx scripts/siege-e2e.ts",
+		"e2e:siege-mp": "tsx scripts/siege-mp-e2e.ts",
 		"format": "prettier --write .",
 		"bots:install": "npm run build:bot && npm --prefix bots install",
 		"bots:test": "npm run build:bot && npm --prefix bots test",

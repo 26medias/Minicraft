@@ -1,11 +1,15 @@
 import type { BlockId } from '../../data/blocks.data';
 import { AIR, isLiquid } from '../../data/blocks.data';
 import { Chunk } from './chunk';
-import { WORLD_CHUNKS_X, WORLD_CHUNKS_Z, WRAP_X, LEGACY_HEIGHT, inBounds, worldToChunk, indexOf, chunkIndexOrNeg, wrapX, wrapCx, type WorldHeight } from './coords';
+import { WORLD_CHUNKS_X, WORLD_CHUNKS_Z, WRAP_X, LEGACY_HEIGHT, blocksPerChunk, inBounds, worldToChunk, indexOf, chunkIndexOrNeg, wrapX, wrapCx, type WorldHeight } from './coords';
 import { generateChunk, worldProfile, worldWraps, NEWEST_GEN_VERSION } from './generation';
 import { fillChunkLights } from './lighting';
 import type { ChunkOverlay } from './overlay';
 import type { EditKind } from '../../mods/types';
+
+/** Shared by every bare chunk: zero-length light arrays are accepted by `Chunk.over`, and light writes to them are silent no-ops. */
+const EMPTY16 = new Uint16Array(0);
+const EMPTY8 = new Uint8Array(0);
 
 // EditKind lives in src/mods/types.ts (one definition); the World re-exports it for the loop and the tests.
 export type { EditKind };
@@ -114,6 +118,28 @@ export class World {
 			this.chunks[i] = c;
 			this.count++;
 			fillChunkLights(this, c);
+		}
+		return c;
+	}
+
+	/**
+	 * Like `ensureChunk` (generate, apply the overlay, store), without light: no `fillChunkLights` and no light arrays
+	 * (`chunk.lights.length === 0`). For the Node mod host (spec C C19): 132 KB and 3.6 ms per chunk against 320 KB and 28 ms. A bare
+	 * chunk must be read through `getChunk` only; anything that reads its light (the renderer, `getBlock` on its neighbours' relight) must not see it.
+	 */
+	ensureChunkBare(cx: number, cz: number): Chunk {
+		cx = this.canonCx(cx);
+		if (import.meta.env?.DEV && (cx < 0 || cx >= WORLD_CHUNKS_X || cz < 0 || cz >= WORLD_CHUNKS_Z)) {
+			throw new RangeError(`ensureChunkBare(${cx}, ${cz}) is outside the world`);
+		}
+		const i = cx * WORLD_CHUNKS_Z + cz;
+		let c = this.chunks[i];
+		if (!c) {
+			c = Chunk.over(cx, cz, this.height, new Uint16Array(blocksPerChunk(this.height)), EMPTY16, EMPTY8);
+			generateChunk(c, this.seed, this.genVersion);
+			if (this.overlay) this.overlay.applyTo(c);
+			this.chunks[i] = c;
+			this.count++;
 		}
 		return c;
 	}

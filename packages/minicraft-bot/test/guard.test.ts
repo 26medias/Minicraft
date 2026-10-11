@@ -3,7 +3,8 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { botConfig, PKG_ROOT, REPO_ROOT } from '../vite.config';
-import { ALLOWED_DIRS } from '../src/guard-plugin';
+import { ALLOWED_DIRS, ALLOWED_FILES } from '../src/guard-plugin';
+import { modhostConfig } from '../vite.modhost.config';
 import { buildCode, cleanup, fixture, tempDir } from './build-helpers';
 
 afterAll(cleanup);
@@ -70,6 +71,38 @@ describe('the import guard', () => {
 		const entry = fixture(dir, 'entry.ts', `export { ACTIVE_PACKS } from ${JSON.stringify(join(REPO_ROOT, 'src/mods/registry.ts'))};\nexport { default as probe } from ${JSON.stringify(join(REPO_ROOT, 'mods/_test/pack.ts'))};\n`);
 		await expect(buildEntry(entry, [dir])).resolves.toContain('probe');
 	});
+
+	it('7. the allow-list holds src/game/research.ts (pure; the Mod API imports it) and still refuses the rest of src/game', () => {
+		expect(ALLOWED_FILES).toContain('src/game/research.ts');
+		expect(ALLOWED_FILES).not.toContain('src/game/loop.ts');
+	});
+
+	it('8. the modhost build (entry under packages/minicraft-bot/src) passes the guard, holds the label, no test-pack name, and no VITE_ value', async () => {
+		const saved = process.env.VITE_MODHOST_CANARY;
+		process.env.VITE_MODHOST_CANARY = 'canary-vite';
+		try {
+			const code = await buildCode(modhostConfig({ write: false }));
+			expect(code).toContain('Treasure Siege');
+			expect(code).not.toContain('probe_');
+			expect(code).not.toContain('canary-vite');
+			expect(code).toContain('heartbeat');
+		} finally {
+			if (saved === undefined) delete process.env.VITE_MODHOST_CANARY;
+			else process.env.VITE_MODHOST_CANARY = saved;
+		}
+	}, 120_000);
+
+	it('9. a VITE_ variable of the build environment is not inlined by the modhost config (the positive control shows plain Vite does)', async () => {
+		const dir = tempDir('modhost-env');
+		const entry = fixture(dir, 'entry.ts', `export const v = () => import.meta.env.VITE_MODHOST_CANARY;\n`);
+		process.env.VITE_MODHOST_CANARY = 'canary-vite-2';
+		try {
+			expect(await buildCode({ root: dir, publicDir: false, build: { ssr: entry, write: false, minify: false } })).toContain('canary-vite-2');
+			expect(await buildCode(modhostConfig({ entry, extraAllowed: [dir], write: false }))).not.toContain('canary-vite-2');
+		} finally {
+			delete process.env.VITE_MODHOST_CANARY;
+		}
+	}, 120_000);
 
 	it('the package paths it guards are the real ones', () => {
 		expect(PKG_ROOT).toBe(join(REPO_ROOT, 'packages/minicraft-bot'));

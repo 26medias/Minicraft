@@ -3,7 +3,7 @@ import prettierConfig from 'eslint-config-prettier';
 
 export default [
 	{
-		ignores: ['dist/**', 'packages/*/dist/**', 'node_modules/**', 'public/atlas.*', 'api/build/**', 'api/node_modules/**', 'docs/superpowers/reference/**', 'bots/**'],
+		ignores: ['dist/**', 'dist-modhost/**', 'packages/*/dist/**', 'node_modules/**', 'public/atlas.*', 'api/build/**', 'api/node_modules/**', 'docs/superpowers/reference/**', 'bots/**'],
 	},
 	...tseslint.configs['flat/recommended'],
 	{

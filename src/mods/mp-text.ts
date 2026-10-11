@@ -22,8 +22,11 @@ export const PARENTS_LOADING = 'Looking for your worlds.';
 export const PARENTS_SLEEPING = 'The multiplayer server is sleeping.';
 /** The Parents panel when the `PUT` failed: the switch goes back. */
 export const PARENTS_FAILED = 'Could not change it. Try again.';
-/** The Parents panel, always: a world that is switched on makes the players reload once. */
-export const PARENTS_RELOAD = 'Players reload once when you turn it on.';
+/**
+ * The Parents panel, always. The server kicks only a client below version 4 when a world is switched on, and that page reloads once
+ * (the outdated rule). A page that already runs the new build stays (playtest 1 saw no reload), so the line names the old page.
+ */
+export const PARENTS_RELOAD = 'Players with an old page reload once.';
 /** The Parents panel, only when no PIN is set. */
 export const PARENTS_NO_PIN = 'Anyone can use this. Set a PIN first.';
 

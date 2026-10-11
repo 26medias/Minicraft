@@ -206,11 +206,11 @@ describe('the Parents panel "Treasure Siege"', () => {
 		expect(c.byId('parents-siege-sleeping')).toBeUndefined();
 	});
 
-	it('says "Players reload once..." always, and "Anyone can use this. Set a PIN first." only when no PIN is set', async () => {
+	it('says "Players with an old page reload once." always, and "Anyone can use this. Set a PIN first." only when no PIN is set', async () => {
 		const m = mount(fakeMp([world('u-1', 'Big World', [])]));
 		m.parents();
 		await m.flush();
-		expect(m.byId('parents-siege-reload')?.textContent).toBe('Players reload once when you turn it on.');
+		expect(m.byId('parents-siege-reload')?.textContent).toBe('Players with an old page reload once.');
 		expect(m.byId('parents-siege-reload')?.textContent).toBe(PARENTS_RELOAD);
 		expect(m.byId('parents-siege-nopin')?.textContent).toBe('Anyone can use this. Set a PIN first.');
 		expect(m.byId('parents-siege-nopin')?.textContent).toBe(PARENTS_NO_PIN);

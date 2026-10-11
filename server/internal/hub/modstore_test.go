@@ -142,6 +142,30 @@ func TestModStoreWritesAndCaps(t *testing.T) {
 	}
 }
 
+// The scope cap is 96 KiB of key plus value bytes, to the byte: a scope that holds exactly 96 KiB is full, and one more byte is refused.
+func TestModStoreScopeCapIsExact(t *testing.T) {
+	big := func(n int) string { return `"` + strings.Repeat("x", n-2) + `"` }
+	const scopeCap = 96 * 1024
+	// "a" (1 key byte) + a 60 KiB value, then "b" (1 key byte) + a value that brings the scope to cap + extra.
+	for _, c := range []struct {
+		extra  int
+		wantOK bool
+	}{{0, true}, {1, false}} {
+		r := newStoreRig(t)
+		if _, ok := r.set("", "a", big(60*1024)); ok {
+			t.Fatal("60 KiB was refused")
+		}
+		bval := scopeCap - (1 + 60*1024) - 1 + c.extra
+		a, answered := r.set("", "b", big(bval))
+		if c.wantOK && answered {
+			t.Fatalf("a scope of exactly 96 KiB was refused: %+v", a)
+		}
+		if !c.wantOK && (!answered || a.Err != proto.ModErrScopeFull) {
+			t.Fatalf("a scope of 96 KiB + %d byte: %+v %v, want scope-full", c.extra, a, answered)
+		}
+	}
+}
+
 func TestModStoreScopeCount(t *testing.T) {
 	r := newStoreRig(t)
 	// Known players: join 64 more so each can have a scope. (The world scope "" is scope number 1.)

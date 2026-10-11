@@ -168,6 +168,19 @@ describe('ChunkWindows', () => {
 		expect(w.chunkCount).toBe(0);
 	});
 
+	it('covers says whether a cell lies in some window, built or not, across the seam too', () => {
+		const w = world();
+		const win = new ChunkWindows(w, { budgetMs: 0 });
+		expect(win.covers(256, 256)).toBe(false);
+		win.setAnchors(new Map([['noah', { x: 505, z: 256 }]]));
+		expect(win.covers(505, 256)).toBe(true);        // not built yet: still covered
+		expect(win.covers(40, 256)).toBe(true);         // x 40 is 47 blocks east of 505 across the seam
+		expect(win.covers(256, 256)).toBe(false);
+		expect(win.covers(505, 400)).toBe(false);
+		win.setAnchors(new Map());
+		expect(win.covers(505, 256)).toBe(true);        // the window lives 60 s after the owner leaves
+	});
+
 	it('builds 100 real chunks with p95 under 40 ms each (seed 741281)', () => {
 		const w = world();
 		const real = w.ensureChunkBare.bind(w);

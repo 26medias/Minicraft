@@ -110,6 +110,11 @@ export class ChunkWindows {
 		return built;
 	}
 
+	/** True when the chunk that holds the cell is in some window (built or not yet). `x` is canonical. */
+	covers(x: number, z: number): boolean {
+		return this.refs.has(idx(Math.floor(x / CHUNK_SIZE_X), Math.floor(z / CHUNK_SIZE_Z)));
+	}
+
 	/** True when every in-world chunk of the owner's window is built. False for an unknown owner. */
 	complete(owner: string): boolean {
 		const w = this.windows.get(owner);

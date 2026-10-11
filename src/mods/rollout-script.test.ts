@@ -4,7 +4,7 @@
  * SAFETY. This file never runs the script with `--live`, never touches `~/minicraft-mp`, never reads a token file of the real machine and never starts a
  * real `systemctl`, `journalctl`, `curl`, `sqlite3`, `go`, `npm` or `npx`. Every run happens in a temp folder:
  *   - ROLLOUT_HOME is a temp folder; the script refuses test mode unless ROLLOUT_STUBS holds a stub for each of those programs.
- *   - PATH is `<stubs>:<decoy>:<tools>`. `tools` holds symlinks to the harmless programs the script needs (bash, sed, node ...) and NOTHING else, so the real
+ *   - PATH is `<stubs>:<decoy>:<tools>`. `tools` holds symlinks to the harmless programs the script needs (bash, sed, node, git ...) and NOTHING else, so the real
  *     `systemctl` and its friends are not reachable. `decoy` holds fake programs that log to a file: if the script reached one (a mutated script with no stub
  *     check), the decoy log is not empty and every run fails.
  *   - `pkill` and `killall` stubs are in the stub folder of every run. Their log must stay empty.
@@ -12,7 +12,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, utimesSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
@@ -27,7 +27,13 @@ type RunOpts = {
 	stdin?: string;
 	stubs?: StubOpts;
 	removeStubs?: string[];
+	/** Make the temp repo dirty after the script is committed: a tracked file changed, the same change staged, or only an untracked file (a build folder: must not count). */
+	dirty?: 'unstaged' | 'staged' | 'untracked';
+	/** The folder is not a git worktree at all. */
+	noGit?: boolean;
 	mutateScript?: (s: string) => string;
+	/** Runs after the repo is prepared and just before the script starts. */
+	beforeRun?: () => void;
 	withRolloutHome?: boolean;
 	timeoutMs?: number;
 };
@@ -63,8 +69,13 @@ function setup(): void {
 	writeFileSync(join(mp, 'token'), PLAYER_TOKEN);
 	writeFileSync(join(mp, 'env'), 'MC_TOKEN=x\n');
 
+	// The temp repo is a git repository with the script and the unit committed: the script refuses to run from a dirty worktree.
+	git(['init', '-q']);
+	git(['add', '-A']);
+	git(['commit', '-q', '-m', 'base']);
+
 	// tools: harmless programs only. Never systemctl, journalctl, curl, sqlite3, go, npm or npx.
-	for (const c of ['bash', 'sh', 'date', 'od', 'head', 'tr', 'sed', 'grep', 'cat', 'mkdir', 'cp', 'mv', 'rm', 'sleep', 'dirname', 'basename', 'seq', 'cmp', 'ls', 'touch', 'readlink', 'wc']) {
+	for (const c of ['bash', 'sh', 'date', 'od', 'head', 'tr', 'sed', 'grep', 'cat', 'mkdir', 'cp', 'mv', 'rm', 'sleep', 'dirname', 'basename', 'seq', 'cmp', 'ls', 'touch', 'readlink', 'wc', 'git']) {
 		const p = systemPath(c);
 		if (p !== null) symlinkSync(p, join(tools, c));
 	}
@@ -102,12 +113,21 @@ exit 0`);
 	for (const c of ['systemctl', 'journalctl', 'curl', 'sqlite3', 'go', 'npm', 'npx']) put(decoy, c, `echo "decoy ${c} $*" >> "$DECOY_LOG"\nexit 0`);
 }
 
+/** A git command in the temp repo, with the real PATH, no global config and a fixed identity. */
+function git(args: string[]): void {
+	const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], {
+		cwd: repo, encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: fakeRealHome, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+	});
+	expect(r.status, `git ${args.join(' ')}: ${r.stderr}`).toBe(0);
+}
+
 const stubLog = (name: string): string => (existsSync(join(logs, `${name}.log`)) ? readFileSync(join(logs, `${name}.log`), 'utf8') : '');
 
-function treeHash(dir: string): string {
+function treeHash(dir: string, skip: string[] = []): string {
 	const h = createHash('sha256');
 	const walk = (d: string): void => {
 		for (const name of readdirSync(d).sort()) {
+			if (d === dir && skip.includes(name)) continue;
 			const p = join(d, name);
 			const st = lstatSync(p);
 			h.update(`${relative(dir, p)} ${st.mode & 0o7777} `);
@@ -148,6 +168,14 @@ function runScript(o: RunOpts): Result {
 	const src = readFileSync(SCRIPT, 'utf8');
 	writeFileSync(scriptPath, o.mutateScript !== undefined ? o.mutateScript(src) : src);
 	if (o.mutateScript !== undefined) expect(readFileSync(scriptPath, 'utf8')).not.toBe(src);   // a mutation that changes nothing proves nothing
+	// The copy under test (mutated or not) and anything an earlier run left (a build folder) are the committed state; only `dirty` makes the tree dirty.
+	git(['add', '-A']);
+	git(['commit', '-q', '--allow-empty', '-m', 'run']);
+	if (o.dirty === 'untracked') writeFileSync(join(repo, 'untracked-build-output.txt'), 'x');
+	if (o.dirty === 'unstaged' || o.dirty === 'staged') {
+		appendFileSync(join(repo, UNIT), '# changed after the commit\n');
+		if (o.dirty === 'staged') git(['add', UNIT]);
+	}
 	const env: Record<string, string> = {
 		PATH: path,
 		HOME: fakeRealHome,
@@ -164,6 +192,8 @@ function runScript(o: RunOpts): Result {
 		...(o.stubs?.health === false ? { STUB_HEALTH: '0' } : {}),
 		...o.env,
 	};
+	if (o.noGit === true) rmSync(join(repo, '.git'), { recursive: true, force: true });
+	o.beforeRun?.();
 	const r = spawnSync('bash', [scriptPath, ...o.args], { env, cwd: tmp, input: o.stdin ?? '', encoding: 'utf8', timeout: o.timeoutMs ?? 60_000, maxBuffer: 64 << 20 });
 	const result = { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 	afterEveryRun(result);
@@ -249,12 +279,12 @@ describe('siege-mp-rollout.sh (against stubs only; never --live)', { timeout: 60
 			rmSync(mp(f), { force: true });
 			expect(spawnSync('mkfifo', [mp(f)]).status).toBe(0);
 		}
-		const before = treeHash(rolloutHome), repoBefore = treeHash(repo);
+		const before = treeHash(rolloutHome), repoBefore = treeHash(repo, ['.git']);
 		const r = runScript({ args: ['--dry-run'], timeoutMs: 20_000 });
 		expect(r.status).toBe(0);
 		expect(r.stdout).toContain('DRY write');
 		expect(treeHash(rolloutHome)).toBe(before);
-		expect(treeHash(repo)).toBe(repoBefore);                                         // the npm stub made no dist-modhost
+		expect(treeHash(repo, ['.git'])).toBe(repoBefore);                               // the npm stub made no dist-modhost
 		expect(stubLog('curl') + stubLog('systemctl') + stubLog('journalctl')).toBe('');
 		expect(stubLog('go') + stubLog('npm') + stubLog('sqlite3')).toBe('');            // a dry run starts no program that changes something
 	});
@@ -392,6 +422,42 @@ describe('siege-mp-rollout.sh (against stubs only; never --live)', { timeout: 60
 		setupAgain();
 		expect(runScript({ args: [], stdin: 'y\n' }).status).toBe(0);                   // a yes goes on
 	}, 60_000);
+
+	it('a dirty git worktree (changed or staged) stops the script before any program runs; an untracked file does not', () => {
+		for (const dirty of ['unstaged', 'staged'] as const) {
+			setupAgain();
+			const r = runScript({ args: ['--yes'], dirty });
+			expect(r.status, dirty).toBe(1);
+			expect(r.stderr, dirty).toContain('FAIL the git worktree is not clean');
+			expect(stubLog('all'), dirty).toBe('');                                       // nothing ran: no backup, no build, no restart
+			expect(text(mp('mcserver')), dirty).toBe('OLD-BINARY');
+			expect(existsSync(join(rolloutHome, 'minicraft-mp-backups')), dirty).toBe(false);
+		}
+		setupAgain();
+		const dry = runScript({ args: ['--dry-run'], dirty: 'unstaged' });                // a dry run reads the tree too
+		expect(dry.status).toBe(1);
+		expect(dry.stderr).toContain('not clean');
+		setupAgain();
+		expect(runScript({ args: ['--yes'], dirty: 'untracked' }).status).toBe(0);      // the build folder and other new files are no reason to stop
+	});
+
+	it('a folder that is not a git worktree stops the script too (it cannot prove the tree is clean)', () => {
+		const r = runScript({ args: ['--yes'], noGit: true });
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('FAIL this is not a git worktree');
+		expect(stubLog('all')).toBe('');
+	});
+
+	it('the clean check reads the worktree and writes nothing: a stale index (a touched file) is not refreshed on disk', () => {
+		let indexBefore = '';
+		const index = (): string => createHash('sha256').update(readFileSync(join(repo, '.git/index'))).digest('hex');
+		const r = runScript({
+			args: ['--dry-run'],
+			beforeRun: () => { const future = new Date(Date.now() + 5000); utimesSync(join(repo, UNIT), future, future); indexBefore = index(); },
+		});
+		expect(r.status).toBe(0);
+		expect(index()).toBe(indexBefore);
+	});
 
 	it('Node older than 22 stops the script before the unit is written (and before the binary is replaced)', () => {
 		const r = runScript({ args: ['--yes'], stubs: { nodeOld: true } });

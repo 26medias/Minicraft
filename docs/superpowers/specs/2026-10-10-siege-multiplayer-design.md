@@ -265,7 +265,7 @@ A client computes the legal ids of a world as `catalogMax` plus the id ranges of
 | `mod-store` | server → mod | `mod, scope, data` | One frame per scope after the snapshot. |
 | `mod-ack` | server → mod | `rid, ok, err?` | For `mod-lose` always. For `mod-set` only when refused. `err`: `no-owner`, `no-kingdom`, `outside`, `no-treasure`, `bedrock`, `too-many`, `rate`, `scope-full`, `too-big`, `bad-scope`. |
 
-**`mod-up` size.** The worst state is `{"on":true,"away":false,"fresh":true,"research":[…]}`. A multiplayer pack may have at most 16 research rows with ids of at most 32 characters (a new pack check).
+**`mod-up` size.** The worst state is `{"on":true,"away":false,"fresh":true,"research":[…]}`. A multiplayer pack may have at most 16 research rows with ids of at most 32 characters (a new pack check). Fix pass B: a block craft also leaves its recipe id in the player's research list (the *craft mark*, so a craft made while the host is down is not lost), so the block recipes of the pack count in the same 16 and their ids are also at most 32 characters.
 The worst case is 16 × 35 + 60 = 620 bytes. It fits in 1 KiB. The research list holds only ids of the pack named in `mod`.
 
 **Events in `ev`.** `src/net/mod-wire.ts` is the one file that encodes and decodes them. The first item is the code. Numbers are rounded to 0.01. At most 512 events per frame (the encoder groups by it and the decoder cuts at it; the server counts bytes, not events, C13). A client skips an unknown code.

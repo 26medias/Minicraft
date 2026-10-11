@@ -233,6 +233,11 @@ export function checkPack(def: PackDef, ctx: CheckContext, opts: { dev: boolean;
 	if (def.multiplayer) {
 		if (def.research.length > MP_RESEARCH_ROWS_MAX) bad(`a multiplayer pack has at most ${MP_RESEARCH_ROWS_MAX} research rows (it has ${def.research.length})`);
 		for (const r of def.research) if (r.id.length > MP_RESEARCH_ID_MAX) bad(`a multiplayer pack has research ids of at most ${MP_RESEARCH_ID_MAX} characters (${r.id.slice(0, 12)}... has ${r.id.length})`);
+		// The craft mark (mp-link.ts): a block craft of a recipe of the pack leaves the recipe id in the player's research list, and that list
+		// travels in `mod-up state` (16 ids of 32 characters). So the block recipes share the room of the research rows.
+		const blocks = def.recipes.filter((r) => r.output.kind === 'block');
+		if (def.research.length + blocks.length > MP_RESEARCH_ROWS_MAX) bad(`a multiplayer pack has at most ${MP_RESEARCH_ROWS_MAX} research rows and block recipes together (a block craft leaves a mark in the research list); it has ${def.research.length} and ${blocks.length}`);
+		for (const r of blocks) if (r.id.length > MP_RESEARCH_ID_MAX) bad(`a multiplayer pack has block recipe ids of at most ${MP_RESEARCH_ID_MAX} characters (${r.id.slice(0, 12)}... has ${r.id.length})`);
 	}
 	const inputOk = (name: string) => ownNames.has(name) || ctx.isCounted(name);
 	for (const r of def.research) {

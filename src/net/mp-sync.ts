@@ -18,6 +18,40 @@ export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 type Stash = { tag: string; data: unknown };
 
+const isStrings = (x: unknown): x is string[] => Array.isArray(x) && x.every((v) => typeof v === 'string');
+
+/**
+ * Extras from storage or from a `welcome` (spec C section 8): the two fields of the siege are checked, the rest stays as it came. A
+ * `research` that is not a list of strings, or a `mods` without a list `on`, is dropped. An old extras with neither passes unchanged.
+ */
+export function cleanExtras(data: ExtrasData): ExtrasData {
+	const out: ExtrasData = { ...data };
+	const research: unknown = out.research;
+	if (research !== undefined) {
+		if (Array.isArray(research)) out.research = research.filter((v): v is string => typeof v === 'string');
+		else delete out.research;
+	}
+	const mods: unknown = out.mods;
+	if (mods !== undefined) {
+		const on = mods !== null && typeof mods === 'object' ? (mods as { on?: unknown }).on : undefined;
+		if (Array.isArray(on)) out.mods = { on: on.filter((v): v is string => typeof v === 'string') };
+		else delete out.mods;
+	}
+	return out;
+}
+
+/** The research ids of an extras object (a welcome's or a stash's); [] when there are none. */
+export function extrasResearch(data: ExtrasData | null | undefined): string[] {
+	const r: unknown = data?.research;
+	return isStrings(r) ? r : [];
+}
+
+/** The names of the mods the player switched on; [] when there are none. */
+export function extrasModsOn(data: ExtrasData | null | undefined): string[] {
+	const on: unknown = data?.mods?.on;
+	return isStrings(on) ? on : [];
+}
+
 export class MpSync {
 	/**
 	 * Cells written locally since the last flushFrame → [id, fluid] as written. The live chunk is
@@ -172,7 +206,7 @@ export class MpSync {
 			const raw = storage.getItem(EXTRAS_STASH_KEY);
 			if (raw === null) return null;
 			const s = JSON.parse(raw) as Stash;
-			return s && s.tag === tag && s.data !== undefined ? (s.data as ExtrasData) : null;
+			return s && s.tag === tag && s.data !== undefined && s.data !== null && typeof s.data === 'object' ? cleanExtras(s.data as ExtrasData) : null;
 		} catch {
 			return null;
 		}

@@ -51,6 +51,18 @@ export function activePackNames(save: { mods?: { enabled: string[] } }, isMultip
 	return isMultiplayer ? [] : [...(save.mods?.enabled ?? [])];
 }
 
+/**
+ * The packs on for this player in a multiplayer world (spec C section 8): the pack is listed by the world (`welcome.mods`), this build
+ * knows it, and the player switched it on (`extras.mods.on`). The result follows the order of `packs`. An old server sends no `mods`:
+ * then nothing is on. The world list alone turns nothing on: every player starts with the switch off.
+ */
+export function mpActivePacks(welcomeMods: readonly string[] | undefined, extrasMods: { on: string[] } | undefined, packs: readonly PackDef[] = ACTIVE_PACKS): string[] {
+	if (!Array.isArray(welcomeMods)) return [];
+	const on: unknown = extrasMods?.on;
+	if (!Array.isArray(on)) return [];
+	return packs.filter((p) => welcomeMods.includes(p.name) && on.includes(p.name)).map((p) => p.name);
+}
+
 /** Tab name of a pack's local tab id. */
 const tabName = (pack: PackDef, local: string): string => `${pack.name}:${local}`;
 

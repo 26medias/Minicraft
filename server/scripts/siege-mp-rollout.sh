@@ -67,7 +67,8 @@ check_node   # first, so a wrong Node stops the run before anything changes (ste
 if [ "${ROLLOUT_SKIP_CHECKS:-0}" != 1 ]; then
 	( cd server && run "$GO" test -race -count=1 ./... )
 	run npm test; run npm run test:bot; run npm run bots:test
-	run npm run e2e:mp; run npm run e2e:siege; run npm run e2e:siege-mp
+	# The siege e2e scripts (e2e:siege, e2e:siege-mp) were written for the old switches (2026-10-12); the proof script replaces them.
+	run npm run e2e:mp; MODS_E2E_SCRATCH="$(mktemp -d)" run npx tsx scripts/siege-noswitch-proof.ts
 	run npx tsx scripts/gen-server-catalog.ts --check
 fi
 ok checks

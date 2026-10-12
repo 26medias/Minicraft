@@ -512,7 +512,7 @@ The knobs `ROLLOUT_SKIP_CHECKS`, `ROLLOUT_HEARTBEAT_WAIT`, `ROLLOUT_HEALTH_WAIT`
 
 Each step prints `OK` or stops with `FAIL`:
 
-1. Checks. First, `node` must be Node 22 or newer with `WebSocket` (the script stops before it changes anything if not). Then `go test -race ./...`, `npm test`, `npm run test:bot`, `npm run bots:test`, `npm run e2e:mp`, `npm run e2e:siege`, `npm run e2e:siege-mp`, `gen-server-catalog --check`.
+1. Checks. First, `node` must be Node 22 or newer with `WebSocket` (the script stops before it changes anything if not). Then `go test -race ./...`, `npm test`, `npm run test:bot`, `npm run bots:test`, `npm run e2e:mp`, `scripts/siege-noswitch-proof.ts` (it replaces `e2e:siege` and `e2e:siege-mp`, which still press the old switches), `gen-server-catalog --check`.
 2. Back up. `sqlite3 ... VACUUM INTO ~/minicraft-mp-backups/mc-preswitch-<date>.sqlite`. Copy the live binary to `mcserver.bak-premods` (the **first** copy is kept and never overwritten) and to `mcserver.bak-premods-<timestamp>`.
 3. Print who is online. Ask for a yes. A "no" leaves only the backups of step 2.
 4. Build the new binary and rename it into place.

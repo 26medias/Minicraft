@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { KingdomStore } from '../net/kingdoms';
 import { kingdomBox } from '../net/kingdom-box';
 import type { Kingdom } from '../net/protocol';
-import { treasureGrant } from './treasure-grant';
+import { kingdomMadeText, placedText, treasureGrant, TREASURE_TEXT } from './treasure-grant';
 
 const H = 256;
 function k(owner: string, x: number, y = 64, z = 100): Kingdom {
@@ -56,5 +56,19 @@ describe('treasureGrant (kingdoms spec §3.1)', () => {
 	it('matches by youKey: a kingdom owned by the same display name under another key is not mine', () => {
 		const s = store([k('noah', 100)], 'noah2');
 		expect(treasureGrant({}, s, false).count).toBe(1);
+	});
+});
+
+describe('the siege first-step hint and the core shape research', () => {
+	// A shape research (the Build tab) is not a siege research: the player who has only learned a shape still needs the hint.
+	it('kingdomMadeText and placedText still give the hint when the only research is a core shape', () => {
+		expect(kingdomMadeText('Noah', { on: true, research: new Set(['shape_2x4']), key: 'I' })).toMatch(/Craft, to make shooters/);
+		expect(placedText(new Set(['shape_2x4', 'shape_4x4']), 'I')).toMatch(/Craft, to make shooters/);
+	});
+
+	it('and give no hint once a pack research is owned (or an id nobody knows is kept)', () => {
+		expect(kingdomMadeText('Noah', { on: true, research: new Set(['shape_2x4', 'siege_shooters']), key: 'I' })).toBe('You made the Kingdom of Noah!');
+		expect(placedText(new Set(['siege_shooters']), 'I')).toBe(TREASURE_TEXT.placed);
+		expect(placedText(new Set(['some_future_research']), 'I')).toBe(TREASURE_TEXT.placed);
 	});
 });

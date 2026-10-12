@@ -45,3 +45,12 @@ export function learnedToast(id: string): string {
 	const text = researchDef(id)?.def.learnedText;
 	return text !== undefined && text !== '' ? text : `You learned ${researchLabel(id)}!`;
 }
+
+/** The ids of the core research (the Build tab). */
+export const CORE_RESEARCH_IDS: ReadonlySet<string> = new Set(CORE_RESEARCH.map((r) => r.id));
+
+/** True when the set holds a research of a pack (or one no code knows): a core shape research does not count. The siege hints ask this. */
+export function ownsPackResearch(research: ReadonlySet<string>): boolean {
+	for (const id of research) if (!CORE_RESEARCH_IDS.has(id)) return true;
+	return false;
+}

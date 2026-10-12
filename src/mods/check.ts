@@ -8,6 +8,7 @@ import { CORE_DERIVED_TEXTURES, PICKAXE_TIERS, pickaxeIconName } from '../data/a
 import { BLOCKS } from '../data/blocks.data';
 import { textureNames } from '../data/catalog-rules';
 import { RECIPES } from '../data/recipes.data';
+import { CORE_RESEARCH_RECIPES } from '../data/research.data';
 import { DECOR_TEXTURES } from '../data/texture-sources';
 import { isCoreCounted } from '../game/inventory';
 import { packBlocks } from './registry';
@@ -65,7 +66,7 @@ export function defaultContext(): CheckContext {
 		coreTiles: new Set([...files, ...Object.keys(CORE_DERIVED_TEXTURES), ...icons]),
 		sourceExists: (source) => existsSync(`${ASSETS}/${source}.png`),
 		isCounted: isCoreCounted,
-		coreRecipeIds: new Set(RECIPES.map((r) => r.id)),
+		coreRecipeIds: new Set([...RECIPES, ...CORE_RESEARCH_RECIPES].map((r) => r.id)),
 		atlasCoreTileCount: atlas.size,
 		atlasCapacity: 1024,
 	};

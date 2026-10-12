@@ -389,6 +389,13 @@ describe('MpModLink', () => {
 		expect(JSON.stringify(r.states()[0]).length).toBeLessThan(1024);
 	});
 
+	it('a core research in the player\'s list is not in the state, and takes no place in the 16 of the host', () => {
+		// Red on: the state sending every id (a pack with 13 or more entries would lose its newest ids once the 4 shapes are learned).
+		const pack = Array.from({ length: 16 }, (_, i) => `pack_research_${i}`);
+		const r = linkRig({ research: ['shape_2x4', 'shape_4x4', 'shape_4x10', 'shape_10x10', ...pack], on: true });
+		expect(r.states()[0].data.research).toEqual(pack);
+	});
+
 	it('sendCraft sends mod-up craft; a research craft also sends the state; nothing is sent with the switch off', () => {
 		const r = linkRig({ on: true });
 		r.advance(2000);

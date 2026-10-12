@@ -153,3 +153,25 @@ describe('needsRotateHint (the "Press R to turn it." toast)', () => {
 		expect(needsRotateHint(id('pebble_shooter'), true)).toBe(false);
 	});
 });
+
+describe('the shape key T (cycleShape)', () => {
+	const map = buildKeyToAction({ ...DEFAULT_KEYBINDINGS }, ROTATE_KEY_LIVE);
+	const base = { frozen: false, inventoryOpen: false, pickerOpen: false, pauseOpen: false, mapOpen: false };
+
+	it('is blocked behind the colour picker, the I screen, the pause menu, the map and the freeze, like R', () => {
+		// Red on: cycleShape missing from the picker rule (T would change the shape behind the colour picker).
+		for (const s of [{ pickerOpen: true }, { inventoryOpen: true }, { pauseOpen: true }, { mapOpen: true }, { frozen: true }])
+			expect(shouldHandleKey(true, 'cycleShape', { ...base, ...s }), JSON.stringify(s)).toBe(false);
+		expect(shouldHandleKey(true, 'cycleShape', base)).toBe(true);
+		expect(shouldHandleKey(false, 'cycleShape', { ...base, pickerOpen: true })).toBe(true); // keyup always passes
+	});
+
+	it('is a letter action: it follows the letter that is typed, so it works on another keyboard layout', () => {
+		// Red on: cycleShape missing from LETTER_ACTIONS (an AZERTY or QWERTZ player would press a key that is not T).
+		expect(LETTER_ACTIONS.has('cycleShape')).toBe(true);
+		expect(actionForKey('KeyT', 't', map)).toBe('cycleShape');
+		expect(actionForKey('KeyY', 't', map)).toBe('cycleShape'); // the physical key elsewhere that types "t"
+		expect(actionForKey('KeyT', 'y', map)).toBeUndefined();    // the physical T key that types something else
+		expect(bindingFromEvent('cycleShape', 'KeyY', 't')).toBe('KeyT');
+	});
+});

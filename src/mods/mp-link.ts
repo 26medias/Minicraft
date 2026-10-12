@@ -25,6 +25,7 @@ import { decodeEvents, type ModEvent } from '../net/mod-wire';
 import type { ModHud } from '../ui/mod-hud';
 import { normalizeCode } from '../data/normalize-code';
 import { resolveGive } from './api';
+import { CORE_RESEARCH_IDS } from '../game/research';
 import type { ModDrawing } from './mod-drawing';
 import { AWAKE_TOAST, SLEEPING_LINE_FRIEND, SLEEPING_TOAST } from './mp-text';
 import type { CraftKind, ModMarker, PackDef } from './types';
@@ -408,7 +409,8 @@ export class MpModLink {
 		if (!force && !this.canSend(now)) { this.dirty = true; return; }
 		const packs = this.served();
 		if (packs.length === 0) { this.dirty = false; return; }
-		const research = this.deps.research().slice(0, RESEARCH_MAX).map((r) => r.slice(0, RESEARCH_ID_MAX));
+		// The host reads the research of its packs; a core research (the Build tab) is the browser's own and takes no place in the 16.
+		const research = this.deps.research().filter((r) => !CORE_RESEARCH_IDS.has(r)).slice(0, RESEARCH_MAX).map((r) => r.slice(0, RESEARCH_ID_MAX));
 		let ok = true;
 		for (const p of packs) {
 			const sent = this.deps.send({ t: 'mod-up', mod: p.name, kind: 'state', data: { on: this.on, away: this.away, research, fresh: this.freshPending } });

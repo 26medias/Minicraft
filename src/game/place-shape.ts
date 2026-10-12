@@ -21,7 +21,11 @@ export function tryPlaceShape(args: { loop: GameLoop; player: Player; tool: Buil
 	if (limit <= 0) return { ok: false, reason: 'no-count', placed: 0 };
 	const { cells, anchor } = tool.cells(hit, yaw);
 	const placed = loop.placeShape(cells, anchor, id, lampColor, limit);
-	if (placed.length === 0) return { ok: false, reason: 'blocked', placed: 0 };
+	if (placed.length === 0) {
+		// A shape that a foreign kingdom refuses whole is told like a single place there: the "nope" sound.
+		const foreign = loop.kingdomRefuses(anchor.x, anchor.y, anchor.z, id);
+		return { ok: false, reason: foreign ? 'kingdom' : 'blocked', placed: 0 };
+	}
 	player.inventory = onPlacedMany(player.inventory, id, mustMine, placed.length);
 	return { ok: true, placed: placed.length };
 }

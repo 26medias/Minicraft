@@ -115,6 +115,8 @@ describe('checkPack: recipes and research (spec §3.4)', () => {
 	it('recipe and research ids are unique across core, this pack and other packs', () => {
 		const dupCore = withRecipes([{ id: 'tnt', output: { kind: 'block', name: 'fix_plain', count: 1 }, needs: [one('dirt', 1)], tab }]);
 		expect(problems(dupCore)).toMatch(/id tnt is already used by a core recipe/);
+		const dupShape = fixturePack({ research: [{ id: 'shape_2x4', label: 'A', tier: 1, needs: [one('dirt', 1)] }] });
+		expect(problems(dupShape)).toMatch(/id shape_2x4 is already used by a core recipe/); // the core research of the Build tab counts too
 		const dupSelf = fixturePack({ research: [{ id: 'fix_plain', label: 'A', tier: 1, needs: [one('dirt', 1)] }] });
 		expect(problems(dupSelf)).toMatch(/id fix_plain is used twice/);
 		const a = fixturePack(), b = fixturePack({ name: 'fox', idRange: [1200, 1299], ids: { fix_gun: 1200, fix_mine: 1208, fix_plain: 1210, fix_item: 1211 } });

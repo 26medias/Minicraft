@@ -16,6 +16,7 @@ import { variantInfo } from '../mods/variants';
 import { keyText } from '../ui/controls-model';
 import { craftedBlockSlot } from './craft-apply';
 import { countOf } from './inventory';
+import { ownsPackResearch } from './research';
 import { buildKeyToAction } from './input-gate';
 import type { Player } from './player';
 
@@ -74,7 +75,7 @@ export function grantMpTreasure(player: MpGrantPlayer, store: KingdomStore, owns
  */
 export function kingdomMadeText(kingdomName: string, siege: { on: boolean; research: ReadonlySet<string> | undefined; key: string }): string {
 	const base = `You made the Kingdom of ${kingdomName}!`;
-	if (!siege.on || siege.research === undefined || siege.research.size > 0) return base;
+	if (!siege.on || siege.research === undefined || ownsPackResearch(siege.research)) return base;
 	return `${base} Open ${siege.key === '' ? 'your bag' : siege.key}, then Craft, to make shooters.`;
 }
 
@@ -150,7 +151,7 @@ export const TREASURE_TEXT = {
  * (the Research tab is there), to make shooters. Later placements say the short words only. The key is the live inventory key ('' when unbound).
  */
 export function placedText(research: ReadonlySet<string> | undefined, key: string): string {
-	if (research === undefined || research.size > 0) return TREASURE_TEXT.placed;
+	if (research === undefined || ownsPackResearch(research)) return TREASURE_TEXT.placed;
 	return `Your treasure is here. Open ${key === '' ? 'your bag' : key}, then Craft, to make shooters.`;
 }
 

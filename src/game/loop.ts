@@ -587,7 +587,7 @@ export class GameLoop {
 	}
 
 	/**
-	 * The cells of a placing shape that a right click would fill (the T key): the world has a loaded, non-solid cell there (air or a liquid, as a
+	 * The cells of a placing shape that a right click would fill (the T key): the world has a cell there (`resolve` fixes the seam) that is non-solid (air or a liquid, as a
 	 * plain place allows), no part of the player is in it, and the kingdom rule lets `id` go in. Nearest to `anchor` first, at most `limit`
 	 * of them (the blocks he holds). The cells keep the coordinates they came with (the ghost draws them as they are).
 	 */

@@ -227,4 +227,5 @@ in solo and in multiplayer, with no pack.
   block and items that are never placed are not placed in a shape.
 - **Research** (the Build tab): Wide Placing 2x4, 4x4, 4x10, 10x10. Each needs the one before it. The rows are `src/data/research.data.ts`
   (`CORE_RESEARCH`); the shapes are `src/data/build-shapes.data.ts` (`SHAPES`). To add a shape, add a row to each. In multiplayer the browser crafts the
-  research, as it crafts a pickaxe, and the server stores it with the player's other extras. The mod host is not told.
+  research, as it crafts a pickaxe, and the server stores it with the player's other extras. The mod host of multiplayer is not told. In solo the
+  browser host hears every craft, as it hears a pickaxe, and ignores it.

@@ -64,12 +64,12 @@ describe('Inventory: Blocks tab rows with packs (spec §4)', () => {
 describe('Inventory: Craft tabs (spec §5)', () => {
 	it('draws a button per tab that has cards: the core three and the pack\'s two', () => {
 		const h = build();
-		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
+		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'build', 'probe:research', 'probe:defence']);
 	});
 
-	it('draws only the core three when no pack recipe is given (a pack tab with no cards is hidden)', () => {
+	it('draws only the core four when no pack recipe is given (a pack tab with no cards is hidden)', () => {
 		const h = build(RECIPES);
-		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys']);
+		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'build']);
 	});
 
 	it('a tab with more cards than fit scrolls: a pack tab gets a scrolling grid, a core tab is untouched', () => {
@@ -90,7 +90,7 @@ describe('Inventory: Craft tabs (spec §5)', () => {
 		expect(h.inv.activeCraftTab).toBe('probe:defence');
 		h.inv.setPacks(BLOCKS, RECIPES, worldCraftTabs([]), allOff);
 		expect(h.inv.activeCraftTab).toBe('pickaxes');
-		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys']);
+		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'build']);
 		expect(h.cards().map((c) => c.dataset.output)).toEqual(RECIPES.filter((r) => r.tab === 'pickaxes').map((r) => `pickaxe:${(r.output as { tier: number }).tier}`));
 		expect(h.tabButtons().find((b) => b.dataset.craftTab === 'pickaxes')!.has('active')).toBe(true);
 	});
@@ -101,7 +101,7 @@ describe('Inventory: Craft tabs (spec §5)', () => {
 		h.inv.setCraftTab('boom');
 		h.inv.setPacks(BLOCKS, ALL, worldCraftTabs(ACTIVE_PACKS));
 		expect(h.inv.activeCraftTab).toBe('boom');
-		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
+		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'build', 'probe:research', 'probe:defence']);
 	});
 
 	it('when the active tab disappears while the screen is open, the tab he lands on counts as viewed (no dot on the cards in front of him)', () => {
@@ -224,7 +224,7 @@ describe('Inventory.setPacks follows the world list in multiplayer', () => {
 		const none = packsFor([]);
 		h.inv.setPacks(BLOCKS, RECIPES, none.tabs, none.isPackOn);
 		expect(h.tiles().filter((n) => n!.startsWith('probe_'))).toEqual([]);
-		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys']);
+		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'build']);
 	});
 
 	it('the world lists the pack: the tiles and the tabs show with no other step', () => {
@@ -233,6 +233,6 @@ describe('Inventory.setPacks follows the world list in multiplayer', () => {
 		const on = packsFor(['probe']);
 		h.inv.setPacks(BLOCKS, ALL, on.tabs, on.isPackOn);
 		expect(h.tiles()).toContain('probe_shooter');
-		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
+		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'build', 'probe:research', 'probe:defence']);
 	});
 });

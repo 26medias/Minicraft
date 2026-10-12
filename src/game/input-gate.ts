@@ -14,7 +14,7 @@ export function shouldHandleKey(down: boolean, action: Action, s: GateState): bo
 	// The map (docs/map.md) is a modal screen: only M, which closes it.
 	if (s.mapOpen) return action === 'toggleMap';
 	// The colour picker is a modal too: neither the I screen, a pickaxe switch, the map nor a turn may start behind it.
-	if (s.pickerOpen && (action === 'inventory' || action === 'cyclePickaxe' || action === 'toggleMap' || action === 'rotate')) return false;
+	if (s.pickerOpen && (action === 'inventory' || action === 'cyclePickaxe' || action === 'toggleMap' || action === 'rotate' || action === 'cycleShape')) return false;
 	return true;
 }
 /**
@@ -42,7 +42,7 @@ export function buildKeyToAction(bindings: Record<Action, string>, hasFacing = f
  * the symbol keys stay physical: on AZERTY, walking is Z Q S D, where W A S D sit on QWERTY.
  */
 export const LETTER_ACTIONS: ReadonlySet<Action> = new Set<Action>([
-	'toggleFly', 'ignite', 'pickLightColor', 'inventory', 'cyclePickaxe', 'toggleVoice', 'toggleMap', 'rotate',
+	'toggleFly', 'ignite', 'pickLightColor', 'inventory', 'cyclePickaxe', 'toggleVoice', 'toggleMap', 'rotate', 'cycleShape',
 ]);
 
 const LETTER = /^[a-z]$/;

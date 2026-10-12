@@ -1,5 +1,6 @@
 import type { PackDef, ResearchDef } from '../mods/types';
 import { ACTIVE_PACKS } from '../mods/registry';
+import { BUILD_TAB, CORE_RESEARCH } from '../data/research.data';
 
 /** Research (mod system spec §5): `player.research` holds ids; the definitions live in the compiled packs. */
 
@@ -15,8 +16,18 @@ export function researchTab(pack: PackDef): string {
 	return `${pack.name}:research`;
 }
 
-/** The definition of a research id and the pack that owns it, from the compiled packs; undefined for an id no pack has (kept in saves, shown nowhere). */
-export function researchDef(id: string): { def: ResearchDef; pack: PackDef } | undefined {
+/** The Craft tab a research card sits on: the core Build tab for a core research, else its pack's research tab. */
+export function researchTabOf(found: { pack: PackDef | null }): string {
+	return found.pack === null ? BUILD_TAB : researchTab(found.pack);
+}
+
+/**
+ * The definition of a research id and the pack that owns it (`pack` is null for a core research), core rows first, then the compiled
+ * packs; undefined for an id nobody has (kept in saves, shown nowhere).
+ */
+export function researchDef(id: string): { def: ResearchDef; pack: PackDef | null } | undefined {
+	const core = CORE_RESEARCH.find((r) => r.id === id);
+	if (core) return { def: core, pack: null };
 	for (const pack of ACTIVE_PACKS) {
 		const def = pack.research.find((r) => r.id === id);
 		if (def) return { def, pack };

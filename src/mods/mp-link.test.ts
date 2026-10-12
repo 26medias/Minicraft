@@ -404,6 +404,18 @@ describe('MpModLink', () => {
 		expect(off.sent).toHaveLength(m);
 	});
 
+	it('a core research (the Build tab) is the browser\'s own: it is not sent to the host, while a core block craft still is (as before)', () => {
+		// Red on: sendCraft sending every research (the siege host would be told a recipe it does not know), or dropping every core craft.
+		const r = linkRig({ on: true });
+		r.advance(2000);
+		const n = r.sent.length;
+		r.link.sendCraft('shape_2x4', 'research');
+		expect(r.sent).toHaveLength(n);
+		r.advance(2000);
+		r.link.sendCraft('tnt', 'block');
+		expect(r.sent.at(-1)).toEqual({ t: 'mod-up', mod: 'siege', kind: 'craft', data: { recipe: 'tnt', kind: 'block' } });
+	});
+
 	it('sendCode sends mod-up code for a code of the pack and takes the text; any other text is not sent and not taken', () => {
 		// Red on: sendCode sending every text (an ordinary search would be swallowed), or never sending (the host never hears the code).
 		const r = linkRig({ on: true });

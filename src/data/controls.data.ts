@@ -15,8 +15,9 @@ export const CONTROL_ROWS: ControlRow[] = [
 	{ does: 'Mine', fixed: 'Hold left click' },
 	{ does: 'Build', fixed: 'Right click' },
 	{ does: 'Swap a block', fixed: 'Shift + right click' },
-	// Shown only when a facing block exists (mod system spec §4): with none, buildKeyToAction leaves `rotate` out, so no key is live and controlRows drops the row.
-	{ does: 'Turn a block', actions: ['rotate'], sep: ' ' },
+	// R turns the aimed block when it can turn, else the placing shape; T picks the shape (researched on the Build tab).
+	{ does: 'Turn a block or the shape', actions: ['rotate'], sep: ' ' },
+	{ does: 'Change the shape', actions: ['cycleShape'], sep: ' ' },
 	{ does: 'Choose a block', slots: true },
 	{ does: 'Inventory', actions: ['inventory'], sep: ' ' },
 	{ does: 'Change pickaxe', actions: ['cyclePickaxe'], sep: ' ' },

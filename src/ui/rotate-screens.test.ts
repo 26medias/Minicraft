@@ -12,31 +12,32 @@ import golden from '../mods/nopack.golden.json';
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the controls screen row', () => {
-	it('shows "Turn a block: R" right after "Swap a block" when a facing block exists', () => {
+	it('shows "Turn a block or the shape: R" right after "Swap a block" once the R key is live', () => {
 		const rows = controlRows(DEFAULT_KEYBINDINGS, undefined, true);
 		const i = rows.findIndex((r) => r.does === 'Swap a block');
-		expect(rows[i + 1]).toEqual({ does: 'Turn a block', keys: 'R' });
-		expect(rows).toHaveLength(17);
+		expect(rows[i + 1]).toEqual({ does: 'Turn a block or the shape', keys: 'R' });
+		expect(rows[i + 2]).toEqual({ does: 'Change the shape', keys: 'T' });
+		expect(rows).toHaveLength(18);
 	});
 
-	it('is hidden with no facing block, and then the rows are exactly the golden 16', () => {
+	it('is hidden while the R key is not live, and then the rows are exactly the golden 17', () => {
 		expect(controlRows(DEFAULT_KEYBINDINGS, undefined, false)).toEqual(golden.controlRows);
 		expect(controlRows(DEFAULT_KEYBINDINGS)).toEqual(golden.controlRows);
 	});
 
 	it('with the row shown, every other row equals the golden row', () => {
-		expect(controlRows(DEFAULT_KEYBINDINGS, undefined, true).filter((r) => r.does !== 'Turn a block')).toEqual(golden.controlRows);
+		expect(controlRows(DEFAULT_KEYBINDINGS, undefined, true).filter((r) => r.does !== 'Turn a block or the shape')).toEqual(golden.controlRows);
 	});
 
 	it('follows a rebinding, and drops when unbound', () => {
-		expect(controlRows({ ...DEFAULT_KEYBINDINGS, rotate: 'KeyG' }, undefined, true).find((r) => r.does === 'Turn a block')!.keys).toBe('G');
-		expect(controlRows({ ...DEFAULT_KEYBINDINGS, rotate: '' }, undefined, true).find((r) => r.does === 'Turn a block')).toBeUndefined();
+		expect(controlRows({ ...DEFAULT_KEYBINDINGS, rotate: 'KeyG' }, undefined, true).find((r) => r.does === 'Turn a block or the shape')!.keys).toBe('G');
+		expect(controlRows({ ...DEFAULT_KEYBINDINGS, rotate: '' }, undefined, true).find((r) => r.does === 'Turn a block or the shape')).toBeUndefined();
 	});
 
 	it('shows R on the action that really uses it: Light TNT rebound to R keeps R, the turn row drops', () => {
 		const rows = controlRows({ ...DEFAULT_KEYBINDINGS, ignite: 'KeyR' }, undefined, true);
 		expect(rows.find((r) => r.does === 'Light TNT')!.keys).toBe('R');
-		expect(rows.find((r) => r.does === 'Turn a block')).toBeUndefined();
+		expect(rows.find((r) => r.does === 'Turn a block or the shape')).toBeUndefined();
 	});
 });
 
@@ -44,9 +45,9 @@ describe('the Options screen', () => {
 	it('lists the rotate row last when a facing block exists (root project)', () => {
 		expect(hasFacingBlocks()).toBe(true);
 		const rows = renderOptionsRows();
-		expect(rows).toHaveLength(24);
-		expect(rows[23]).toEqual({ label: ACTION_LABEL.rotate, button: 'KeyR' });
-		expect(rows.slice(0, 23)).toEqual(golden.optionsActionRows.map((r) => ({ label: r.label, button: r.button })));
+		expect(rows).toHaveLength(25);
+		expect(rows[24]).toEqual({ label: ACTION_LABEL.rotate, button: 'KeyR' });
+		expect(rows.slice(0, 24)).toEqual(golden.optionsActionRows.map((r) => ({ label: r.label, button: r.button })));
 	});
 
 	it('visibleActions is also exported by options.ts', () => {
@@ -57,7 +58,7 @@ describe('the Options screen', () => {
 
 	it('shows a stored binding for rotate', () => {
 		const rows = renderOptionsRows({ keybindings: { ...DEFAULT_KEYBINDINGS, rotate: 'KeyG' } });
-		expect(rows[23]).toEqual({ label: 'Turn a Block', button: 'KeyG' });
+		expect(rows[24]).toEqual({ label: 'Turn a Block', button: 'KeyG' });
 	});
 });
 

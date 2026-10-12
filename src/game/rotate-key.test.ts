@@ -3,7 +3,7 @@
 // no-pack shape.
 import { describe, it, expect, vi } from 'vitest';
 import { LETTER_ACTIONS, actionForKey, bindingFromEvent, buildKeyToAction, needsRotateHint, rotateKeyAction, shouldHandleKey } from './input-gate';
-import { ACTIONS, ACTION_LABEL, DEFAULT_KEYBINDINGS, visibleActions } from '../data/keybindings.data';
+import { ACTIONS, ACTION_LABEL, DEFAULT_KEYBINDINGS, ROTATE_KEY_LIVE, visibleActions } from '../data/keybindings.data';
 import { hasFacingBlocks } from '../mods/registry';
 import { BLOCK_BY_NAME } from '../data/blocks.data';
 
@@ -14,14 +14,20 @@ const ev = (o: Partial<{ repeat: boolean; ctrlKey: boolean; metaKey: boolean; al
 const SHOOTER = 65000, MINE = 65008, INGREDIENT = 65010;
 
 describe('the rotate action (data)', () => {
-	it('is the last action, bound to KeyR by default, labelled, and visible only with a facing block', () => {
+	it('is the last action, bound to KeyR by default, labelled, and visible only when its key is live', () => {
 		expect(ACTIONS[ACTIONS.length - 1]).toBe('rotate');
-		expect(ACTIONS.length).toBe(24);
+		expect(ACTIONS[ACTIONS.length - 2]).toBe('cycleShape');
+		expect(ACTIONS.length).toBe(25);
 		expect(DEFAULT_KEYBINDINGS.rotate).toBe('KeyR');
+		expect(DEFAULT_KEYBINDINGS.cycleShape).toBe('KeyT');
 		expect(ACTION_LABEL.rotate).toBe('Turn a Block');
 		expect(visibleActions(true)).toEqual(ACTIONS);
 		expect(visibleActions(false)).toEqual(ACTIONS.filter((a) => a !== 'rotate'));
-		expect(visibleActions(false)).toHaveLength(23);
+		expect(visibleActions(false)).toHaveLength(24);
+	});
+
+	it('the game asks for the R key in every build: it turns the placing shape when no block can turn', () => {
+		expect(ROTATE_KEY_LIVE).toBe(true);
 	});
 
 	it('the root project has the test pack, so a facing block exists here', () => {

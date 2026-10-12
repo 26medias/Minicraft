@@ -20,6 +20,7 @@ import { updateLightsForBlockChange } from '../engine/world/lighting';
 import { RENDER_SPACE } from '../engine/render/render-space';
 import { STREAM_PAUSE_EYE_Y } from '../engine/world/planet-view';
 import { LiquidScheduler } from './liquid-scheduler';
+import type { BuildTool } from './build-tool';
 import { nextFacingId } from '../mods/variants';
 import { chunkIndex, WORLD_CHUNKS_Z, chunkDistX, nearImageX, worldToChunk } from '../engine/world/coords';
 import { planFrame, chebyshev, budgetFor, MESH_RADIUS, UNMOUNT_RADIUS, DATA_RADIUS } from './chunk-scheduler';
@@ -174,6 +175,11 @@ export class GameLoop {
 	 * main.ts plays the "nope". A refused place is reported by tryPlace's reason 'kingdom' instead, never here.
 	 */
 	onDenied: (() => void) | null = null;
+	/**
+	 * The placing shape (the T key), set by main.ts: the chosen shape and the held block when a right click would place more than one
+	 * cell, else null. The loop draws the cells that click would fill (the ghost) in place of the pickaxe's area glow.
+	 */
+	shapeProbe: (() => { tool: BuildTool; id: BlockId; limit: number } | null) | null = null;
 	/**
 	 * Crafting spec §2/§7: the blocks one batch removed. Fired by a TNT detonation (without the detonating TNT's own cell;
 	 * chain-primed TNT is never removed by a blast) and by area mining. Single-block mining keeps onBlockBroken.
@@ -578,6 +584,54 @@ export class GameLoop {
 		});
 		if (placed.length > 0) this.routeBatch(batch, anchor);
 		return { placed };
+	}
+
+	/**
+	 * The cells of a placing shape that a right click would fill (the T key): the world has a loaded, non-solid cell there (air or a liquid, as a
+	 * plain place allows), no part of the player is in it, and the kingdom rule lets `id` go in. Nearest to `anchor` first, at most `limit`
+	 * of them (the blocks he holds). The cells keep the coordinates they came with (the ghost draws them as they are).
+	 */
+	shapeFillable(cells: ReadonlyArray<{ x: number; y: number; z: number }>, anchor: { x: number; y: number; z: number }, id: BlockId, limit: number): Array<{ x: number; y: number; z: number }> {
+		const box = playerBox(this.player.position);
+		const px = this.player.position[0];
+		const near = (c: { x: number; y: number; z: number }) => Math.abs(c.x - anchor.x) + Math.abs(c.y - anchor.y) + Math.abs(c.z - anchor.z);
+		const out: Array<{ x: number; y: number; z: number }> = [];
+		for (const cell of [...cells].sort((a, b) => near(a) - near(b))) {
+			if (out.length >= limit) break;
+			const r = this.world.resolve(cell.x, cell.y, cell.z);
+			if (!r) continue;
+			const got = this.world.getBlock(r.x, r.y, r.z);
+			if (got < 0 || isSolid(got) || cellInBox(nearImageX(r.x, px, this.world.wraps), r.y, r.z, box) || this.kingdomRefuses(r.x, r.y, r.z, id)) continue;
+			out.push(cell);
+		}
+		return out;
+	}
+
+	/**
+	 * Right click with a placing shape (the T key): write `id` into the cells shapeFillable accepts, as one batch (one routing, one
+	 * multiplayer edit). Each cell is a `place` write. Returns the cells written; the caller spends one count for each. A lamp registers its
+	 * colour before the light update reads it. Fires onWorldMutated once. Not for the treasure block (the caller places that one alone).
+	 */
+	placeShape(cells: ReadonlyArray<{ x: number; y: number; z: number }>, anchor: { x: number; y: number; z: number }, id: BlockId, lampColor: string, limit: number): Array<{ x: number; y: number; z: number }> {
+		const fill = this.shapeFillable(cells, anchor, id, limit);
+		const placed: Array<{ x: number; y: number; z: number }> = [];
+		const batch = this.newBatch();
+		this.world.withKind('place', () => {
+			for (const cell of fill) {
+				const r = this.world.resolve(cell.x, cell.y, cell.z);
+				if (!r) continue;
+				this.world.setBlock(r.x, r.y, r.z, id);
+				if (this.world.getBlock(r.x, r.y, r.z) !== id) continue; // the world's edit guard refused the write
+				if (id === LAMP_ID) this.lights?.add(r.x, r.y, r.z, lampColor);
+				placed.push(r);
+				this.batchCell(batch, r.x, r.y, r.z);
+			}
+		});
+		if (placed.length > 0) {
+			this.routeBatch(batch, anchor);
+			this.onWorldMutated?.();
+		}
+		return placed;
 	}
 
 	/** One batch's bookkeeping: chunks whose blocks or light changed (or that border a changed cell), and SE shadow neighbours. */
@@ -1011,7 +1065,9 @@ export class GameLoop {
 		if (this.aim) {
 			this.highlight?.show(this.aim.x, this.aim.y, this.aim.z, this.aim.face);
 			const tunnel = this.tunnelPreview(this.aim);
+			const ghost = this.shapeGhost(this.aim);
 			if (tunnel) this.highlight?.setCells(tunnel, true);
+			else if (ghost.length > 0) this.highlight?.setCells(ghost, true);
 			else {
 				const tier = this.equippedTier();
 				// An aimed treasure is mined alone (kingdoms spec §3): the single-cell look.
@@ -1032,6 +1088,14 @@ export class GameLoop {
 		this.updateSpeed(dt);
 		this.loadNearbyChunks();
 		this.flushDirtyChunks();
+	}
+
+	/** The ghost of the placing shape: the cells a right click on this aim would fill ([] when no shape is chosen or nothing would be filled). */
+	private shapeGhost(hit: VoxelHit): Array<{ x: number; y: number; z: number }> {
+		const probe = this.shapeProbe?.();
+		if (!probe) return [];
+		const { cells, anchor } = probe.tool.cells(hit, this.cam.yaw);
+		return this.shapeFillable(cells, anchor, probe.id, probe.limit);
 	}
 
 	/**

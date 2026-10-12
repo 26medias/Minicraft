@@ -2,9 +2,10 @@ import { AIR, BLOCK_BY_NAME, BLOCKS, type BlockDef, type BlockId } from '../data
 import { PICKAXES, type Inventory, type PlayerTools } from '../data/crafting.data';
 import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import { pickaxeIconName } from '../data/atlas-derive';
+import { BUILD_TAB } from '../data/research.data';
 import { countOf, isCraftedOnly, needsCount, needsCountName } from '../game/inventory';
 import { craftState, haveOf, missingResearch } from '../game/crafting';
-import { researchDef, researchLabel, researchTab } from '../game/research';
+import { researchDef, researchLabel, researchTabOf } from '../game/research';
 import { normalizeCode } from '../game/cheats';
 import { ACTIVE_PACKS, packOf, packTabs } from '../mods/registry';
 import type { PackDef } from '../mods/types';
@@ -70,7 +71,7 @@ const NO_RESEARCH: ReadonlySet<string> = new Set();
 function researchPicture(id: string): Picture {
 	const found = researchDef(id);
 	if (!found) return { kind: 'block', id: AIR };
-	const name = found.def.iconBlock ?? found.pack.blocks[0]?.name;
+	const name = found.def.iconBlock ?? found.pack?.blocks[0]?.name;
 	const block = name === undefined ? undefined : BLOCK_BY_NAME[name];
 	return { kind: 'block', id: block?.id ?? AIR };
 }
@@ -120,7 +121,7 @@ export function craftCards(recipes: readonly Recipe[], inv: Inventory, tools: Pl
 		if (state === 'locked') {
 			const researchId = missingResearch(recipe, research)[0];
 			const found = researchDef(researchId);
-			card.locked = { researchId, picture: researchPicture(researchId), tab: found ? researchTab(found.pack) : '' };
+			card.locked = { researchId, picture: researchPicture(researchId), tab: found ? researchTabOf(found) : '' };
 		}
 		return card;
 	});
@@ -131,6 +132,7 @@ export const CORE_TAB_DEFS: readonly CraftTabDef[] = Object.freeze([
 	{ id: 'pickaxes', title: 'Pickaxes' },
 	{ id: 'boom', title: 'Boom', iconBlock: 'tnt' },
 	{ id: 'toys', title: 'Toys', iconBlock: 'slime_pad' },
+	{ id: BUILD_TAB, title: 'Build', iconBlock: 'bricks' },
 ]);
 
 /** The tab list of a world: the core tabs, then the tabs of these packs (the packs that are on in the world). */

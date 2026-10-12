@@ -15,16 +15,16 @@ describe('no-pack parity: inventory and controls', () => {
 		expect(rows).toEqual(golden.inventoryRows);
 	});
 
-	it('the Controls screen has the 16 golden rows (no "rotate")', () => {
+	it('the Controls screen has the 17 golden rows (no "rotate" while the R key is not asked live)', () => {
 		expect(controlRows(DEFAULT_KEYBINDINGS)).toEqual(golden.controlRows);
-		expect(controlRows(DEFAULT_KEYBINDINGS).length).toBe(16);
+		expect(controlRows(DEFAULT_KEYBINDINGS).length).toBe(17);
 	});
 
-	it('the Options screen lists the 23 golden actions with their labels and keys, and the default bindings are the golden ones', () => {
+	it('the Options screen lists the 24 golden actions with their labels and keys, and the default bindings are the golden ones', () => {
 		// `rotate` (the R key, mod system S5b) is in ACTIONS and the defaults but hidden with no facing block (visibleActions).
 		const shown = visibleActions(hasFacingBlocks());
 		expect([...shown]).toEqual(golden.actions);
-		expect(shown.length).toBe(23);
+		expect(shown.length).toBe(24);
 		expect(ACTIONS.filter((a) => a !== 'rotate')).toEqual(golden.actions);
 		expect(shown.map((a) => ({ action: a, label: ACTION_LABEL[a], button: bindingLabel(DEFAULT_KEYBINDINGS[a]) }))).toEqual(golden.optionsActionRows);
 		const { rotate, ...others } = DEFAULT_KEYBINDINGS;

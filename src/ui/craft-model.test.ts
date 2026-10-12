@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { AIR, BLOCK_BY_NAME, BLOCKS, DEFAULT_HOTBAR } from '../data/blocks.data';
 import type { Inventory, PlayerTools } from '../data/crafting.data';
 import { RECIPES, type Recipe } from '../data/recipes.data';
+import { CORE_RESEARCH_RECIPES } from '../data/research.data';
 import { ACTIVE_PACKS, packByName, packRecipes } from '../mods/registry';
 import {
 	badgeText, blockTileView, craftCards, hotbarBadges, keycapLabel, pickaxeRow,
@@ -147,14 +148,16 @@ describe('Craft icon tabs (toys spec §5)', () => {
 	it('the core tabs in order — Pickaxes (iron pickaxe), Boom (TNT), Toys (slime) — each with 10 cards or fewer, then the compiled packs\' tabs', () => {
 		// Catches a missing tab, a core tab over the 10 cards that fit 1280×720 without scrolling, a recipe on no tab, and a pack tab ahead of the core ones.
 		// (This project has the test pack and the pending siege compiled: their tabs follow the core three. The nopack project pins the bare three.)
-		expect(CRAFT_TABS.map((t) => t.tab)).toEqual(['pickaxes', 'boom', 'toys', ...COMPILED_TABS.map((t) => t.id)]);
+		expect(CRAFT_TABS.map((t) => t.tab)).toEqual(['pickaxes', 'boom', 'toys', 'build', ...COMPILED_TABS.map((t) => t.id)]);
 		expect(COMPILED_TABS.map((t) => t.id)).toEqual(expect.arrayContaining(['probe:research', 'probe:defence', 'siege:research', 'siege:defence']));
-		const core = CRAFT_TABS.slice(0, 3);
+		const core = CRAFT_TABS.slice(0, 4);
 		expect(core.map((t) => t.picture)).toEqual([
-			{ kind: 'icon', name: 'pickaxe_4' }, { kind: 'block', id: id('tnt') }, { kind: 'block', id: id('slime_pad') },
+			{ kind: 'icon', name: 'pickaxe_4' }, { kind: 'block', id: id('tnt') }, { kind: 'block', id: id('slime_pad') }, { kind: 'block', id: id('bricks') },
 		]);
+		// The Build tab holds research only (CORE_RESEARCH_RECIPES), so RECIPES, the pickaxes and blocks, puts nothing on it.
 		const counts = core.map((t) => tabRecipes(RECIPES, t.tab).length);
-		expect(counts).toEqual([7, 8, 2]);
+		expect(counts).toEqual([7, 8, 2, 0]);
+		expect(tabRecipes(CORE_RESEARCH_RECIPES, 'build')).toHaveLength(4);
 		for (const n of counts) expect(n).toBeLessThanOrEqual(10);
 		expect(counts.reduce((a, b) => a + b)).toBe(RECIPES.length);
 		expect(tabRecipes(RECIPES, 'toys').map((r) => r.id)).toEqual([recipeId('slime_pad'), recipeId('launch_pad')]);
@@ -162,7 +165,7 @@ describe('Craft icon tabs (toys spec §5)', () => {
 
 	it('exactly the given tab is active', () => {
 		// Catches the active flag taken from the first tab instead of the remembered one.
-		expect(craftTabViews(RECIPES, NO_DOTS, 'toys').map((v) => v.active)).toEqual([false, false, true]);
+		expect(craftTabViews(RECIPES, NO_DOTS, 'toys').map((v) => v.active)).toEqual([false, false, true, false]);
 	});
 
 	it('ready ids: exactly-enough counts are ready, an owned pickaxe is not', () => {
@@ -176,13 +179,13 @@ describe('Craft icon tabs (toys spec §5)', () => {
 	it('session start: nothing counts as seen, so every tab with a craftable recipe shows its dot', () => {
 		// Catches starting "seen" from what is craftable at load (no dot would ever show for what he already has).
 		const d = stepDots(NO_DOTS, RECIPES, ids('tnt', 'slime_pad'), null);
-		expect(dotsOf(d)).toEqual({ pickaxes: false, boom: true, toys: true });
+		expect(dotsOf(d)).toEqual({ pickaxes: false, boom: true, toys: true, build: false });
 	});
 
 	it('viewing a tab clears its dot, and only its dot', () => {
 		// Catches viewing that never clears, and viewing one tab clearing all three.
 		const start = stepDots(NO_DOTS, RECIPES, ids('tnt', 'slime_pad'), null);
-		expect(dotsOf(stepDots(start, RECIPES, ids('tnt', 'slime_pad'), 'boom'))).toEqual({ pickaxes: false, boom: false, toys: true });
+		expect(dotsOf(stepDots(start, RECIPES, ids('tnt', 'slime_pad'), 'boom'))).toEqual({ pickaxes: false, boom: false, toys: true, build: false });
 	});
 
 	it('the dot stays clear while the same recipes stay craftable, and comes back when a new one becomes craftable', () => {
@@ -293,33 +296,33 @@ describe('Craft tabs with packs (spec §5)', () => {
 	const packs = packRecipes([PROBE]);
 	const all = [...RECIPES, ...packs];
 
-	it('worldCraftTabs is the core three then each pack\'s tabs as <pack>:<id>; no pack gives the three', () => {
-		expect(worldCraftTabs([]).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys']);
-		expect(worldCraftTabs([PROBE]).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
-		expect(worldCraftTabs([PROBE]).slice(3).map((t) => t.title)).toEqual(['Research', 'Defence']);
-		expect(worldCraftTabs(ACTIVE_PACKS).slice(3)).toEqual(COMPILED_TABS);
-		expect(CORE_TAB_DEFS.map((t) => t.title)).toEqual(['Pickaxes', 'Boom', 'Toys']);
+	it('worldCraftTabs is the four core tabs then each pack\'s tabs as <pack>:<id>; no pack gives the four', () => {
+		expect(worldCraftTabs([]).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys', 'build']);
+		expect(worldCraftTabs([PROBE]).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys', 'build', 'probe:research', 'probe:defence']);
+		expect(worldCraftTabs([PROBE]).slice(4).map((t) => t.title)).toEqual(['Research', 'Defence']);
+		expect(worldCraftTabs(ACTIVE_PACKS).slice(4)).toEqual(COMPILED_TABS);
+		expect(CORE_TAB_DEFS.map((t) => t.title)).toEqual(['Pickaxes', 'Boom', 'Toys', 'Build']);
 		expect(CRAFT_TAB_DEFS).toEqual(worldCraftTabs(ACTIVE_PACKS));
 	});
 
 	it('a pack tab\'s picture is its iconBlock', () => {
-		expect(CRAFT_TABS.slice(3).map((t) => t.picture)).toEqual(COMPILED_TABS.map((t) => ({ kind: 'block', id: id(t.iconBlock) })));
+		expect(CRAFT_TABS.slice(4).map((t) => t.picture)).toEqual(COMPILED_TABS.map((t) => ({ kind: 'block', id: id(t.iconBlock) })));
 		expect(COMPILED_TABS.find((t) => t.id === 'probe:research')!.iconBlock).toBe('probe_ingredient');
 		expect(COMPILED_TABS.find((t) => t.id === 'probe:defence')!.iconBlock).toBe('probe_shooter');
 	});
 
 	it('an empty pack tab is hidden, a core tab never is', () => {
 		// Catches the pack tabs showing in a world whose pack is off (no recipes of it are passed) and a core tab that vanishes with an empty list.
-		expect(craftTabViews(RECIPES, NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys']);
-		expect(craftTabViews(all, NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
-		expect(craftTabViews([], NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys']);
+		expect(craftTabViews(RECIPES, NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys', 'build']);
+		expect(craftTabViews(all, NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys', 'build', 'probe:research', 'probe:defence']);
+		expect(craftTabViews([], NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys', 'build']);
 		const onlyResearch = all.filter((r) => r.tab !== 'probe:defence');
-		expect(craftTabViews(onlyResearch, NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research']);
-		expect(visibleCraftTabs(onlyResearch, CRAFT_TAB_DEFS).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys', 'probe:research']);
+		expect(craftTabViews(onlyResearch, NO_DOTS, 'pickaxes').map((v) => v.tab)).toEqual(['pickaxes', 'boom', 'toys', 'build', 'probe:research']);
+		expect(visibleCraftTabs(onlyResearch, CRAFT_TAB_DEFS).map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys', 'build', 'probe:research']);
 	});
 
 	it('the active tab is flagged on a pack tab', () => {
-		expect(craftTabViews(all, NO_DOTS, 'probe:defence').map((v) => v.active)).toEqual([false, false, false, false, true]);
+		expect(craftTabViews(all, NO_DOTS, 'probe:defence').map((v) => v.active)).toEqual([false, false, false, false, false, true]);
 	});
 
 	it('resolveCraftTab keeps a visible tab and falls back to the first one when the active tab is gone', () => {

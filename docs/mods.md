@@ -182,7 +182,7 @@ The engine does these things for a pack. Each one has a test.
   `<pack>:<id>`. `Inventory.setPacks` redraws the tabs and rows when a pack goes on or off.
 - **Facing and R (spec §4).** `tryPlace` gets the camera yaw. A base id with variants places the variant that faces away from
   the player. The R key (`rotate`) turns the aimed facing block one step: N, E, S, W, N. Mining any variant gives the base
-  item. With no facing block compiled in, the R row is hidden in Controls and Options, and the key does nothing.
+  item. R is live in every build: with no turnable block aimed it turns the placing shape instead (`docs/crafting.md`, "Placing shapes").
   The "Press R to turn it." toast shows once per game start, for the first placed block whose row sets `needsTurn: true`
   (a facing row the player must aim, like the Pebble Shooter). A facing block that aims itself (a turret) leaves `needsTurn` out and shows no hint.
 - **Learned toast.** Learning a research shows the pack's `learnedText` ("New: Arc Cannon!"), else "You learned <label>!" (`learnedToast`).

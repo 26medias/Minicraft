@@ -144,9 +144,10 @@ tinted green, cyan, blue, white and magenta).
 
 ## The Craft tab
 
-Three icon tabs, each with 10 cards or fewer, all on screen at 1280×720:
+Four icon tabs, each with 10 cards or fewer, all on screen at 1280×720:
 **Pickaxes** (iron pickaxe icon, 7 cards), **Boom** (TNT face: TNT, Big, Mega
-and the five blast toys, 8 cards) and **Toys** (slime face: the two pads). A
+and the five blast toys, 8 cards), **Toys** (slime face: the two pads) and
+**Build** (bricks: the four placing-shape research cards, see "Placing shapes"). A
 recipe's tab is its `tab` field. The tab he last looked at is remembered for
 the session.
 
@@ -209,3 +210,21 @@ in a world where the pack is on.
    no-scroll check.
 6. A recipe that belongs to a pack goes in the pack's `pack.ts`, not in `RECIPES`: its `tab` is the pack's local tab id.
    See `mods/README.md`.
+
+## Placing shapes (the T and R keys)
+
+A right click places one block. A researched shape places a flat grid of blocks in one click. Research is a core mechanic, so this works
+in solo and in multiplayer, with no pack.
+
+- **T** (Tool) goes to the next shape the player has learned: 1 block, 2x4, 4x4, 4x10, 10x10. It wraps. With nothing learned it stays at 1 block.
+  A toast names the shape. The shape is not saved: a new session starts at 1 block.
+- **R** turns the aimed block when that block can turn (a facing block). With no turnable block aimed, R turns the shape: flat on the ground,
+  a wall across the view, a wall going away from the player. Nothing is said while the shape is 1 block.
+- **The ghost.** With a shape chosen and a block in hand, the cells the next right click will fill glow orange. They are exactly the cells
+  that get written. This glow replaces the pickaxe's area glow while a shape is chosen.
+- **The cost.** One block for each cell written, as for a single place. Cells that are solid, inside the player or in a foreign kingdom are
+  skipped. With fewer blocks than cells it fills the cells nearest the aim and stops. Shift + right click still swaps one block. The treasure
+  block and items that are never placed are not placed in a shape.
+- **Research** (the Build tab): Wide Placing 2x4, 4x4, 4x10, 10x10. Each needs the one before it. The rows are `src/data/research.data.ts`
+  (`CORE_RESEARCH`); the shapes are `src/data/build-shapes.data.ts` (`SHAPES`). To add a shape, add a row to each. In multiplayer the browser crafts the
+  research, as it crafts a pickaxe, and the server stores it with the player's other extras. The mod host is not told.

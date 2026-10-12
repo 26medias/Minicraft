@@ -1,7 +1,6 @@
-import { ACTION_LABEL, DEFAULT_KEYBINDINGS, visibleActions, type Options } from '../data/keybindings.data';
+import { ACTION_LABEL, DEFAULT_KEYBINDINGS, ROTATE_KEY_LIVE, visibleActions, type Options } from '../data/keybindings.data';
 import { loadOptions, saveOptions } from '../persistence/options';
 import { bindingFromEvent } from '../game/input-gate';
-import { hasFacingBlocks } from '../mods/registry';
 
 export { visibleActions };
 
@@ -38,8 +37,7 @@ export class OptionsMenu {
 
 		const kb = document.createElement('div');
 		kb.innerHTML = '<div class="menu-section">Keybindings</div>';
-		// No facing block compiled in: the R row is hidden, as on the Controls screen (mod system spec §4).
-		for (const action of visibleActions(hasFacingBlocks())) {
+		for (const action of visibleActions(ROTATE_KEY_LIVE)) {
 			const row = document.createElement('div');
 			row.className = 'keybinding-row';
 			const label = document.createElement('span');

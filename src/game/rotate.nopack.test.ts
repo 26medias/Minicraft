@@ -1,10 +1,11 @@
-// No-pack parity for the R key (mod system S5b, spec §4): with no facing block compiled in, a world plays and looks as today.
-// The R key is ignored, its controls row and Options row are hidden, every other binding equals the golden values, and a player
-// can still bind another action to R. Runs in the nopack project (flag false).
+// No-pack parity for the R key (mod system S5b, spec §4), after the placing shapes (the T and R keys): the R key's job with no facing block
+// is to turn the placing shape, so the game asks for it live in every build (ROTATE_KEY_LIVE). What stays true here, with the argument
+// `hasFacingBlocks()` (false): the key functions still hide `rotate`, every other binding equals the golden values, and a player can
+// still bind another action to R. The Options screen of the game lists the rotate row. Runs in the nopack project (flag false).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { hasFacingBlocks } from '../mods/registry';
 import { actionForKey, buildKeyToAction, rotateKeyAction } from './input-gate';
-import { ACTIONS, ACTION_LABEL, DEFAULT_KEYBINDINGS, visibleActions } from '../data/keybindings.data';
+import { ACTIONS, ACTION_LABEL, DEFAULT_KEYBINDINGS, ROTATE_KEY_LIVE, visibleActions } from '../data/keybindings.data';
 import { controlRows } from '../ui/controls-model';
 import { renderOptionsRows } from '../ui/options.test-utils';
 import { loadOptions } from '../persistence/options';
@@ -23,23 +24,28 @@ describe('no-pack parity: the R key', () => {
 
 	it('rotate exists in the type, ACTIONS and the defaults, but not one other binding changed', () => {
 		expect(rotate).toBe('KeyR');
-		expect(ACTIONS).toHaveLength(24);
+		expect(ACTIONS).toHaveLength(25);
 		expect(bindingsWithoutRotate).toEqual(golden.defaultKeybindings);
 		expect(ACTIONS.filter((a) => a !== 'rotate')).toEqual(golden.actions);
 	});
 
-	it('the controls screen shows the 16 golden rows (no "rotate")', () => {
+	it('the controls screen shows the 17 golden rows while the R key is not live (no "rotate" row)', () => {
 		const rows = controlRows(DEFAULT_KEYBINDINGS, undefined, hasFacingBlocks());
 		expect(rows).toEqual(golden.controlRows);
-		expect(rows).toHaveLength(16);
+		expect(rows).toHaveLength(17);
+		// The game asks with ROTATE_KEY_LIVE: the one extra row is the R row, which turns the block or the shape.
+		const live = controlRows(DEFAULT_KEYBINDINGS, undefined, ROTATE_KEY_LIVE);
+		expect(live.filter((r) => r.does !== 'Turn a block or the shape')).toEqual(golden.controlRows);
+		expect(live).toHaveLength(18);
 	});
 
-	it('the Options screen renders the 23 golden rows and no rotate row', () => {
+	it('the Options screen renders the 24 golden rows, then the rotate row (R is live with no pack: it turns the shape)', () => {
 		expect(visibleActions(hasFacingBlocks())).toEqual(golden.actions);
 		expect(visibleActions(hasFacingBlocks()).map((a) => ({ action: a, label: ACTION_LABEL[a], button: DEFAULT_KEYBINDINGS[a] }))).toEqual(golden.optionsActionRows);
 		const rows = renderOptionsRows();
-		expect(rows).toEqual(golden.optionsActionRows.map((r) => ({ label: r.label, button: r.button })));
-		expect(rows).toHaveLength(23);
+		expect(rows.slice(0, 24)).toEqual(golden.optionsActionRows.map((r) => ({ label: r.label, button: r.button })));
+		expect(rows[24]).toEqual({ label: ACTION_LABEL.rotate, button: 'KeyR' });
+		expect(rows).toHaveLength(25);
 	});
 
 	it('the key map has no KeyR, and the R key is ignored', () => {

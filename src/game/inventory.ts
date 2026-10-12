@@ -130,3 +130,15 @@ export function autoHotbar(
 	}
 	return changed ? bar : null;
 }
+
+/** How many blocks of `blockId` a placing shape may spend: all of them for a free block, else the count held. */
+export function placeAllowance(inv: Inventory, blockId: BlockId, mustMine: boolean, start: number = STARTING_COUNT): number {
+	return needsCount(blockId, mustMine) ? countOf(inv, nameOf(blockId)!, start) : Infinity;
+}
+
+/** onPlaced for `n` blocks at once (a placing shape): the count falls by `n`, never below 0. */
+export function onPlacedMany(inv: Inventory, blockId: BlockId, mustMine: boolean, n: number, start: number = STARTING_COUNT): Inventory {
+	if (n <= 0 || !needsCount(blockId, mustMine)) return inv;
+	const name = nameOf(blockId)!;
+	return { ...inv, [name]: Math.max(0, countOf(inv, name, start) - n) };
+}

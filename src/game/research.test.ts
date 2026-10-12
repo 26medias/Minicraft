@@ -6,7 +6,8 @@ import { ACTIVE_PACKS, packByName, packRecipes } from '../mods/registry';
 import { fixturePack } from '../mods/pack-fixture';
 import { canCraft, craft, craftState, missingResearch } from './crafting';
 import { applyCraft } from './craft-apply';
-import { learnedToast, researchDef, researchLabel, researchLevel, researchTab } from './research';
+import { learnedToast, researchDef, researchLabel, researchLevel, researchTab, researchTabOf } from './research';
+import { CORE_RESEARCH_RECIPES } from '../data/research.data';
 import { Player } from './player';
 import { playerSave, resolvePlayerExtras } from './player-extras';
 import type { PlayerSave } from '../persistence/adapter';
@@ -159,7 +160,7 @@ describe('research lookups and researchLevel (spec §5)', () => {
 	it('the label and definition come from the compiled packs; an unknown id falls back to the id', () => {
 		expect(researchLabel('probe_research')).toBe('Probe Research');
 		expect(researchDef('probe_research')?.def.tier).toBe(1);
-		expect(researchDef('probe_research')?.pack.name).toBe('probe');
+		expect(researchDef('probe_research')?.pack?.name).toBe('probe');
 		expect(researchDef('nope')).toBeUndefined();
 		expect(researchLabel('nope')).toBe('nope');
 		expect(researchDef('constructor')).toBeUndefined();
@@ -272,5 +273,46 @@ describe('research and treasure in the player save (spec §5, §6)', () => {
 		expect(snap.treasure).not.toBe(p.treasure);
 		p.treasure = undefined;
 		expect('treasure' in playerSave(p, 0, 0)).toBe(false);
+	});
+});
+
+describe('core research (the Build tab): a mechanic of the game, not of a pack', () => {
+	const recipe = (id: string) => CORE_RESEARCH_RECIPES.find((r) => r.id === id)!;
+	const player = (inventory: Record<string, number>, research: string[] = []) => ({
+		inventory, tools: { owned: [0], equipped: 0 }, hotbar: [0], selected: 0, research: new Set(research),
+	});
+
+	it('is found by researchDef with no pack, filed on the Build tab, and its toast is its own text', () => {
+		const found = researchDef('shape_2x4');
+		expect(found?.pack).toBeNull();
+		expect(found?.def.tier).toBe(1);
+		expect(researchTabOf(found!)).toBe('build');
+		expect(researchLabel('shape_4x4')).toBe('Wide Placing 4x4');
+		expect(learnedToast('shape_2x4')).toBe('New: place 2x4 blocks! Press T.');
+	});
+
+	it('is learned by the Craft button like any research: the ingredients go, the id joins player.research', () => {
+		const p = player({ stone: 30, copper_ore: 5 });
+		const out = applyCraft(p, recipe('shape_2x4'), true, () => undefined);
+		expect(out).toMatchObject({ ok: true, kind: 'research', id: 'shape_2x4' });
+		expect(p.research.has('shape_2x4')).toBe(true);
+		expect(p.inventory['stone']).toBe(6);
+		expect(p.inventory['copper_ore']).toBe(1);
+	});
+
+	it('the next shape stays locked until the one before it is learned, even with every ingredient', () => {
+		const rich = { stone: 999, iron_ore: 99, copper_ore: 99, gold_ore: 99, diamond_ore: 99 };
+		const locked = player({ ...rich });
+		expect(applyCraft(locked, recipe('shape_4x4'), true, () => undefined)).toEqual({ ok: false });
+		expect(locked.research.size).toBe(0);
+		const opened = player({ ...rich }, ['shape_2x4']);
+		expect(applyCraft(opened, recipe('shape_4x4'), true, () => undefined)).toMatchObject({ ok: true });
+	});
+
+	it('is refused when an ingredient is short, and learned only once', () => {
+		const p = player({ stone: 30, copper_ore: 3 });
+		expect(applyCraft(p, recipe('shape_2x4'), true, () => undefined)).toEqual({ ok: false });
+		const q = player({ stone: 99, copper_ore: 99 }, ['shape_2x4']);
+		expect(applyCraft(q, recipe('shape_2x4'), true, () => undefined)).toEqual({ ok: false });
 	});
 });

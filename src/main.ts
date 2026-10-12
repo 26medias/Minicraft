@@ -14,6 +14,10 @@ import { GameLoop } from './game/loop';
 import { ChunkJobs, type WorkerLike } from './engine/world/chunk-jobs';
 import { raycastVoxel } from './engine/input/raycast';
 import { tryPlace, applyRemoved } from './game/place';
+import { tryPlaceShape } from './game/place-shape';
+import { BuildTool } from './game/build-tool';
+import { placeAllowance } from './game/inventory';
+import { facingFromYaw, variantId } from './mods/variants';
 import { Hud } from './ui/hud';
 import { PerfOverlay } from './ui/perf-overlay';
 import { MainMenu } from './ui/menu';
@@ -40,7 +44,7 @@ import { RENDER_SPACE } from './engine/render/render-space';
 import { LightRegistry } from './engine/render/light-registry';
 import { ColorPicker } from './ui/color-picker';
 import { LIGHT_PALETTE } from './data/light-palette.data';
-import type { Action } from './data/keybindings.data';
+import { ROTATE_KEY_LIVE, type Action } from './data/keybindings.data';
 import { worldFromSave, applySave } from './game/apply-save';
 import { spawnV3 } from './engine/world/v3/spawn';
 import { resolveContinue, type LoadOutcome } from './game/continue-policy';
@@ -57,7 +61,8 @@ import { ModHud } from './ui/mod-hud';
 import { createHostFor, ModsStore } from './mods/host-browser';
 import { createModDrawing } from './mods/mod-drawing';
 import { resolveMods } from './mods/resolve-mods';
-import { RECIPES } from './data/recipes.data';
+import { RECIPES, type Recipe } from './data/recipes.data';
+import { CORE_RESEARCH_RECIPES } from './data/research.data';
 import { MpLink } from './game/mp-link';
 import { applyCraft, applyModGive } from './game/craft-apply';
 import { learnedToast } from './game/research';
@@ -66,7 +71,7 @@ import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
 import { playerSave, resolvePlayerExtras } from './game/player-extras';
 import { shouldHandleKey, buildKeyToAction, sneakKeyChange, actionForKey, rotateKeyAction, needsRotateHint } from './game/input-gate';
-import { ACTIVE_PACKS, activePackNames, hasFacingBlocks, mpActivePacks } from './mods/registry';
+import { ACTIVE_PACKS, activePackNames, mpActivePacks } from './mods/registry';
 import { buildMpLink, type MpModLink } from './mods/mp-link';
 import { computeAway } from './mods/mp-away';
 import { isMultiBlock, nextOwnedTier } from './game/tools';
@@ -561,7 +566,8 @@ async function main() {
 			keys.forward = keys.back = keys.left = keys.right = keys.jump = keys.sneak = false;
 		};
 		// Multiplayer: no recipe for a block the server would reject (spec §5 catalogMax).
-		const recipes = mp ? catalogRecipes(RECIPES, mp.welcome.catalogMax, packRanges) : RECIPES;
+		// Core research (the Build tab) is data of the game, not of a pack: it is on in solo and in multiplayer.
+		const recipes: readonly Recipe[] = [...(mp ? catalogRecipes(RECIPES, mp.welcome.catalogMax, packRanges) : RECIPES), ...CORE_RESEARCH_RECIPES];
 		/** The recipes the Craft button resolves: the core ones plus those of the packs on in this world (refreshPacks keeps it right). */
 		const craftView = createCraftView(recipes, ACTIVE_PACKS);
 		const inventory = new Inventory(app, atlas, blocks, recipes);
@@ -648,7 +654,7 @@ async function main() {
 		};
 		worldMap.onClose = () => closeMap(true);
 		const canvas = renderer.gl.domElement;
-		const pauseMenu = new PauseMenu(app, () => controlRows(opts.keybindings, layoutLabel, hasFacingBlocks()));
+		const pauseMenu = new PauseMenu(app, () => controlRows(opts.keybindings, layoutLabel, ROTATE_KEY_LIVE));
 		const pauseState = (): PauseState => ({
 			locked: document.pointerLockElement === canvas,
 			pauseOpen,
@@ -715,8 +721,10 @@ async function main() {
 			player.selected = slot;
 			syncHotbar();
 		};
-		// R turns a facing block (mod system spec §4): with none compiled in the key is not mapped and its screen rows are hidden.
-		const keyToAction: Record<string, Action> = buildKeyToAction(opts.keybindings, hasFacingBlocks());
+		// R turns a facing block (mod system spec §4), or the placing shape when no turnable block is aimed: it is live in every build.
+		// The placing tool (the T and R keys): its shapes come from the research the player owns, in solo and in multiplayer.
+		const buildTool = new BuildTool(() => player.research);
+		const keyToAction: Record<string, Action> = buildKeyToAction(opts.keybindings, ROTATE_KEY_LIVE);
 		/** The "Press R to turn it." toast shows once per game start (a per-world flag would need a save field). */
 		let rotateHintShown = false;
 		/** Multiplayer: sends one cosmetic `fx` (set below once the session is wired). null in solo. */
@@ -818,8 +826,20 @@ async function main() {
 					break;
 				case 'rotate':
 					// Turn the aimed facing block; the existing stone-place sound only when it turned (no sound for a no-op).
-					if (down && rotateKeyAction(e, { frozen, inventoryOpen, pickerOpen: colorPicker.isOpen, pauseOpen, mapOpen, hasFacing: hasFacingBlocks() }) && loop.rotateAimed()) {
-						gameAudio?.placed(BLOCK_BY_NAME['stone'].id);
+					if (down && rotateKeyAction(e, { frozen, inventoryOpen, pickerOpen: colorPicker.isOpen, pauseOpen, mapOpen, hasFacing: ROTATE_KEY_LIVE })) {
+						if (loop.rotateAimed()) gameAudio?.placed(BLOCK_BY_NAME['stone'].id);
+						else {
+							// No turnable block aimed: R turns the placing shape (flat, wall across the view, wall away). Said only when a shape is chosen.
+							buildTool.rotate();
+							if (buildTool.active()) toasts.show(buildTool.describe(), CHEAT_TOAST_COLOR, 'cheat');
+						}
+					}
+					break;
+				case 'cycleShape':
+					// T: the next shape the player has researched; with none learned yet it stays at 1 block.
+					if (down && !e.repeat) {
+						buildTool.cycle();
+						toasts.show(buildTool.describe(), CHEAT_TOAST_COLOR, 'cheat');
 					}
 					break;
 				case 'cyclePickaxe':
@@ -963,6 +983,12 @@ async function main() {
 				atlas.uvTable,
 			),
 		);
+		loop.shapeProbe = () => {
+			const held = player.hotbar[player.selected];
+			if (!buildTool.active() || !buildTool.canShape(held)) return null;
+			const id = variantId(held, facingFromYaw(cam.yaw), false);
+			return { tool: buildTool, id, limit: placeAllowance(player.inventory, id, mustMine) };
+		};
 		// Mod system (spec §7.4): one host per solo world; none in multiplayer (ruling A2) and none when no pack is compiled in.
 		// `give` is the only way a mod touches the inventory: counts, the bar when asked, the HUD and the save.
 		const modHud = new ModHud(app);
@@ -971,7 +997,7 @@ async function main() {
 		const soloTreasure = mp ? null : createSoloTreasure({
 			player,
 			enabledPacks: () => modHost?.enabledPacks() ?? [],
-			inventoryKey: () => inventoryKeyText(opts.keybindings, hasFacingBlocks()),
+			inventoryKey: () => inventoryKeyText(opts.keybindings, ROTATE_KEY_LIVE),
 			toast: (text) => toasts.show(text, CHEAT_TOAST_COLOR, 'cheat'),
 			changed: () => {
 				syncHotbar();
@@ -1060,7 +1086,7 @@ async function main() {
 			store: kingdoms,
 			inFlight: treasureInFlight,
 			mustMine,
-			inventoryKey: () => inventoryKeyText(opts.keybindings, hasFacingBlocks()),
+			inventoryKey: () => inventoryKeyText(opts.keybindings, ROTATE_KEY_LIVE),
 			toast: (text) => toasts.show(text, CHEAT_TOAST_COLOR, 'cheat'),
 			changed: () => {
 				syncHotbar();
@@ -1592,7 +1618,7 @@ async function main() {
 						if (kingdoms.isMine(m.kingdom)) {
 							// With the siege on, the siege hint is part of this one toast (C3b.1).
 							ui.toast(
-								kingdomMadeText(m.kingdom.name, { on: mpActivePacks(mpListed).length > 0, research: player.research, key: inventoryKeyText(opts.keybindings, hasFacingBlocks()) }),
+								kingdomMadeText(m.kingdom.name, { on: mpActivePacks(mpListed).length > 0, research: player.research, key: inventoryKeyText(opts.keybindings, ROTATE_KEY_LIVE) }),
 								skinColor(me.skin),
 							);
 							// A welcome built before an old connection's treasure op landed granted one: owning a kingdom means none.
@@ -1840,7 +1866,10 @@ async function main() {
 				// count refusal, the world write and the count update; the loop's placeBlock /
 				// replaceBlock fire onWorldMutated, which marks the save dirty.
 				const placing = player.hotbar[player.selected];
-				const placed = tryPlace({ loop, world, player, hit, shift: e.shiftKey, mustMine, lampColor: opts.currentLightColor, yaw: cam.yaw });
+				const shaped = !e.shiftKey && buildTool.active() && buildTool.canShape(placing);
+				const placed = shaped
+					? tryPlaceShape({ loop, player, tool: buildTool, hit, mustMine, lampColor: opts.currentLightColor, yaw: cam.yaw })
+					: tryPlace({ loop, world, player, hit, shift: e.shiftKey, mustMine, lampColor: opts.currentLightColor, yaw: cam.yaw });
 				soloTreasure?.settle(); // a shift-replaced treasure came back to the count: it goes on the first empty slot
 				if (placed.ok) {
 					syncHotbar();

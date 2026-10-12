@@ -22,7 +22,8 @@ export type Action =
 	| 'cyclePickaxe'
 	| 'toggleVoice'
 	| 'toggleMap'
-	| 'rotate';
+	| 'rotate'
+	| 'cycleShape';
 
 export const ACTIONS: Action[] = [
 	'forward',
@@ -48,8 +49,15 @@ export const ACTIONS: Action[] = [
 	'cyclePickaxe',
 	'toggleVoice',
 	'toggleMap',
+	'cycleShape',
 	'rotate',
 ];
+
+/**
+ * True in every build: R has a job with no facing block compiled in (it turns the placing shape). Pass it where the code asked
+ * `hasFacingBlocks()` for the R key (the key map, the Controls screen and the Options list).
+ */
+export const ROTATE_KEY_LIVE = true;
 
 /**
  * The actions a screen lists. `rotate` (R turns a facing block, mod system spec §4) stays in `Action`, `ACTIONS` and the
@@ -84,6 +92,7 @@ export const ACTION_LABEL: Record<Action, string> = {
 	toggleVoice: 'Talk (multiplayer)',
 	toggleMap: 'Map',
 	rotate: 'Turn a Block',
+	cycleShape: 'Switch Placing Shape',
 };
 
 export const DEFAULT_KEYBINDINGS: Record<Action, string> = {
@@ -111,6 +120,7 @@ export const DEFAULT_KEYBINDINGS: Record<Action, string> = {
 	toggleVoice: 'KeyV',
 	toggleMap: 'KeyM',
 	rotate: 'KeyR',
+	cycleShape: 'KeyT',
 };
 
 export type Options = {

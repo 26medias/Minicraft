@@ -325,6 +325,8 @@ export class MpModLink {
 		if (this.disposed || !this.on) return;
 		const pack = this.served()[0];
 		if (pack === undefined) return;
+		// A core research is the browser's own: the host hears only the research of a pack it runs (other crafts go as before).
+		if (kind === 'research' && !pack.research.some((r) => r.id === recipe)) return;
 		if (kind === 'block' && pack.recipes.some((r) => r.id === recipe)) this.deps.markCrafted(recipe);
 		this.deps.send({ t: 'mod-up', mod: pack.name, kind: 'craft', data: { recipe, kind } });
 		this.note(this.deps.nowMs());

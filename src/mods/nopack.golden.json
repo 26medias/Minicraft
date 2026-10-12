@@ -86,6 +86,10 @@
 		{
 			"tab": "toys",
 			"title": "Toys"
+		},
+		{
+			"tab": "build",
+			"title": "Build"
 		}
 	],
 	"craftedOnly": [
@@ -1001,6 +1005,10 @@
 			"keys": "Shift + right click"
 		},
 		{
+			"does": "Change the shape",
+			"keys": "T"
+		},
+		{
 			"does": "Choose a block",
 			"keys": "1 – 9, Tab"
 		},
@@ -1160,6 +1168,11 @@
 			"action": "toggleMap",
 			"label": "Map",
 			"button": "KeyM"
+		},
+		{
+			"action": "cycleShape",
+			"label": "Switch Placing Shape",
+			"button": "KeyT"
 		}
 	],
 	"actions": [
@@ -1185,7 +1198,8 @@
 		"inventory",
 		"cyclePickaxe",
 		"toggleVoice",
-		"toggleMap"
+		"toggleMap",
+		"cycleShape"
 	],
 	"defaultKeybindings": {
 		"forward": "KeyW",
@@ -1210,7 +1224,8 @@
 		"inventory": "KeyI",
 		"cyclePickaxe": "KeyP",
 		"toggleVoice": "KeyV",
-		"toggleMap": "KeyM"
+		"toggleMap": "KeyM",
+		"cycleShape": "KeyT"
 	},
 	"atlas": {
 		"jsonSha256": "5df3cbf20103a7a6feb79fbb016b093b64cb722dc445460a97a0cb16062b95c6",

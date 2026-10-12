@@ -23,7 +23,7 @@ describe('controlRows (spec §3.5)', () => {
 	it('lists the default controls in order, kid words', () => {
 		const rows = controlRows({ ...DEFAULT_KEYBINDINGS });
 		expect(rows.map((r) => r.does)).toEqual([
-			'Walk', 'Jump', 'Mine', 'Build', 'Swap a block', 'Choose a block', 'Inventory', 'Change pickaxe',
+			'Walk', 'Jump', 'Mine', 'Build', 'Swap a block', 'Change the shape', 'Choose a block', 'Inventory', 'Change pickaxe',
 			'Fly', 'Fly faster / slower', 'Light TNT', 'Lamp color', 'Map', 'Talk to friends (on / off)', 'Stop bouncing', 'Menu',
 		]);
 		expect(row(rows, 'Talk to friends (on / off)')!.keys).toBe('V');
@@ -33,6 +33,11 @@ describe('controlRows (spec §3.5)', () => {
 		expect(row(rows, 'Fly faster / slower')!.keys).toBe('= / -');
 		expect(row(rows, 'Choose a block')!.keys).toBe('1 – 9, Tab');
 		expect(row(rows, 'Menu')!.keys).toBe('Esc');
+		expect(row(rows, 'Change the shape')!.keys).toBe('T');
+	});
+	it('R is a row once the key is live (every build): it turns the block or the shape', () => {
+		const rows = controlRows({ ...DEFAULT_KEYBINDINGS }, () => null, true);
+		expect(row(rows, 'Turn a block or the shape')!.keys).toBe('R');
 	});
 	it('follows a rebinding', () => {
 		const rows = controlRows({ ...DEFAULT_KEYBINDINGS, jump: 'KeyJ' });

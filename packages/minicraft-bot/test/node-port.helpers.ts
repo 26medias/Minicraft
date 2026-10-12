@@ -104,7 +104,7 @@ export type RunnerRigOpts = {
 	players?: Array<{ key: string; name?: string; on?: boolean; hasPose?: boolean; serverId?: number }>;
 	tokens?: string[];
 	/** The rules of the pack: hooks by name; `init` runs with the API. */
-	rules?: { onJoin?(api: ModApi, p: { id: number; name: string; key: string }): void; onLeave?(api: ModApi, p: { id: number; name: string; key: string }, why?: string): void; init?(api: ModApi): void; tick?(api: ModApi): void; dispose?(api: ModApi): void; onCraft?(api: ModApi, e: { playerId: number; recipeId: string; kind: string }): void };
+	rules?: { onJoin?(api: ModApi, p: { id: number; name: string; key: string }): void; onLeave?(api: ModApi, p: { id: number; name: string; key: string }, why?: string): void; init?(api: ModApi): void; tick?(api: ModApi): void; dispose?(api: ModApi): void; onCraft?(api: ModApi, e: { playerId: number; recipeId: string; kind: string }): void; onCode?(api: ModApi, e: { playerId: number; text: string; key: string }): string | void };
 	listError?: () => Error | null;
 	connectError?: (uuid: string) => Error | null;
 	/** The connect answers after this many ms (fake clock). */
@@ -140,6 +140,7 @@ export function runnerRig(opts: RunnerRigOpts) {
 					onLeave: (p, why) => opts.rules?.onLeave?.(api, p, why),
 					tick: () => opts.rules?.tick?.(api),
 					onCraft: (e) => opts.rules?.onCraft?.(api, e),
+					onCode: (e) => opts.rules?.onCode?.(api, e),
 					dispose: () => { disposed.push(uuid); opts.rules?.dispose?.(api); },
 				};
 				return inst;
@@ -227,6 +228,7 @@ export function runnerRig(opts: RunnerRigOpts) {
 			rec.state = { on: state.on, away: state.away ?? false, research: state.research ?? [], fresh: state.fresh ?? false };
 			sessionOf(uuid).emit('state', { ...rec });
 		},
+		sendCode: (uuid: string, key: string, text: string) => { const rec = sessionOf(uuid).players_.find((p) => p.key === key)!; sessionOf(uuid).emit('code', { ...rec }, text); },
 		sendCraft: (uuid: string, key: string, recipe: string) => { const rec = sessionOf(uuid).players_.find((p) => p.key === key)!; sessionOf(uuid).emit('craft', { ...rec }, { recipe, kind: 'block' }); },
 		humanJoins: (uuid: string, key: string, serverId?: number, hasPose = false) => {
 			const s = sessionOf(uuid);

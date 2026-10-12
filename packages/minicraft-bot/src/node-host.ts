@@ -52,6 +52,11 @@ export type NodeHost = {
 	leave(id: number, why: LeaveWhy): void;
 	/** The drawn world as one frame for this player, now (a late joiner, a switch-on, a reload). */
 	baseline(id: number): void;
+	/**
+	 * A test code the player typed (no switches, 2026-10-12): the pack on hears `onCode` for him, and its answer (a toast text) goes to him alone.
+	 * Returns the answer, or undefined when no pack answered (then nothing is sent). An unknown id is ignored.
+	 */
+	code(id: number, text: string): string | undefined;
 	/** The rules tick (the stepper decides how many ticks `dtSeconds` is worth). */
 	step(dtSeconds: number): void;
 	/** After a loop slot: the time-outs, the tick's frames, then the window loader (6 ms budget measured from `tickStartMs`). */
@@ -194,6 +199,12 @@ export function createNodeHost(session: ModSession, link: ModLink, opts: NodeHos
 			drawn.dropPlayer(id);
 		},
 		baseline: (id) => port.sendBaseline(id),
+		code(id, text) {
+			if (!table.has(id)) return undefined;
+			const answer = core.notifyCode(id, text);
+			if (answer !== undefined) port.toast(id, answer);
+			return answer;
+		},
 		step: (dt) => core.step(dt),
 		after(tickStartMs) {
 			tick++;

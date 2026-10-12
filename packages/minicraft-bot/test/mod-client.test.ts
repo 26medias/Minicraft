@@ -158,6 +158,22 @@ describe('ModClient: the player table', () => {
 		expect(seen).toEqual(['join:ben', 'state:ben:true', 'craft:ben:siege:turret', 'tick', 'mods:siege', 'left:ben']);
 	});
 
+	it('emits code with the record and the text for a good mod-up code, and drops a bad one', async () => {
+		// Red on: no 'code' event (the host never hears a code), no shape check (a number or an empty text would reach the rules), or a code of another mod.
+		const { ws, session } = await joined();
+		ws.recv({ t: 'join', id: 3, key: 'ben', name: 'Ben', skin: 'rose' });
+		const seen: string[] = [];
+		session.on('code', (p, text) => seen.push(`${p.key}:${String(text)}`));
+		ws.recv({ t: 'mod-up', mod: 'siege', kind: 'code', by: 3, data: { text: 'Small wave' } });
+		ws.recv({ t: 'mod-up', mod: 'siege', kind: 'code', by: 3, data: { text: '' } });
+		ws.recv({ t: 'mod-up', mod: 'siege', kind: 'code', by: 3, data: { text: 5 } });
+		ws.recv({ t: 'mod-up', mod: 'siege', kind: 'code', by: 3, data: { text: 'x'.repeat(65) } });
+		ws.recv({ t: 'mod-up', mod: 'siege', kind: 'code', by: 3, data: {} });
+		ws.recv({ t: 'mod-up', mod: 'other', kind: 'code', by: 3, data: { text: 'Small wave' } });
+		ws.recv({ t: 'mod-up', mod: 'siege', kind: 'code', by: 99, data: { text: 'Small wave' } });
+		expect(seen).toEqual(['ben:Small wave']);
+	});
+
 	it('ignores a mod-up of another mod, of an unknown player, or with a bad shape', async () => {
 		const { ws, session } = await joined();
 		ws.recv({ t: 'join', id: 3, key: 'ben', name: 'Ben', skin: 'rose' });

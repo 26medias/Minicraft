@@ -440,6 +440,28 @@ describe('the roster (7.5)', () => {
 		await stopIt(h);
 	});
 
+	it('a test code reaches onCode for the roster player and the answer goes to him alone as a toast; a player off the roster is ignored', async () => {
+		// Red on: the runner not listening for 'code' (onCode never runs), or calling it for a player who is not on the roster, or
+		// the answer going to everybody (`to` absent) or being dropped.
+		const got: string[] = [];
+		const h = runnerRig({
+			worlds: ONE, players: [{ key: 'noah', on: true }, { key: 'ben', on: false }],
+			rules: { onCode: (_a, e) => { got.push(`${e.playerId}:${e.text}:${e.key}`); return e.key === 'smallwave' ? 'A small wave is coming!' : undefined; } },
+		});
+		h.runner.start();
+		await sec(3);
+		const id = h.api('w1').players()[0].id;
+		h.sendCode('w1', 'noah', 'Small wave');
+		h.sendCode('w1', 'ben', 'Small wave');
+		h.sendCode('w1', 'noah', 'stone');
+		expect(got).toEqual([`${id}:Small wave:smallwave`, `${id}:stone:stone`]);
+		await sec(1);
+		const toasts = h.link('w1').frames.mods.filter((f) => (f.ev as unknown[][]).some((e) => e[0] === 'to' && e[1] === 'A small wave is coming!'));
+		expect(toasts).toHaveLength(1);
+		expect(toasts[0].to).toBeDefined();
+		await stopIt(h);
+	});
+
 	it('onLeave runs and its storage write reaches the link before the port forgets the player scope', async () => {
 		const h = runnerRig({ worlds: ONE, players: [{ key: 'noah', on: true }], rules: { onLeave: (api, p) => { api.playerStorage(p.id).set('director', { v: 1 }); } } });
 		h.runner.start();

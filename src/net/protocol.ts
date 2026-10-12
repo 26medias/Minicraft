@@ -313,8 +313,10 @@ export type DenyMsg = { t: 'deny'; cid: number; cells: Array<[number, number, nu
 export type ModUpState = { on: boolean; away: boolean; research: string[]; fresh: boolean };
 /** A browser's craft of a pack recipe, for the host to apply. */
 export type ModUpCraft = { recipe: string; kind: 'block' | 'pickaxe' | 'research' };
+/** A test code typed in the I screen (no switches, 2026-10-12): the raw text, at most 40 characters. The host folds it and asks the pack (`onCode`). */
+export type ModUpCode = { text: string };
 /** Browser to host, relayed by the server with `by` set. At most 1 KiB. */
-export type ModUpMsg = { t: 'mod-up'; mod: string; kind: 'state' | 'craft'; data: ModUpState | ModUpCraft; by?: number };
+export type ModUpMsg = { t: 'mod-up'; mod: string; kind: 'state' | 'craft' | 'code'; data: ModUpState | ModUpCraft | ModUpCode; by?: number };
 /** Host to server: a write to the mod storage. `scope` `""` is the world scope. */
 export type ModSetMsg = { t: 'mod-set'; mod: string; scope: string; key: string; value: unknown; rid: number };
 /** Host to server: end an owner's kingdom (the treasure fell). */

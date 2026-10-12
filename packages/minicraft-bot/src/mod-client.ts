@@ -11,7 +11,7 @@
  * - The token is never logged: every text that leaves this class passes through `redactToken`.
  */
 import { MpClient, type MpHandlers } from '../../../src/net/mp-client';
-import { CLIENT_VERSION, PROTO, type DenyMsg, type EditOut, type Hello, type Kingdom, type ModUpCraft, type ModUpMsg, type ModUpState, type PlayerInfo, type ServerMsg, type Welcome } from '../../../src/net/protocol';
+import { CLIENT_VERSION, PROTO, type DenyMsg, type EditOut, type Hello, type Kingdom, type ModUpCode, type ModUpCraft, type ModUpMsg, type ModUpState, type PlayerInfo, type ServerMsg, type Welcome } from '../../../src/net/protocol';
 import { NEWEST_GEN_VERSION } from '../../../src/engine/world/generation';
 import { KingdomStore } from '../../../src/net/kingdoms';
 import type { StorageLike } from '../../../src/net/mp-sync';
@@ -36,13 +36,13 @@ export type PlayerRecord = { serverId: number; key: string; name: string; skin: 
 export type ModEditEvent = { x: number; y: number; z: number; oldId: number | null; newId: number; by: number };
 
 type Listener = (...a: any[]) => void;
-export type ModSessionEvent = 'join' | 'left' | 'state' | 'craft' | 'tick' | 'kingdom' | 'edit' | 'reset' | 'close' | 'mods' | 'refused';
+export type ModSessionEvent = 'join' | 'left' | 'state' | 'craft' | 'code' | 'tick' | 'kingdom' | 'edit' | 'reset' | 'close' | 'mods' | 'refused';
 export type ModSession = {
 	readonly uuid: string; readonly world: World; readonly kingdoms: KingdomStore; readonly seed: number;
 	players(): readonly PlayerRecord[];
 	storagePages(): ReadonlyMap<string, Record<string, unknown>>;            // scope -> record, from `mod-store`
 	/**
-	 * Events and their arguments: join(rec), left(rec), state(rec), craft(rec, { recipe, kind }), tick(), kingdom(), edit(ModEditEvent),
+	 * Events and their arguments: join(rec), left(rec), state(rec), craft(rec, { recipe, kind }), code(rec, text), tick(), kingdom(), edit(ModEditEvent),
 	 * reset(), close(code), mods(names), refused(scope, key, err) (the server refused a `mod-set`).
 	 */
 	on(ev: ModSessionEvent, cb: Listener): () => void;
@@ -88,6 +88,14 @@ function validCraft(d: unknown): d is ModUpCraft {
 	if (d === null || typeof d !== 'object') return false;
 	const c = d as Record<string, unknown>;
 	return typeof c.recipe === 'string' && (c.kind === 'block' || c.kind === 'pickaxe' || c.kind === 'research');
+}
+
+/** The longest code text the host reads: the browser sends at most 40 characters, and the server frame limit is 1 KiB. */
+const CODE_TEXT_MAX = 64;
+function validCode(d: unknown): d is ModUpCode {
+	if (d === null || typeof d !== 'object') return false;
+	const t = (d as Record<string, unknown>).text;
+	return typeof t === 'string' && t.length >= 1 && t.length <= CODE_TEXT_MAX;
 }
 
 export class ModClient implements ModLink {
@@ -341,6 +349,8 @@ export class ModClient implements ModLink {
 					this.emit('state', { ...rec });
 				} else if (m.kind === 'craft' && validCraft(data)) {
 					this.emit('craft', { ...rec }, { recipe: data.recipe, kind: data.kind });
+				} else if (m.kind === 'code' && validCode(data)) {
+					this.emit('code', { ...rec }, data.text);
 				}
 				break;
 			}

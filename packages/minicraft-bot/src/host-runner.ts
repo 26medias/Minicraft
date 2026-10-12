@@ -200,6 +200,11 @@ export class HostRunner {
 				const r = w.bySid.get(p.serverId);
 				if (r?.onRoster === true) host.core.notifyCraft(r.rosterId, c.recipe, c.kind);
 			}),
+			// A test code (no switches, 2026-10-12): only a player on the roster is heard; the pack answers with a toast to him alone.
+			session.on('code', (p: PlayerRecord, text: string) => {
+				const r = w.bySid.get(p.serverId);
+				if (r?.onRoster === true) host.code(r.rosterId, text);
+			}),
 			session.on('close', (code: number) => this.onClosed(w, code)),
 		);
 		// The table may already hold players, and `mod-up` states that came during the connect's settle.

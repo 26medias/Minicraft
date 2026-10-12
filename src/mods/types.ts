@@ -58,13 +58,18 @@ export type Vec3 = { x: number; y: number; z: number };
 
 export type PackDef = {
 	name: string;                                          // ^[a-z0-9_-]{1,32}$
-	label: string; blurb: string;                          // short, plain words for the Mods panel
+	label: string; blurb: string;                          // short, plain words (the label names the pack in toasts and the Parents/credits text)
 	idRange: readonly [number, number];
 	/** name -> first id of the row (ids.json, append-only). The pack module imports its own ids.json and passes it here. */
 	ids: Readonly<Record<string, number>>;
 	usesTreasure?: boolean;
 	/** True when the rules are roster-aware: they run in the multiplayer mod host with a roster of players (spec C C26). `definePack` defaults it to false. */
 	multiplayer?: boolean;
+	/**
+	 * The test codes of the pack, folded (lower-case a-z and 0-9, at most 40 characters). In multiplayer the browser sends a typed code to the host only when
+	 * its folded text is in this list, so an ordinary search is not sent and not swallowed. `definePack` defaults it to []. The pack's `onCode` still decides.
+	 */
+	codes?: readonly string[];
 	blocks: readonly PackBlock[];
 	derivedTextures: Readonly<Record<string, DerivedTexture>>;   // tile name -> row (the DERIVED_TEXTURES row type)
 	research: readonly ResearchDef[];
@@ -108,6 +113,7 @@ export function definePack(def: PackInput): PackDef {
 	must(typeof def.ids === 'object' && def.ids !== null, n, 'ids must be the ids.json object');
 	must(Array.isArray(def.blocks) && Array.isArray(def.research) && Array.isArray(def.recipes) && Array.isArray(def.craftTabs), n, 'blocks, research, recipes and craftTabs must be arrays');
 	must(typeof def.derivedTextures === 'object' && def.derivedTextures !== null, n, 'derivedTextures must be an object');
+	must(def.codes === undefined || (Array.isArray(def.codes) && def.codes.every((c) => typeof c === 'string' && /^[a-z0-9]{1,40}$/.test(c))), n, 'codes must be folded strings (a-z, 0-9, at most 40 characters)');
 	for (const b of def.blocks) {
 		must(typeof b.name === 'string' && typeof b.label === 'string', n, `block ${String(b.name)} needs a name and a label`);
 		must(b.form === 'plain' || b.form === 'empty-only' || b.form === 'facing', n, `block ${b.name}: form must be plain, empty-only or facing`);
@@ -123,7 +129,7 @@ export function definePack(def: PackInput): PackDef {
 	const blocks = def.blocks.map((b) => ({ ...b, craftedOnly: b.craftedOnly ?? true, itemOnly: b.itemOnly ?? false }));
 	for (const k of ['mobModels', 'projectiles', 'sounds'] as const) must(def[k] === undefined || Array.isArray(def[k]), n, `${k} must be an array`);
 	return deepFreeze({
-		...def, usesTreasure: def.usesTreasure ?? false, multiplayer: def.multiplayer ?? false, blocks, trackedBlocks: def.trackedBlocks ?? [],
+		...def, usesTreasure: def.usesTreasure ?? false, multiplayer: def.multiplayer ?? false, codes: def.codes ?? [], blocks, trackedBlocks: def.trackedBlocks ?? [],
 		mobModels: def.mobModels ?? [], projectiles: def.projectiles ?? [], sounds: def.sounds ?? [],
 	});
 }
@@ -147,7 +153,7 @@ export type ModInstance = {
 	onTracked?(e: { x: number; y: number; z: number; id: number; added: boolean }): void;   // a position enters or leaves the set
 	onCraft?(e: { playerId: number; recipeId: string; kind: CraftKind }): void;
 	/**
-	 * A code typed in the I screen that no core cheat matched (single player only; multiplayer never calls it). `key` is `text` folded the way core
+	 * A code typed in the I screen that no core cheat matched (solo: the browser host; multiplayer: the host runner, for the roster player who typed it, after a mod-up kind code). `key` is `text` folded the way core
 	 * cheats are: lower-case, only a-z and 0-9. Return the toast text when the pack handled it (it is shown to the player), else nothing. The first pack that answers wins.
 	 */
 	onCode?(e: { playerId: number; text: string; key: string }): string | void;

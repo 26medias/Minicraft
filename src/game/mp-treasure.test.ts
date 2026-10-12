@@ -270,7 +270,7 @@ describe('main.ts wiring of the multiplayer treasure', () => {
 		expect(body).toMatch(/mpModLink\?\.onFrame\(lost\?\.rest \?\? m\)/);   // the link never gets the original frame when a note was taken
 	});
 	it('the kingdom toast is the one with the siege hint in it', () => {
-		expect(main).toMatch(/kingdomMadeText\(m\.kingdom\.name, \{ on: mpSwitchOn\(\)/);
+		expect(main).toMatch(/kingdomMadeText\(m\.kingdom\.name, \{ on: mpActivePacks\(mpListed\)\.length > 0/);
 		expect(main).not.toMatch(/`You made the Kingdom of \$\{m\.kingdom\.name\}!`/);
 	});
 });

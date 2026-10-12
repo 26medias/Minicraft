@@ -1,5 +1,6 @@
-// The "shipped, flag off" project (vitest.shipped.config.ts; siege spec §10.2): the production shape WITH the packs that ship, none
-// switched on in the world. Everything the core sees must equal the no-pack golden (src/mods/nopack.golden.json). The allow-lists of
+// The "shipped" project (vitest.shipped.config.ts; siege spec §10.2): the production shape WITH the packs that ship. Since 2026-10-12 (no
+// switches) a shipped pack is on in every solo world; the "every pack off" block below is the shape a UI that hides a pack must keep (the
+// golden), and the "no switches" block states the new rule: the core stays the golden one plus the pack. Everything the core sees must equal the no-pack golden (src/mods/nopack.golden.json). The allow-lists of
 // what a shipped pack adds are DERIVED from the packs (id range, name, `<pack>:` tab prefix), never typed; only the real extras
 // (the Esc entry, the R row, the crafted-only names) are explicit. While SHIPPED_ALL is empty this equals the no-pack project; B5.2
 // (the flip) is what gives it teeth.
@@ -12,13 +13,13 @@ import { RECIPES } from '../data/recipes.data';
 import { craftedOnlySet } from '../game/inventory';
 import { makeLoop } from '../game/test-loop';
 import { controlRows } from '../ui/controls-model';
-import { CRAFT_TABS, inventoryRows } from '../ui/craft-model';
+import { CRAFT_TABS, inventoryRows, worldCraftTabs } from '../ui/craft-model';
 import { pauseMenuItems } from '../ui/pause-menu';
 import { blockNames, CORE_CATALOG_MAX } from '../../packages/minicraft-bot/src/bot-world';
 import { CRAFTED_ONLY } from '../../packages/minicraft-bot/src/index';
 import { DEVPACK } from './devpack';
 import { parityTests } from './parity.test-utils';
-import { ACTIVE_PACKS, hasFacingBlocks, packOf, packRecipes, packTabs } from './registry';
+import { ACTIVE_PACKS, activePackNames, hasFacingBlocks, packOf, packRecipes, packTabs } from './registry';
 import { createHostFor, type HostDeps } from './host-browser';
 import { PENDING_PACKS } from './pending';
 import { SHIPPED_ALL, SHIPPED_PACKS } from './shipped';
@@ -88,13 +89,10 @@ describe('shipped, flag off: the real extras (typed on purpose; everything above
 });
 
 describe('shipped, flag off: screens', () => {
-	it('the Esc buttons minus the Mods entry are the golden ones; the entry follows Graphics and is named after the pack', () => {
-		const items = pauseMenuItems(ACTIVE_PACKS);
-		expect(items.buttons.filter((b) => b.id !== 'pause-mods')).toEqual(golden.pauseMenuItems.buttons);
+	it('the Esc buttons are the golden ones even with the siege shipped: no Mods entry, no switch (no switches, 2026-10-12)', () => {
+		const items = pauseMenuItems();
+		expect(items.buttons).toEqual(golden.pauseMenuItems.buttons);
 		expect(items.links).toEqual(golden.pauseMenuItems.links);
-		const mods = items.buttons.find((b) => b.id === 'pause-mods');
-		expect(mods !== undefined).toBe(ACTIVE_PACKS.length > 0);
-		if (mods) expect(items.buttons.map((b) => b.id).indexOf('pause-mods')).toBe(items.buttons.map((b) => b.id).indexOf('pause-graphics') + 1);
 	});
 
 	it('the inventory rows list the golden ids in the golden order when every shipped pack is off', () => {
@@ -125,19 +123,30 @@ describe('shipped, flag off: screens', () => {
 	});
 });
 
-describe('shipped, flag off: a world with the packs compiled in and none on does nothing', () => {
-	it('createHostFor gives a host only when a pack ships, and it adds no World listener while every pack is off', () => {
-		// The zero-cost promise: a world that never switched a pack on pays nothing (no listener, no index).
+describe('shipped, no switches (2026-10-12): the siege is on in every solo world', () => {
+	it('a save with no mods record runs every shipped pack; multiplayer builds no browser host; an empty shipped list builds no host at all', () => {
+		// Red on: activePackNames going back to the save alone (`[]` here) or createHostFor starting a host for a multiplayer world.
 		const h = makeLoop();
 		const deps = { world: h.world, loop: h.loop, player: h.player } as unknown as HostDeps;
-		let listeners = 0;
-		const add = h.world.addEditListener.bind(h.world);
-		h.world.addEditListener = (fn) => { listeners++; return add(fn); };
-		const host = createHostFor(deps, {}, false);
-		expect(host === null).toBe(ACTIVE_PACKS.length === 0);
+		expect(activePackNames({}, false)).toEqual(SHIPPED_PACKS.map((p) => p.name));
+		expect(activePackNames({}, false)).toContain('siege');
+		expect(createHostFor(deps, {}, true)).toBeNull();
 		expect(createHostFor(deps, { mods: { enabled: ['siege'] } }, true)).toBeNull();
-		for (let i = 0; i < 20; i++) h.tick(0.1);
-		expect(listeners).toBe(0);
+		expect(createHostFor(deps, {}, false, [])).toBeNull();
+	});
+
+	it('with the siege on, the core is the golden one plus the pack: the core Craft tabs and recipes come first, in the golden order', () => {
+		// The nopack golden says what the core is. Red on: a pack that reorders, renames or hides a core tab, recipe or row.
+		const tabs = worldCraftTabs(ACTIVE_PACKS);
+		expect(tabs.slice(0, golden.craftTabs.length).map((t) => ({ tab: t.id, title: t.title }))).toEqual(golden.craftTabs);
+		expect(tabs.length).toBeGreaterThan(golden.craftTabs.length);
+		const recipes = [...RECIPES, ...packRecipes(ACTIVE_PACKS)];
+		expect(recipes.slice(0, golden.recipes.length).map((r) => ({ id: r.id, tab: r.tab }))).toEqual(golden.recipes);
+		const subsequence = (all: number[], want: number[]): boolean => { let i = 0; for (const x of all) if (x === want[i]) i++; return i === want.length; };
+		for (const g of GROUP_ORDER) {
+			const rows = inventoryRows(BLOCKS, g, () => true).map((b) => b.id);
+			expect(subsequence(rows, golden.inventoryRows[g as keyof typeof golden.inventoryRows]), `group ${g}`).toBe(true);
+		}
 	});
 });
 

@@ -8,6 +8,8 @@ import { PENDING_PACKS } from '../../src/mods/pending';
 import { ACTIVE_PACKS, packBlocks, packRecipes } from '../../src/mods/registry';
 import { SHIPPED_ALL } from '../../src/mods/shipped';
 import { definePack } from '../../src/mods/types';
+import { normalizeCode } from '../../src/data/normalize-code';
+import { WAVE_CODE_KEYS } from './rules/director';
 
 const ctx = defaultContext();
 const json = (f: string): Record<string, number> => JSON.parse(readFileSync(`mods/siege/${f}`, 'utf8'));
@@ -24,6 +26,14 @@ describe('the siege pack (spec B section 5)', () => {
 		expect(SHIPPED_ALL).toContain(pack);
 		expect(PENDING_PACKS).not.toContain(pack);
 		expect(ACTIVE_PACKS).toContain(pack);
+	});
+
+	it('lists its test codes (the browser sends a multiplayer code only when it is one of these)', () => {
+		// No switches (2026-10-12). Red on: a code added to the director and not to the pack (it would work in solo and be ignored in multiplayer),
+		// a key that is not folded (it could never match what the browser folds), or the list emptied.
+		expect(pack.codes).toEqual(['smallwave', 'mediumwave', 'bigwave', 'wavenow']);
+		expect([...(pack.codes ?? [])]).toEqual([...WAVE_CODE_KEYS]);
+		for (const k of pack.codes ?? []) expect(normalizeCode(k)).toBe(k);
 	});
 
 	it('tracks all five defences, the mine included', () => {

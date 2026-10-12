@@ -3,10 +3,11 @@
  * host sends. `MpModLink` decodes each `mod` frame (the strict decoder of `mod-wire`), keeps a map from the host's mob ids to the renderer's, and
  * calls the same `createModDrawing` ports the browser host uses, plus the mod HUD and the toasts. It runs no rules and reads no world.
  *
+ * - No switches (2026-10-12): a pack the world lists and this build knows is on for every player. main.ts calls `setSwitch(true)` once; the
+ *   method stays because the `mod-up state` field `on` is how the host puts a player on its roster. Nothing in the UI turns it off.
  * - Zero cost: `buildMpLink` makes no object unless the world lists a pack this build knows. Even then the link registers no listener of its own
- *   (main.ts routes the frames) and builds no drawing object until the player switch turns on.
- * - Switch off: the link reads no frame. It answers the calls `onMods`, `onHost` and `onReset`. It draws nothing. A `lo` event never reaches
- *   the link: main.ts takes it out first (`takeLostNotes`), because the treasure glue shows the one lost-treasure toast.
+ *   (main.ts routes the frames).
+ * - A `lo` event never reaches the link: main.ts takes it out first (`takeLostNotes`), because the treasure glue shows the one lost-treasure toast.
  * - Who a frame is for: the server routes each frame and CUTS `to` before the relay (protocol.md, `mod`). So every frame this link gets is
  *   for this player: a world frame (everybody) or his own per-player frame (`hl hb hc to gv lo sd`), and the two look alike. The link
  *   therefore applies every code from any frame. A `to` that is still on a frame (a test, a loopback) must be this player's id, else the frame is dropped.
@@ -14,7 +15,7 @@
  *   `anchor + n * 100`, where the anchor is the arrival of the first frame plus 100 ms. It is set again when a frame is more than 150 ms away from
  *   its nominal arrival. `MobRenderer.move` slides each move over 100 ms, so there is no second interpolation. Everything else applies on arrival.
  * - Sends: `mod-up state` after the first `setSwitch` and after every `mod-reset` (`fresh: true`), then on a change, at most 4 a second
- *   (a coalesced change is sent by `update`). `mod-up craft` after a craft. The server limit is 4 a second with a burst of 8.
+ *   (a coalesced change is sent by `update`). `mod-up craft` after a craft. `mod-up code` after a test code (`sendCode`). The server limit is 4 a second with a burst of 8.
  * - Craft mark: `mod-up craft` is one frame, and the server drops it when no host is connected. So a block craft of a pack recipe also puts the
  *   recipe id in the player's research list (`markCrafted`, main.ts). The list is saved with the extras and sent in every `mod-up state`, so the
  *   host learns the fact when it comes up or when the player joins its roster. The pack rules read the mark with `hasResearch`.
@@ -22,6 +23,7 @@
 import type { ModMsg, Welcome } from '../net/protocol';
 import { decodeEvents, type ModEvent } from '../net/mod-wire';
 import type { ModHud } from '../ui/mod-hud';
+import { normalizeCode } from '../data/normalize-code';
 import { resolveGive } from './api';
 import type { ModDrawing } from './mod-drawing';
 import { AWAKE_TOAST, SLEEPING_LINE_FRIEND, SLEEPING_TOAST } from './mp-text';
@@ -37,7 +39,7 @@ export type LinkDeps = {
 	drawing: ModDrawing; hud: ModHudSink; toast(text: string, opts?: { merge?: string }): void;
 	give(item: string, count: number, hotbar: boolean): boolean;       // main.ts: inventory + hotbar + autosave
 	regrantTreasure(): void;                                            // the idempotent treasure grant (C3b.1)
-	onPackOff(): void;                                                  // the pack left `mods` (a parent switched it off); C3b shows the toast
+	onPackOff(): void;                                                  // the pack left `mods` (a server without it); main.ts shows the toast
 	research(): string[]; nowMs(): number;
 	markCrafted(recipe: string): void;                                  // main.ts: add the recipe id to the research list (once) and save
 };
@@ -49,6 +51,8 @@ const DRIFT_MS = 150;
 /** The most `mod-up` messages a second (the server allows 4, with a burst of 8). */
 const SENDS_PER_SECOND = 4;
 /** The most research ids and the longest id in a state (the pack check keeps real packs under both; the server frame limit is 1 KiB). */
+/** The longest code text sent (the host reads 64; the server frame limit is 1 KiB). */
+const CODE_TEXT_MAX = 40;
 const RESEARCH_MAX = 16;
 const RESEARCH_ID_MAX = 32;
 
@@ -106,7 +110,7 @@ export class MpModLink {
 		return st;
 	}
 
-	/** Stores the player switch. When it turns on the drawing is prepared (before any `mobs.spawn`); when it turns off everything drawn goes. Sends the state. */
+	/** Stores the player switch (main.ts sets it on once; see the header). When it turns on the drawing is prepared (before any `mobs.spawn`); when it turns off everything drawn goes. Sends the state. */
 	setSwitch(on: boolean): void {
 		if (this.disposed) return;
 		const changed = on !== this.on;
@@ -337,7 +341,28 @@ export class MpModLink {
 		return this.markerCache;
 	}
 
-	/** The Esc panel line while the host sleeps. C3b may pick the PIN words (`SLEEPING_LINE_PARENT`) itself. */
+	/**
+	 * A test code the player typed in the I screen (no switches, 2026-10-12). Only a text whose folded form is in the `codes` of a pack this world
+	 * lists is taken: the text goes to the host as `mod-up code`, and the host answers with a toast. Any other text is not taken, so an ordinary
+	 * search is neither sent nor swallowed. Returns true when the text was taken (the caller empties the box). While the host is known to be
+	 * down nothing is sent and the player hears "The siege is sleeping." at once: the code is not queued.
+	 */
+	sendCode(text: string): boolean {
+		if (this.disposed || !this.on) return false;
+		const key = normalizeCode(text);
+		if (key === '') return false;
+		const pack = this.served().find((p) => (p.codes ?? []).includes(key));
+		if (pack === undefined) return false;
+		if (this.hostUp === false) {
+			this.deps.toast(SLEEPING_TOAST);
+			return true;
+		}
+		const sent = this.deps.send({ t: 'mod-up', mod: pack.name, kind: 'code', data: { text: text.slice(0, CODE_TEXT_MAX) } });
+		if (sent) this.note(this.deps.nowMs());
+		return true;
+	}
+
+	/** The line while the host sleeps (the Esc panel is gone; nothing draws it today). */
 	hostLine(): string | null {
 		return this.hostUp === false ? SLEEPING_LINE_FRIEND : null;
 	}

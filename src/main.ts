@@ -48,7 +48,7 @@ import type { WorldSave } from './persistence/adapter';
 import { PlaytimeController } from './game/playtime-controller';
 import { loadSession, saveSession } from './persistence/playtime';
 import { isLocalHost, PlayLog } from './persistence/play-log';
-import { loadPin, loadPlan } from './persistence/plan';
+import { loadPlan } from './persistence/plan';
 import { planAllows, planDayEnd, planKey, playStatus, resolveSession } from './game/plan';
 import { PlaytimeOverlay } from './ui/playtime-overlay';
 import { TICK_MS } from './data/playtime.data';
@@ -57,7 +57,6 @@ import { ModHud } from './ui/mod-hud';
 import { createHostFor, ModsStore } from './mods/host-browser';
 import { createModDrawing } from './mods/mod-drawing';
 import { resolveMods } from './mods/resolve-mods';
-import { countOf } from './game/inventory';
 import { RECIPES } from './data/recipes.data';
 import { MpLink } from './game/mp-link';
 import { applyCraft, applyModGive } from './game/craft-apply';
@@ -76,7 +75,7 @@ import type { MenuAction } from './ui/menu';
 import { escapeAction, shouldOpenOnUnlock, type PauseState } from './game/pause-model';
 import { controlRows } from './ui/controls-model';
 import { PauseMenu } from './ui/pause-menu';
-import { buildModsPanel, buildMpModsPanel, createCraftView, hostLineFor, listedKnownPacks, mpSwitchIsOn, packGateAllows, paintTile, switchPack } from './ui/mods-panel';
+import { createCraftView } from './ui/craft-view';
 import { OFF_TOAST } from './mods/mp-text';
 import { clampDuration } from './game/session-policy';
 import { beginSolo, boot, clearAutojoin, failRejoin, setAutojoin, type AutojoinArgs } from './game/boot';
@@ -85,7 +84,7 @@ import { Reconnector } from './game/mp-reconnect';
 import { LeavingCountdown, leavingText } from './game/leaving';
 import { resolveMpSpawn } from './game/mp-spawn';
 import { safeSpawn, surfaceFinder } from './game/kingdom-exit';
-import { createMpTreasure, createSoloTreasure, grantMpTreasure, inventoryKeyText, kingdomMadeText, takeLostNotes, treasurePackOn } from './game/treasure-grant';
+import { createMpTreasure, createSoloTreasure, grantMpTreasure, inventoryKeyText, kingdomMadeText, takeLostNotes } from './game/treasure-grant';
 import { tntKey } from './game/tnt';
 import { MpClient } from './net/mp-client';
 import { GeotagStore } from './net/geotags';
@@ -93,7 +92,7 @@ import { KingdomStore } from './net/kingdoms';
 import { TREASURE_ID } from './net/kingdom-box';
 import { planDenyRestore } from './net/deny';
 import { geotagsEnabled } from './net/geotag-switch';
-import { MpSync, cleanExtras, extrasModsOn } from './net/mp-sync';
+import { MpSync, cleanExtras } from './net/mp-sync';
 import { mpApiFromEnv } from './net/mp-api';
 import { decodeSnapshot } from './net/snapshot';
 import { CLIENT_VERSION, intToColor, POS_EVERY_MS, PROTO, welcomePose, type DenyMsg, type ExtrasData, type FxKind, type FxMsg, type Hello, type Kingdom, type Op, type Welcome } from './net/protocol';
@@ -463,11 +462,9 @@ async function main() {
 		// reload may be newer than `welcome.extras` (C4 handoff), so it wins.
 		const stashTag = mp ? `${mp.welcome.world.uuid}:${mp.args.name}` : '';
 		const mpExtras: ExtrasData | null = mp ? (MpSync.readStash(sessionStorage, stashTag) ?? cleanExtras(mp.welcome.extras ?? {})) : null;
-		// Treasure Siege in multiplayer (spec C section 8): the mods the world lists (a `mods` message changes it), and the player's own switch.
-		// The switch is in the extras, so it stays OFF for a friend who joins a world that was just switched on.
+		// Treasure Siege in multiplayer (spec C section 8): the mods the world lists (a `mods` message changes it). Julien 2026-10-12: there is no
+		// parent switch and no player switch. A pack the world lists and this build knows is on for every player.
 		let mpListed: readonly string[] | undefined = mp?.welcome.mods;
-		// Julien 2026-10-12: no opt-in. A pack the world lists is on for every player.
-		let mpModsOn: string[] = [...new Set([...extrasModsOn(mpExtras), ...(mpListed ?? [])])];
 		if (mp) {
 			savedHotbar = mpExtras?.hotbar;
 			savedSelected = mpExtras?.selected ?? 0;
@@ -698,9 +695,10 @@ async function main() {
 		};
 		// Cheat codes (spec §5, §7): applyCheat makes the grant path's only markDirty call.
 		inventory.onSearchEnter = (text) => {
-			// A core cheat first; only an unknown code is offered to the packs on (single player: modHost is null in multiplayer).
+			// A core cheat first; only an unknown code is offered to the packs on. Solo: the browser host answers now. Multiplayer: the rules run
+			// on the host, so a text that is one of the packs' codes goes there (`mod-up code`) and the toast comes back from it.
 			const hit = routeCode(text, modHost);
-			if (hit === null) return false;
+			if (hit === null) return mpModLink?.sendCode(text) ?? false;
 			if (hit.kind === 'mod') {
 				toasts.show(hit.message, CHEAT_TOAST_COLOR, 'cheat');
 				return true;
@@ -893,7 +891,7 @@ async function main() {
 				hotbar: [...player.hotbar],
 				selected: player.selected,
 				research: [...player.research],
-				mods: { on: [...mpModsOn] },
+				mods: { on: mpActivePacks(mpListed) }, // written for an older build that still reads the player switch
 			});
 			mpSync = new MpSync(world, lights, (m) => void mp.client.send(m), extrasNow, sessionStorage, (ops) => loop.enqueueRemote(ops), stashTag);
 			world.onLocalWrite = mpSync.record;
@@ -1030,22 +1028,20 @@ async function main() {
 		loop.modHost = modHost;
 		if (soloTreasure) {
 			loop.onTreasure = (ev) => soloTreasure.onEvent(ev);
-			soloTreasure.grant(); // at load: a world with a pack on and no treasure yet gets one (the Mods panel calls grant at switch-on)
+			soloTreasure.grant(); // at load: a world with a pack on and no treasure yet gets one (there is no switch: a shipped pack is on in every solo world)
 		}
 		// Mod system spec §4, §5, §9: the Craft screen shows the recipes, tabs and rows of the packs that are on in THIS world (none in
-		// multiplayer, ruling A2). Run at load and after every switch of the Mods panel. With no pack compiled in (production today) the
+		// multiplayer, ruling A2). Run at load and when the world's list changes. With no pack compiled in (production today) the
 		// inventory is left exactly as it was built.
 		const refreshPacks = () => {
-			// Multiplayer: the packs the world lists AND the player switched on (spec C section 8); never the world list alone.
-			const set = craftView.set(mp ? mpActivePacks(mpListed, { on: mpModsOn }) : modHost?.enabledPacks() ?? []);
+			// Multiplayer: the packs the world lists and this build knows (no player switch).
+			const set = craftView.set(mp ? mpActivePacks(mpListed) : modHost?.enabledPacks() ?? []);
 			inventory.setPacks(blocks, set.recipes, set.tabs, set.isPackOn);
 		};
 		if (ACTIVE_PACKS.length > 0) refreshPacks();
 		// ---- Treasure Siege in multiplayer (spec C section 8, MpModLink) ----
 		// The link exists only while the world lists a pack this build knows (buildMpLink gives null otherwise): no object, no listener, no DOM.
 		let mpModLink: MpModLink | null = null;
-		/** The Esc panel of a multiplayer world (C3b.2): drawn again when the host line or the world's list changes. */
-		let mpPanel: { refresh(): void } | null = null;
 		/** True when a treasure op of ours is in flight (sent or not): it may still make our kingdom (the same rule as a `deny`). */
 		const treasureInFlight = (): boolean => {
 			if (!mpSync) return false;
@@ -1071,8 +1067,6 @@ async function main() {
 				autosave.markDirty();
 			},
 		}) : null;
-		/** Is any listed pack switched on for this player? */
-		const mpSwitchOn = (): boolean => mpActivePacks(mpListed, { on: mpModsOn }).length > 0;
 		/** Away (spec C section 8): the tab is hidden, the Esc menu is open, the play-time timer froze the game, or the connection is lost. */
 		const pushMpAway = (): void => {
 			mpModLink?.setAway(computeAway({ tabHidden: document.visibilityState !== 'visible', escOpen: pauseOpen, playTimeFrozen: loop.frozenByTimer, connected: !loop.mpDisconnected }));
@@ -1094,8 +1088,7 @@ async function main() {
 				},
 				// The idempotent grant (C3b.1): the block comes back only while the player owns no kingdom and has no treasure op in flight.
 				regrantTreasure: () => { mpTreasure?.regrant(); },
-				// The pack left the world's list (a parent switched it off): its merge toasts go, then the one reassuring toast. The link calls this
-				// only for a player whose switch is on. Its recipes, tabs and rows go with the next refreshPacks.
+				// The pack left the world's list (the server stopped listing it): its merge toasts go, then the one reassuring toast. Its recipes, tabs and rows go with the next refreshPacks.
 				onPackOff: () => {
 					for (const p of ACTIVE_PACKS) toasts.clearMod(p.name);
 					toasts.showMod(OFF_TOAST);
@@ -1111,73 +1104,19 @@ async function main() {
 			});
 			if (mpModLink === null) return;
 			document.addEventListener('visibilitychange', pushMpAway); // only a world that lists a pack gets this listener
-			mpModLink.setSwitch(mpSwitchOn());
+			mpModLink.setSwitch(true); // no switches: a listed pack is on for every player; the state tells the host to roster him
 			pushMpAway();
 		};
-		/** A `mods` message: the world's list changed. A pack that left clears at once; one that came is offered (the switch stays OFF until the player turns it on). */
+		/** A `mods` message: the world's list changed. A pack that left clears at once; one that came is offered (it is on at once: no switch). */
 		const onMpMods = (mods: string[]): void => {
 			if (!mp) return;
 			mpListed = mods;
-			mpModsOn = [...new Set([...mpModsOn, ...mods])];
 			packRanges = listedPackRanges(mods, ACTIVE_PACKS);
 			blocks = catalogBlocks(BLOCKS, mp.welcome.catalogMax, packRanges);
 			if (mpModLink !== null) mpModLink.onMods(mods);
 			else ensureMpModLink();
 			refreshPacks();
-			mpPanel?.refresh();
 		};
-		/** The player's own switch (the Esc panel calls it, C3b): kept in the extras, told to the host, and the Craft screen follows. */
-		const setMpPackSwitch = (name: string, on: boolean): void => {
-			if (!mp) return;
-			mpModsOn = on ? [...new Set([...mpModsOn, name])] : mpModsOn.filter((n) => n !== name);
-			autosave.markDirty();
-			mpModLink?.setSwitch(mpSwitchOn());
-			refreshPacks();
-		};
-		if (mp) {
-			// The entry shows only in a world that lists a pack this build knows; its name comes from the pack (modsEntryName). The switch starts OFF.
-			pauseMenu.modsPacks = () => listedKnownPacks(mpListed, ACTIVE_PACKS);
-			pauseMenu.modsPanel = (card) => {
-				mpPanel = buildMpModsPanel(card, {
-					packs: () => listedKnownPacks(mpListed, ACTIVE_PACKS),
-					isOn: (name) => mpSwitchIsOn(mpListed, mpModsOn, name),
-					setOn: setMpPackSwitch,
-					hostLine: () => hostLineFor(mpModLink, loadPin() !== null),
-					paintPicture: (el, blockName) => {
-						const id = BLOCK_BY_NAME[blockName]?.id;
-						paintTile(el, atlas, id === undefined ? null : atlas.tileRect(id, 'nz'), 40);
-					},
-				});
-			};
-		}
-		if (modHost) {
-			// The Mods panel in the Esc menu (spec §9). Switching on records the pack, starts it, grants the treasure once, and rebuilds
-			// the Craft screen; switching off stops it and removes only its recipes, tabs and rows (blocks, counts and the treasure stay).
-			const setPackOn = (name: string, on: boolean) => {
-				// Before the pack starts, so its init can already spawn: the sounds of the packs that will be on, and the mob renderer
-				// when one of them has models (built here, never on the first spawn).
-				const enabled = modHost.enabledPacks();
-				drawing.prepare(on ? [...enabled, name] : enabled.filter((n) => n !== name));
-				switchPack({ setPackEnabled: (n, o) => modHost.setPackEnabled(n, o), grant: soloTreasure ? () => soloTreasure.grant() : null, refresh: refreshPacks }, name, on);
-			};
-			pauseMenu.modsPanel = (card) => buildModsPanel(card, {
-				packs: ACTIVE_PACKS,
-				enabled: () => modsStore.enabled(),
-				setPackOn,
-				treasure: () => ({
-					packOn: soloTreasure !== null && treasurePackOn(modHost.enabledPacks()),
-					treasure: player.treasure,
-					onBar: player.hotbar.includes(TREASURE_ID),
-					inBag: countOf(player.inventory, BLOCKS[TREASURE_ID].name) >= 1,
-					key: inventoryKeyText(opts.keybindings, hasFacingBlocks()),
-				}),
-				gate: () => packGateAllows(apiUrl, (url, init) => fetch(url, init)),
-				paintPicture: (el, blockName) => {
-					const id = BLOCK_BY_NAME[blockName]?.id;
-					paintTile(el, atlas, id === undefined ? null : atlas.tileRect(id, 'nz'), 40);
-				},
-			});
-		}
 		loop.setGraphics(getGraphicsSettings());
 		onGraphicsSettings((g) => loop.setGraphics(g));
 		const applyPlanet = (g: GraphicsSettings) => {
@@ -1192,7 +1131,7 @@ async function main() {
 		gameAudio = audio;
 		audio.begin();
 		// The packs that are on at load: their sounds, and the mob renderer when one declares models (spec B §4).
-		drawing.prepare(mp ? mpActivePacks(mpListed, { on: mpModsOn }) : modHost?.enabledPacks() ?? []);
+		drawing.prepare(mp ? mpActivePacks(mpListed) : modHost?.enabledPacks() ?? []);
 		for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => void audioContext(), { passive: true });
 		/** Multiplayer per-frame work (flush, avatars, minimap, pos); null in solo. */
 		let mpFrame: ((now: number) => void) | null = null;
@@ -1653,7 +1592,7 @@ async function main() {
 						if (kingdoms.isMine(m.kingdom)) {
 							// With the siege on, the siege hint is part of this one toast (C3b.1).
 							ui.toast(
-								kingdomMadeText(m.kingdom.name, { on: mpSwitchOn(), research: player.research, key: inventoryKeyText(opts.keybindings, hasFacingBlocks()) }),
+								kingdomMadeText(m.kingdom.name, { on: mpActivePacks(mpListed).length > 0, research: player.research, key: inventoryKeyText(opts.keybindings, hasFacingBlocks()) }),
 								skinColor(me.skin),
 							);
 							// A welcome built before an old connection's treasure op landed granted one: owning a kingdom means none.
@@ -1670,7 +1609,7 @@ async function main() {
 						break;
 					case 'mod': {
 						// `lo` (the treasure fell) is taken out here: the block is back first, then ONE toast with where it is and the note (C3b.1).
-						// It runs with the player switch off too, and only for a pack the world lists. The link gets the frame without it.
+						// Only for a pack the world lists. The link gets the frame without it.
 						const lost = mpModLink !== null && mpTreasure !== null && mpListed?.includes(m.mod) === true ? takeLostNotes(m, welcome.you) : null;
 						for (const note of lost?.notes ?? []) mpTreasure?.onLost(note);
 						if (lost === null || lost.notes.length === 0 || lost.rest.ev.length > 0) mpModLink?.onFrame(lost?.rest ?? m);
@@ -1681,12 +1620,10 @@ async function main() {
 						break;
 					case 'mod-host':
 						mpModLink?.onHost(m.up);
-						mpPanel?.refresh();
-						break;
+										break;
 					case 'mod-reset':
 						mpModLink?.onReset();
-						mpPanel?.refresh();
-						break;
+										break;
 					case 'deny':
 						onDeny(m);
 						break;
@@ -1875,7 +1812,7 @@ async function main() {
 			(window as unknown as { __mc: unknown }).__mc = {
 				world, player, loop, apiUrl, cam, highlight, mustMine, syncHotbar, keys, audio,
 				renderer, planetUniforms: PLANET_UNIFORMS, renderSpace: RENDER_SPACE,
-				playtime, mp: mpDebug, cracks, modHost, modDrawing: drawing, modLink: { state: () => mpModLink?.debugState() ?? null, setSwitch: (name: string, on: boolean) => setMpPackSwitch(name, on) }, camera: renderer.camera, cloudUniforms: CLOUD_UNIFORMS,
+				playtime, mp: mpDebug, cracks, modHost, modDrawing: drawing, modLink: { state: () => mpModLink?.debugState() ?? null }, camera: renderer.camera, cloudUniforms: CLOUD_UNIFORMS,
 				markDirtyCalls: () => markDirtyCalls,
 				planetProbe: (pts: Array<[number, number, number]>) => planetProbe(renderer, pts),
 				saveNow: async () => { autosave.markDirty(); await autosave.flush(); },

@@ -238,12 +238,13 @@ describe('browser host: ruling A2 and the zero-cost rule', () => {
 	it('activePackNames is [] in multiplayer even with a pack on in the save, and no host is created', () => {
 		const save = { mods: { enabled: ['probe'] } };
 		expect(activePackNames(save, true)).toEqual([]);
-		expect(activePackNames(save, false)).toEqual(['probe']);
+		// No switches (2026-10-12): the shipped packs are on in every solo world, and the save adds the dev pack it names.
+		expect(activePackNames(save, false)).toEqual(['siege', 'probe']);
 		const h = makeLoop();
 		expect(createHostFor(depsFor(h).deps, save, true)).toBeNull();
 		const host = createHostFor(depsFor(h).deps, save, false);
 		expect(host).not.toBeNull();
-		expect(host!.enabledPacks()).toEqual(['probe']);
+		expect(host!.enabledPacks()).toEqual(['siege', 'probe']);
 		host!.dispose();
 	});
 
@@ -265,10 +266,10 @@ describe('browser host: ruling A2 and the zero-cost rule', () => {
 		expect(createHostFor(depsFor(h).deps, { mods: { enabled: ['probe'] } }, false, [])).toBeNull();
 	});
 
-	it('a save that names a pack this build lacks starts nothing and does not throw', () => {
+	it('a save that names a pack this build lacks starts only the shipped packs and does not throw', () => {
 		const h = makeLoop();
 		const host = createHostFor(depsFor(h).deps, { mods: { enabled: ['ghost'] } }, false)!;
-		expect(host.enabledPacks()).toEqual([]);
+		expect(host.enabledPacks()).toEqual(['siege']);
 		expect(() => host.step(1)).not.toThrow();
 	});
 
@@ -276,7 +277,7 @@ describe('browser host: ruling A2 and the zero-cost rule', () => {
 		const h = makeLoop();
 		const live = countListeners(h);
 		const { deps } = depsFor(h);
-		const host = createHostFor(deps, {}, false)!;
+		const host = createHostFor(deps, {}, false, [probe])!; // only the test pack is compiled here, and it is not shipped: nothing is on
 		h.loop.modHost = host;
 		const begin = vi.spyOn(h.loop, 'beginModTick');
 		for (let i = 0; i < 50; i++) h.tick(0.1);

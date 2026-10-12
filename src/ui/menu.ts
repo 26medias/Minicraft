@@ -21,10 +21,6 @@ import { SKINS, skinColor, skinOf, type SkinId } from '../data/skins.data';
 import { nameError, nameTakenText, preselect, sortRows, validName, NAME_ERROR } from './mp-menu-model';
 import { paintPreview } from './skin-preview';
 import logoUrl from '../assets/menu/logo.webp';
-import { ACTIVE_PACKS } from '../mods/registry';
-import { PARENTS_FAILED, PARENTS_LOADING, PARENTS_NO_PIN, PARENTS_RELOAD, PARENTS_SLEEPING } from '../mods/mp-text';
-import { MODS_TEXT } from './mods-panel';
-import type { PackDef } from '../mods/types';
 
 export type { MenuAction } from './menu-model';
 
@@ -1047,8 +1043,6 @@ export class MainMenu {
 			hint.className = 'menu-hint';
 			hint.textContent = 'End schedule unlocks everything. A new schedule is made from Single Player or Multiplayer.';
 			body.appendChild(hint);
-			// A parent can switch a locked world (spec C section 4.3). The PIN was asked once, above: a flip changes the switch in place.
-			this.siegePanels(body);
 		};
 		// Under a plan a PIN always exists (Schedule sets one first); fail open only if it was lost.
 		if (unlocked || loadPin() === null) open();
@@ -1147,111 +1141,5 @@ export class MainMenu {
 			remove.classList.add('danger');
 		}
 		const pinMsg = message(pinPanel, 'pin-msg2');
-
-		// 3. The Treasure Siege world switch.
-		this.siegePanels(body);
-	}
-
-	// --- Parents: the world switch of a multiplayer pack (siege spec C section 4.3) -----------------------------------
-
-	/** One panel per pack that runs in multiplayer; none when the build has no such pack (a no-pack build has an unchanged Parents screen). */
-	private siegePanels(body: HTMLElement): void {
-		for (const pack of ACTIVE_PACKS) if (pack.multiplayer === true) this.siegePanel(body, pack);
-	}
-
-	/**
-	 * The panel "Treasure Siege": a loading line while `GET /worlds` runs, then one switch per world (the row's `mods`). A press sends
-	 * `PUT /worlds/{uuid}/mods` and shows the state from the answer; a failed PUT puts the switch back and says so. A server that does
-	 * not answer shows the sleeping line and no list. A site with no multiplayer address has no panel at all (found by playtest 1: a
-	 * "sleeping" line there would be a false alarm). It sits inside the PIN gate of its screen, so a press never asks for the PIN again.
-	 */
-	private siegePanel(body: HTMLElement, pack: PackDef): void {
-		if (this.mp === null) return;
-		const id = (part: string): string => `parents-${pack.name}-${part}`;
-		const panel = document.createElement('section');
-		panel.className = 'parents-panel';
-		panel.id = id('panel');
-		const head = document.createElement('div');
-		head.className = 'parents-panel-head';
-		const h = document.createElement('h2');
-		h.textContent = pack.label;
-		head.appendChild(h);
-		panel.appendChild(head);
-		const blurb = document.createElement('div');
-		blurb.className = 'menu-hint';
-		blurb.textContent = pack.blurb;
-		panel.appendChild(blurb);
-		const status = document.createElement('div');
-		status.className = 'menu-hint';
-		status.id = id('status');
-		status.textContent = PARENTS_LOADING;
-		panel.appendChild(status);
-		body.appendChild(panel);
-
-		const api = this.mp;
-		const sleeping = (): void => {
-			status.id = id('sleeping');
-			status.textContent = PARENTS_SLEEPING;
-		};
-		// A screen drawn again replaces `body`, so an old answer can only paint into a panel that is no longer on the page.
-		void api.listWorlds().then((rows) => {
-			status.remove();
-			const list = document.createElement('div');
-			list.id = id('worlds');
-			panel.appendChild(list);
-			const msg = document.createElement('div');
-			msg.className = 'menu-msg';
-			msg.id = id('msg');
-			msg.setAttribute('role', 'status');
-			for (const row of rows) this.siegeRow(list, msg, api, pack, row, id);
-			panel.append(msg);
-			const reload = document.createElement('div');
-			reload.className = 'menu-hint';
-			reload.id = id('reload');
-			reload.textContent = PARENTS_RELOAD;
-			panel.appendChild(reload);
-			// Anyone can open this screen when no PIN is set: say so.
-			if (loadPin() === null) {
-				const nopin = document.createElement('div');
-				nopin.className = 'menu-hint';
-				nopin.id = id('nopin');
-				nopin.textContent = PARENTS_NO_PIN;
-				panel.appendChild(nopin);
-			}
-		}, sleeping);
-	}
-
-	/** One world and its switch. The switch flips at once, is held while the PUT runs, and takes the state of the answer (or goes back). */
-	private siegeRow(list: HTMLElement, msg: HTMLElement, api: MpApi, pack: PackDef, row: MpWorldRow, id: (part: string) => string): void {
-		const line = document.createElement('div');
-		line.className = 'parents-world';
-		const name = document.createElement('span');
-		name.className = 'parents-world-name';
-		name.textContent = row.name;
-		line.appendChild(name);
-		let mods = row.mods ?? [];
-		const show = (btn: HTMLButtonElement, on: boolean): void => {
-			btn.dataset.state = on ? 'on' : 'off';
-			btn.textContent = on ? MODS_TEXT.on : MODS_TEXT.off;
-		};
-		const btn = this.button(line, '', id(`switch-${row.uuid}`), () => {
-			if (btn.disabled) return;
-			const was = mods.includes(pack.name);
-			const next = was ? mods.filter((n) => n !== pack.name) : [...mods, pack.name];
-			btn.disabled = true;
-			msg.textContent = '';
-			msg.className = 'menu-msg';
-			show(btn, !was);
-			api.setWorldMods(row.uuid, next).then((out) => {
-				mods = Array.isArray(out.mods) ? out.mods : next;
-				show(btn, mods.includes(pack.name));
-			}, () => {
-				show(btn, was);
-				msg.textContent = PARENTS_FAILED;
-				msg.className = 'menu-msg bad';
-			}).finally(() => { btn.disabled = false; });
-		}, 'mods-switch');
-		show(btn, mods.includes(pack.name));
-		list.appendChild(line);
 	}
 }

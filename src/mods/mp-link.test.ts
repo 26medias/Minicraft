@@ -404,6 +404,45 @@ describe('MpModLink', () => {
 		expect(off.sent).toHaveLength(m);
 	});
 
+	it('sendCode sends mod-up code for a code of the pack and takes the text; any other text is not sent and not taken', () => {
+		// Red on: sendCode sending every text (an ordinary search would be swallowed), or never sending (the host never hears the code).
+		const r = linkRig({ on: true });
+		r.advance(2000);
+		expect(r.link.sendCode('Small wave')).toBe(true);
+		expect(r.sent.at(-1)).toEqual({ t: 'mod-up', mod: 'siege', kind: 'code', data: { text: 'Small wave' } });
+		const n = r.sent.length;
+		expect(r.link.sendCode('  BIG-wave!! ')).toBe(true);               // the fold: case, spaces and punctuation do not matter
+		expect(r.sent).toHaveLength(n + 1);
+		expect(r.link.sendCode('stone')).toBe(false);
+		expect(r.link.sendCode('')).toBe(false);
+		expect(r.link.sendCode('wave')).toBe(false);
+		expect(r.sent).toHaveLength(n + 1);
+		expect(r.toasts).toEqual([]);
+	});
+
+	it('sendCode cuts the text at 40 characters', () => {
+		const r = linkRig({ on: true });
+		r.link.sendCode(`Wave now${' '.repeat(100)}`);
+		expect((r.sent.at(-1) as { data: { text: string } }).data.text.length).toBe(40);
+	});
+
+	it('sendCode with the host down says "The siege is sleeping." and sends nothing', () => {
+		// Red on: the code being sent to a server that drops it (the child would see nothing happen).
+		const r = linkRig({ on: true, hosts: [] });
+		const n = r.sent.length;
+		expect(r.link.sendCode('Wave now')).toBe(true);
+		expect(r.sent).toHaveLength(n);
+		expect(r.toasts).toEqual([{ text: SLEEPING_TOAST }]);
+	});
+
+	it('sendCode does nothing for a world that lists no pack of this build, and after dispose', () => {
+		const r = linkRig({ on: true, mods: [] });
+		expect(r.link.sendCode('Small wave')).toBe(false);
+		const d = linkRig({ on: true });
+		d.link.dispose();
+		expect(d.link.sendCode('Small wave')).toBe(false);
+	});
+
 	it('a block craft of a pack recipe leaves the craft mark; a research craft, a recipe of no pack, or a switch that is off leaves none', () => {
 		const r = linkRig({ on: true });
 		r.advance(2000);

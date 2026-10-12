@@ -68,6 +68,8 @@ const WAVE_CODES: Readonly<Record<string, { size: (d: DirectorTuning) => number 
 	bigwave: { size: (d) => d.codeBig, word: 'big' },
 	wavenow: { size: () => undefined, word: 'new' },
 };
+/** The folded keys of the test codes: `PackDef.codes` of the siege (the browser sends a multiplayer code only when it is one of these). */
+export const WAVE_CODE_KEYS: readonly string[] = Object.keys(WAVE_CODES);
 export const GATE_COLOR = '#a050f0', TREASURE_COLOR = '#ffd24a';
 
 const STATES: readonly DirectorState[] = ['off', 'armed', 'idle', 'warn', 'active', 'won', 'lost'];

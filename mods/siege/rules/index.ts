@@ -109,7 +109,7 @@ export function siegeRules(): ModRules {
 				onCraft(e) {
 					sieges.get(e.playerId)?.siege.onCraft(e);
 				},
-				// The test codes for parents ("Small wave", "Medium wave", "Big wave", "Wave now"). Single player only: the multiplayer host never calls onCode.
+				// The test codes for parents ("Small wave", "Medium wave", "Big wave", "Wave now"). Solo: the browser host calls it. Multiplayer: the host runner calls it for the roster player who typed the code (mod-up kind code).
 				onCode(e) {
 					return sieges.get(e.playerId)?.siege.code(e.key);
 				},

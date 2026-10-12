@@ -212,38 +212,27 @@ describe('Inventory: cards (spec §5)', () => {
 	});
 });
 
-// Spec C section 8: in multiplayer the Craft screen and the Blocks tab follow the PLAYER's switch (`mpActivePacks`), not the world's list.
-describe('Inventory.setPacks follows the player switch in multiplayer', () => {
-	const packsFor = (switchedOn: string[]) => {
-		const on = new Set(mpActivePacks(['probe'], { on: switchedOn }));
+// Spec C section 8, changed 2026-10-12: in multiplayer the Craft screen and the Blocks tab follow the world's list (`mpActivePacks`). There is no player switch.
+describe('Inventory.setPacks follows the world list in multiplayer', () => {
+	const packsFor = (listed: string[]) => {
+		const on = new Set(mpActivePacks(listed));
 		return { tabs: worldCraftTabs(ACTIVE_PACKS.filter((p) => on.has(p.name))), isPackOn: (p: string) => on.has(p) };
 	};
 
-	it('the world lists the pack and the switch is off: no tile, no tab, no card of the pack', () => {
+	it('the world lists no pack: no tile, no tab, no card of the pack', () => {
 		const h = build();
-		const off = packsFor([]);
-		h.inv.setPacks(BLOCKS, RECIPES, off.tabs, off.isPackOn);
+		const none = packsFor([]);
+		h.inv.setPacks(BLOCKS, RECIPES, none.tabs, none.isPackOn);
 		expect(h.tiles().filter((n) => n!.startsWith('probe_'))).toEqual([]);
 		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys']);
 	});
 
-	it('the switch on brings the tiles and the tabs back', () => {
+	it('the world lists the pack: the tiles and the tabs show with no other step', () => {
+		// Red on: mpActivePacks asking for a player switch again (the list alone would then show nothing).
 		const h = build();
-		const off = packsFor([]);
-		h.inv.setPacks(BLOCKS, RECIPES, off.tabs, off.isPackOn);
 		const on = packsFor(['probe']);
 		h.inv.setPacks(BLOCKS, ALL, on.tabs, on.isPackOn);
 		expect(h.tiles()).toContain('probe_shooter');
 		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'probe:research', 'probe:defence']);
-	});
-
-	it('the packs of the world list alone (the switch ignored) would show the tiles: that is what the player switch prevents', () => {
-		const h = build();
-		const listedOnly = new Set(['probe']);
-		h.inv.setPacks(BLOCKS, ALL, worldCraftTabs(ACTIVE_PACKS.filter((p) => listedOnly.has(p.name))), (p) => listedOnly.has(p));
-		expect(h.tiles()).toContain('probe_shooter');
-		const off = packsFor([]);
-		h.inv.setPacks(BLOCKS, RECIPES, off.tabs, off.isPackOn);
-		expect(h.tiles()).not.toContain('probe_shooter');
 	});
 });

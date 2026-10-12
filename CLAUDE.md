@@ -16,9 +16,8 @@ Minicraft is a **deliberately minimal** Minecraft-style voxel sandbox for a 7-ye
 - Mod loading by players, custom resource packs
 - Achievements, quests
 
-**Mobs exist only as the optional, default-off Treasure Siege mod.** Treasure Siege exists in solo (specs A and B, released from the local tag `siege-ab-21bdf8f`) and in private
-multiplayer worlds (spec C: built on branch `mobs`, **not released**; only Julien merges and deploys it). It ships in the bundle and is off in every world until
-the child switches it on (Esc menu, "Treasure Siege"; in multiplayer a parent also turns the world on in Parents). Overview and release steps: `docs/siege.md`; the mod system: `docs/mods.md`. Mobs never hurt players; players cannot hit them; only defence blocks do.
+**Mobs exist only as the Treasure Siege mod.** Treasure Siege exists in solo (specs A and B, released from the local tag `siege-ab-21bdf8f`) and in private
+multiplayer worlds (spec C: built on branch `mobs`, **not released**; only Julien merges and deploys it). It ships in the bundle and is on for every player in every world: there is no switch, no Esc entry and no Parents panel (Julien, 2026-10-12; the shipped list `src/mods/shipped.ts` is the one place to enable, disable or upgrade a mod). Overview and release steps: `docs/siege.md`; the mod system: `docs/mods.md`. Mobs never hurt players; players cannot hit them; only defence blocks do.
 Mods are folders in the repo (`mods/`), built into the site. The siege's research tree is the one progression system. Do not add other mobs, combat or progression outside the Treasure Siege pack.
 
 **Multiplayer exists as a private two-family feature** (Noah and a friend in the same world, on a server Julien starts by hand). It is not a platform: keep it that small. See `docs/multiplayer.md` (design and UX) and `docs/protocol.md` (the wire protocol).

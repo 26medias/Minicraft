@@ -131,7 +131,7 @@ Three more optional fields (mod system spec §6; the mod system is described in
 | `treasure` | `player` | the solo treasure block: `undefined` = never granted, `null` = granted but not placed, `{x,y,z}` = where it stands |
 
 **The omit rule.** A field is sent once the world has *ever* had a value, and is
-omitted only when it is `undefined`. So `mods` is written from the first switch-on
+omitted only when it is `undefined`. So `mods` is written from the first write of a pack to its storage (the siege saves only at state changes, so an idle world has none)
 (as `{ enabled: [], storage: {...} }` after the last pack goes off), `treasure: null`
 after the first grant, and `research` from the first research. Omission therefore
 means "never set". Every layer follows it, because the API guard and
@@ -315,10 +315,10 @@ refused with **400** (strict schema). The existing `AutoSave` retries the whole 
 for ever on any 4xx (`cloud: 'failed'` sets the world dirty again with back-off up
 to 8 s); that behaviour is old and accepted, and this is why the API is deployed
 before the site. `player.research` and `player.treasure` get a 200 and are silently
-stripped, and `mods` on v2 is stripped. The site therefore reads `/health` before it
-lets a pack be switched **on** (ruling A14): an answer without `modsField` greys the
-switch ("Not ready yet"); a network failure allows it (offline play is local);
-switching off is never gated.
+stripped, and `mods` on v2 is stripped. The site used to read `/health` before it
+let a pack be switched **on** (ruling A14: an answer without `modsField` greyed the
+switch, "Not ready yet"). The Mods panel is gone (no switches, 2026-10-12), so nothing checks it now:
+the release order (API first, `modsField 1` verified) is the only protection.
 
 ## Size
 
@@ -354,8 +354,8 @@ deployed by hand, separately.
 `./deploy.sh`, then `./deploy.sh --verify`, which must print
 `ok: …/health -> modsField 1`. Then the site, by hand (steps 2 to 4 below). A new
 bundle against the old API gets 400 on every v3 save that carries `mods`, and the
-client retries it for ever (see above). The pack switch is gated on `modsField`
-for exactly this reason, but a world that already has `mods` in local storage is
+client retries it for ever (see above). The old pack switch was gated on `modsField`
+for exactly this reason (the gate is gone), and a world that already has `mods` in local storage is
 not protected by that gate.
 
 **Order for a release that adds save fields (crafting):**

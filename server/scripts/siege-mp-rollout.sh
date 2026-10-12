@@ -103,7 +103,7 @@ else
 	[ "$(cat "$MP/mod-token")" = "$(sed -n 's/^MC_MOD_TOKEN=//p' "$MP/env")" ] || die "the token files differ"
 fi
 ok "tokens match"
-step "6 restart the server by its exact name (MC_MIN_CLIENT stays 3)"
+step "6 restart the server by its exact name (MC_MIN_CLIENT=4 is set by hand in ~/minicraft-mp/env before this step: server/README.md; the script never touches it)"
 run systemctl --user restart minicraft-server
 if [ "$DRY" != 1 ]; then
 	deadline=$((SECONDS + ${ROLLOUT_HEALTH_WAIT:-30})); up=0

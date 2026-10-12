@@ -69,7 +69,7 @@ skins, the minimap, server internals, the running setup) see
 | `tag-set` | `rid, id?, type, key?, box, visible?, label?, data?, expectRev?` | create or replace a geotag (§10): bot clients that sent `hello.tags: true` only. An opted-in client that is not a bot gets `tag-ack` `denied`; a client that did not send `hello.tags: true` gets no answer at all. `rid` (> 0) is echoed in the `tag-ack` (a missing or non-positive `rid` is answered with `rid: 0`); without `id` a `key` the sender already has replaces that tag; a replace is total; `expectRev` fails with `stale` unless it equals the stored `rev`. An opted-in bot's request is always answered with a `tag-ack`, even when the body is malformed |
 | `tag-rm` | `rid, id` | remove the sender's own geotag (§10); answered with a `tag-ack`. A missing or non-positive `id` is `bad-msg` (the ack still echoes a positive `rid`); an id already gone is `no-such-tag` |
 | `vstate` | `on, ready, by?` | the sender's voice state: `ready` = voice is turned on in their game menu (they hear the others and take part in the mesh), `on` = they stream their microphone (the V key); `on` implies `ready` (the server enforces it); ignored from a bot |
-| `mod-up` | `mod, kind, data, by?` | a browser's report to the mod host (§12): `kind` is `state` (`{on, away, research[], fresh}`) or `craft` (`{recipe, kind}`). The server relays it to the host with `by` set; with no host connected it drops it, so a block craft also leaves its recipe id in `research` (the *craft mark*, `docs/siege.md`) and the host learns it from the next `state`. At most `MaxModUpBytes` (1 KiB); dropped, not closed, over the rate. Sent only for a mod the world switch enables |
+| `mod-up` | `mod, kind, data, by?` | a browser's report to the mod host (§12): `kind` is `state` (`{on, away, research[], fresh}`), `craft` (`{recipe, kind}`) or `code` (`{text}`: a test code typed in the I screen, 1 to 40 characters; the host folds it and asks the pack, then answers with a `to` toast event for that player only; added 2026-10-12, additive, `CLIENT_VERSION` stays 4; an older server or host drops it). The server relays it to the host with `by` set; with no host connected it drops it, so a block craft also leaves its recipe id in `research` (the *craft mark*, `docs/siege.md`) and the host learns it from the next `state`. At most `MaxModUpBytes` (1 KiB); dropped, not closed, over the rate. Sent only for a mod the world lists (every known multiplayer mod, see §12). The browser sends `on: true` once; there is no player switch |
 | `mod-set` | `mod, scope, key, value, rid` | the mod host only: a write to the mod storage (§12). `scope` `""` is the world scope. Answered with a `mod-ack` |
 | `mod-lose` | `rid, owner, cells, note?` | the mod host only: end the kingdom of `owner` because its treasure fell (§12). At most `MaxModLoseCells` (4,096) cells and 120 characters of `note`; one per owner per 5 s. Answered with a `mod-ack` |
 | `mod` | `mod, n, to?, ev` | the mod host only: the events of one tick (§12). At most `MaxModFrameBytes` (64 KiB). The host sends at most `MaxModEvents` (512) events in a frame: the encoder in `mod-wire.ts` groups by that number and the client decoder cuts at it. The server does not count events (it reads only the envelope), so the byte limit is the one it enforces. `to` is one player; absent is everyone |
@@ -97,8 +97,8 @@ skins, the minimap, server internals, the running setup) see
 | `ping` |  | every 2 s while fewer than 2 players are online |
 | `error` | `code, message, min?` | followed by a close with the same code; `min` (the server's minimum client build) is present only on the "outdated" refusal (§5, §6) |
 | `mod` | `mod, n, to?, ev` | the events of one host tick, relayed unread by the server (§12). `to` is one player; absent is everyone. A tick with no events sends nothing |
-| `mods` | `mods` | the mods the world switch enables now (§12); sent when the switch changes |
-| `mod-host` | `mod, up` | the host of `mod` came up or went down (§12). The server also sends `up: true` when a parent switches a mod on and its host is already seen |
+| `mods` | `mods` | the mods the world lists now (§12). No switch changes it any more: the server lists every known multiplayer mod in every world, so this frame is sent only by an old path or a test |
+| `mod-host` | `mod, up` | the host of `mod` came up or went down (§12). The server also sends `up: true` to a player who joins when the host is already seen (`welcome.hosts`) |
 | `mod-reset` | `mod` | drop everything drawn for `mod`: the host went away, restarted, or sent an over-size frame (§12) |
 | `mod-store` | `mod, scope, data` | to the host: the stored data of one scope (§12) |
 | `mod-ack` | `rid, ok, err?` | the reply to every `mod-set` and `mod-lose`: `ok`, or `ok: false` with `err` one of `no-owner`, `no-kingdom`, `outside`, `no-treasure`, `bedrock`, `too-many`, `rate`, `scope-full`, `too-big`, `bad-scope` (§12). A rejection never closes the connection |
@@ -175,7 +175,7 @@ An **op** (in `edit`/`edit-out`, and each row of the snapshot) is `[x, y, z, id,
 | 4007 | `badToken` | wrong token | back to the world list |
 | 4008 | `badName` | the name failed the name rule | back to the name screen |
 | 4009 | `nameTaken` | the name is online from a **different** bid | name screen: "Someone called Noah is already playing. Pick another name." |
-| 4010 | `modOff` | the world's switch for that mod went off, or the mod is not in the world: sent to a **mod host**, never to a player (§12) | the host leaves the world and goes back to polling `GET /mod/worlds` |
+| 4010 | `modOff` | the mod is not a known pack, no human is online, or the world is not loaded: sent to a **mod host**, never to a player (§12) | the host leaves the world and goes back to polling `GET /mod/worlds` |
 
 A close with a code that does not reconnect (4001, 4004–4010) clears the client's autojoin flag
 **before** it shows anything or reloads, so a fatal close can never loop — except the outdated
@@ -195,7 +195,7 @@ world.
   runbook in `server/README.md` for forcing an update. `CLIENT_VERSION` 2 (planet worlds): see
   `server/README.md`, *Planet worlds rollout*. `CLIENT_VERSION` 3 (kingdoms): a client that does not
   know `deny` would drift, so the kingdoms rollout raises `MC_MIN_CLIENT` to 3. `CLIENT_VERSION` 4 (mods, §12): `MC_MIN_CLIENT`
-  stays 3. A world whose mod switch is on refuses a client below version 4 (the per-world gate `MinClientWithMods`), and a world with the switch off is unchanged.
+  stays 3 in the code, **but the rollout sets `MC_MIN_CLIENT=4`**: the per-world gate `MinClientWithMods` is gone with the world switch (2026-10-12), because every world lists the siege. `MinClientWithMods` stays a constant for the hub (a mod host with `Ver` below 4 is still refused).
 - **All wire changes are additive**: a new field is optional (or has a safe default when omitted,
   like `ver: 0`) so that `proto` never has to bump for it. `ver`, `bot` and `min` were all added
   this way.
@@ -227,11 +227,10 @@ compare. CORS follows the same allowed-origins list as the WebSocket (§1).
 |---|---|
 | `GET /health` | `ok`, no token |
 | `GET /ws?token=…` | the WebSocket, one per player |
-| `GET /worlds` | `[{uuid, name, mustMine, createdAt, online[{name, skin}], mods}]`, busiest first, then newest. `mods` lists the mods the world switch enables (an array, empty when none; an older server omits it). **Bots are excluded from `online`** — a companion bot never shows in the "who's playing" list |
+| `GET /worlds` | `[{uuid, name, mustMine, createdAt, online[{name, skin}], mods}]`, busiest first, then newest. `mods` lists the mods the world runs: every known multiplayer pack (an array, empty only on a server that knows none; an older server omits it). **Bots are excluded from `online`** — a companion bot never shows in the "who's playing" list |
 | `POST /worlds {name, seed, mustMine, gen}` | the new world, in the same shape as one row of `GET /worlds` (this request body is not in `fields.json`: it's plain HTTP, checked by hand against `server/internal/net/http.go`'s `createReq`). `name` is trimmed and must be 1–40 characters; `gen` must be one `supportedGen` (the game sends `NEWEST_GEN_VERSION`, 4) |
 | `DELETE /worlds/{uuid}` | 204, or 409 while a **human** is online in it; offered only from Parents |
 | `GET /mod/worlds?mod=` | the mod host only (the mod token, §12): the worlds where `mod` is enabled, with their humans online. A poll counts as "host seen" for 15 s |
-| `PUT /worlds/{uuid}/mods` | the Parents switch for a world (§12): the body lists the mods the world enables. Needs the player token |
 | `GET /ice` | `{iceServers: [{urls, username?, credential?}]}` for [voice](voice.md): STUN only, plus Cloudflare Realtime TURN credentials (valid ≥ 12 h) when the server has `MC_TURN_KEY_ID` / `MC_TURN_KEY_TOKEN` |
 | — | a world with only bots online is not refused: its bots are kicked first with 4006 `unknownWorld`, then the world is stopped. The kick is submitted to the same per-world command inbox as the stop, and that inbox is FIFO, so the kick has already run — the bot/human counts already updated — by the time the stop runs |
 
@@ -314,12 +313,12 @@ draw. The design is `docs/superpowers/specs/2026-10-10-siege-multiplayer-design.
 **Mod roles.** The server has a second secret, `MC_MOD_TOKEN`. A hello with that token and `hello.mod` set joins as the
 mod host of that mod: it is not a player (it is not in `players`, `join`, `left` or `GET /worlds`), it may send `mod`,
 `mod-set` and `mod-lose`, and it receives `mod-up`, `mod-store` and the roster frames. A mod host that joins a world where the mod is
-off is closed with 4007 for a wrong token, 1008 for a bad hello, or 4010 `modOff` when the switch is off. A player never
+off is closed with 4007 for a wrong token, 1008 for a bad hello, or 4010 `modOff` when the mod is unknown, no human is online or the world is not loaded. A player never
 receives 4010.
 
-**Two switches.** The world switch (Parents panel, `PUT /worlds/{uuid}/mods`) lists the enabled mods in `welcome.mods` and
-in each `GET /worlds` row. The player switch is each player's own (`extras.mods.on`). A player with the switch off sees
-nothing of the mod.
+**No switches (2026-10-12).** The server lists every known multiplayer pack (`proto.KnownModNames()`, from `ModPacks`) in `welcome.mods` and in each
+`GET /worlds` row, for every world. `PUT /worlds/{uuid}/mods` is removed (it answers 404 or 405). The `world_mods` table stays in the schema and is not read.
+There is no player switch: a browser that knows a listed pack plays it, and sends `mod-up state` with `on: true`. `extras.mods.on` is still written (the listed packs) so an older build reads it.
 
 **Pack ids.** A pack that runs in a mod host has `multiplayer: true` in its `PackDef`; `scripts/gen-server-catalog.ts` writes its id
 range to `server/internal/proto/mods_gen.go` (`ModPacks`) and the bedrock id to `catalog_gen.go` (`BedrockID`), and `--check` fails
@@ -363,12 +362,11 @@ events and at most 4,096 cells, and never throws. A `mm` event is at most 40 byt
 
 Nothing in this section is done by the branch. Julien runs every step. The full runbook is in `server/README.md`, "Treasure Siege in multiplayer: rollout and the host".
 
-- **Version.** `CLIENT_VERSION` is 4. `MC_MIN_CLIENT` stays 3. The per-world gate is `MinClientWithMods` (4): a world whose mod switch is on refuses a client below version 4 with the "outdated" error and 4004.
-  When a switch turns on, the server kicks the online clients below version 4 in the same way (their pages reload once).
+- **Version.** `CLIENT_VERSION` is 4. Set `MC_MIN_CLIENT=4` at the rollout (the "outdated" error and 4004; the page reloads once). The per-world gate `MinClientWithMods` and the kick when a switch turns on are gone, because no switch exists.
 - **Secrets.** `MC_MOD_TOKEN` is an environment variable of the server, never a flag. It must differ from `MC_TOKEN`: the server refuses to start when they are equal. With `MC_MOD_TOKEN` unset the `mod` role is off: no token matches it, and `GET /mod/worlds` answers 401.
 - **Order.** Back up the database. Back up the binary (the first copy is `mcserver.bak-premods` and is never overwritten). Build the server. Make the mod token. Restart `minicraft-server` by its exact name.
   Build `modhost.mjs`. Install and restart the unit `mcmod-siege`. Check that a heartbeat line appears and that `GET /mod/worlds?mod=siege` with the mod token answers 200.
   One script does these steps: `server/scripts/siege-mp-rollout.sh` (it needs `--live` on the real machine).
-- **Database.** Two new tables, `world_mods` and `mod_store`, both `CREATE TABLE IF NOT EXISTS`. There is no `ALTER` and no migration. An older binary opens the new database and ignores the tables.
-- **Rollback.** Switch the world off in Parents. Stop `mcmod-siege`. Put `mcserver.bak-premods` back with `--rollback`. Put the previous `index.html` back and purge `/minicraft/`, in that order.
+- **Database.** Two new tables, `world_mods` (not read since 2026-10-12) and `mod_store`, both `CREATE TABLE IF NOT EXISTS`. There is no `ALTER` and no migration. An older binary opens the new database and ignores the tables.
+- **Rollback.** Stop `mcmod-siege` (there is no switch to turn off). Put `mcserver.bak-premods` back with `--rollback`. Put the previous `index.html` back and purge `/minicraft/`, in that order.
   After the rollback, pack blocks are invisible, walk-through cells to the older server and client. Research of a client below version 4 is lost. Julien accepted this loss.

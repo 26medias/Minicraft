@@ -934,11 +934,11 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.out.lines.get('probe') ?? null).toBeNull(); // 4 + success + 4: never 5 in a row
 			frames(rig, 1);
 			expect(calls).toBe(10);
-			expect(rig.out.lines.get('probe')).toBe('Probe stopped. Switch it off and on.');
+			expect(rig.out.lines.get('probe')).toBe('Probe stopped. Start the world again.');
 			frames(rig, 5);
 			expect(calls).toBe(10); // disabled
 			rig.api().hud.line(0, 'overwrite?');
-			expect(rig.out.lines.get('probe')).toBe('Probe stopped. Switch it off and on.'); // the stopped line is not overwritten
+			expect(rig.out.lines.get('probe')).toBe('Probe stopped. Start the world again.'); // the stopped line is not overwritten
 		});
 
 		it('switching the pack off and on again gives the hook a fresh start', () => {
@@ -971,7 +971,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect([edits.length, crafts.length]).toEqual([1, 1]); // all hooks live while none is disabled
 			frames(rig, 4);
 			expect(ticks).toBe(5);
-			expect(rig.out.lines.get('probe')).toBe('Probe stopped. Switch it off and on.');
+			expect(rig.out.lines.get('probe')).toBe('Probe stopped. Start the world again.');
 			const heard = [edits.length, tracked.length];
 			rig.edit(FAR.x + 1, 22, FAR.z, SHOOTER, 'place'); // a block edit AND a tracked add, after the stop
 			rig.host.notifyCraft(0, 'after', 'block');
@@ -1220,7 +1220,7 @@ export function runApiSuite(label: string, makeRig: (opts?: RigOpts) => SuiteRig
 			expect(rig.log).toEqual([
 				'rules.onLeave', 'rules.dispose',
 				'mobs.clear:probe', 'markers.remove:probe:gate', 'cracks.clear:mod:probe:',
-				'hud.clearRows:probe', 'hud.setBar:probe:null', 'hud.setLine:probe:Probe stopped. Switch it off and on.',
+				'hud.clearRows:probe', 'hud.setBar:probe:null', 'hud.setLine:probe:Probe stopped. Start the world again.',
 			]);
 			nothingLeft(rig);
 			expect(rig.api().storage.get('flushed')).toBe(true);

@@ -99,7 +99,7 @@ describe('init and teardown', () => {
 		const good = spy('good', []);
 		const fake = createFakeHost({ packs: [bad, good.pack], active: ['bad', 'good'] });
 		fake.step(0.1);
-		expect(fake.out.lines.get('bad')).toBe('Bad stopped. Switch it off and on.');
+		expect(fake.out.lines.get('bad')).toBe('Bad stopped. Start the world again.');
 		expect(good.seen.ticks).toBe(1);
 		expect(err).toHaveBeenCalledTimes(1);
 		expect(String(err.mock.calls[0][0])).toContain('bad');

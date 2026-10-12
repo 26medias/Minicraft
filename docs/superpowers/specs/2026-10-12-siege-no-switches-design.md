@@ -16,7 +16,7 @@ This file changes spec B (`2026-10-10-siege-mod-design.md`) and spec C (`2026-10
 - Multiplayer: the server lists every known multiplayer pack (`proto.ModPacks`) as enabled in every world. `welcome.mods` and `GET /worlds` show it.
 - The browser treats a listed pack that its build knows as on. It sends `mod-up state` with `on: true` once, as before. The host rules are unchanged.
 - The Treasure Block: in solo the load-time grant already gives it once (`soloTreasure.grant`). In multiplayer the kingdom grant at join already gives it. No change.
-- `CLIENT_VERSION` stays 4 and `MC_MIN_CLIENT` stays 3. The change is additive. Every world now refuses a client below 4 (it lists a mod), which is the old rule for a world with the switch on.
+- `CLIENT_VERSION` stays 4. The change is additive (an older server or host drops the new `code` kind). The per-world version gate (`MinClientWithMods` in `Registry.Join`) is removed: with no switch every world would refuse a client below 4, and every old test hello would need a version. The rollout sets `MC_MIN_CLIENT=4` by hand instead (one rule, one place).
 
 ## REMOVE / KEEP-UNUSED / CHANGE
 
@@ -24,11 +24,14 @@ This file changes spec B (`2026-10-10-siege-mod-design.md`) and spec C (`2026-10
 |---|---|
 | Esc entry "Treasure Siege" / "Mods", `buildModsPanel`, `buildMpModsPanel`, `PauseMenu.modsPanel/modsPacks/showMods`, view `mods` | REMOVE |
 | Parents panel `#parents-siege-panel`, `siegePanels/siegePanel/siegeRow`, `MpApi.setWorldMods`, strings `PARENTS_*`, `OFF_TOAST` use | REMOVE |
-| Server route `PUT /worlds/{uuid}/mods`, `Registry.SetMods`, `World.SetMods` / `cmdSetMods`, `cleanModNames` | REMOVE |
+| Server route `PUT /worlds/{uuid}/mods`, `Registry.SetMods`, `cleanModNames`, the per-world version gate in `Registry.Join` | REMOVE |
+| `hub.World.SetMods` / `cmdSetMods` (used by hub tests only) | KEEP-UNUSED |
 | Server table `world_mods`, `Store.SetWorldMods/WorldMods/AllWorldMods` | KEEP-UNUSED (the table stays readable; the code no longer reads the rows for the list) |
 | Player switch: `mpModsOn`, `setMpPackSwitch`, `mpSwitchIsOn`, `extras.mods.on` input | REMOVE as input. `extras.mods.on` is still written (the listed packs) so an older build still plays. |
 | `mod-up state` field `on` | KEEP (always true from this client). The host still joins a player to the roster on `on: true`. |
 | `mod-set`, `mods` message, `MpModLink.onMods/onPackOff/setSwitch`, `ModsStore.setEnabled`, `HostCore.setPackEnabled` | KEEP-UNUSED (internal machinery) |
+| `src/ui/mods-panel.ts` (panels, `packGateAllows`, `switchPack`); `createCraftView` moves to `src/ui/craft-view.ts` | REMOVE / MOVE |
+| HUD crash line "<label> stopped. Switch it off and on." | CHANGE to "<label> stopped. Start the world again." (no switch to use) |
 | `mpActivePacks(listed, extras)` | CHANGE: `mpActivePacks(listed)`; the extras argument is gone |
 | `activePackNames(save, mp)` | CHANGE: solo returns the shipped pack names plus `save.mods.enabled` |
 | `Registry.Join` / `World.Mods()` | CHANGE: the list is the known packs (not the stored rows) |

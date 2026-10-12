@@ -1,12 +1,12 @@
 # Packs
 
 A pack is a folder `mods/<folder>/` that adds blocks, code-drawn tiles, recipes, research, craft tabs and rules code to
-the game. The engine merges every compiled pack into `BLOCKS`, switches each pack on or off per world, and runs its
-rules at a fixed step. The design is in `docs/superpowers/specs/2026-10-09-mod-system-design.md` (section 3 is the pack
+the game. The engine merges every compiled pack into `BLOCKS` and runs the rules of every shipped pack at a fixed step.
+There is no switch: a pack is enabled when it is in the shipped list (`src/mods/shipped.ts`), which is the one place to enable, disable or upgrade a mod (2026-10-12). The design is in `docs/superpowers/specs/2026-10-09-mod-system-design.md` (section 3 is the pack
 format); this file is the how-to, with the test pack as the worked example.
 
 The test pack, `mods/_test/`, exists only when the dev flag is on (`npm run dev:devpack`, and every root vitest run).
-It never ships. The one real pack is `mods/siege/` (Treasure Siege, `docs/siege.md`): it ships, off by default.
+It never ships. The one real pack is `mods/siege/` (Treasure Siege, `docs/siege.md`): it ships, on for every player.
 
 **Warning:** `npm run dev:devpack` overwrites `public/atlas.png` and `public/atlas.json` with the atlas that holds the test pack's tiles
 (136 core tiles move). `npm run build-atlas`, or any `npm run build` (its `prebuild` rebuilds it), puts the normal atlas back. Never upload
@@ -119,7 +119,8 @@ run can then craft the shooter.
    drop the ids of its stub); after the first release the files only grow.
 3. Import the pack in `src/mods/shipped.ts` and add it to `SHIPPED_ALL`. (While it is not ready, add it to `src/mods/pending.ts` instead: it is then compiled under the dev flag only.)
 4. `npm test` must pass. It runs three projects: root (test pack on), nopack (shipped list aliased away: the golden must stay UNCHANGED) and shipped (the packs
-   that ship, every one off in the world: still equal to the golden for the core). With a second shipped pack the Esc entry reads "Mods" instead of the pack's name.
+   that ship, on: the core Craft tabs, recipes and rows are still the golden ones, then the pack's). The Esc menu has no entry for a pack.
+   A pack with test codes lists them in `PackDef.codes` (folded keys); in multiplayer the browser sends only those to the host.
    `npm run build` then runs `check-dist`, which wants every tile of a shipped pack in `dist/atlas.json` and its label in the bundles.
 5. Build the atlas and re-upload it at deploy: a pack adds tiles, and adding tiles moves every tile. See `docs/mods.md`.
 

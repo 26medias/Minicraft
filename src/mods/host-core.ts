@@ -362,7 +362,7 @@ export class HostCore implements ModHost {
 		this.end(run, 'off'); // flush first, then clear mobs, markers and cracks; the HUD rows and the "stopped" line come last
 		this.env.hud.clearRows?.(run.pack.name);
 		this.env.hud.setBar(run.pack.name, null);
-		this.env.hud.setLine(run.pack.name, `${run.pack.label} stopped. Switch it off and on.`);
+		this.env.hud.setLine(run.pack.name, `${run.pack.label} stopped. Start the world again.`);
 	}
 
 	private rows(): string[] {

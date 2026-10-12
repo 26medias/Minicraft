@@ -86,7 +86,7 @@ All read-only exports of game code, plus four client methods. None changes the g
 ### Version 4 and the Treasure Siege
 
 `CLIENT_VERSION` is 4 (the mods, `docs/protocol.md` section 12). The SDK sends it in `hello`. `MC_MIN_CLIENT` stays 3, so an older bot still connects to a world with the siege **off**.
-A world whose siege switch is on refuses a client below version 4: `connect` throws `OutdatedClientError` with `ver` and `min`. Rebuild the SDK (`npm run build:bot`) and restart the bot.
+With `MC_MIN_CLIENT=4` (the rollout setting) the server refuses a client below version 4: `connect` throws `OutdatedClientError` with `ver` and `min`. Rebuild the SDK (`npm run build:bot`) and restart the bot.
 Bots are never in the siege roster. The server sends a bot no `mod` frame, drops a `mod-up` from a bot, and the host counts only humans. A bot sees the pack blocks as ordinary cells above id 1009 and,
 as for any kingdom, cannot edit inside one.
 The host `mcmod-siege` is built from the SDK package (`npm run build:modhost`) and is not a bot: its unit name never matches `mcbot-*`, and it has its own runbook in `server/README.md`.

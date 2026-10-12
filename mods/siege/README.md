@@ -1,7 +1,7 @@
 # The siege pack (mods/siege)
 
 Treasure Siege: monsters walk to the Treasure Block and the child builds defences that pop them. Spec:
-`docs/superpowers/specs/2026-10-10-siege-mod-design.md`. The pack SHIPS (`src/mods/shipped.ts`) and is off by default in every world; the overview is `docs/siege.md`.
+`docs/superpowers/specs/2026-10-10-siege-mod-design.md`. The pack SHIPS (`src/mods/shipped.ts`) and is on for every player in every world (no switches, 2026-10-12); the overview is `docs/siege.md`.
 
 | File | What it holds |
 |---|---|
@@ -27,7 +27,7 @@ the front looks toward -z. A `pivot` is a point in the same frame.
 ## Test codes for parents
 
 "Small wave" (3 mobs), "Medium wave" (8), "Big wave" (20) and "Wave now" (the normal size) typed in the I screen's search box start a wave now, with a warning of about 5 s.
-Single player only, and only with the siege on. The code table and the texts are in `rules/director.ts` (`WAVE_CODES`, `Director.code`); the sizes and the warning are `codeSmall`, `codeMedium`, `codeBig` and `codeWarnMs`
+Solo and multiplayer (since 2026-10-12): in multiplayer the browser sends the text as `mod-up` kind `code` (the keys are `PackDef.codes` in `pack.ts`, from `WAVE_CODE_KEYS`), and the host calls `onCode` for the roster player. The code table and the texts are in `rules/director.ts` (`WAVE_CODES`, `Director.code`); the sizes and the warning are `codeSmall`, `codeMedium`, `codeBig` and `codeWarnMs`
 in `tuning.ts`. The hook is `onCode` in `rules/index.ts`. Tests: `rules/codes.test.ts` and the last block of `siege.sim.test.ts`. The player-facing list is in `docs/siege.md` ("Test codes for parents").
 
 ## Rules a child (and a reader) can trip on

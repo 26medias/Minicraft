@@ -5,7 +5,7 @@ This is the one place that explains the mod system. The design and the rulings (
 file itself (blocks, tiles, recipes) is in `mods/README.md`.
 
 The mod system is built for the siege (spec B). It is also a small, general part of the engine. One real pack ships: Treasure Siege, `mods/siege/`
-(`docs/siege.md`). It is in the production bundle and **off by default in every world**; a world that never switches it on plays as before.
+(`docs/siege.md`). It is in the production bundle and **on for every player in every world**. There is no switch (2026-10-12): a mod is enabled when its pack is in the shipped list (`src/mods/shipped.ts`), and in multiplayer when its host runs. That list is the one place to enable, disable or upgrade a mod.
 The test pack, `mods/_test/`, exists only when the dev flag is on. So does every **pending** pack (see "Pending packs"); none is pending now.
 The engine side the siege needs, Mod API v2, is built and wired (see "Mod API v2"). Mod API v3 adds the roster for multiplayer (see "Multiplayer: Mod API v3 and the host").
 
@@ -19,14 +19,16 @@ A pack is a folder `mods/<folder>/`. It adds these things to the game:
 - rules code. This is a small TypeScript module that runs at a fixed step and talks to the world only through the Mod API.
 
 A pack is **compiled in**. There is no loading at run time. The engine always knows the blocks of every compiled pack
-(ruling A1). A pack is **on or off per world**. When it is off, its recipes, research, tabs, inventory rows and rules are
+(ruling A1). A shipped pack is **on in every world** (no switches, 2026-10-12). The per-world `enabled` list in a save (`mods.enabled`) is kept and read: it can still name a dev pack such as `probe`,
+and the host can still stop a pack (`setPackEnabled`), but nothing in the game does it. When a pack is off (a build without it), its recipes, research, tabs, inventory rows and rules are
 hidden. Blocks already placed stay, still draw and can still be mined. Counts are kept.
 
 In a multiplayer world the save never lists a pack (ruling A2): `activePackNames(save, true)` returns `[]` and the browser runs no rules. A pack with `multiplayer: true` runs in the
-Node host instead, and each player switches it on for himself (see "Multiplayer: Mod API v3 and the host").
+Node host instead. The server lists every known multiplayer pack in every world, and each player whose build knows the pack plays it (see "Multiplayer: Mod API v3 and the host").
 
-The player switches a pack on in the **Mods** panel of the Esc menu (single player). In multiplayer the Esc entry is the player switch, and it shows only in a world that lists a
-pack this build knows. The panel is shown only when at least one pack is compiled in. Its words avoid "mod" and "game". They use the pack's `label` and `blurb`.
+There is no Mods panel and no Esc entry. `activePackNames(save, false)` returns the shipped pack names plus the names in `save.mods.enabled`; `mpActivePacks(welcome.mods)` returns the listed packs this build knows.
+A pack's `label` and `blurb` are used in toasts and in the credits text, in words that avoid "mod" and "game".
+A pack may list test codes in `PackDef.codes` (folded keys). In multiplayer the browser sends a typed text to the host only when it is one of them (`mod-up` kind `code`, `docs/protocol.md` section 12).
 
 ## The layout
 
@@ -108,14 +110,13 @@ A shipped pack changes the production build: its tiles are in the atlas and its 
 - **The nopack project** (`vitest.nopack.config.ts`) resolves `./shipped` to an empty list, so its tests keep the **unchanged golden** (`src/mods/nopack.golden.json`:
   BLOCKS 1010, CatalogMax 1009). The atlas hashes in the golden are those of the no-ship atlas: tests build it into a temp folder with `MC_NO_SHIPPED=1`
   (`build-atlas` honours the variable) and never read `public/atlas.*`. Re-capture only with `npm run capture:golden` (it sets the variable; it refuses unless BLOCKS.length is 1010 and nothing ships; `-- --check` runs only that refusal).
-- **The shipped project** (`vitest.shipped.config.ts`, `*.shipped.test.ts`, flag off, no alias) runs the same promises with the shipped packs compiled in and every pack off in the world:
-  the first 1010 blocks, the core recipes, tabs, rows, names and the Esc buttons equal the golden. What a shipped pack adds is **derived** from the pack (id range, `<pack>:` tab prefix);
-  only the real extras are typed (the Esc entry name, the R row, the crafted-only names).
+- **The shipped project** (`vitest.shipped.config.ts`, `*.shipped.test.ts`, flag off, no alias) runs the same promises with the shipped packs compiled in (and on, since 2026-10-12):
+  the first 1010 blocks, the names and the Esc buttons equal the golden; the core Craft tabs, recipes and rows come first and are the golden ones, then the pack's. What a shipped pack adds is **derived** from the pack (id range, `<pack>:` tab prefix);
+  only the real extras are typed (the R row, the crafted-only names).
 - `pretest` and `predev` always rebuild the atlas; every script that starts a dev server (smoke, perf, e2e) calls `buildNormalAtlas()` (`scripts/lib/atlas.ts`) first.
 - `check-dist` has positive checks: for every shipped pack `dist/atlas.json` holds each tile name and the site and SDK bundles hold the pack label.
 
-The Esc entry (and the title of its panel) is named after the pack while **exactly one** pack is compiled in ("Treasure Siege"); with two or more it reads "Mods"
-(`modsEntryName`). The element id stays `pause-mods`.
+The Esc menu has no entry for a pack: `pauseMenuItems()` is the golden in every build.
 
 ## Ids and `gen-mod-ids`
 
@@ -157,9 +158,9 @@ before a merge**.
 `npm run build-atlas` (or any `npm run build`, whose `prebuild` rebuilds it) to get the normal atlas back. Never upload `public/atlas.*` after a dev run.
 
 `npm run dev:devpack` blanks `VITE_MINICRAFT_API_URL`, `VITE_MINICRAFT_MP_URL` and `VITE_MINICRAFT_MP_TOKEN`. The dev
-server then never talks to the real cloud save API or the live server. In the game, open a single player world, press Esc,
-open **Mods** and switch **Probe** on. A world with the pack on gets the research tab, the defence tab and the
-solo treasure block (see "The solo treasure" below).
+server then never talks to the real cloud save API or the live server. In the game, open a single player world with the
+dev pack: the siege is on at once, and a save that lists `probe` in `mods.enabled` (a test sets it) also runs the test pack.
+A world with the siege on gets the research tab, the defence tab and the solo treasure block (see "The solo treasure" below).
 
 `src/mods/devpack.ts` is the only file that reads the dev flag (`__MC_DEVPACK__`, with a `typeof` guard). The flag is
 true in the root vitest project and with `MC_DEVPACK=test`. It is false in production, in the bot SDK and in the nopack
@@ -192,8 +193,8 @@ The engine does these things for a pack. Each one has a test.
   second. It is the same code in the browser and in tests (`host-fake.ts`).
 - **Saves (spec §6).** Three optional fields: `WorldSave.mods` (`{ enabled, storage }`), `PlayerSave.research` and
   `PlayerSave.treasure`. A world that never had a pack writes none of them. The cloud API (`api/`) keeps all three and
-  reports `modsField: 1` in `/health`. The API must be deployed **before** the site. The Mods panel greys the switch ("Not ready yet")
-  when a cloud URL is set and `/health` answers without `modsField: 1`. A network failure allows the switch (ruling A14). Details are in `docs/persistence.md`.
+  reports `modsField: 1` in `/health`. The API must be deployed **before** the site. The old Mods panel greyed its switch ("Not ready yet") when `/health` lacked `modsField: 1` (ruling A14);
+  the panel is gone, so nothing in the game checks it now and the release order is the only protection. Details are in `docs/persistence.md`.
 - **Bots (spec §5, §10).** The bot SDK does not run packs. `blockNames(catalogMax?)` lists no id above the connection max
   (default 1009, the core), and hides pack variants and `itemOnly` blocks. `CRAFTED_ONLY` is the core list plus the compiled
   packs' crafted-only blocks. A bot places the base id (facing north).
@@ -201,7 +202,7 @@ The engine does these things for a pack. Each one has a test.
 ### The solo treasure (spec §8)
 
 A pack with `usesTreasure: true` uses the treasure block (id 1009), the same block as the multiplayer kingdoms. In single
-player the engine gives it once per world: at world load, and when such a pack is switched on. It goes on the first empty
+player the engine gives it once per world: at world load (a shipped pack is always on). It goes on the first empty
 hotbar slot, else into the bag. The player puts it down where the base should be. The engine saves its position in
 `player.treasure`. A pack reads it with `api.treasure(playerId)` and may remove it with `api.loseTreasure(playerId, cells)`.
 No box is made. Mining it back returns it. See `docs/kingdoms.md` for the multiplayer rule.
@@ -295,7 +296,7 @@ a call that the boom gate cannot silence, so a mine cascade cannot swallow the t
 
 **The mob renderer is built lazily.** `createModDrawing(...).prepare(enabledNames)` builds it, once, when an enabled pack declares `mobModels`; it registers the models and
 warms the renderer and the effects once (the first-draw cost is paid there, not by the first zombie). `main.ts` calls `prepare` after the world loads and in the Mods
-panel's switch handler **before** the pack starts, so a pack can already spawn in its `init`. With no such pack on, nothing is built: no renderer, no synth, no marker.
+host, **before** the pack starts (`drawing.prepare(activePackNames(...))`), so a pack can already spawn in its `init`. With no such pack on, nothing is built: no renderer, no synth, no marker.
 Until it exists `mobs.spawn` gives -1. Switching the pack off keeps the renderer (a switch back on needs no new build). `update` runs from `loop.onFrame` on every frame,
 paused or not (the renderer keeps its own game clock and stops it while paused); the particle effects advance only in the unpaused branch of the loop. When the game is
 quit, `main.ts` calls `modHost.dispose()` and then `drawing.dispose()`, which frees the renderer's geometry, materials and textures.
@@ -305,7 +306,7 @@ quit, `main.ts` calls `modHost.dispose()` and then `drawing.dispose()`, which fr
 1. the rules' `onLeave` then `dispose` run (they flush, for example ammo, so they run while the ports still work; a crashed pack runs them at once, and switching it off later does not run them again);
 2. what the pack drew is taken down: its mobs (`ApiPort.mobs.clear(pack)`, silent), its markers, then its cracks (`ApiPort.fx.clearCracks('mod:<pack>:')`);
 3. **every** HUD row of the pack (`CoreEnv.hud.clearRows`) goes;
-4. last, the lines: switched off or disposed clears the `main` line and bar; a crash sets the "`<label> stopped. Switch it off and on.`" line.
+4. last, the lines: a stop or a dispose clears the `main` line and bar; a crash sets the "`<label> stopped. Start the world again.`" line.
 
 `api-suite.ts` pins this order on both hosts by reading `rig.log`, the ordered list of the port calls (`mobs.clear:<pack>`, `markers.remove:<key>`, `cracks.clear:<prefix>`,
 `hud.clearRows:<mod>`, ...).
@@ -329,7 +330,7 @@ the inventory, the Esc menu and the map (ruling A12). A tick over 8 ms logs a wa
 `host.stats.lastTickMs` and shows in the F3 overlay (`mods <names>  tick <ms> ms`) only while a pack is active.
 
 A hook that throws is logged once per hook, with the pack name, and the host goes on. After **5 throws in a row** that hook is disabled until the
-pack is switched off and on, and the mod's HUD line reads `<label> stopped. Switch it off and on.` (the mod can no longer change that line). When one hook is disabled **every** hook of the pack is (tick, `onBlockEdit`, `onTracked`, `onCraft`, `onJoin`): a pack is running or it is stopped, never half. `onLeave` and `dispose` still run (once) when the pack stops, whether the player switches it off or it crashed.
+world is started again, and the mod's HUD line reads `<label> stopped. Start the world again.` (the mod can no longer change that line). When one hook is disabled **every** hook of the pack is (tick, `onBlockEdit`, `onTracked`, `onCraft`, `onJoin`): a pack is running or it is stopped, never half. `onLeave` and `dispose` still run (once) when the pack stops, whether the player switches it off or it crashed.
 
 ### Zero cost with no pack
 
@@ -339,7 +340,7 @@ Tests: `host-browser.test.ts` ("ruling A2 and the zero-cost rule") and `host.nop
 
 ## The hosts
 
-`createHostFor(deps, save, isMultiplayer)` (browser; `main.ts`) returns a `HostCore` or null. `host.setPackEnabled(name, on)` is what the Mods panel (S8) calls: it
+`createHostFor(deps, save, isMultiplayer)` (browser; `main.ts`) returns a `HostCore` or null. `host.setPackEnabled(name, on)` was what the Mods panel (S8) called; the panel is gone and nothing in the game calls it now (tests do). It
 records the name in the world's `enabled` list through `deps.storage.setEnabled`, starts or stops the pack, rebuilds the tracked set (the first time from
 `world.modifiedChunks()`), and marks the save dirty. Storage of a pack that is off is kept. A pack named in a save but missing from the build
 stays in `enabled` and starts nothing.
@@ -365,9 +366,9 @@ Spec C runs the siege in multiplayer. The design is `docs/superpowers/specs/2026
 
 **One rules code base (R7).** The rules in `mods/siege/rules/` run on three hosts. The browser host runs them in solo. The fake host runs them in tests. The **Node host** runs them in multiplayer.
 `createModApi` builds the same API object over the three `ApiPort`s, so the rules cannot tell them apart. A pack that is ready for several players has `multiplayer: true` in its `PackDef`
-(`definePack` defaults it to false). Only such a pack is listed in `server/internal/proto/mods_gen.go` (`ModPacks`) and gets a panel in Parents.
+(`definePack` defaults it to false). Only such a pack is listed in `server/internal/proto/mods_gen.go` (`ModPacks`). The server lists every such pack in every world (`proto.KnownModNames()`); there is no Parents panel.
 
-**Mod API v3 (the roster).** Solo has one player, id 0, and nothing in solo changes. In the host the roster is the online humans whose player switch is on. Their ids start at 1.
+**Mod API v3 (the roster).** Solo has one player, id 0, and nothing in solo changes. In the host the roster is the online humans whose `mod-up state` says `on: true`. The browser sends `on: true` once, with no switch behind it. Their ids start at 1.
 
 | Member | Meaning in multiplayer |
 |---|---|
@@ -396,7 +397,7 @@ It polls `GET /mod/worlds?mod=siege` every 3 s with the mod token, and joins eac
 | `.../host-loop.ts`, `.../host-runner.ts` | A 100 ms grid without catch-up. The runner owns the poll, the close codes, the 15 s player grace and the restart rule |
 | `.../host-ops.ts`, `.../modhost.ts` | The flags, the token rule, the Node check, the heartbeat line, the exit codes. `scripts/modhost.ts` is a dev runner for the same `main` |
 | `.../guard-plugin.ts`, `vite.modhost.config.ts` | The import allow-list and the env isolation of the build (`envPrefix` that nothing uses, so no `VITE_` value reaches the bundle) |
-| `src/mods/mp-link.ts`, `mp-text.ts`, `mp-away.ts`, `palette.ts` | The browser end: `MpModLink` decodes each `mod` frame and draws it. It builds nothing when the world lists no known pack or the player switch is off |
+| `src/mods/mp-link.ts`, `mp-text.ts`, `mp-away.ts`, `palette.ts` | The browser end: `MpModLink` decodes each `mod` frame and draws it. It builds nothing when the world lists no known pack |
 | `src/mods/loopback.ts`, `decode-frames.ts`, `infer-kind.ts`, `src/ui/kid-strings.ts` | The in-memory link for tests, the frame decoder, the edit-kind rule, the one lint for kid strings |
 
 **Run it for a test.** Never against the live server.
@@ -451,7 +452,7 @@ order of a release is in `docs/persistence.md` (API first, then the site by hand
 ## What is NOT in the mod system (spec A)
 
 - No mobs, paths, shots, blast effects, gates, map markers or sounds in spec A. They belong to the siege (spec B): that is Mod API v2, above.
-- Spec A shipped no pack; the siege ships since spec B (off by default). With no pack compiled in (the nopack project), the Mods entry is hidden in the Esc menu, the R row is hidden,
+- Spec A shipped no pack; the siege ships since spec B and is on for every player since 2026-10-12. With no pack compiled in (the nopack project), the R row is hidden,
   and a world plays exactly as before (the nopack tests pin this).
 - No multiplayer in spec A. In a multiplayer world the browser runs no pack. Spec C adds the Node host (see "Multiplayer: Mod API v3 and the host").
 - Spec A changed no wire protocol, no server, no `CLIENT_VERSION` and no `MC_MIN_CLIENT`. Spec C adds the `mod` role, the mod frames and `CLIENT_VERSION` 4 (`MC_MIN_CLIENT` stays 3; `docs/protocol.md` section 12).

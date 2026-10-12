@@ -1,8 +1,10 @@
 # Treasure Siege
 
-Treasure Siege is an optional pack. Monsters walk to the child's Treasure Block. He researches and crafts defences that pop them.
-It runs in single-player worlds. It also runs in private multiplayer worlds, when a parent switches it on (see "Multiplayer" below).
-It ships in the production bundle and is **off by default in every world**. A world that never switches it on plays as it did before.
+Treasure Siege is a mod pack. Monsters walk to the child's Treasure Block. He researches and crafts defences that pop them.
+It runs in single-player worlds. It also runs in private multiplayer worlds (see "Multiplayer" below).
+**There is no switch** (Julien, 2026-10-12). A mod is enabled when its pack is in the shipped list (`SHIPPED_ALL` in `src/mods/shipped.ts`); in multiplayer its host process must also run.
+That list is the one place to enable, disable or upgrade a mod. Every player gets the siege with no extra step: no Esc entry, no parent approval, no opt-in.
+The siege waits for the child: nothing happens until he puts his Treasure Block down and crafts a defence. The design of this change: `docs/superpowers/specs/2026-10-12-siege-no-switches-design.md`.
 
 Design: `docs/superpowers/specs/2026-10-10-siege-mod-design.md` (spec B; section numbers below are its). Plan: `docs/superpowers/plans/2026-10-10-siege-mod.md`.
 The pack format, the Mod API and the hosts are in `docs/mods.md`. The pack's files are in `mods/siege/README.md`.
@@ -14,7 +16,7 @@ Text that says "solo" describes spec B. The section "Multiplayer" describes spec
 
 ## What the child sees
 
-1. Esc, then **Treasure Siege**: the switch. Switching it on gives one Treasure Block (on the bar, or in the bag with a hint). He puts it down where his base is.
+1. He has one Treasure Block from the start (on the bar, or in the bag with a hint). He puts it down where his base is. There is nothing to switch on.
 2. In the Craft screen two tabs appear: Research and Defence. **Shooters** is the first research (8 iron ore, 24 stone). The toast names what he learned.
 3. He crafts a Berry Turret (the Defence tab lists it first). The first defence craft says "Waves are coming! Put your <block> next to your treasure."
 4. A horn, a tall mint-green beam over a stone-green portal arch where the gate is, and "A wave is coming!" in big letters. The M map shows the Gate and the Treasure.
@@ -40,7 +42,7 @@ Mobs: Zombie (walker), Runner (fast walker, from research level 2), Crawler (cli
   `blastBreaksFromWave: 1` and `blastNeedsWin: false` bring back the original dynamite.
 - **Distance** (B4): a wave starts only while he is within 50 blocks of the treasure (horizontal). A running wave holds while he is farther than 50 and resumes within 40.
 - **A wave is dropped when the game closes** (B6): mobs are not saved; a reload keeps `armed` and turns the rest into `idle` with a halved first countdown.
-  A Quit (leaving the world) keeps the saved state, so this rule runs after a Quit too. Switching the pack off, a crash, a lost wave, and the treasure being mined or moved all write `off`. Only a Quit keeps the state.
+  A Quit (leaving the world) keeps the saved state, so this rule runs after a Quit too. A crash, a lost wave, and the treasure being mined or moved all write `off`. Only a Quit keeps the state.
 - **Caps** (B8): 20 live mobs, 3 gates, 260 drawn boxes. **Mobs never hurt, block or collide with players** (B7).
 - **Idle play writes nothing**: the director saves only at state changes. Persisted records carry `v: 1` and are frozen at release (B12): storage keys `director`, `ammo`, `tuning`, the research ids.
 - A sealed box round the treasure beats every walker wave (stuck mobs are removed and drop nothing). That is accepted.
@@ -49,17 +51,12 @@ Mobs: Zombie (walker), Runner (fast walker, from research level 2), Crawler (cli
 
 This part is for the adults who own a world.
 
-- The siege is **off** in every world until someone switches it on.
-- **Solo:** the child switches it on in the Esc menu. It is one switch for one world.
-- **Multiplayer:** there are two switches. You turn the world on in **Parents** (home screen, "Treasure Siege"). Then each player turns on his own switch in the Esc menu.
-  The player switch starts OFF. A friend who joins a world that is already on starts OFF too.
-- A player with his switch OFF sees no monster, no HUD row and no marker, and hears no siege sound. A friend's wave does not reach him.
-- Parents asks for the PIN only if you set one. **The PIN belongs to one browser.** A device with no PIN lets anyone flip a world switch. Set a PIN in every browser that can open Parents.
-- When you turn a world on, a player whose page is old reloads once. A page that already runs the new build does not reload.
-- When you turn a world off, the monsters stop at once. Every block stays. A player with his switch on sees "The siege is off. Your blocks stay."
-- The rules run on Julien's desktop. When that program is not running, the Esc panel says "The siege is sleeping." Nothing breaks: building and mining go on. No wave runs until it is awake again.
-- A build that is too old to know the siege blocks shows them as invisible, walk-through cells. Take a backup before you switch the family world on (the runbook says how).
-- A site that has no multiplayer server address shows no siege panel in Parents. A server that does not answer shows "The multiplayer server is sleeping."
+- The siege is on in every world, for every player. There is no switch and no Parents panel for it. Parents has only the PIN, the schedule and the play-time limit.
+- It does nothing until the child puts his Treasure Block down and crafts a defence. A child who never does this sees only the two extra Craft tabs (Research and Defence).
+- In multiplayer each player has his own Treasure Block, waves, research and HUD. A friend's wave does not stop yours.
+- The rules run on Julien's desktop. When that program is not running, a player sees "The siege is sleeping." Nothing breaks: building and mining go on. No wave runs until it is awake again.
+- To turn the siege off for everyone, Julien takes it out of the shipped list and ships a new build (see "Release"). That is the only off switch.
+- A build that is too old to know the siege blocks shows them as invisible, walk-through cells. The server needs `MC_MIN_CLIENT=4` (see "Release of multiplayer"). Take a backup before the first deploy (the runbook says how).
 
 ## Test codes for parents
 
@@ -78,7 +75,11 @@ the same way as a cheat code (`docs/cheats.md`). Case, spaces and punctuation do
   The attack, the blast, the bones, the refill and the "far from the treasure" hold are the normal ones. At most 20 mobs are alive at once: a wave of 20 still counts 20, and the rest come out as the first ones are popped.
 - It counts as a wave: when it ends, `wave` goes up by one, and a win counts as a win. After it, the normal countdown of `idle` runs and the normal waves go on. Blocks break only from wave 3 after a win (the blast rule), so the codes can move that point earlier.
 - The record on disk keeps its shape (`v: 1`, same keys). A code wave is not saved while it runs: if you leave, the world loads in `idle`, like after any wave.
-- The siege must be on in this world. If it is off, a code does nothing at all (no toast, so nothing shows that the codes exist). **Multiplayer: the codes do nothing.** The rules run on the server, which never hears them.
+- The siege is on in every world. A code that is not one of the four does nothing and shows no toast (a normal search stays in the box).
+- **Multiplayer: the codes work too.** The rules run on the host, so the browser sends the typed text to it: `mod-up` with `kind: "code"` and `data: { text }` (at most 40 characters; `docs/protocol.md` section 12).
+  The browser sends a text only when its folded form is in `PackDef.codes` of a pack the world lists (`codes` of the siege = the keys of `WAVE_CODES`). The server relays it unread, with the same limits as `craft`.
+  The host calls `Director.code` for the player who typed it and sends the toast to him alone. The refusals are the solo words. A player who is not on the host's roster is ignored.
+  While the host is down the player sees "The siege is sleeping." and nothing is lost. The wave is his own: it uses his treasure, his research and the caps of the world (2 waves at once; a third owner reads "Other waves go first. Yours is next.").
 - The toast tells why a code did not start a wave: "Put your treasure down first.", "Make a defence first.", "Learn Shooters first." (research level 0), "Go to your treasure first." (farther than 50 blocks),
   and "A wave is already coming!" when a wave is in its warning or running.
 - The numbers (3, 8, 20 and the 5 second warning) are `codeSmall`, `codeMedium`, `codeBig` and `codeWarnMs` in the `director` group of `mods/siege/tuning.ts`.
@@ -116,7 +117,7 @@ the host comes up, when he joins its roster, and after a host restart, with no n
 an older build keeps it and ignores it, and no record changes its shape.
 
 **The host stops.** These events clear the monsters, HUD rows, markers and cracks in the browsers (`mod-reset`): SIGTERM, SIGKILL, a dropped socket, a pack that stops, and an unloaded world.
-After 15 s without a poll, the players with the switch on see "The siege is sleeping." A restart that takes under 15 s shows no toast. A running wave is gone after a restart:
+After 15 s without a poll, the players see "The siege is sleeping." A restart that takes under 15 s shows no toast. A running wave is gone after a restart:
 `warn`, `active` and `won` read as `idle` with the first countdown halved. `armed` stays. A treasure is safe: blocks go only at the instant a treasure falls.
 
 **Limits and accepted costs** (spec C section 16):
@@ -128,7 +129,6 @@ After 15 s without a poll, the players with the switch on see "The siege is slee
 - There is one host per mod. A second host fights over the connection and exits (code 4).
 - A friend's turret must stand outside the owner's box (kingdoms R12). It reaches the treasure only with a cannon. A friend helps by ambush on the approach path.
 - An owner who is away or in Esc freezes the monsters for up to 180 s. A friend sees them stand still.
-- A player with his switch OFF sees no blast or puff of a friend's fall. He sees only the changed blocks.
 - Bots pay the same chunk cost as the host.
 
 **Checks for multiplayer**
@@ -137,7 +137,7 @@ After 15 s without a poll, the players with the switch on see "The siege is slee
 |---|---|
 | `npm run build:modhost` | builds `dist-modhost/modhost.mjs`, the one file the unit runs |
 | `npm run smoke:modhost` | the real Go server, the real `ModClient` and the built bundle meet (no browser). Needs `MODS_E2E_SCRATCH=<dir>` |
-| `npm run e2e:siege-mp` | two headless browsers, a local server and the built host run scenarios M1 to M13. Needs `MODS_E2E_SCRATCH=<dir>`. The script comes from slice C4b |
+| `npm run e2e:siege-mp` | **(still written for the old switches: M1, M7, M9 and the roster helper use them; update before you run it)** two headless browsers, a local server and the built host run scenarios M1 to M13. Needs `MODS_E2E_SCRATCH=<dir>`. The script comes from slice C4b |
 | `npx tsx scripts/check-dist.ts --canary` | builds the site, the SDK and the host with canary token values. The mod canary must be in no bundle (see `server/README.md`, "The canary check") |
 | `server/scripts/compat-check.sh <dir>` | builds the server from before the mods (commit `ff27317`) into `<dir>`. The Go test `TestSchemaCompat` opens a new database with it (R8) |
 
@@ -153,8 +153,9 @@ The end-to-end test shortens the timers this way (`scripts/siege-e2e.ts`).
 
 | Command | What it proves |
 |---|---|
-| `npm test` | three projects: root (test pack on; the siege rules, sim and unit tests), nopack (shipped list aliased away; the **unchanged** golden), shipped (flag off, siege compiled in, off in the world: equals the golden for the core) |
-| `npm run e2e:siege` | first the pack-off checks on a new world (no `mods` key in the save, no `research` or `treasure` in the player, no pack item on the bar or in the bag, Craft tabs exactly pickaxes, boom and toys, no page error); then three runs in a muted headless browser: a win with a Berry Turret, a soft fall with no defence placed, a hard fall on a hut after a won wave. Needs `MODS_E2E_SCRATCH=<dir>`. It rebuilds the atlas first |
+| `npm test` | three projects: root (test pack on; the siege rules, sim and unit tests), nopack (shipped list aliased away; the **unchanged** golden), shipped (siege compiled in and on: the core Craft tabs, recipes and rows are the golden ones plus the pack) |
+| `MODS_E2E_SCRATCH=<dir> npx tsx scripts/siege-noswitch-proof.ts` | the proof of this change: own server, host and Vite on free ports; a fresh player presses no switch; Craft tabs, Treasure Block, and "Small wave" starting a wave in solo and in multiplayer. Three screenshots |
+| `npm run e2e:siege` | **(still written for the old switch: it presses the Esc entry; update it before you run it)** first the pack-off checks on a new world (no `mods` key in the save, no `research` or `treasure` in the player, no pack item on the bar or in the bag, Craft tabs exactly pickaxes, boom and toys, no page error); then three runs in a muted headless browser: a win with a Berry Turret, a soft fall with no defence placed, a hard fall on a hut after a won wave. Needs `MODS_E2E_SCRATCH=<dir>`. It rebuilds the atlas first |
 | `npm run e2e:mods` | the mod system and the Mod API v2 verbs on the real renderer |
 | `npm run perf:bench -- --phases wave --gl auto` | draw calls and p95 with 20 mobs, 3 gates and effects (run it headless: `env -u DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24" ...`) |
 | `npm run capture:golden` | re-captures `nopack.golden.json`. Only if a core change needs it; it sets `MC_NO_SHIPPED=1` and refuses otherwise |
@@ -192,7 +193,7 @@ The siege's own steps:
    So do not wait between the `index.html` upload and the purge.
    This window is accepted; the procedure above (atlas first, purge at once after `index.html`) is the whole mitigation. A placeholder tile for packs that are off, or a hash in the atlas file name, would remove it; neither is done.
 5. Verify: `curl .../atlas.json | grep -c '"siege_pebble_shooter_front"'` prints 1 (the unquoted word also matches the `_empty` key and prints 2).
-6. The siege is OFF by default; "Treasure Siege" appears in the Esc menu of every solo world.
+6. The siege is ON in every solo world, with no Esc entry. A world that has the siege and the cloud save writes a `mods` record, so step 2 (API first) is not optional: the old Mods panel used to check `modsField` before it allowed the switch, and that check is gone.
 
 ### Rollback
 
@@ -213,7 +214,7 @@ What an old build does with a world that had the siege on:
 - The pop mines and shooters that stand in the world turn invisible and walk-through (their block ids are unknown to the old build). The ids stay in the chunks.
 - A treasure that stands in a solo world can be mined in the old build. The cell becomes air, and `player.treasure` still points at that cell until the new build runs again.
 
-The kill switch has the **same loss**. To stop the siege for everyone without a rollback, remove `siege` from `SHIPPED_ALL` in `src/mods/shipped.ts`:
+The shipped list is also the off switch, with the **same loss**. To stop the siege for everyone without a rollback, remove `siege` from `SHIPPED_ALL` in `src/mods/shipped.ts` and ship a build:
 worlds that listed it in `mods.enabled` start nothing for it, but a build without the pack does not know its items either, so bone, string and the pack items are stripped in the same way.
 
 ## Release of multiplayer (spec C; nothing here is done by the branch)
@@ -224,7 +225,8 @@ Julien runs every step from a clean worktree of the exact merge commit. No test 
 - The server steps are one script: `server/scripts/siege-mp-rollout.sh`. A bare run does nothing on the live machine: it needs `--live`. `--dry-run` changes nothing and reads nothing live.
   `--rollback` undoes the server part. The runbook (`server/README.md`, "Treasure Siege in multiplayer: rollout and the host") lists the steps, the questions Q1 to Q10 with their defaults,
   the rollback options (a) to (d) and the human checklist.
-- `MC_MIN_CLIENT` stays 3. `CLIENT_VERSION` is 4. A world whose switch is on refuses a client below version 4. A world whose switch is off is unchanged.
+- `CLIENT_VERSION` is 4. **Set `MC_MIN_CLIENT=4`** in `~/minicraft-mp/env` at the rollout. The per-world version gate (`MinClientWithMods`) is gone with the world switch, so this is the only version rule.
+  Every world lists the siege, so every old page must reload. `PUT /worlds/{uuid}/mods` and the `world_mods` rows are not used any more: an old row changes nothing.
 - The canary check (`check-dist --canary`) runs before the site is uploaded. It proves that the mod token is in no bundle.
 - **Rollback loss (accepted).** Research of a client below version 4 is lost after a rollback of the server (see "Limits and accepted costs").
 - **Atlas skew window (accepted).** The window described in step 4 of unit 1 is the same for unit 2. The procedure there is the whole mitigation.

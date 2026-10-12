@@ -468,18 +468,18 @@ Julien runs every command here by hand. No test and no agent touches the live se
 | Thing | Detail |
 |---|---|
 | `MC_MOD_TOKEN` | The second secret. It is an environment variable only, never a flag, so it stays out of `ps`. It goes in `~/minicraft-mp/env` beside `MC_TOKEN`. The server refuses to start when the two are equal. With it unset, the `mod` role is off. With it set, the server logs `mod role on (MC_MOD_TOKEN is set)` at start; it never prints the token |
-| `GET /mod/worlds?mod=siege` | The mod token only (the player token gets 401). It lists the loaded worlds that enable the mod and have a human online. A call for a known mod marks the host *seen* for 15 s. An unknown or missing `mod` gives `[]` |
-| `PUT /worlds/{uuid}/mods` | The player token only. Body `{"mods":["siege"]}`, at most 4096 bytes and 8 names, each a known pack. It is the world switch that Parents calls. The answer is the world's row (400 bad body or unknown name, 404 unknown world, 503 while the server stops) |
-| `GET /worlds` | Each row has `mods` (the enabled names; `[]` when none). It accepts both tokens |
+| `GET /mod/worlds?mod=siege` | The mod token only (the player token gets 401). It lists the loaded worlds that list the mod (every world does, since 2026-10-12) and have a human online. A call for a known mod marks the host *seen* for 15 s. An unknown or missing `mod` gives `[]` |
+| `PUT /worlds/{uuid}/mods` | **Removed 2026-10-12** (no switches). The route answers 404 or 405. Nothing switches a world any more |
+| `GET /worlds` | Each row has `mods`: every known multiplayer pack (`proto.KnownModNames()`), the same for every world. It accepts both tokens |
 | The `mod` role | A `hello` on the mod token with `hello.mod` set. The host is not a player: it is not in `players`, `join`, `left`, `GET /worlds`, voice or spawn targets. One live connection per (world, mod) |
-| Version gate | `CLIENT_VERSION` is **4**. `MC_MIN_CLIENT` **stays 3**. A world whose switch is on refuses a client below version 4 ("outdated", 4004) and kicks the online ones when the switch turns on. A world whose switch is off is unchanged |
-| Tables | `world_mods` and `mod_store`, both `CREATE TABLE IF NOT EXISTS`. No `ALTER`, no migration. The old binary opens the new database and ignores them |
+| Version gate | `CLIENT_VERSION` is **4**. **Set `MC_MIN_CLIENT=4`** in `~/minicraft-mp/env` before the restart (step 6 of the script; the script never touches that line). The per-world gate and the kick are gone with the world switch: every world lists the siege, so MC_MIN_CLIENT is the one version rule. An old page gets "outdated" (4004) and reloads once |
+| Tables | `world_mods` (not read since 2026-10-12; old rows change nothing) and `mod_store`, both `CREATE TABLE IF NOT EXISTS`. No `ALTER`, no migration. The old binary opens the new database and ignores them |
 
 Close codes that matter to the host (the full table is in `docs/protocol.md` section 5):
 
 | Code | Meaning | What the host does |
 |---|---|---|
-| 4010 `modOff` | The switch is off, the world is not loaded, or no human is online | Back to the poll |
+| 4010 `modOff` | The mod is not a known pack, the world is not loaded, or no human is online | Back to the poll |
 | 4007 | Wrong token (also: a `mod` hello on the player token) | Logs an error, reads the token file again, waits 60 s |
 | 1008 | A bad `hello`, a `mod` hello without `mod`, or a `mod` frame over 64 KiB or over the rate | Back to the poll. Players get `mod-reset` |
 | 4001 | The same `bid` connected again (a newer host took over) | Waits 10 s. The third in 60 s makes it exit with code 4 |
@@ -525,21 +525,22 @@ Each step prints `OK` or stops with `FAIL`:
 Manual steps after the script:
 
 10. Deploy the site (A and B steps 3 to 5 of `docs/siege.md`, with the new bundle).
-11. In a **new** world, switch the siege on in Parents. Open it in two browsers on a real GPU, with headphones. Use the human checklist below.
+11. In a **new** world (the siege is on there with no switch), open it in two browsers on a real GPU, with headphones. Use the human checklist below.
 12. **Before the family world:** check that the backup file of step 2 exists. It is the proof.
-13. Tell the friend's family. The message is three lines: "The page reloads once. Monsters now live in the world. Set a PIN in every browser that can open Parents."
-14. Switch the family world on in Parents.
+13. Tell the friend's family. The message is two lines: "The page reloads once. Monsters now live in the world, for every player."
+14. There is no step to switch the family world on. The siege is on in every world; it waits for the child to put his treasure down and craft a defence.
 
-**The PIN.** The PIN belongs to one browser. The friend's browser has its own store, so it has no PIN until someone sets one there. A device with no PIN lets anyone flip a world switch.
-"Parents only" holds only where a PIN is set. The server cannot tell a parent from a child (kingdoms R12). The player switch protects each child: it starts OFF.
+**No switches (2026-10-12).** There is no world switch, no player switch and no Parents panel for the siege. The PIN keeps only its other jobs (schedule, play time).
+The server cannot tell a parent from a child (kingdoms R12), and nothing needs it to: the siege is on for every player and waits for the child to start it.
 
 **Human checklist for step 11** (two browsers on a real GPU, headphones):
 - Owner colours: each player's monsters carry his colour band (grass, stone and at dusk; two default skins).
 - The sound level of a friend's fight (half of your own, gain 0.5).
-- A parent flips the world switch off in the middle of a wave. Within 2 s the monsters, HUD rows, markers and cracks are gone, a player with his switch on sees "The siege is off. Your blocks stay.", and building works.
-- A friend joins in the middle of a wave. He starts OFF. After he switches on, he sees the monsters and not the other player's HUD.
+- Stop the host (`systemctl --user stop mcmod-siege`) in the middle of a wave. Within 2 s the monsters, HUD rows, markers and cracks are gone, a player sees "The siege is sleeping.", and building works.
+- A friend joins in the middle of a wave. He sees the monsters and not the other player's HUD.
+- Type "Small wave" in the I screen (Blocks tab search box) after a treasure and a defence: the wave starts and the host answers with a toast. Type it with the host stopped: "The siege is sleeping."
 - The friend's device (Q8): does it show the colour bands and 20 monsters without lag?
-- The time from the switch to the first monster, on real timers.
+- The time from the first defence craft to the first monster, on real timers.
 
 #### Questions only Julien can answer (Q1 to Q10)
 
@@ -547,13 +548,13 @@ Without an answer, the default applies. Q2 and Q3 are fixed behaviour, not switc
 
 | Q | Question | Default |
 |---|---|---|
-| Q1 | Who may switch the siege on for a world? | Parents only (a PIN helps) |
+| Q1 | Who may switch the siege on for a world? | Nobody: there is no switch (Julien, 2026-10-12) |
 | Q2 | May a friend see Noah's monsters? | Yes (fixed) |
 | Q3 | Do a friend's turrets shoot Noah's monsters? | Yes (fixed) |
-| Q4 | Will more than two people play in a siege world at once, Julien included? | No. If Julien's own switch is ON, he is a third player and his wave waits |
+| Q4 | Will more than two people play in a siege world at once, Julien included? | No. If Julien plays too, he is a third player and his wave waits |
 | Q5 | Is the first live test in a new world? | Yes. The family world comes after |
 | Q6 | Does Julien tell the friend's family before the first live test? | Yes |
-| Q7 | Keep `MC_MIN_CLIENT` at 3? | Yes. The version gate covers siege worlds only |
+| Q7 | Keep `MC_MIN_CLIENT` at 3? | No: set it to 4. The per-world gate is gone, so MC_MIN_CLIENT is the one version rule |
 | Q8 | Which device does the friend use? | A laptop browser. A weaker device may show the bands and 20 monsters slowly; the checklist tests it |
 | Q9 | Does a hard fall break blocks around the treasure in multiplayer? | No (`mp.blastRadius` 0) |
 | Q10 | How loud is another player's fight? | Half (gain 0.5). A human decides at step 11 |
@@ -610,7 +611,7 @@ heartbeat node=v22.x up=3600s poll=ok worlds=1 worlds=1 roster=2 waves=[noah=...
 | `poll=error <name>` | The server is down or does not answer. The host keeps polling |
 | `poll=pending` | The first heartbeat comes before the first poll. Normal at the start only |
 | `worlds` (second) | The number of worlds the host has joined |
-| `roster`, `waves` | The players with the switch on, and the wave line of each |
+| `roster`, `waves` | The players on the roster, and the wave line of each |
 | `mobs`, `tick_p95` | The live monsters, and the 95th percentile of the tick time. The budget is 8 ms with two waves |
 | `rss` | Memory in MB. **The budget is 250 MB** with two worlds and four windows (the smoke test measures about 190 MB). If it passes 250, tell the developers. A restart frees it and ends any running wave |
 | `restarts` | `NRestarts` of systemd. A number that grows means the host keeps exiting. `-` means it does not run under systemd |
@@ -625,8 +626,7 @@ heartbeat node=v22.x up=3600s poll=ok worlds=1 worlds=1 roster=2 waves=[noah=...
 | 4 | Another host runs (3 closes with 4001 in 60 s) | Find the other one: `systemctl --user list-units 'mcmod-*'`, and look for a host started by hand. Stop it. This unit starts again after 5 s |
 
 **When the host sleeps.** A host is *seen* for 15 s after each poll. When the host is stopped, crashed or exited, the server sends `mod-reset`: every browser clears the monsters, HUD rows, markers and cracks at once.
-After 15 s without a poll the server sends `mod-host { up: false }`. A player with his switch on then sees one toast, "The siege is sleeping.", and the Esc panel shows
-"The siege is sleeping. Ask a parent to wake it up." (a browser with a PIN) or "... Try again later." (any other browser). When the host is back, a player who saw the "sleeping" toast sees "The siege is awake again."
+After 15 s without a poll the server sends `mod-host { up: false }`. A player then sees one toast, "The siege is sleeping." (the Esc panel line is gone with the panel). When the host is back, a player who saw the "sleeping" toast sees "The siege is awake again."
 A host that restarts in under 15 s causes no toast. Building and mining are never affected. A wave in progress is gone: after a restart `warn`, `active` and `won` read as `idle` with the first countdown halved. `armed` stays.
 A treasure is safe: blocks go only at the instant a treasure falls.
 
@@ -647,7 +647,7 @@ The player canary **must** be in the site bundle (the control: it proves the bui
 
 Smallest first. Do (a) and (b) before (c) or (d).
 
-- **(a)** Parents: switch the siege off in the world. The gate lifts. The host leaves the world. The blocks stay.
+- **(a)** (Removed: there is no world switch.) To turn the siege off for everyone, take `siege` out of `SHIPPED_ALL`, ship a build, and stop the host. The blocks stay.
 - **(b)** `systemctl --user stop mcmod-siege`. Waves stop. Everything else works.
 - **(c)** `server/scripts/siege-mp-rollout.sh --live --rollback`. It stops and disables `mcmod-siege`, puts the **first** backup `~/minicraft-mp/mcserver.bak-premods` back (the script keeps it on the first run and never overwrites it;
   the timestamped copies of a second run hold the new binary), and restarts `minicraft-server` last, by its exact name. The new tables stay and are unused. The host idles on 404 or 4007.

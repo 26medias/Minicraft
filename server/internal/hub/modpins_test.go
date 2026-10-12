@@ -50,8 +50,8 @@ func modUpsAt(s *fakeSender) []proto.ModUp {
 	return out
 }
 
-// A mod-up whose `data` is not a JSON object, or whose `kind` is not state or craft, is dropped on the server and the connection stays open.
-// Red on: modedit.go `m.Data[0] != '{'` removed (H1), and `if m.Kind != "state" && m.Kind != "craft"` made `if false` (H2).
+// A mod-up whose `data` is not a JSON object, or whose `kind` is not state, craft or code, is dropped on the server and the connection stays open.
+// Red on: modedit.go `m.Data[0] != '{'` removed (H1), and `if m.Kind != "state" && m.Kind != "craft" && m.Kind != "code"` made `if false` (H2).
 func TestModUpDropsDataThatIsNotAnObjectAndUnknownKinds(t *testing.T) {
 	clk := &testClock{t: time.Unix(1_700_000_000, 0)}
 	w, host, hs, ids := newModWorld(t, clk)
@@ -83,8 +83,9 @@ func TestModUpDropsDataThatIsNotAnObjectAndUnknownKinds(t *testing.T) {
 	// The same shapes with a good object and a good kind pass (a positive control: the loop above was not blocked by something else).
 	send(100, `{"t":"mod-up","mod":"siege","kind":"state","data":{"on":true}}`)
 	send(101, `{"t":"mod-up","mod":"siege","kind":"craft","data":{"recipe":"siege_berry_turret","kind":"block"}}`)
+	send(102, `{"t":"mod-up","mod":"siege","kind":"code","data":{"text":"Small wave"}}`)
 	got := modUpsAt(host)
-	if len(got) != 2 || got[0].Kind != "state" || got[1].Kind != "craft" {
+	if len(got) != 3 || got[0].Kind != "state" || got[1].Kind != "craft" || got[2].Kind != "code" || got[2].By != ids["Ben"] || string(got[2].Data) != `{"text":"Small wave"}` {
 		t.Fatalf("the good frames were not relayed: %+v", got)
 	}
 }

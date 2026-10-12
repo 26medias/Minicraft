@@ -4,10 +4,8 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"log"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -68,8 +66,6 @@ func NewServer(cfg config.Config, st *store.Store) *Server {
 	s.mux.HandleFunc("GET /ws", s.handleWS)
 	s.mux.HandleFunc("GET /worlds", s.apiAny(s.listWorlds))
 	s.mux.HandleFunc("POST /worlds", s.api(s.createWorld))
-	s.mux.HandleFunc("PUT /worlds/{uuid}/mods", s.api(s.putMods))
-	s.mux.HandleFunc("OPTIONS /worlds/{uuid}/mods", s.preflight)
 	s.mux.HandleFunc("GET /mod/worlds", s.apiMod(s.modWorlds))
 	s.mux.HandleFunc("OPTIONS /mod/worlds", s.preflight)
 	s.mux.HandleFunc("GET /ice", s.api(s.iceServers))
@@ -212,7 +208,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 // ── /worlds ──
 
-// listing is one GET /worlds row. mods are the enabled mod names (the world switch); nil sends [].
+// listing is one GET /worlds row. mods are the enabled mod names (every known multiplayer pack: there is no world switch); nil sends [].
 func listing(row store.WorldRow, online []proto.PlayerInfo, mods []string) proto.WorldListing {
 	if mods == nil {
 		mods = []string{}
@@ -231,16 +227,10 @@ func (s *Server) listWorlds(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	mods, err := s.reg.st.AllWorldMods()
-	if err != nil {
-		log.Printf("GET /worlds: %v", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
-		return
-	}
 	online := s.reg.Online()
 	out := make([]proto.WorldListing, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, listing(row, online[row.UUID], mods[row.WID]))
+		out = append(out, listing(row, online[row.UUID], proto.KnownModNames()))
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if a, b := len(out[i].Online), len(out[j].Online); a != b {
@@ -279,36 +269,7 @@ func (s *Server) createWorld(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, listing(row, nil, nil))
-}
-
-// putMods is PUT /worlds/{uuid}/mods {"mods":["siege"]}: the world switch (spec C §4.3). The body is at most 4096
-// bytes, holds at most 8 names, and every name must be a known multiplayer pack. The answer is the world's row.
-func (s *Server) putMods(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Mods *[]string `json:"mods"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || req.Mods == nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
-		return
-	}
-	names, ok := cleanModNames(*req.Mods)
-	if !ok {
-		http.Error(w, "unknown mod or too many", http.StatusBadRequest)
-		return
-	}
-	row, err := s.reg.SetMods(r.PathValue("uuid"), names)
-	switch {
-	case errors.Is(err, errUnknownWorld):
-		http.Error(w, "unknown world", http.StatusNotFound)
-	case errors.Is(err, errClosed):
-		http.Error(w, "shutting down", http.StatusServiceUnavailable)
-	case err != nil:
-		log.Printf("PUT /worlds/%s/mods: %v", r.PathValue("uuid"), err)
-		http.Error(w, "store error", http.StatusInternalServerError)
-	default:
-		writeJSON(w, row)
-	}
+	writeJSON(w, listing(row, nil, proto.KnownModNames()))
 }
 
 // modWorlds is GET /mod/worlds?mod=siege (the mod token only): the loaded worlds that list the mod and have a
@@ -323,29 +284,6 @@ func (s *Server) modWorlds(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, []modWorldRow{})
-}
-
-// cleanModNames checks the names of a world switch request and returns them sorted, without repeats. False for
-// more than proto.MaxModsPerWorld names (counted before the repeats go) or a name that is no known pack.
-func cleanModNames(names []string) ([]string, bool) {
-	if len(names) > proto.MaxModsPerWorld {
-		return nil, false
-	}
-	out := []string{}
-	for _, n := range names {
-		known := false
-		for _, p := range proto.ModPacks {
-			known = known || p.Name == n
-		}
-		if !known {
-			return nil, false
-		}
-		if !slices.Contains(out, n) {
-			out = append(out, n)
-		}
-	}
-	sort.Strings(out)
-	return out, true
 }
 
 // ── /ws ──

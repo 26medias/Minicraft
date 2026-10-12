@@ -2,6 +2,7 @@ package proto
 
 import (
 	"encoding/json"
+	"sort"
 	"time"
 )
 
@@ -21,7 +22,7 @@ const (
 	TModAck   = "mod-ack"
 )
 
-// ModUp is a browser's report to the mod host (kind: state | craft). The server relays it to the
+// ModUp is a browser's report to the mod host (kind: state | craft | code). The server relays it to the
 // host with By set; Data is opaque to the server and at most MaxModUpBytes.
 type ModUp struct {
 	T    string          `json:"t"`
@@ -144,6 +145,17 @@ func KnownPackOf(id int32) (ModPack, bool) {
 		}
 	}
 	return ModPack{}, false
+}
+
+// KnownModNames lists the names of the shipped multiplayer packs, sorted. A world has no switch (2026-10-12): every world
+// lists all of them. It is never nil, and the caller may keep the slice.
+func KnownModNames() []string {
+	out := make([]string, 0, len(ModPacks))
+	for _, p := range ModPacks {
+		out = append(out, p.Name)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // LegalIDs returns the block-id predicate of a world whose enabled mods are the given names: an id is legal when it is a core

@@ -76,43 +76,22 @@ func TestModEditEchoHasNoFluidOrColour(t *testing.T) {
 	human.until(proto.TEdit, 3*time.Second, func(m msg) bool { return strings.Contains(string(m.data), "1112,0,0") })
 }
 
-func TestUnlistedPackID(t *testing.T) {
+// Every world lists the siege (no switches), so its pack ids are legal for a player; an id above every pack is still a resync.
+// Red on: the list going back to the stored rows (1108 would be denied) or LegalIDs losing the gap rule (1500 would pass).
+func TestPackIDsLegalInEveryWorld(t *testing.T) {
 	h := newHarness(t)
-	w := h.world("unlisted") // the switch stays off
-	cl, _ := h.joinHuman(w, "Noah")
-	cid := h.nextCid()
-	cl.send(proto.Edit{T: proto.TEdit, Cid: cid, Ops: []proto.Op{{5, 70, 5, 1108, 0, 0}}})
-	cl.until(proto.TDeny, 3*time.Second, nil) // denied, not kicked
-	cid = h.nextCid()
-	cl.send(proto.Edit{T: proto.TEdit, Cid: cid, Ops: []proto.Op{{5, 70, 5, 1500, 0, 0}}})
-	if code := cl.closeCode(5 * time.Second); code != proto.CloseResync {
-		t.Fatalf("an id above every pack: close %d, want 4003", code)
-	}
-}
-
-// A listed pack's blocks are legal for a player, and a mixed batch keeps the core ops while it denies the
-// unlisted ones cell by cell.
-func TestUnlistedPackIDMixedBatch(t *testing.T) {
-	h := newHarness(t)
-	w := h.world("mixed")
+	w := h.world("listed")
 	cl, _ := h.joinHuman(w, "Noah")
 	cid := h.nextCid()
 	cl.send(proto.Edit{T: proto.TEdit, Cid: cid, Ops: []proto.Op{{5, 70, 5, 1, 0, 0}, {6, 70, 5, 1108, 0, 0}}})
 	e := cl.waitEcho(cid, 3*time.Second)
-	if len(e.Ops) != 1 || e.Ops[0][0] != 5 {
-		t.Fatalf("echo ops = %v, want only the core op", e.Ops)
+	if len(e.Ops) != 2 {
+		t.Fatalf("echo ops = %v, want the core op and the pack op", e.Ops)
 	}
-	d := cl.until(proto.TDeny, 3*time.Second, nil)
-	var dm proto.Deny
-	json.Unmarshal(d.data, &dm)
-	if len(dm.Cells) != 1 || dm.Cells[0] != [3]int{6, 70, 5} {
-		t.Fatalf("deny cells = %v, want [[6 70 5]]", dm.Cells)
-	}
-	h.putMods(w.UUID, true) // the switch turns on: the same op is now legal for a build 4 client
 	cid = h.nextCid()
-	cl.send(proto.Edit{T: proto.TEdit, Cid: cid, Ops: []proto.Op{{6, 70, 5, 1108, 0, 0}}})
-	if e := cl.waitEcho(cid, 3*time.Second); len(e.Ops) != 1 {
-		t.Fatalf("a listed pack id: echo ops = %v", e.Ops)
+	cl.send(proto.Edit{T: proto.TEdit, Cid: cid, Ops: []proto.Op{{5, 70, 5, 1500, 0, 0}}})
+	if code := cl.closeCode(5 * time.Second); code != proto.CloseResync {
+		t.Fatalf("an id above every pack: close %d, want 4003", code)
 	}
 }
 

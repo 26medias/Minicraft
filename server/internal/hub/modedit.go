@@ -131,7 +131,7 @@ func (w *World) applyKept(kept []proto.Op, by int, cid int64) {
 // modUp relays a browser's report to the mod host with `by` set (spec C §5). Dropped, with the connection left
 // open: a bot's, one whose data is over proto.MaxModUpBytes or not a JSON object, one past the rate (4 a
 // second, burst 8, per player), one for a mod that has no host here, and one with a kind that is not
-// state or craft.
+// state, craft or code (code: a test code typed in the I screen, relayed unread like craft).
 func (w *World) modUp(c CmdModUp) {
 	p := w.current(c.ID, c.S)
 	if p == nil || p.Bot || len(c.Raw) > 2*proto.MaxModUpBytes {
@@ -141,7 +141,7 @@ func (w *World) modUp(c CmdModUp) {
 	if json.Unmarshal(c.Raw, &m) != nil || len(m.Data) > proto.MaxModUpBytes || len(m.Data) == 0 || m.Data[0] != '{' || !json.Valid(m.Data) {
 		return
 	}
-	if m.Kind != "state" && m.Kind != "craft" {
+	if m.Kind != "state" && m.Kind != "craft" && m.Kind != "code" {
 		return
 	}
 	mc := w.mods[m.Mod]

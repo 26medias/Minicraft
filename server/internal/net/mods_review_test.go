@@ -3,8 +3,6 @@ package net
 import (
 	"bytes"
 	"encoding/json"
-	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,19 +11,6 @@ import (
 )
 
 // Tests added by the independent C1 review. Each pins a rule that a mutation broke without a red test.
-
-// PUT /worlds/{uuid}/mods reads at most 4096 bytes of body (spec C plan C1.2).
-func TestReviewPutModsBodyCap(t *testing.T) {
-	h := newHarness(t)
-	w := h.world("cap")
-	res, b := h.do(http.MethodPut, "/worlds/"+w.UUID+"/mods", map[string]any{"mods": []string{"siege"}, "pad": strings.Repeat("x", 5000)})
-	if res.StatusCode != http.StatusBadRequest {
-		t.Fatalf("a 5 KB body: %d %s, want 400", res.StatusCode, b)
-	}
-	if mods, _ := h.st.WorldMods(w.WID); len(mods) != 0 {
-		t.Fatalf("the oversize PUT changed the switch: %v", mods)
-	}
-}
 
 // The host's player-only frames (pos, fx, extras, leaving, voice, vstate, tag-set, mod-up) are dropped and the
 // connection stays open (spec C §4.2 table). Nothing reaches the human.

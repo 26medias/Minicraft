@@ -167,10 +167,6 @@ func (r *Registry) getLocked(uuid string) (*entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	mods, err := r.st.WorldMods(row.WID)
-	if err != nil {
-		return nil, err
-	}
 	modRows, err := r.st.LoadModStore(row.WID)
 	if err != nil {
 		return nil, err
@@ -187,7 +183,7 @@ func (r *Registry) getLocked(uuid string) (*entry, error) {
 	e.w = hub.NewWorld(row, cells, r.st, r.flushCh,
 		hub.WithTags(tags, &r.tagIDs),
 		hub.WithKingdoms(kingdoms),
-		hub.WithMods(mods),
+		hub.WithMods(proto.KnownModNames()),
 		hub.WithModStore(modRows),
 		hub.WithClock(r.now),
 		hub.WithHosts(r.seen.published),
@@ -212,11 +208,9 @@ func (r *Registry) Join(uuid string, h proto.Hello, s hub.Sender) (*hub.World, h
 	if g := e.w.Gen(); !supportedGen[g] || h.Gen < g {
 		return nil, hub.JoinResult{}, &hub.JoinError{Code: proto.CloseGenUnsupported, Message: "gen_unsupported"}
 	}
-	// Spec C §4.3: a world with a mod on admits only clients that read the mod frames. The gate looks at the
-	// list as it is now, so a switch that went off lifts it; a row from the past gates nothing.
-	if len(e.w.Mods()) > 0 && max(h.Ver, 0) < proto.MinClientWithMods {
-		return nil, hub.JoinResult{}, &hub.JoinError{Code: proto.CloseProto, Message: "outdated", Min: proto.MinClientWithMods}
-	}
+	// Spec C §4.3 had a per-world gate here: a world with a mod on admitted only clients at proto.MinClientWithMods. With no
+	// switches (2026-10-12) every world lists the known mods, so the gate would be a second MC_MIN_CLIENT. The rollout sets
+	// MC_MIN_CLIENT=4 instead (server/README.md): one rule, one place, and the tests do not need a version in every hello.
 	if r.afterGetBeforeJoin != nil {
 		r.afterGetBeforeJoin()
 	}
@@ -225,33 +219,6 @@ func (r *Registry) Join(uuid string, h proto.Hello, s hub.Sender) (*hub.World, h
 		return nil, hub.JoinResult{}, err
 	}
 	return e.w, res, nil
-}
-
-// SetMods stores the world's enabled mod names and applies them to the loaded world, all under mu, so a hello
-// cannot load the world with a stale list and a PUT cannot be lost between a load and its list. It holds mu
-// while it waits for the world's run() (at most 5 s): joins wait for it. It returns the world's listing row.
-func (r *Registry) SetMods(uuid string, names []string) (proto.WorldListing, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return proto.WorldListing{}, errClosed
-	}
-	row, ok, err := r.st.GetWorld(uuid)
-	if err != nil {
-		return proto.WorldListing{}, err
-	}
-	if !ok {
-		return proto.WorldListing{}, errUnknownWorld
-	}
-	if err := r.st.SetWorldMods(row.WID, names); err != nil {
-		return proto.WorldListing{}, err
-	}
-	var online []proto.PlayerInfo
-	if e := r.loaded[uuid]; e != nil {
-		e.w.SetMods(names)
-		online = e.w.Online()
-	}
-	return listing(row, online, names), nil
 }
 
 // JoinMod joins a mod host to a loaded world. It never loads a world: a world that is not loaded is "mod off"

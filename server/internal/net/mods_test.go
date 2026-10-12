@@ -55,12 +55,10 @@ func (h *harness) joinHuman(w store.WorldRow, name string) (*client, proto.Welco
 	return cl, cl.join(humanHello(w.UUID, name, "b-"+name))
 }
 
-// switchOn turns the siege on for a world in the store. Call it before the world loads, or use putMods.
+// switchOn is a no-op since 2026-10-12: every world lists the known mods and no switch exists. The tests keep the call to say
+// "this test needs the siege listed".
 func (h *harness) switchOn(w store.WorldRow) {
 	h.t.Helper()
-	if err := h.st.SetWorldMods(w.WID, []string{"siege"}); err != nil {
-		h.t.Fatal(err)
-	}
 }
 
 // frameTypes reads the client's frames until it is quiet for d and returns the type of each, in order.
@@ -129,17 +127,6 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.mu.Lock()
 	c.t = c.t.Add(d)
 	c.mu.Unlock()
-}
-
-// putMods calls PUT /worlds/{uuid}/mods with the player token and returns the status.
-func (h *harness) putMods(uuid string, on bool) int {
-	h.t.Helper()
-	list := []string{}
-	if on {
-		list = []string{"siege"}
-	}
-	res, _ := h.do(http.MethodPut, "/worlds/"+uuid+"/mods", map[string]any{"mods": list})
-	return res.StatusCode
 }
 
 // getModWorlds calls GET /mod/worlds?mod=siege with the given token and returns the body.
@@ -275,12 +262,12 @@ func TestModHelloRefused(t *testing.T) {
 			t.Errorf("%s: close %d, want 4010", name, code)
 		}
 	}
-	try("world not loaded and switch off", func(*proto.Hello) {})
+	try("world not loaded", func(*proto.Hello) {})
 	if n := h.srv.reg.loads.Load(); n != 0 {
 		t.Fatalf("a mod hello loaded the world (%d loads)", n)
 	}
 	h.switchOn(w)
-	try("world switched on but not loaded", func(*proto.Hello) {})
+	try("world listed but not loaded", func(*proto.Hello) {})
 	if n := h.srv.reg.loads.Load(); n != 0 {
 		t.Fatalf("a mod hello loaded the world (%d loads)", n)
 	}
@@ -289,14 +276,6 @@ func TestModHelloRefused(t *testing.T) {
 	human.c.CloseNow()
 	eventually(t, "no human online", func() bool { return h.srv.reg.HumansOnline(w.UUID) == 0 })
 	try("no human online", func(*proto.Hello) {})
-
-	w2 := h.world("switch-off") // loaded, a human online, but the world switch stays off
-	h.joinHuman(w2, "Ben")
-	cl2 := h.dialMod()
-	cl2.send(modHello(w2.UUID, "host-sw"))
-	if code := cl2.closeCode(5 * time.Second); code != proto.CloseModOff {
-		t.Errorf("switch off, world loaded, human online: close %d, want 4010", code)
-	}
 }
 
 // A mod with a client version below 4 is refused with "outdated" (min 4).
@@ -358,14 +337,14 @@ func TestWelcomeModsNeverNull(t *testing.T) {
 	cl := h.dial()
 	cl.send(humanHello(w.UUID, "Noah", "b"))
 	m := cl.until(proto.TWelcome, 5*time.Second, nil)
-	for _, want := range []string{`"mods":[]`, `"hosts":[]`} {
+	for _, want := range []string{`"mods":["siege"]`, `"hosts":[]`} {
 		if !bytes.Contains(m.data, []byte(want)) {
 			t.Errorf("welcome lacks %s: %s", want, m.data)
 		}
 	}
 	_, b := h.do(http.MethodGet, "/worlds", nil)
-	if !bytes.Contains(b, []byte(`"mods":[]`)) || bytes.Contains(b, []byte(`"mods":null`)) {
-		t.Errorf("GET /worlds row lacks mods: [] : %s", b)
+	if !bytes.Contains(b, []byte(`"mods":["siege"]`)) || bytes.Contains(b, []byte(`"mods":null`)) {
+		t.Errorf("GET /worlds row lacks mods: [siege] : %s", b)
 	}
 }
 

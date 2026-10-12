@@ -466,7 +466,8 @@ async function main() {
 		// Treasure Siege in multiplayer (spec C section 8): the mods the world lists (a `mods` message changes it), and the player's own switch.
 		// The switch is in the extras, so it stays OFF for a friend who joins a world that was just switched on.
 		let mpListed: readonly string[] | undefined = mp?.welcome.mods;
-		let mpModsOn: string[] = extrasModsOn(mpExtras);
+		// Julien 2026-10-12: no opt-in. A pack the world lists is on for every player.
+		let mpModsOn: string[] = [...new Set([...extrasModsOn(mpExtras), ...(mpListed ?? [])])];
 		if (mp) {
 			savedHotbar = mpExtras?.hotbar;
 			savedSelected = mpExtras?.selected ?? 0;
@@ -1117,6 +1118,7 @@ async function main() {
 		const onMpMods = (mods: string[]): void => {
 			if (!mp) return;
 			mpListed = mods;
+			mpModsOn = [...new Set([...mpModsOn, ...mods])];
 			packRanges = listedPackRanges(mods, ACTIVE_PACKS);
 			blocks = catalogBlocks(BLOCKS, mp.welcome.catalogMax, packRanges);
 			if (mpModLink !== null) mpModLink.onMods(mods);

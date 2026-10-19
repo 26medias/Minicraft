@@ -14,12 +14,13 @@ Minicraft is a **deliberately minimal** Minecraft-style voxel sandbox for a 7-ye
 - Survival mechanics (day/night gameplay, weather effects, hunger)
 - Redstone, command blocks, automation, farming, except mod defence blocks (blocks that a pack's rules run, such as a shooter)
 - Mod loading by players, custom resource packs
-- Achievements, quests
 
 **Mobs exist only as the Treasure Siege mod.** Treasure Siege exists in solo (specs A and B, released from the local tag `siege-ab-21bdf8f`) and in private
 multiplayer worlds (spec C: built on branch `mobs`, **not released**; only Julien merges and deploys it). It ships in the bundle and is on for every player in every world: there is no switch, no Esc entry and no Parents panel (Julien, 2026-10-12; the shipped list `src/mods/shipped.ts` is the one place to enable, disable or upgrade a mod). Overview and release steps: `docs/siege.md`; the mod system: `docs/mods.md`. Mobs never hurt players; players cannot hit them; only defence blocks do.
 Mods are folders in the repo (`mods/`), built into the site. The siege's research tree is the one progression system for mobs and defences. Do not add other mobs, combat or progression outside the Treasure Siege pack.
-One core exception, asked for by Julien (2026-10-12): the Build tab of the Craft screen holds research for the placing shapes (T and R keys, `docs/crafting.md`). It only changes how many blocks one right click places. Research is a core mechanic (`src/data/research.data.ts`); it works with no pack and in multiplayer. Do not add other core research.
+One core exception, asked for by Julien (2026-10-12): the Build tab of the Craft screen holds research for the placing shapes (T and R keys, `docs/crafting.md`). It only changes how many blocks one right click places. Research is a core mechanic (`src/data/research.data.ts`); it works with no pack and in multiplayer.
+
+**Earn every block** (asked for by Julien, 2026-10-18; spec `docs/superpowers/specs/2026-10-18-earn-every-block-design.md`, not built yet): in a must-mine world every placeable block must be mined or crafted, and research cards unlock recipe families. Core research, stickers (achievements), quests and the Block Book are allowed for this and only for this. Guardrails: no streaks, no daily rewards, no timers, no leaderboards, no random loot, no currency, nothing that can be lost or missed. They exist only in must-mine worlds. Quests are suggestions with no failure. Rewards are cosmetic. Do not add other progression systems.
 
 **Multiplayer exists as a private two-family feature** (Noah and a friend in the same world, on a server Julien starts by hand). It is not a platform: keep it that small. See `docs/multiplayer.md` (design and UX) and `docs/protocol.md` (the wire protocol).
 

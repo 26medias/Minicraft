@@ -126,6 +126,13 @@ assert c.get("numNewerVersions")==10, c
 			echo "  FAIL: ${uri}/health -> '${body}' (expected \"modsField\":1; pre-mods API still deployed?)"
 			failures=$((failures + 1))
 		fi
+		# Earn save fields: player.stats, player.stickers, player.quests, player.earn (earn-every-block spec §5). The site ships only after this reads 1.
+		if echo "${body}" | grep -q '"earnField":1'; then
+			echo "  ok: ${uri}/health -> earnField 1"
+		else
+			echo "  FAIL: ${uri}/health -> '${body}' (expected \"earnField\":1; pre-earn API still deployed?)"
+			failures=$((failures + 1))
+		fi
 	fi
 
 	echo "==> Verifying the play log"

@@ -254,7 +254,7 @@ region `us-central1`, bucket `gs://minicraft-worlds`. No auth by design.
 | GET | `/v3/worlds/:id` | Same as `/worlds/:id`, strict v3 schema (`version: 3`, `height`, `genVersion`) |
 | PUT | `/v3/worlds/:id` | Same preconditions; stores `height` and `genVersion` as custom metadata |
 | DELETE | `/v3/worlds/:id` | Plain delete — leaves a recoverable version |
-| GET | `/health` | Liveness; reports `codec: 3`, `playerExtras: 1` (crafting fields + old-client guard) and `modsField: 1` (mod fields + their guard) |
+| GET | `/health` | Liveness; reports `codec: 3`, `playerExtras: 1` (crafting fields + old-client guard) and `modsField: 1` (mod fields + their guard) and `earnField: 1` (`player.stats`, `player.stickers`, `player.quests`, `player.earn`: loose records or lists of at most 32 KiB each, kept for an old client that omits them) |
 
 One object per world at `worlds/{uuid}.json` (v2) or `worlds3/{uuid}.json` (v3).
 The old routes never list or open a `worlds3/` object, so a stale bundle cannot
@@ -352,7 +352,7 @@ deployed by hand, separately.
 
 **Order for a release that adds save fields (mod system):** the API first, always.
 `./deploy.sh`, then `./deploy.sh --verify`, which must print
-`ok: …/health -> modsField 1`. Then the site, by hand (steps 2 to 4 below). A new
+`ok: …/health -> modsField 1` and `ok: …/health -> earnField 1`. Then the site, by hand (steps 2 to 4 below). A new
 bundle against the old API gets 400 on every v3 save that carries `mods`, and the
 client retries it for ever (see above). The old pack switch was gated on `modsField`
 for exactly this reason (the gate is gone), and a world that already has `mods` in local storage is

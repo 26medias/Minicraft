@@ -7,6 +7,8 @@ import {
 	researchSchema,
 	toolsSchema,
 	treasureSchema,
+	EARN_PLAYER_FIELDS,
+	earnFieldSchema,
 	worldSaveWireSchema,
 	worldSaveWireSchemaV3,
 	WORLD_ID_RE,
@@ -157,8 +159,10 @@ export function createApp(bucket: BucketLike, playLog?: PlayLogDeps): Express {
 		// old-client guard. `deploy.sh --verify` asserts it.
 		// modsField: this build stores `mods`, `player.research` and `player.treasure` (mod system spec §6). The site
 		// reads it before it lets a pack be switched on (ruling A14); `deploy.sh --verify` asserts it too.
+		// earnField: this build stores player.stats, player.stickers, player.quests and player.earn (earn-every-block spec §5).
+		// The site must not ship its earn fields before this reads 1; `deploy.sh --verify` asserts it.
 		// playLog/geo: the /sessions route is on, and its country database loaded (docs/play-log.md).
-		res.json({ ok: true, codec: 3, playerExtras: 1, modsField: 1, playLog: playLog ? 1 : 0, geo: playLog?.geoReady ? 1 : 0 });
+		res.json({ ok: true, codec: 3, playerExtras: 1, modsField: 1, earnField: 1, playLog: playLog ? 1 : 0, geo: playLog?.geoReady ? 1 : 0 });
 	});
 
 	registerWorldRoutes(app, bucket, {
@@ -379,7 +383,7 @@ function registerWorldRoutes<W extends WireBase>(
 /** The stored object as read back, trusted for nothing until each field is checked. */
 type StoredWorld = {
 	chunks?: unknown;
-	player?: { inventory?: unknown; tools?: unknown; research?: unknown; treasure?: unknown };
+	player?: { inventory?: unknown; tools?: unknown; research?: unknown; treasure?: unknown; stats?: unknown; stickers?: unknown; quests?: unknown; earn?: unknown };
 	mustMine?: unknown;
 	mods?: unknown;
 	height?: unknown;
@@ -467,5 +471,13 @@ function keepStoredExtras(stored: StoredWorld | null, world: WireBase): void {
 	if (world.player.treasure === undefined) {
 		const treasure = treasureSchema.safeParse(stored.player?.treasure);
 		if (treasure.success) world.player.treasure = treasure.data;
+	}
+	// Earn fields (earn-every-block spec §5): the same rule as the mod fields. Only `undefined` means "this client did not send it";
+	// {} and [] are values that REPLACE the stored one. A stored value that fails the schema is not carried over.
+	for (const key of EARN_PLAYER_FIELDS) {
+		if (world.player[key] === undefined) {
+			const kept = earnFieldSchema.safeParse(stored.player?.[key]);
+			if (kept.success) world.player[key] = kept.data;
+		}
 	}
 }

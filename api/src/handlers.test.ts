@@ -188,7 +188,7 @@ describe('worlds API', () => {
 	});
 
 	it('health check responds', async () => {
-		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, modsField: 1, playLog: 0, geo: 0 });
+		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, modsField: 1, earnField: 1, playLog: 0, geo: 0 });
 	});
 });
 
@@ -435,7 +435,7 @@ describe('old-client guard (crafting spec §10)', () => {
 	it('health reports the crafting build and the mod fields', async () => {
 		// Catches: deploying an API without the guard or the mods field; deploy.sh --verify greps both, and the site's
 		// "switch a pack on" gate (ruling A14) reads modsField.
-		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, modsField: 1, playLog: 0, geo: 0 });
+		await request(app).get('/health').expect(200, { ok: true, codec: 3, playerExtras: 1, modsField: 1, earnField: 1, playLog: 0, geo: 0 });
 	});
 });
 
@@ -446,6 +446,22 @@ describe('deploy.sh --verify and /health agree on modsField', () => {
 		const script = readFileSync(new URL('../../deploy.sh', import.meta.url), 'utf8');
 		const m = /grep -q '("modsField":1)'/.exec(script);
 		expect(m, 'deploy.sh has no modsField grep').not.toBeNull();
+		const app = createApp(new FakeBucket() as unknown as BucketLike);
+		const r = await request(app).get('/health').expect(200);
+		expect(r.text).toContain(m![1]);
+	});
+});
+
+describe('deploy.sh --verify and /health agree on earnField', () => {
+	it('the pattern deploy.sh greps for matches the /health text', async () => {
+		// Catches: a verify line that greps a pattern the API never prints (the check could never go red), or a line removed.
+		// Reads the script as text; it is never run.
+		const script = readFileSync(new URL('../../deploy.sh', import.meta.url), 'utf8');
+		const m = /grep -q '("earnField":1)'/.exec(script);
+		expect(m, 'deploy.sh has no earnField grep').not.toBeNull();
+		// Catches: a block that prints the failure but does not count it (gate 2 removed the counter and every test stayed green).
+		const block = /grep -q '"earnField":1'[\s\S]*?\n\t\tfi/.exec(script)?.[0] ?? '';
+		expect(block).toContain('failures=$((failures + 1))');
 		const app = createApp(new FakeBucket() as unknown as BucketLike);
 		const r = await request(app).get('/health').expect(200);
 		expect(r.text).toContain(m![1]);
@@ -604,6 +620,101 @@ describe('mod fields through the API (mod system spec §6)', () => {
 				expect('mods' in stored()).toBe(false);
 				expect('research' in stored().player).toBe(false);
 				expect('treasure' in stored().player).toBe(false);
+			});
+		});
+	}
+});
+
+describe('earn fields through the API (earn-every-block spec §5)', () => {
+	let bucket: FakeBucket;
+	let app: ReturnType<typeof createApp>;
+	beforeEach(() => {
+		bucket = new FakeBucket();
+		app = createApp(bucket as unknown as BucketLike);
+	});
+	const EARN = {
+		stats: { mined: 12, made: ['glass'], futureKey: 1 },
+		stickers: ['pick_1'],
+		quests: { done: ['ob_dig'], pinned: 'stone_stone_polish_learn' },
+		earn: { v: 1 },
+	};
+	const FIELDS = ['stats', 'stickers', 'quests', 'earn'] as const;
+
+	for (const route of [
+		{ name: 'v2', prefix: '/worlds', object: 'worlds/', make: () => validWire() as Record<string, unknown> },
+		{ name: 'v3', prefix: '/v3/worlds', object: 'worlds3/', make: () => validWireV3() as unknown as Record<string, unknown> },
+	]) {
+		const objectName = `${route.object}${FIXTURE_ID}.json`;
+		const url = `${route.prefix}/${FIXTURE_ID}`;
+		const withPlayer = (player: object) => {
+			const base = route.make();
+			return { ...base, player: { ...(base.player as object), ...player } };
+		};
+		const seed = (player: object): string => {
+			bucket.putRaw(objectName, JSON.stringify(withPlayer(player)), {});
+			return String(bucket.entries.get(objectName)!.generation);
+		};
+		const stored = () => JSON.parse(bucket.entries.get(objectName)!.contents);
+		const put = (body: unknown, gen: string) => request(app).put(url).set({ 'If-Match': gen }).send(body as object);
+
+		describe(route.name, () => {
+			it('round-trips all four fields with exact equality', async () => {
+				// Catches: v2 stripping the fields (200 and gone) or v3 refusing them (400).
+				await request(app).put(url).set(NEW).send(withPlayer(EARN)).expect(200);
+				const got = await request(app).get(url).expect(200);
+				for (const f of FIELDS) expect(got.body.player[f], f).toEqual(EARN[f]);
+			});
+
+			it('a world that never had them stores no key', async () => {
+				await request(app).put(url).set(NEW).send(route.make()).expect(200);
+				for (const f of FIELDS) expect(f in stored().player, f).toBe(false);
+			});
+
+			it('a field over 32 KiB is refused with 400 and nothing is stored', async () => {
+				// Catches (Review Focus 2): no cap on the API.
+				const r = await request(app).put(url).set(NEW).send(withPlayer({ stats: { a: 'x'.repeat(40000) } })).expect(400);
+				expect(r.body.code).toBe('BAD_BODY');
+				expect(bucket.entries.has(objectName)).toBe(false);
+			});
+
+			it('a save that omits all four keeps the stored ones (old client guard)', async () => {
+				// Catches (Review Focus 1): no guard. An old cached bundle strips the fields, and its next autosave would wipe them.
+				const gen = seed(EARN);
+				await put(route.make(), gen).expect(200);
+				for (const f of FIELDS) expect(stored().player[f], f).toEqual(EARN[f]);
+			});
+
+			it('each omitted field is kept on its own', async () => {
+				// Catches: an all-or-nothing guard keyed on one field.
+				const gen = seed(EARN);
+				await put(withPlayer({ quests: { done: [], pinned: null } }), gen).expect(200);
+				expect(stored().player.quests).toEqual({ done: [], pinned: null });
+				expect(stored().player.stats).toEqual(EARN.stats);
+				expect(stored().player.stickers).toEqual(EARN.stickers);
+				expect(stored().player.earn).toEqual(EARN.earn);
+			});
+
+			it('a field that is sent REPLACES the stored one, empty record and empty list included', async () => {
+				// Catches (Review Focus 1): keeping the stored value because the sent one is empty (a truthiness test).
+				const gen = seed(EARN);
+				await put(withPlayer({ stats: {}, stickers: [], quests: {}, earn: {} }), gen).expect(200);
+				expect(stored().player.stats).toEqual({});
+				expect(stored().player.stickers).toEqual([]);
+				expect(stored().player.quests).toEqual({});
+				expect(stored().player.earn).toEqual({});
+			});
+
+			it('an invalid stored value is not carried over', async () => {
+				// Catches: copying stored values blind (a bad record would be re-written for ever).
+				const gen = seed({ stats: 'text', stickers: 7, quests: { a: 'é'.repeat(20000) } });
+				await put(route.make(), gen).expect(200);
+				for (const f of FIELDS) expect(f in stored().player, f).toBe(false);
+			});
+
+			it('a world with nothing stored and nothing sent stays without the keys', async () => {
+				const gen = seed({});
+				await put(route.make(), gen).expect(200);
+				for (const f of FIELDS) expect(f in stored().player, f).toBe(false);
 			});
 		});
 	}

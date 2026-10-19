@@ -188,7 +188,7 @@ the gift, the tracker, the Quests board (the 25 R1 quests), the id pins, the che
 NOT built yet, and off (later plans):
 - **R2 is built but OFF** (plan 6, tasks 1 to 6): the counters, the 58 stickers, the sticker toast queue, the Stickers tab, the Block Book and the 13 `R2` quests. See "R2" above. It needs the release steps there.
 - **Built from plan 6, task 7:** the week-one numbers in the play log (client and API; `docs/play-log.md`). The API change is NOT deployed. The R2 browser smoke is built (`smoke:earn-r2`, task 8). **Not built yet from plan 6:** the phase gate report (task 9).
-- **R3** (plan 7): the generated art.
+- **R3** (plan 7) is built: 58 sticker badges and 58 research emblems, 128 px WebP files in `src/assets/earn/`, loaded by `src/ui/earn-art.ts` (the only glob; data holds names only). Model, prompts, processing, file list and the open legal line: `docs/ai-art.md`. The block textures stay CC BY-SA 4.0 under `CREDITS.md`.
 - `RESEARCH_COST_SCALE`: the cost knob was not built.
 
 Open questions for Julien (from plan 5): do must-mine worlds on worldgen 1 or 2 exist (D10); the Block Bomb glass dome; the live `MC_MIN_CLIENT`; the legal record for the generated art.

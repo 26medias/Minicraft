@@ -37,4 +37,15 @@ describe('the flag is off until the flip (R1 phases 1 to 5)', () => {
 		expect(EARN_ALL).toBe(false);
 		for (const gen of [1, 2, 3, 4]) for (const m of [true, false]) expect(earnWorld(m, gen), `${m} ${gen}`).toBe(false);
 	});
+	it('the earn data does not reach the old lists', async () => {
+		// Catches: a new earn row added to RECIPES or CORE_RESEARCH (the live rule would change: the order reviewer saw 24 tests red).
+		const { RECIPES } = await import('../recipes.data');
+		const { CORE_RESEARCH, CORE_RESEARCH_RECIPES } = await import('../research.data');
+		const { isCoreCounted } = await import('../../game/inventory');
+		const { BLOCKS } = await import('../blocks.data');
+		expect(RECIPES.length).toBe(17);
+		expect(CORE_RESEARCH.length).toBe(4);
+		expect(CORE_RESEARCH_RECIPES.length).toBe(4);
+		expect(BLOCKS.filter((b) => b && b.id < 1100 && isCoreCounted(b.name)).length).toBe(66);
+	});
 });

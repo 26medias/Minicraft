@@ -1,0 +1,20 @@
+// Generated once from docs/superpowers/specs/earn-blocks-draft by export-ts.mjs. From now on THIS file is the source of truth: edit it by hand.
+import type { EarnBranchRow } from './types';
+
+/** The Craft tab of a branch. Pack tabs are `<pack>:<id>`; core tabs have no colon. */
+export const EARN_TAB_PREFIX = 'earn:';
+export const earnTab = (branch: string): string => `${EARN_TAB_PREFIX}${branch}`;
+
+export const EARN_BRANCHES: readonly EarnBranchRow[] = [
+	{ id: 'wood', label: 'Wood', color: '#b8824a', icon: 'oak_log' },
+	{ id: 'stone', label: 'Stone', color: '#8c9096', icon: 'stone_bricks' },
+	{ id: 'color', label: 'Colors', color: '#d6559b', icon: 'magenta_wool' },
+	{ id: 'ice', label: 'Ice and Glass', color: '#5cc3e8', icon: 'blue_ice' },
+	{ id: 'metal', label: 'Metal', color: '#d9a441', icon: 'iron_block' },
+	{ id: 'nether', label: 'Nether', color: '#b23a3a', icon: 'netherrack' },
+	{ id: 'end', label: 'The End', color: '#8e6bc4', icon: 'purpur_block' },
+	{ id: 'light', label: 'Light', color: '#f1d65a', icon: 'sea_lantern' },
+	{ id: 'garden', label: 'Garden', color: '#6aa84f', icon: 'pumpkin' },
+	{ id: 'ocean', label: 'Ocean', color: '#2f8fa8', icon: 'tube_coral_block' },
+	{ id: 'work', label: 'Workshop', color: '#a0714f', icon: 'crafting_table' },
+];

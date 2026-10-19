@@ -80,7 +80,7 @@ export const RESEARCH = [
 	['garden_bees', 'Beekeeping', 'garden', ['garden_grow', 'wood_bark'], [CT, one('hay_block', 2), planks(6), one('clay', 2)], 'beehive', 'Honeycomb, hives and nests.'],
 
 	['ocean_reef', 'Coral Reef', 'ocean', ['color_mix'], [one('sand', 16), one('moss_block', 4), one('blue_wool', 2), one('pink_wool', 2)], 'brain_coral_block', 'Five colors of living coral.'],
-	['ocean_dead', 'Dead Reef', 'ocean', ['ocean_reef'], [one('tube_coral_block', 2), one('gravel', 8)], 'dead_brain_coral_block', 'Gray dead coral.'],
+	['ocean_dead', 'Gray Reef', 'ocean', ['ocean_reef'], [one('tube_coral_block', 2), one('gravel', 8)], 'dead_brain_coral_block', 'Gray coral blocks.'],
 	['ocean_buried', 'Odd Sand', 'ocean', ['ocean_reef'], [one('sand', 16), one('gravel', 16), one('clay', 4), ore('gold', 2)], 'suspicious_sand', 'Suspicious sand and gravel.'],
 	['ocean_sponge', 'Sponges', 'ocean', ['ocean_reef'], [one('sand', 16), one('clay', 8), wet(4)], 'sponge', 'Sponges that soak up water.'],
 

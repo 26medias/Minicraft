@@ -34,16 +34,19 @@ export type CraftOutcome =
  * trigger it). Mutates `player`; calls `markDirty` once on success, never on a refusal.
  * A research (mod system spec §5) adds its id to `player.research` and spends the ingredients; it never touches the bar. The
  * outcome carries the label for the "You learned …!" toast. A recipe with `requires` is refused until that research is owned.
+ * `qty` (spec §4.2, default 1) crafts a block recipe that many times at once; a quantity above the maximum is refused.
  */
 export function applyCraft(
 	player: { inventory: Inventory; tools: PlayerTools; hotbar: BlockId[]; selected: number; research?: Set<string> },
 	recipe: Recipe,
 	mustMine: CountMode,
 	markDirty: () => void,
+	qty: number = 1,
 ): CraftOutcome {
 	const owned = player.research ?? new Set<string>();
 	if (!canCraft(recipe, player.inventory, player.tools, STARTING_COUNT, owned)) return { ok: false };
-	const out = craft(recipe, player.inventory, player.tools, STARTING_COUNT, owned);
+	const out = craft(recipe, player.inventory, player.tools, STARTING_COUNT, owned, qty);
+	if (out.inv === player.inventory) return { ok: false }; // a quantity above the maximum crafts nothing
 	player.inventory = out.inv;
 	let result: CraftOutcome;
 	if (recipe.output.kind === 'research') {

@@ -4,6 +4,7 @@ import type { Inventory, PlayerTools } from '../data/crafting.data';
 import { RECIPES, type Recipe } from '../data/recipes.data';
 import { applyCraft, craftedBlockSlot } from './craft-apply';
 import { playerSave } from './player-extras';
+import { EARN_RECIPES } from '../data/earn/earn';
 
 const id = (name: string) => BLOCK_BY_NAME[name].id;
 const recipeOf = (pred: (r: Recipe) => boolean) => RECIPES.find(pred)!;
@@ -91,5 +92,30 @@ describe('applyCraft — the Craft button (spec §3, §9, §11)', () => {
 		expect(p.inventory).toEqual(inv);
 		expect(p.tools).toEqual({ owned: [0], equipped: 0 });
 		expect(dirty).not.toHaveBeenCalled();
+	});
+});
+
+describe('applyCraft with a quantity (spec §4.2)', () => {
+	const planksRecipe = EARN_RECIPES.find((r) => r.id === 'e_oak_planks')!;
+	it('qty 5 takes 5 logs and adds 20 planks', () => {
+		// Catches: a quantity that the button sends but applyCraft drops (one press would still make 4 planks).
+		const p = player({ inventory: { oak_log: 5 } });
+		const out = applyCraft(p, planksRecipe, true, () => {}, 5);
+		expect(out).toMatchObject({ ok: true, kind: 'block' });
+		expect(p.inventory.oak_planks).toBe(20);
+		expect(p.inventory.oak_log).toBe(0);
+	});
+	it('a quantity above the maximum is refused: nothing changes and the save is not marked dirty', () => {
+		const p = player({ inventory: { oak_log: 2 } });
+		const dirty = vi.fn();
+		expect(applyCraft(p, planksRecipe, true, dirty, 3)).toEqual({ ok: false });
+		expect(p.inventory).toEqual({ oak_log: 2 });
+		expect(dirty).not.toHaveBeenCalled();
+	});
+	it('qty 1 is the old behaviour', () => {
+		const p = player({ inventory: { oak_log: 5 } });
+		expect(applyCraft(p, planksRecipe, true, () => {})).toMatchObject({ ok: true, kind: 'block' });
+		expect(p.inventory.oak_planks).toBe(4);
+		expect(p.inventory.oak_log).toBe(4);
 	});
 });

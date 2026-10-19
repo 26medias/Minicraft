@@ -99,3 +99,25 @@ describe('locked earn cards (spec §4.2)', () => {
 		expect(card.locked?.tab).toBe(earnTab('stone'));
 	});
 });
+
+describe('maxQty and outputCount on a card (spec §4.2)', () => {
+	const HAND = { owned: [0], equipped: 0 };
+	const planks = EARN_RECIPES.find((r) => r.id === 'e_oak_planks')!;
+	it('maxQty is 3 for a ready block recipe with stock for 3, 0 when short', () => {
+		// Catches: a card that always says 0 (no Make max button) or 1.
+		expect(craftCards([planks], { oak_log: 3 }, HAND, new Set())[0].maxQty).toBe(3);
+		expect(craftCards([planks], {}, HAND, new Set())[0].maxQty).toBe(0);
+	});
+	it('maxQty is 0 on a locked card and 1 on a ready pickaxe card', () => {
+		const locked = EARN_RECIPES.find((r) => (r.requires?.length ?? 0) > 0)!;
+		expect(craftCards([locked], { stone: 99 }, HAND, new Set())[0].maxQty).toBe(0);
+		const wood = RECIPES.find((r) => r.output.kind === 'pickaxe' && r.output.tier === 1)!;
+		const inv = Object.fromEntries(wood.needs.map((n) => [n.anyOf[0], n.count]));
+		expect(craftCards([wood], inv, HAND, new Set())[0].maxQty).toBe(1);
+	});
+	it('outputCount is the blocks one craft makes (1 for a pickaxe)', () => {
+		expect(craftCards([planks], {}, HAND, new Set())[0].outputCount).toBe(4);
+		const wood = RECIPES.find((r) => r.output.kind === 'pickaxe')!;
+		expect(craftCards([wood], {}, HAND, new Set())[0].outputCount).toBe(1);
+	});
+});

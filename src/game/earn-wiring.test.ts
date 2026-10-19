@@ -38,3 +38,13 @@ describe('main.ts wiring of the earn Craft screen', () => {
 		expect(main).toMatch(/catalogRecipes\(\[\.\.\.RECIPES, \.\.\.earn\.recipes\]/);
 	});
 });
+
+describe('main.ts wiring of the craft quantity (spec §4.2)', () => {
+	it('sends the multiplayer craft frame for pack recipes only, and passes the quantity to applyCraft', () => {
+		// Catches (gate 2): an earn craft sends a frame (the server limit is 4 frames a second, and the frame carries no quantity).
+		expect(main).toMatch(/inventory\.onCraft = \(recipeId, qty\) =>/);
+		expect(main).toMatch(/applyCraft\(player, recipe, mustMine, \(\) => autosave\.markDirty\(\), qty\)/);
+		expect(main).toMatch(/if \(!EARN_RECIPE_IDS\.has\(recipeId\)\) mpModLink\?\.sendCraft\(recipeId, out\.kind\);/);
+		expect(main).toMatch(/const EARN_RECIPE_IDS = new Set\(\[\.\.\.EARN_RECIPES, \.\.\.EARN_RESEARCH_RECIPES\]\.map\(\(r\) => r\.id\)\);/);
+	});
+});

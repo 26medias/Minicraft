@@ -17,6 +17,8 @@ import { tryPlace, applyRemoved } from './game/place';
 import { tryPlaceShape } from './game/place-shape';
 import { BuildTool } from './game/build-tool';
 import { placeAllowance, type CountMode } from './game/inventory';
+import { EARN_RECIPES } from './data/earn/earn';
+import { EARN_RESEARCH_RECIPES } from './data/earn/earn-research';
 import { earnWorld } from './data/earn/flag';
 import { facingFromYaw, variantId } from './mods/variants';
 import { Hud } from './ui/hud';
@@ -700,15 +702,17 @@ async function main() {
 			autosave.markDirty();
 		};
 		// The Craft button (spec §9). applyCraft owns the rules and the markDirty; here: sound, refresh.
-		inventory.onCraft = (recipeId) => {
+		// The earn recipes never go to the multiplayer host: the server takes 4 craft frames a second and the frame carries no quantity (spec §4.2).
+		const EARN_RECIPE_IDS = new Set([...EARN_RECIPES, ...EARN_RESEARCH_RECIPES].map((r) => r.id));
+		inventory.onCraft = (recipeId, qty) => {
 			const recipe = craftView.recipe(recipeId);
 			if (!recipe) return false;
-			const out = applyCraft(player, recipe, mustMine, () => autosave.markDirty());
+			const out = applyCraft(player, recipe, mustMine, () => autosave.markDirty(), qty);
 			if (!out.ok) return false;
 			if (out.kind === 'pickaxe') loop.onPickaxeChanged(); // a crafted pickaxe is equipped: re-arm the floor
 			if (out.kind === 'research') toasts.show(learnedToast(out.id), CHEAT_TOAST_COLOR); // mod system spec §5: the pack's learnedText, else "You learned …!"; the craft sound plays below
 			modHost?.notifyCraft(0, recipeId, out.kind); // mod system spec §7.4: the packs on hear every craft
-			mpModLink?.sendCraft(recipeId, out.kind); // multiplayer: the host hears it too
+			if (!EARN_RECIPE_IDS.has(recipeId)) mpModLink?.sendCraft(recipeId, out.kind); // multiplayer: the host hears it too (pack recipes only)
 			playCraft();
 			syncHotbar(out.kind === 'block' ? out.slot : undefined);
 			return true;

@@ -518,6 +518,14 @@
 	width: 32px;
 	height: 32px;
 }
+/* Make max (earn worlds, after the stone pickaxe): the same size as the craft button, a gold border; it sits under it. */
+.craft-max {
+	margin-top: 0;
+	gap: 8px;
+	border-color: #ffe066;
+	color: #fff;
+	font: bold 17px system-ui, sans-serif;
+}
 .craft-button:disabled {
 	background: #333;
 	border-color: #555;

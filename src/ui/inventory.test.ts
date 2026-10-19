@@ -347,3 +347,59 @@ describe('Inventory: locked earn cards and cost chips (spec §3 rule 6, §4.2)',
 		expect(pick.needs.some((n) => chipPictures(n.anyOf).length >= 2)).toBe(true);
 	});
 });
+
+describe('Inventory: Make 1 and Make max (spec §4.2, Review Focus 1 and 4)', () => {
+	const earn = earnCraftSet('earn');
+	const planks = EARN_RECIPES.find((r) => r.id === 'e_oak_planks')!;
+	const STONE = { owned: [0, 1, 2], equipped: 2 };
+	const WOOD = { owned: [0, 1], equipped: 1 };
+	function open(mustMine: boolean | 'earn', tools: { owned: number[]; equipped: number }, logs: number) {
+		const h = build([...RECIPES, ...earn.recipes], worldCraftTabs(ACTIVE_PACKS, earn.tabs));
+		h.inv.setState({ inv: { oak_log: logs }, tools, mustMine, research: new Set<string>() });
+		h.inv.setTab('craft');
+		h.inv.setCraftTab('earn:wood');
+		const buttons = () => h.card(planks.id)!.find((e) => e.tag === 'button');
+		return { h, buttons, max: () => buttons().filter((b) => b.has('craft-max')), one: () => buttons().filter((b) => !b.has('craft-max')) };
+	}
+
+	it('an earn world with the stone pickaxe: Make 1 sends qty 1, Make max sends the maximum, and the label is the blocks he gets', () => {
+		// Catches: a button that sends no quantity, one that sends the card count (4) instead of the craft count, a label with the craft count.
+		const t = open('earn', STONE, 7);
+		const got: Array<[string, number]> = [];
+		t.h.inv.onCraft = (id, qty) => { got.push([id, qty]); return true; };
+		expect(t.max().length).toBe(1);
+		expect(t.max()[0].find((e) => e.textContent.startsWith('×')).map((e) => e.textContent)).toEqual(['×28']);
+		t.one()[0].fire('click');
+		t.max()[0].fire('click');
+		expect(got).toEqual([[planks.id, 1], [planks.id, 7]]);
+	});
+	it('the quantity is capped at 99 in the click and in the label', () => {
+		const t = open('earn', STONE, 500);
+		const got: number[] = [];
+		t.h.inv.onCraft = (_id, qty) => { got.push(qty); return true; };
+		t.max()[0].fire('click');
+		expect(got).toEqual([99]);
+		expect(t.max()[0].find((e) => e.textContent.startsWith('×')).map((e) => e.textContent)).toEqual(['×396']);
+	});
+	it('no Make max button when only 1 can be made', () => {
+		expect(open('earn', STONE, 1).max()).toEqual([]);
+	});
+	it('no Make max button before he owns the stone pickaxe (Review Focus 4: the 16 start logs)', () => {
+		// Catches: Make max in the first hour (all start logs would turn into planks before the pickaxes).
+		const t = open('earn', WOOD, 7);
+		expect(t.one().length).toBe(1);
+		expect(t.max()).toEqual([]);
+	});
+	it('no Make max button in a world that is not an earn world (Review Focus 1)', () => {
+		const t = open(true, STONE, 7);
+		expect(t.one().length).toBe(1);
+		expect(t.max()).toEqual([]);
+	});
+	it('the old button still sends 1', () => {
+		const t = open(true, STONE, 7);
+		const got: number[] = [];
+		t.h.inv.onCraft = (_id, qty) => { got.push(qty); return true; };
+		t.one()[0].fire('click');
+		expect(got).toEqual([1]);
+	});
+});

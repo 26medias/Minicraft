@@ -4,7 +4,7 @@ import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import { pickaxeIconName } from '../data/atlas-derive';
 import { BUILD_TAB } from '../data/research.data';
 import { countOf, isCraftedOnly, needsCount, needsCountName, type CountMode } from '../game/inventory';
-import { craftState, haveOf, missingResearch } from '../game/crafting';
+import { craftState, haveOf, maxCraftQty, missingResearch } from '../game/crafting';
 import { researchDef, researchLabel, researchTabOf } from '../game/research';
 import { normalizeCode } from '../game/cheats';
 import { ACTIVE_PACKS, packOf, packTabs } from '../mods/registry';
@@ -58,6 +58,10 @@ export type CraftCardView = {
 	picture: Picture;
 	/** "×2" when a recipe makes more than one; null otherwise. */
 	countLabel: string | null;
+	/** The blocks one craft makes (1 for a pickaxe or a research). */
+	outputCount: number;
+	/** How many times it can be crafted now (0 unless `ready`; 1 for a pickaxe or a research; at most 99). */
+	maxQty: number;
 	ingredients: IngredientView[];
 	/**
 	 * ready: button enabled; short: button disabled; owned: a check mark instead of the button, and no ingredient rows;
@@ -133,6 +137,8 @@ export function craftCards(recipes: readonly Recipe[], inv: Inventory, tools: Pl
 			title: out.kind === 'pickaxe' ? PICKAXES[out.tier].label : out.kind === 'research' ? researchLabel(out.id) : BLOCK_BY_NAME[out.name].label,
 			picture: outputPicture(recipe),
 			countLabel: out.kind === 'block' && out.count > 1 ? `×${out.count}` : null,
+			outputCount: out.kind === 'block' ? out.count : 1,
+			maxQty: state === 'ready' ? maxCraftQty(recipe, inv, tools, research) : 0,
 			// An owned card shows only its check mark, a locked one only its lock: red "0 / 8" bars under either read as "not done" (gate 2 playtest).
 			ingredients: state === 'owned' || state === 'locked' ? [] : ingredients,
 			state,

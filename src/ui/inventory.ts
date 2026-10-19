@@ -58,7 +58,7 @@ export class Inventory {
 	onSelectSlot: ((slot: number) => void) | null = null;
 	onClose: (() => void) | null = null;
 	/** Returns true when the craft happened (main.ts re-checks canCraft). */
-	onCraft: ((recipeId: string) => boolean) | null = null;
+	onCraft: ((recipeId: string, qty: number) => boolean) | null = null;
 	onEquip: ((tier: number) => void) | null = null;
 	/** Enter over a code-shaped query (cheat codes spec §5). True: a code was granted, and the box is emptied. */
 	onSearchEnter: ((text: string) => boolean) | null = null;
@@ -546,9 +546,30 @@ export class Inventory {
 				btn.blur();
 				if (btn.disabled) return;
 				this.highlight = null; // crafting the card he was sent to ends the pointing; main's refresh inside onCraft re-renders without it
-				if (this.onCraft?.(c.recipeId)) this.sparkle(c.recipeId);
+				if (this.onCraft?.(c.recipeId, 1)) this.sparkle(c.recipeId);
 			});
 			card.appendChild(btn);
+			// Make max (spec §4.2): an earn world only, and only after the stone pickaxe (in the first hour it would turn the start logs into planks).
+			if (c.state === 'ready' && this.state.mustMine === 'earn' && this.state.tools.owned.includes(2) && c.maxQty >= 2) {
+				const qty = c.maxQty; // the model already caps it at 99
+				const max = document.createElement('button');
+				max.className = 'craft-button craft-max';
+				max.tabIndex = -1;
+				const mpic = document.createElement('div');
+				mpic.className = 'craft-pic';
+				this.paintPicture(mpic, c.picture, 32);
+				const label = document.createElement('span');
+				label.className = 'craft-max-count';
+				label.textContent = `×${qty * c.outputCount}`;
+				max.append(mpic, label);
+				max.addEventListener('click', (e) => {
+					e.stopPropagation();
+					max.blur();
+					this.highlight = null;
+					if (this.onCraft?.(c.recipeId, qty)) this.sparkle(c.recipeId);
+				});
+				card.appendChild(max);
+			}
 		}
 		return card;
 	}

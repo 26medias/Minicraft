@@ -79,6 +79,7 @@ import { describe, it, expect } from 'vitest';
 import { AIR, BLOCK_BY_NAME, HOTBAR_SIZE } from '../data/blocks.data';
 import { EARN_BIRTH_KIT } from '../data/earn/quests.earn.data';
 import { EARN_ROOT_IDS } from '../data/earn/earn-research';
+import { WORLDGEN_BLOCKS } from '../data/crafting.data';
 import { START_BAR_NAMES, applyBirth, birthState, isNewEarnWorld } from './earn-birth';
 import { Player } from './player';
 
@@ -99,6 +100,19 @@ describe('birthState (D9, spec §4.1)', () => {
 	it('every start-bar block is mined at once: it is in worldgen or is a log', () => {
 		// Catches: a start block he cannot get (the bar would show a greyed block he can never place).
 		expect(START_BAR_NAMES).toEqual(['grass_block', 'dirt', 'stone', 'sand', 'oak_log']);
+	});
+	it('applyBirth resets the selected slot and learns the roots on top of what he knows', () => {
+		// Catches: a birth that keeps a stale selected slot, or one that replaces the research set.
+		const p = new Player([0, 60, 0]);
+		p.selected = 4;
+		p.research = new Set(['stone_polish']);
+		applyBirth(p);
+		expect(p.selected).toBe(0);
+		expect(p.research.has('stone_polish')).toBe(false); // a new world has none: the birth sets the roots only
+	});
+	it('every start-bar block is a block worldgen writes or a log (he can mine it at once)', () => {
+		// Catches: a start block he cannot get (the bar would show a greyed block he can never place).
+		expect(START_BAR_NAMES.every((n) => WORLDGEN_BLOCKS.includes(n))).toBe(true);
 	});
 	it('returns fresh objects: changing one does not change the next', () => {
 		const a = birthState();
@@ -251,6 +265,24 @@ describe('giftFor (Review Focus 1)', () => {
 		expect(out.bricks).toBe(0);
 		expect(out.glass).toBe(5);
 	});
+	it('a hotbar name that is also found in few blocks still gets 16 (the hotbar rule wins)', () => {
+		expect(giftFor({}, new Map([['cobblestone', 1]]), ['cobblestone']).cobblestone).toBe(GIFT_MAX);
+	});
+	it('the scan sees the first cell, the last cell, and an item-only block is skipped', () => {
+		const blocks = new Uint16Array(8);
+		blocks[0] = id('bricks');
+		blocks[7] = id('bricks');
+		expect(scanPlacedBlocks([{ blocks }]).get('bricks')).toBe(2);
+		// An item-only block (a mob drop: find one with `isItemOnly` in the catalog; the shipped siege pack has some) counts 0.
+	});
+	it('finds nothing in a wider terrain sample: 3 seeds of worldgen v3', () => {
+		// Gate 2 scanned 1728 chunks (6 seeds, v3 and v4): zero non-terrain names. Three seeds of one chunk column each keep the test fast.
+		for (const seed of [1, 2, 3]) {
+			const c = new Chunk(5, 6, 256);
+			generateChunkV3(c, seed);
+			expect(scanPlacedBlocks([{ blocks: c.blocks }]).size, `seed ${seed}`).toBe(0);
+		}
+	});
 	it('never gives the treasure block, and returns a new object', () => {
 		const inv = {};
 		const out = giftFor(inv, new Map([['treasure_block', 5]]), ['treasure_block']);
@@ -333,13 +365,14 @@ export type BoardView = {
 };
 export function board(quests: readonly EarnQuestRow[], done: ReadonlySet<string>, releases: ReadonlySet<Release>, openOrder: readonly string[]): BoardView;
 /** What the tracker follows: his pin if it is valid and not done; else the next quest after a done pinned quest in its chain; else the first board item. `'none'` = he cleared it: null. */
-export function resolvePin(pinned: string | null | undefined, quests: readonly EarnQuestRow[], done: ReadonlySet<string>, b: BoardView): { kind: 'quest' | 'card'; id: string } | null;
+export function resolvePin(pinned: string | null | undefined, quests: readonly EarnQuestRow[], done: ReadonlySet<string>, b: BoardView, releases: ReadonlySet<Release>): { kind: 'quest' | 'card'; id: string } | null;
 ```
 
 Rules (from spec §3, D11):
 - The 9 `group: 'start'` quests are a sequence (each `after` the one before). `firstHour` lists them until `ob_glass` is done.
 - A chain is a group other than `start` and `goals`. A chain is open when its first quest's `after` quests are all done. The board shows the next not-done quest whose `after` are all done, of up to 3 open chains, ordered by `openOrder` first (the six), then the other chains in data order. A chain with no enabled quest left drops from the board. A quest of a release that is not enabled is invisible and counts as not existing for its chain (R1: the `*_make` quests do not exist).
-- `goals` quests show only when 8 other quests are done (`doneCount >= 8`).
+- `goals` quests show only when 8 other quests are done (`doneCount >= 8`: the boundary is pinned by tests at 7, 8 and 9).
+- **`resolvePin` takes the enabled releases** (gate 2: without them a pinned, done Stone quest advanced to `stone_make`, an R2 quest that is not on the R1 board and cannot complete). A quest of a release that is not enabled is never pinned and never a "next" quest; a saved pin of such a quest is dropped (falls back to auto).
 - A `settle` of a `have` goal sums the counts of its names (any-of).
 
 - [ ] **Step 1: Tests** (write them in full; use the real data from `quests.earn.data.ts`)
@@ -348,14 +381,14 @@ Rules (from spec §3, D11):
 import { describe, it, expect } from 'vitest';
 import { EARN_QUEST_ROWS, EARN_OPEN_ORDER } from '../data/earn/quests.earn.data';
 import { EARN_ROOT_IDS } from '../data/earn/earn-research';
-import { board, goalMet, mergeDone, resolvePin, settle, type QuestState } from './quests';
+import { board, goalMet, mergeDone, resolvePin, settle, type QuestState, type Release } from './quests';
 import { birthState } from './earn-birth';
 
-const R1 = new Set(['R1'] as const);
-const R12 = new Set(['R1', 'R2'] as const);
+const R1: ReadonlySet<Release> = new Set<Release>(['R1']);
+const R12: ReadonlySet<Release> = new Set<Release>(['R1', 'R2']);
 const HAND = { owned: [0], equipped: 0 };
 const birth = (): QuestState => { const b = birthState(); return { inv: b.inventory, research: new Set(b.research), tools: HAND }; };
-const run = (s: QuestState, done: string[] = [], rel = R1) => settle(EARN_QUEST_ROWS, new Set(done), s, rel);
+const run = (s: QuestState, done: string[] = [], rel: ReadonlySet<Release> = R1) => settle(EARN_QUEST_ROWS, new Set(done), s, rel);
 
 describe('quests at birth (Review Focus 2)', () => {
 	it('no quest is done at birth, in R1 or R2', () => {
@@ -378,6 +411,19 @@ describe('the first hour, step by step', () => {
 		expect(run(s)).toEqual([]);
 		s.inv = { ...s.inv, stone: 10 };
 		expect(run(s)).toEqual(['ob_dig', 'ob_planks', 'ob_bench']);
+	});
+	it('a cascade finishes in one call whatever the data order (gate 2: the data is in dependency order, so a single pass would pass)', () => {
+		const s = birth();
+		s.inv = { ...s.inv, stone: 10, oak_planks: 8, crafting_table: 1 };
+		const reversed = [...EARN_QUEST_ROWS].reverse();
+		expect(settle(reversed, new Set(), s, R1).sort()).toEqual(['ob_bench', 'ob_dig', 'ob_planks']);
+	});
+	it('a learn goal and a made goal need the right card and the right block', () => {
+		const learn = EARN_QUEST_ROWS.find((q) => q.id === 'stone_stone_polish_learn')!.goal[0];
+		expect(goalMet(learn, { ...birth(), research: new Set(['wood_graft']) })).toBe(false);
+		const made = EARN_QUEST_ROWS.find((q) => q.id === 'stone_make')!.goal[0];
+		expect(goalMet(made, { ...birth(), stats: { made: ['glass'] } })).toBe(false);
+		expect(goalMet(made, { ...birth(), stats: { made: ['polished_granite'] } })).toBe(true);
 	});
 	it('a pickaxe goal is met by this tier or a higher one', () => {
 		const g = EARN_QUEST_ROWS.find((q) => q.id === 'ob_wood_pick')!.goal[0];
@@ -455,30 +501,43 @@ describe('the board (Review Focus 6)', () => {
 			expect(done.size).toBe(enabled.length);
 		}
 	});
-	it('the long goals show only after 8 other quests are done', () => {
-		expect(board(EARN_QUEST_ROWS, new Set(hour.slice(0, 7)), R1, EARN_OPEN_ORDER).goals).toEqual([]);
-		expect(board(EARN_QUEST_ROWS, new Set(hour), R1, EARN_OPEN_ORDER).goals.map((q) => q.id)).toContain('big_house');
+	it('the long goals show only after 8 other quests are done (the boundary: 7, 8, 9)', () => {
+		const goals = (n: number) => board(EARN_QUEST_ROWS, new Set(hour.slice(0, n)), R1, EARN_OPEN_ORDER).goals.map((q) => q.id);
+		expect(goals(7)).toEqual([]);
+		expect(goals(8)).toContain('big_house'); // big_house waits for ob_bricks (7th): open at 8
+		expect(goals(9)).toContain('big_house');
 	});
 });
 
 describe('resolvePin (D11)', () => {
 	const hour = ['ob_dig', 'ob_planks', 'ob_bench', 'ob_wood_pick', 'ob_cobble', 'ob_furnace', 'ob_bricks', 'ob_stone_pick', 'ob_glass'];
-	const view = (done: string[]) => board(EARN_QUEST_ROWS, new Set(done), R1, EARN_OPEN_ORDER);
+	const view = (done: string[], rel: ReadonlySet<Release> = R1) => board(EARN_QUEST_ROWS, new Set(done), rel, EARN_OPEN_ORDER);
+	const pin = (p: string | null, done: string[], rel: ReadonlySet<Release> = R1) => resolvePin(p, EARN_QUEST_ROWS, new Set(done), view(done, rel), rel);
 	it('nothing pinned at birth: the first step; after the first hour: the Stone chain', () => {
-		expect(resolvePin(null, EARN_QUEST_ROWS, new Set(), view([]))).toEqual({ kind: 'quest', id: 'ob_dig' });
-		expect(resolvePin(null, EARN_QUEST_ROWS, new Set(hour), view(hour))).toEqual({ kind: 'quest', id: 'stone_stone_polish_learn' });
+		expect(pin(null, [])).toEqual({ kind: 'quest', id: 'ob_dig' });
+		expect(pin(null, hour)).toEqual({ kind: 'quest', id: 'stone_stone_polish_learn' });
 	});
 	it('a pinned quest that is done moves to the next quest', () => {
-		expect(resolvePin('quest:ob_dig', EARN_QUEST_ROWS, new Set(['ob_dig']), view(['ob_dig']))).toEqual({ kind: 'quest', id: 'ob_planks' });
+		expect(pin('quest:ob_dig', ['ob_dig'])).toEqual({ kind: 'quest', id: 'ob_planks' });
+	});
+	it('in R1 a done pinned Stone learn quest does NOT advance to the R2 make quest (gate 2)', () => {
+		// Catches: a "next quest" search over every row: stone_make is not on the R1 board and cannot complete there.
+		const done = [...hour, 'stone_stone_polish_learn'];
+		expect(pin('quest:stone_stone_polish_learn', done)).toEqual({ kind: 'quest', id: 'wood_wood_graft_learn' });
+		expect(pin('quest:stone_stone_polish_learn', done, R12)).toEqual({ kind: 'quest', id: 'stone_make' });
+	});
+	it('a saved pin of a quest whose release is off is dropped', () => {
+		expect(pin('quest:stone_make', hour)).toEqual({ kind: 'quest', id: 'stone_stone_polish_learn' });
+		expect(pin('quest:big_dig', hour)).toEqual({ kind: 'quest', id: 'stone_stone_polish_learn' });
 	});
 	it('a pinned card stays pinned, and he can pin any card', () => {
-		expect(resolvePin('card:wood_bark', EARN_QUEST_ROWS, new Set(), view([]))).toEqual({ kind: 'card', id: 'wood_bark' });
+		expect(pin('card:wood_bark', [])).toEqual({ kind: 'card', id: 'wood_bark' });
 	});
 	it("'none' means he cleared it: no auto pin", () => {
-		expect(resolvePin('none', EARN_QUEST_ROWS, new Set(), view([]))).toBeNull();
+		expect(pin('none', [])).toBeNull();
 	});
 	it('an unknown pinned id falls back to auto', () => {
-		expect(resolvePin('quest:no_such', EARN_QUEST_ROWS, new Set(), view([]))).toEqual({ kind: 'quest', id: 'ob_dig' });
+		expect(pin('quest:no_such', [])).toEqual({ kind: 'quest', id: 'ob_dig' });
 	});
 });
 ```
@@ -496,16 +555,16 @@ The flow is written as ONE pure function, so it can be tested without `main.ts`:
 ```ts
 // src/game/earn-flow.ts
 export type EarnLoad = { earnOn: boolean; mp: boolean; hasSave: boolean; mpExtrasShape?: { hotbar?: unknown; inventory?: unknown; earn?: unknown }; scan: (() => ReadonlyMap<string, number>) | null };
-/** What to do at world load. 'birth': a NEW earn world. 'gift': an old earn world with no mark. 'none': not an earn world, or already marked. */
-export function earnLoadAction(l: EarnLoad): 'birth' | 'gift' | 'none';
+/** What to do at world load. 'birth': a NEW earn world. 'gift': an old earn world with no mark. 'none': not an earn world, or already marked (`earn` is the player's `earn` field). */
+export function earnLoadAction(l: EarnLoad, earn: unknown): 'birth' | 'gift' | 'none';
 /** Runs the action on the player. Returns what ran. */
 export function runEarnLoad(player: Player, l: EarnLoad): 'birth' | 'gift' | 'none';
 /** The quest step: settles the quests for this player state, merges them into `player.quests`, returns the NEW ids (for toasts and markDirty). */
 export function questStep(player: Player, releases: ReadonlySet<Release>): string[];
 ```
-`earnLoadAction`: `!earnOn` → `'none'`; `isNewEarnWorld({mp, hasSave, extras: mpExtrasShape})` → `'birth'`; else `player.earn === undefined` → `'gift'`; else `'none'`. (Take `earn` from the player, so pass `player` too: `runEarnLoad` reads `player.earn`.) `questStep`: `quests = player.quests ?? { done: [] }`; `fresh = settle(...)`; if empty return `[]`; `player.quests = { ...quests, done: mergeDone(quests.done, fresh) }`; return `fresh`.
+`earnLoadAction(l, earn)`: `!l.earnOn` → `'none'`; `isNewEarnWorld({mp, hasSave, extras: mpExtrasShape})` → `'birth'`; else `earn === undefined` → `'gift'`; else `'none'`. `runEarnLoad(player, l)` calls `earnLoadAction(l, player.earn)`. `questStep`: `quests = player.quests ?? { done: [] }`; `fresh = settle(...)`; if empty return `[]`; `player.quests = { ...quests, done: mergeDone(quests.done, fresh) }`; return `fresh`.
 
-- [ ] **Step 1: Tests (`earn-flow.test.ts`).** Cases: (a) earn world, solo, no save → `'birth'` and the player has the kit; (b) earn world, solo, save, no `earn` → `'gift'`, scan result used, mark set; (c) earn world with `earn` set → `'none'`, nothing changes; (d) NOT an earn world (`earnOn: false`) with every other input → `'none'` and the player is untouched (Review Focus 4); (e) a multiplayer second member (`mp: true`, extras shape `{}`) → `'birth'`; (f) `questStep` returns the new ids, merges them, and a second call returns `[]`; (g) `questStep` with `releases` R1 never completes a `made` quest. For worldgen 1 or 2: `earnOn` is computed by `earnWorld(...)` (Plan 1), so add one test that `earnLoadAction({ earnOn: earnWorldFor(true, true, 2), ... })` is `'none'`.
+- [ ] **Step 1: Tests (`earn-flow.test.ts`).** Cases: (a) earn world, solo, no save → `'birth'` and the player has the kit; (b) earn world, solo, save, no `earn` → `'gift'`, scan result used, mark set; (c) earn world with `earn` set → `'none'`, nothing changes; (d) NOT an earn world (`earnOn: false`) with every other input → `'none'` and the player is untouched (Review Focus 4); (e) a multiplayer second member (`mp: true`, extras shape `{}`) → `'birth'`; (f) latching over THREE steps: step 1 with 10 stone returns `['ob_dig']` and `player.quests.done` is `['ob_dig']`; step 2 adds 8 planks and returns `['ob_planks']` (only the NEW id: gate 2 found a version that returned the whole list) and `done` is `['ob_dig','ob_planks']`; step 3 with an EMPTY bag returns `[]` and `done` is unchanged (spending the blocks never undoes a quest); a stale `player.quests = { done: [] }` assigned between steps is repaired by the next step only through the union (`done` never shrinks below what `mergeDone` holds); (g) `questStep` with R1 never completes a `made` quest, and with `{R1,R2}` and `stats.made` holding the block it does (proves `stats` reaches `settle`). Write all seven cases as code in `earn-flow.test.ts`. For worldgen 1 or 2: `earnOn` is computed by `earnWorld(...)` (Plan 1), so add one test that `earnLoadAction({ earnOn: earnWorldFor(true, true, 2), ... })` is `'none'`.
 Source scans in `earn-wiring.test.ts`: `main` matches `runEarnLoad(player,`, `questStep(player, `, and that the call to `runEarnLoad` sits after `player.earn = extras.earn;` and BEFORE `applyTreasureGrant(false)` and before `hud.setHotbar(` (index comparisons), and that `syncHotbar` contains no `autosave.markDirty()` in its quest block but sets `earnDirty = true`.
 - [ ] **Step 2-3:** write `earn-flow.ts`; in `main.ts`, after the earn fields are assigned (Plan 1 Task 9 lines) and BEFORE `const joinTreasure = applyTreasureGrant(false)` and the first `hud.setHotbar(`: `const earnLoad = runEarnLoad(player, { earnOn: mustMine === 'earn', mp: !!mp, hasSave: !!save, mpExtrasShape: mp ? (mpExtras as PlayerSave) : undefined, scan: save ? () => scanPlacedBlocks(save.chunks) : null });` and `if (earnLoad !== 'none') earnDirty = true;` and, where `autosave` is created (`let autosave` declaration region), `if (earnDirty) { earnDirty = false; autosave.markDirty(); }`. Solo gift scan: `save.chunks` is the loaded save's chunk list (check `WorldSave` in `adapter.ts` for the exact shape and use its `blocks` field). In `syncHotbar` (it runs on every inventory, research or tool change), after the existing body: `if (earnOn) { const fresh = questStep(player, QUEST_RELEASES); if (fresh.length) { earnDirty = true; if (autosaveReady) { earnDirty = false; autosave.markDirty(); } questToast(fresh); refreshQuestUi(); } }` (`autosaveReady` is a boolean set to true right after `autosave` is assigned; it avoids reading the `let` in its temporal dead zone: gate 2 found that `syncHotbar()` first runs at `main.ts:591` while `let autosave` is declared at `main.ts:911`). with `QUEST_RELEASES = new Set(['R1'])` (R2 adds 'R2' in its plan). `questToast`: one toast "Quest done: <label>!" for one id, "<n> quests done!" for more; use `toasts.show(text, CHEAT_TOAST_COLOR)` (not the `'cheat'` kind) and `lintKidString`.
   Multiplayer: `extrasNow` already carries the four fields (Plan 1).

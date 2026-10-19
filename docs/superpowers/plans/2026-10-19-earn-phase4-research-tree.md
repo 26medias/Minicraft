@@ -17,7 +17,7 @@
 All of Plan 1's and Plan 2's Global Constraints apply. In addition:
 
 - The Research tab exists only when `mustMine === 'earn'`. A world that is not an earn world draws exactly the I screen it draws today.
-- Branch view by default (kid lens): one branch at a time, 4 to 14 big cards. A parent in another branch is named on the card as "also needs". The map of all branches is a second view, reached by a button.
+- Branch view by default (kid lens): one branch at a time, 1 to 14 big cards (the data has branches of 1, 3 and 12 cards: the test pins 1 to 14). A parent in another branch is named on the card as "also needs". The map of all branches is a second view, reached by a button.
 - Icon-first: a card shows the picture and a short name; the one-line text (`line`) shows only on the selected card. Cost chips (icon, have / need) show only on the selected card.
 - No new progression system, no timers, nothing lost. Pinning to the tracker is a callback only in this plan (`ResearchTree.onPin` -> `Inventory.onPinCard`); the tracker and the stored pin are Plan 4.
 - **The hotbar strip must stay on screen.** The Research panel is a flex column (`display:flex; flex-direction:column; flex:1; min-height:0`), the scroll box is `flex:1; min-height:0`, the detail panel has a fixed maximum height. Gate 2 mocked the first version (`max-height: calc(100vh - 290px)` plus a detail panel): the strip ended at y=795 in a 720 px viewport.
@@ -155,19 +155,44 @@ describe('layoutBranch (Review Focus 1)', () => {
 		const ids = new Set(l.nodes.map((n) => n.id));
 		for (const e of l.edges) expect(ids.has(e.from) && ids.has(e.to)).toBe(true);
 	});
-	it('uses the given dimensions', () => {
-		const l = layoutBranch(rows, 'stone', { ...BRANCH_DIMS, cardW: 100 });
-		expect(l.nodes.every((n) => n.w === 100)).toBe(true);
+	it('uses the given dimensions, and a card sits where the algorithm says (gate 2: positions were untested)', () => {
+		const d = { cardW: 100, cardH: 40, gapX: 30, gapY: 7, pad: 5 };
+		const l = layoutBranch(rows, 'stone', d);
+		expect(l.nodes.every((n) => n.w === 100 && n.h === 40)).toBe(true);
+		for (const n of l.nodes) {
+			expect(n.x, n.id).toBe(d.pad + n.col * (d.cardW + d.gapX));
+			expect(n.y, n.id).toBe(d.pad + n.row * (d.cardH + d.gapY));
+		}
+		const maxCol = Math.max(...l.nodes.map((n) => n.col));
+		expect(l.width).toBe(d.pad * 2 + (maxCol + 1) * d.cardW + maxCol * d.gapX);
+		expect(Math.min(...l.nodes.map((n) => n.col))).toBe(0);
 	});
 });
 
 describe('layoutMap', () => {
-	it('places all 58 cards with no overlap, and has an edge for every requires', () => {
+	it('places all 58 cards with no overlap, inside the box, and has an edge for every requires', () => {
 		const l = layoutMap(rows, MAP_DIMS);
 		expect(l.nodes.length).toBe(58);
 		expect(noOverlap(l)).toEqual([]);
+		for (const n of l.nodes) {
+			expect(n.x).toBeGreaterThanOrEqual(0);
+			expect(n.y).toBeGreaterThanOrEqual(0);
+			expect(n.x + n.w).toBeLessThanOrEqual(l.width);
+			expect(n.y + n.h).toBeLessThanOrEqual(l.height);
+		}
+		expect(l.width).toBeGreaterThan(0);
+		expect(l.height).toBeGreaterThan(0);
 		const want = rows.reduce((n, r) => n + r.requires.length, 0);
 		expect(l.edges.length).toBe(want);
+	});
+	it('follows the dimensions it is given, and lanes are separated by at least gapY', () => {
+		const d = { cardW: 50, cardH: 20, gapX: 9, gapY: 6, pad: 3 };
+		const l = layoutMap(rows, d);
+		expect(l.nodes.every((n) => n.w === 50 && n.h === 20)).toBe(true);
+		const byBranch = new Map<string, TreeNode[]>();
+		for (const r of rows) byBranch.set(r.branch, [...(byBranch.get(r.branch) ?? []), l.nodes.find((n) => n.id === r.id)!]);
+		const lanes = [...byBranch.values()].map((ns) => ({ top: Math.min(...ns.map((n) => n.y)), bottom: Math.max(...ns.map((n) => n.y + n.h)) })).sort((a, b) => a.top - b.top);
+		for (let i = 1; i < lanes.length; i++) expect(lanes[i].top - lanes[i - 1].bottom).toBeGreaterThanOrEqual(d.gapY);
 	});
 });
 
@@ -183,7 +208,7 @@ describe('treeCard (Review Focus 3, 5)', () => {
 		// Catches (Review Focus 3): a card that glows while its parent is missing.
 		const c = treeCard(polish, rows, new Set(), enough, HAND);
 		expect(c.state).toBe('locked');
-		expect(c.missingParents).toEqual([{ id: 'stone_cut', label: expect.any(String) }]);
+		expect(c.missingParents).toEqual([{ id: 'stone_cut', label: rows.find((r) => r.id === 'stone_cut')!.label }]);
 	});
 	it('ready when the parent is learned and the cost is met; short when it is not', () => {
 		const learned = new Set(['stone_cut']);
@@ -199,13 +224,24 @@ describe('treeCard (Review Focus 3, 5)', () => {
 		expect(c.alsoNeeds.every((p) => p.branch !== 'metal')).toBe(true);
 		expect(c.missingParents.map((p) => p.id).sort()).toEqual(['metal_gems', 'nether_ore', 'stone_obsidian']);
 	});
-	it('a free root card is learned from the start only when the world has it; recipeId is the research recipe', () => {
-		const root = rows.find((r) => r.id === 'stone_cut')!;
-		expect(treeCard(root, rows, new Set(), {}, HAND).recipeId).toBe('stone_cut');
+	it('a parent that is learned leaves the missing list (gate 2: a card that lists every parent stayed green)', () => {
+		const net = rows.find((r) => r.id === 'metal_netherite')!;
+		const c = treeCard(net, rows, new Set(['metal_gems']), {}, HAND);
+		expect(c.missingParents.map((p) => p.id).sort()).toEqual(['nether_ore', 'stone_obsidian']);
 	});
-	it('a Wide Placing card works too (branch build)', () => {
-		const c = treeCard(rows.find((r) => r.id === 'shape_2x4')!, rows, new Set(), {}, HAND);
-		expect(['ready', 'short']).toContain(c.state);
+	it('a free root card is `short` or `ready` (it has no cost, so `ready`), and recipeId is the research recipe', () => {
+		const root = rows.find((r) => r.id === 'stone_cut')!;
+		const c = treeCard(root, rows, new Set(), {}, HAND);
+		expect(c.recipeId).toBe('stone_cut');
+		expect(c.state).toBe('ready');
+		expect(c.costs).toEqual([]);
+	});
+	it('a Wide Placing card works too (branch build): the first is open, the second waits for it', () => {
+		const first = treeCard(rows.find((r) => r.id === 'shape_2x4')!, rows, new Set(), {}, HAND);
+		expect(first.state).toBe('short');
+		const second = treeCard(rows.find((r) => r.id === 'shape_4x4')!, rows, new Set(), {}, HAND);
+		expect(second.state).toBe('locked');
+		expect(second.missingParents.map((p) => p.id)).toEqual(['shape_2x4']);
 	});
 });
 ```

@@ -7,6 +7,8 @@ import type { Player } from './player';
 import { autoHotbar, canPlace, onPlaced, onRemoved, onReplaced, type CountMode } from './inventory';
 import { placeCell } from './actions';
 import { facingFromYaw, isItemOnly, variantId } from '../mods/variants';
+import type { EarnStats } from '../persistence/adapter';
+import { bumpMined, bumpPlaced } from './stats';
 
 /** 'kingdom' (kingdoms spec §6.2.1): the target is in a foreign kingdom, or a treasure block cannot go there. */
 export type PlaceResult = { ok: boolean; reason?: 'no-count' | 'blocked' | 'kingdom' };
@@ -38,6 +40,8 @@ export function tryPlace(args: { loop: GameLoop; world: World; player: Player; h
 	}
 	if (!loop.placeBlock(hit, id, lampColor)) return { ok: false, reason: 'blocked' };
 	player.inventory = onPlaced(player.inventory, id, mustMine);
+	// R2 counter (earn plan 6): one block placed. The shift-replace branch above returns first, so a replace counts 0. Only a world with stats counts.
+	if (player.stats !== undefined) player.stats = bumpPlaced(player.stats, 1);
 	return { ok: true };
 }
 
@@ -45,15 +49,18 @@ export function tryPlace(args: { loop: GameLoop; world: World; player: Player; h
  * Blocks the player's actions removed (single mine, area mine, TNT): +1 each, then the must-mine
  * auto-hotbar. Mutates `player.inventory` and, when a slot changes, `player.hotbar`. Returns true
  * when the hotbar changed (the caller refreshes the HUD). The caller marks the save dirty.
+ * R2 (earn plan 6): when the player has `stats`, `stats.mined` grows by the named, non-air, non-liquid ids. The bump comes BEFORE
+ * `autoHotbar`, because this function returns early when the bar does not change. A player with no `stats` is never given one.
  */
 export function applyRemoved(
-	player: { inventory: Player['inventory']; hotbar: BlockId[]; selected: number },
+	player: { inventory: Player['inventory']; hotbar: BlockId[]; selected: number; stats?: EarnStats },
 	blockIds: BlockId[],
 	mustMine: CountMode,
 	start: number = STARTING_COUNT,
 ): boolean {
 	const { inv, rose } = onRemoved(player.inventory, blockIds, start);
 	player.inventory = inv;
+	if (player.stats !== undefined) player.stats = bumpMined(player.stats, blockIds);
 	const bar = autoHotbar(player.hotbar, player.selected, inv, rose, mustMine, start);
 	if (!bar) return false;
 	player.hotbar = bar;

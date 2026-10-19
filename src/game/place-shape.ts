@@ -5,6 +5,7 @@ import type { GameLoop } from './loop';
 import type { Player } from './player';
 import { onPlacedMany, placeAllowance, type CountMode } from './inventory';
 import type { PlaceResult } from './place';
+import { bumpPlaced } from './stats';
 
 /**
  * Right click while a placing shape is chosen (the T key). Like tryPlace, but for the grid of the shape: the cells it can fill are written as
@@ -27,5 +28,7 @@ export function tryPlaceShape(args: { loop: GameLoop; player: Player; tool: Buil
 		return { ok: false, reason: foreign ? 'kingdom' : 'blocked', placed: 0 };
 	}
 	player.inventory = onPlacedMany(player.inventory, id, mustMine, placed.length);
+	// R2 counter (earn plan 6): one for each cell written. Only a world with stats counts.
+	if (player.stats !== undefined) player.stats = bumpPlaced(player.stats, placed.length);
 	return { ok: true, placed: placed.length };
 }

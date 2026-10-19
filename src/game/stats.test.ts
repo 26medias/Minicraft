@@ -103,6 +103,10 @@ describe('bumpCrafted', () => {
 			expect(s.made, name).toEqual([]);
 		}
 	});
+	it('ignores for made a real block that the earn catalog does not count (water, bedrock, the treasure block)', () => {
+		// Catches: a crafted pack block or a free block using up one of the 380 slots, so the last earn block could never join made.
+		for (const name of ['water', 'bedrock', 'treasure_block', 'air']) expect(bumpCrafted(emptyStats(), name, 1, 1).made, name).toEqual([]);
+	});
 	it('refuses a bad qty or count', () => {
 		for (const [q, c] of [[0, 1], [1, 0], [-1, 1], [1.5, 1], [1, 2.5], [Number.NaN, 1], [1, Number.NaN]] as [number, number][]) {
 			const s = bumpCrafted({ crafted: 5, made: ['glass'] }, 'bricks', q, c);

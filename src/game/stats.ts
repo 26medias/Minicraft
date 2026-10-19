@@ -1,4 +1,5 @@
-import { AIR, BLOCKS, BLOCK_BY_NAME, isLiquid, type BlockId } from '../data/blocks.data';
+import { AIR, BLOCKS, isLiquid, type BlockId } from '../data/blocks.data';
+import { earnCounted } from '../data/earn/rule';
 import type { EarnStats } from '../persistence/adapter';
 
 /**
@@ -6,7 +7,10 @@ import type { EarnStats } from '../persistence/adapter';
  * object, so main.ts can tell by reference that the stats changed. Keys this build does not know are kept (the API keeps them).
  */
 
-/** `made` never holds more names than the catalog has earn blocks (380), so the save stays far under the 32 KiB field cap. */
+/**
+ * `made` holds names of the earn catalog only (`earnCounted`: 380 names), so it can never hold more than 380 and a crafted pack block (a siege
+ * block) cannot use up a slot that an earn block needs. 380 names stay far under the 32 KiB field cap.
+ */
 export const MADE_MAX = 380;
 /** A counter never passes this. */
 const COUNT_MAX = 1e9;
@@ -23,7 +27,6 @@ function counter(v: unknown): number {
 /** A copy that shares nothing with `s` the bumps change or a caller might: the `made` list is copied too. */
 const copy = (s: EarnStats): EarnStats => (Array.isArray(s.made) ? { ...s, made: [...s.made] } : { ...s });
 const isCount = (n: number): boolean => Number.isInteger(n) && n >= 1;
-const isBlockName = (name: string): boolean => Object.prototype.hasOwnProperty.call(BLOCK_BY_NAME, name);
 
 /**
  * Blocks his own actions removed (single mine, area mine, blasts). Counts an id that a block has and that is not air and not a liquid.
@@ -47,6 +50,6 @@ export function bumpPlaced(s: EarnStats, n: number): EarnStats {
 export function bumpCrafted(s: EarnStats, blockName: string, qty: number, count: number): EarnStats {
 	if (!isCount(qty) || !isCount(count)) return copy(s);
 	const made = Array.isArray(s.made) ? [...s.made] : [];
-	if (isBlockName(blockName) && made.length < MADE_MAX && !made.includes(blockName)) made.push(blockName);
+	if (earnCounted(blockName) && made.length < MADE_MAX && !made.includes(blockName)) made.push(blockName);
 	return { ...s, crafted: Math.min(COUNT_MAX, counter(s.crafted) + qty * count), made };
 }

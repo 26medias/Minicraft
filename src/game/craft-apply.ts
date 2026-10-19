@@ -5,6 +5,8 @@ import { canCraft, craft } from './crafting';
 import { researchLabel } from './research';
 import { itemNameOf } from '../mods/variants';
 import { countOf, needsCount, type CountMode } from './inventory';
+import type { EarnStats } from '../persistence/adapter';
+import { bumpCrafted } from './stats';
 
 /**
  * Where a crafted block goes (spec §9): the slot already holding it, else the first empty slot, else the
@@ -48,9 +50,10 @@ export type CraftOutcome =
  * A research (mod system spec §5) adds its id to `player.research` and spends the ingredients; it never touches the bar. The
  * outcome carries the label for the "You learned …!" toast. A recipe with `requires` is refused until that research is owned.
  * `qty` (spec §4.2, default 1) crafts a block recipe that many times at once; a quantity above the maximum is refused.
+ * R2: a block recipe bumps `player.stats` (crafted += qty * count, the name into `made`) when the player has stats.
  */
 export function applyCraft(
-	player: { inventory: Inventory; tools: PlayerTools; hotbar: BlockId[]; selected: number; research?: Set<string> },
+	player: { inventory: Inventory; tools: PlayerTools; hotbar: BlockId[]; selected: number; research?: Set<string>; stats?: EarnStats },
 	recipe: Recipe,
 	mustMine: CountMode,
 	markDirty: () => void,
@@ -74,6 +77,9 @@ export function applyCraft(
 		const slot = craftedBlockSlot(player.hotbar, player.selected, id, player.inventory, mustMine);
 		if (slot >= 0) player.hotbar = player.hotbar.map((b, i) => (i === slot ? id : b));
 		result = { ok: true, kind: 'block', slot };
+		// R2 counter (earn plan 6): the blocks made, and the name goes into `made`. A research card and a pickaxe count nothing. `craft()` floors the
+		// quantity and makes 1 for a bad one, so the same rule is used here. Only a world with stats counts.
+		if (player.stats !== undefined) player.stats = bumpCrafted(player.stats, recipe.output.name, Number.isFinite(qty) ? Math.max(1, Math.floor(qty)) : 1, recipe.output.count);
 	}
 	markDirty();
 	return result;

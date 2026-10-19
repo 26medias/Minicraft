@@ -101,13 +101,17 @@ describe('main.ts wiring of birth, gift and quests (earn plan 4, Task 4)', () =>
 		const start = at('const syncHotbar = ');
 		const body = main.slice(start, main.indexOf('\n\t\t};', start));
 		expect(body).toMatch(/if \(earnOn\) \{/);
-		expect(body).toMatch(/questStep\(player, QUEST_RELEASES\)/);
+		expect(body).toMatch(/questStep\(player, questReleases\)/);
 		expect(body).toMatch(/earnDirty = true;/);
 		expect(body).toMatch(/if \(autosaveReady\) \{ earnDirty = false; autosave\.markDirty\(\); \}/);
 		expect(body.match(/autosave\.markDirty\(\)/g)?.length).toBe(1); // only the guarded call
 	});
-	it('R1 only: the quests that need the counters wait for their plan', () => {
-		expect(main).toMatch(/const QUEST_RELEASES: ReadonlySet<Release> = new Set<Release>\(\['R1'\]\);/);
+	it('the quest releases come from QUEST_RELEASES(earnR2On), not from a constant set (earn plan 6)', () => {
+		// Catches: the old constant `new Set(['R1'])` back (the R2 quests would never show), or R2 always on (they would show in every world).
+		expect(main).toMatch(/const questReleases = QUEST_RELEASES\(earnR2On\);/);
+		expect(main).not.toMatch(/new Set<Release>\(\['R1'/);
+		expect(main).not.toMatch(/new Set\(\['R1'/);
+		expect(main.match(/QUEST_RELEASES\(/g)?.length).toBe(1); // one call, with earnR2On
 	});
 });
 
@@ -128,9 +132,9 @@ describe('main.ts wiring of the tracker and the board (earn plan 4, Task 5)', ()
 	it('refreshQuestUi draws the tracker from trackerPin (a learned pinned card is hidden) and the board from the same pin', () => {
 		const start = at('const refreshQuestUi = ');
 		const body = main.slice(start, main.indexOf('\n\t\t};', start));
-		expect(body).toMatch(/trackerPin\(player\.quests\?\.pinned, QUESTS, done, player\.research, QUEST_RELEASES\)/);
+		expect(body).toMatch(/trackerPin\(player\.quests\?\.pinned, QUESTS, done, player\.research, questReleases\)/);
 		expect(body).toMatch(/tracker\.setView\(trackerView\(pin,/);
-		expect(body).toMatch(/inventory\.setQuests\(boardView\(done, QUEST_RELEASES, pin\)\)/);
+		expect(body).toMatch(/inventory\.setQuests\(boardView\(done, questReleases, pin\)\)/);
 		expect(main).not.toMatch(/resolvePin\(/); // main never calls the raw resolver: it accepts any card
 	});
 	it('syncHotbar redraws the quest UI after every change, in an earn world only, after the quest step', () => {
@@ -152,5 +156,32 @@ describe('main.ts wiring of the tracker and the board (earn plan 4, Task 5)', ()
 		const body = main.slice(start, start + 260);
 		expect(body.indexOf('inventory.pointAt(target)')).toBeGreaterThan(-1);
 		expect(body.indexOf('openInventory()')).toBeGreaterThan(body.indexOf('inventory.pointAt(target)'));
+	});
+});
+
+describe('main.ts wiring of the R2 counters (earn plan 6, Task 2)', () => {
+	const at = (s: string): number => {
+		const i = main.indexOf(s);
+		expect(i, `main.ts holds: ${s}`).toBeGreaterThan(-1);
+		return i;
+	};
+	it('asks the one R2 predicate with the saved flag and the world generator', () => {
+		// Catches: `earnR2World(...)` replaced by a constant, or the generator version dropped.
+		expect(main).toMatch(/const earnR2On = earnR2World\(extras\.mustMine, world\.genVersion\);/);
+	});
+	it('makes the stats after the earn fields are assigned and the load action ran, before the first sync', () => {
+		const call = at('ensureStats(player, earnR2On);');
+		expect(call).toBeGreaterThan(at('player.earn = extras.earn;'));
+		expect(call).toBeGreaterThan(at('const earnLoad = runEarnLoad('));
+		expect(call).toBeLessThan(at('const syncHotbar = '));
+		expect(main.match(/ensureStats\(/g)?.length).toBe(1);
+	});
+	it('earnR2On is declared before the quest releases use it', () => {
+		expect(at('const earnR2On = ')).toBeLessThan(at('const questReleases = '));
+	});
+	it('main.ts never writes player.stats itself: the counters live in the headless functions', () => {
+		// Catches: a counter added in a main.ts closure that no unit test can reach (gate 2).
+		expect(main.replace('player.stats = extras.stats;', '')).not.toMatch(/player\.stats\s*=(?!=)/); // the load from the save is the one write
+		expect(main).not.toMatch(/bump(Mined|Placed|Crafted)\(/);
 	});
 });

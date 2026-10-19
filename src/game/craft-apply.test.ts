@@ -6,6 +6,8 @@ import { applyCraft, craftedBlockSlot, BAG_TOAST } from './craft-apply';
 import { lintKidString } from '../ui/kid-strings';
 import { playerSave } from './player-extras';
 import { EARN_RECIPES } from '../data/earn/earn';
+import { EARN_RESEARCH_RECIPES } from '../data/earn/earn-research';
+import { emptyStats } from './stats';
 
 const id = (name: string) => BLOCK_BY_NAME[name].id;
 const recipeOf = (pred: (r: Recipe) => boolean) => RECIPES.find(pred)!;
@@ -156,5 +158,59 @@ describe('craftedBlockSlot in an earn world (spec §4.1, Review Focus 3)', () =>
 	});
 	it('the toast is plain words that pass the kid-text lint', () => {
 		expect(lintKidString(BAG_TOAST)).toEqual([]);
+	});
+});
+
+describe('applyCraft counts crafted blocks in the stats (earn plan 6, Task 2)', () => {
+	const planksRecipe = EARN_RECIPES.find((r) => r.id === 'e_oak_planks')!;
+	const withStats = (inventory: Inventory) => ({ ...player({ inventory }), stats: emptyStats() as ReturnType<typeof emptyStats> | undefined });
+	it('a block recipe adds qty * count to crafted and puts the block in made', () => {
+		const p = withStats({ oak_log: 5 });
+		expect(applyCraft(p, planksRecipe, 'earn', () => {}, 3)).toMatchObject({ ok: true, kind: 'block' });
+		expect(planksRecipe.output.kind === 'block' && planksRecipe.output.count).toBe(4);
+		expect(p.stats).toMatchObject({ crafted: 12, made: ['oak_planks'], mined: 0, placed: 0 });
+	});
+	it('a second craft adds the count and does not add the name twice', () => {
+		const p = withStats({ oak_log: 5 });
+		applyCraft(p, planksRecipe, 'earn', () => {}, 1);
+		applyCraft(p, planksRecipe, 'earn', () => {}, 2);
+		expect(p.stats).toMatchObject({ crafted: 12, made: ['oak_planks'] });
+	});
+	it('a quantity that is not a whole number counts what craft() really made', () => {
+		// Catches: counting the raw qty (2.7 or NaN) while craft() floors it (NaN makes 1).
+		const a = withStats({ oak_log: 5 });
+		applyCraft(a, planksRecipe, 'earn', () => {}, 2.7);
+		expect(a.inventory.oak_planks).toBe(8);
+		expect(a.stats!.crafted).toBe(8);
+		const b = withStats({ oak_log: 5 });
+		applyCraft(b, planksRecipe, 'earn', () => {}, Number.NaN);
+		expect(b.inventory.oak_planks).toBe(4);
+		expect(b.stats!.crafted).toBe(4);
+	});
+	it('a research card and a pickaxe bump nothing (Review Focus 1)', () => {
+		const card = EARN_RESEARCH_RECIPES.find((r) => r.needs.length === 0)!;
+		const a = withStats({});
+		expect(applyCraft(a, card, 'earn', () => {})).toMatchObject({ ok: true, kind: 'research' });
+		expect(a.stats).toEqual(emptyStats());
+		const b = withStats(enough(woodRecipe));
+		expect(applyCraft(b, woodRecipe, 'earn', () => {})).toMatchObject({ ok: true, kind: 'pickaxe' });
+		expect(b.stats).toEqual(emptyStats());
+	});
+	it('a refused craft bumps nothing', () => {
+		const p = withStats({ oak_log: 0 });
+		expect(applyCraft(p, planksRecipe, 'earn', () => {})).toEqual({ ok: false });
+		expect(p.stats).toEqual(emptyStats());
+		const q = withStats({ oak_log: 2 });
+		expect(applyCraft(q, planksRecipe, 'earn', () => {}, 3)).toEqual({ ok: false }); // above the maximum
+		expect(q.stats).toEqual(emptyStats());
+	});
+	it('with no stats a craft adds no stats key (Review Focus 7)', () => {
+		const p = withStats({ oak_log: 5 });
+		p.stats = undefined;
+		expect(applyCraft(p, planksRecipe, 'earn', () => {})).toMatchObject({ ok: true });
+		expect(p.stats).toBeUndefined();
+		const bare = player({ inventory: { oak_log: 5 } });
+		applyCraft(bare, planksRecipe, 'earn', () => {});
+		expect('stats' in bare).toBe(false);
 	});
 });

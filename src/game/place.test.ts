@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { makeLoop } from './test-loop';
 import { tryPlace, applyRemoved } from './place';
-import { AIR, BLOCK_BY_NAME } from '../data/blocks.data';
+import { AIR, BLOCK_BY_NAME, LAVA, WATER } from '../data/blocks.data';
+import { emptyStats } from './stats';
 import { LightRegistry } from '../engine/render/light-registry';
 import { TNT_PRIME_FUSE } from './tnt';
 import type { VoxelHit } from '../engine/input/raycast';
@@ -134,5 +135,95 @@ describe('crafted-only blocks with their real ids (spec §3, §6)', () => {
 		expect(place(onBig)).toEqual({ ok: true });
 		expect(world.getBlock(264, 40, 268)).toBe(tnt);
 		expect(player.inventory).toEqual({ big_tnt: 0 });
+	});
+});
+
+describe('the R2 counters in applyRemoved and tryPlace (earn plan 6, Task 2)', () => {
+	const bar = [stone, cobble, dirt, sand, AIR, planks, glass, lamp, oak];
+	/** A bare player shape: applyRemoved reads only these fields. */
+	const bare = (stats?: ReturnType<typeof emptyStats>) => ({ inventory: {}, hotbar: [...bar], selected: 0, ...(stats ? { stats } : {}) });
+
+	it('applyRemoved counts the named, non-air, non-liquid ids in stats.mined', () => {
+		// Catches (Review Focus 2): a counter that counts air or a liquid.
+		const p = bare(emptyStats());
+		applyRemoved(p, [stone, stone, AIR, WATER, LAVA, oak], true);
+		expect(p.stats!.mined).toBe(3);
+		expect(p.stats!.placed).toBe(0);
+	});
+	it('a removed liquid alone counts 0', () => {
+		const p = bare(emptyStats());
+		applyRemoved(p, [WATER, LAVA], true);
+		expect(p.stats!.mined).toBe(0);
+	});
+	it('it counts even when the hotbar does not change (the function returns early then)', () => {
+		// Catches (gate 2): the bump placed after autoHotbar, which returns early when the bar is the same.
+		const p = bare(emptyStats());
+		expect(applyRemoved(p, [stone, dirt], false)).toBe(false); // an unlimited world never moves the bar
+		expect(p.stats!.mined).toBe(2);
+	});
+	it('with no stats it changes nothing and adds no stats key (Review Focus 7)', () => {
+		// Catches: a world that is not an R2 world saving a stats key.
+		const p = bare();
+		applyRemoved(p, [stone, stone], true);
+		expect('stats' in p).toBe(false);
+		const { player } = fixture();
+		applyRemoved(player, [stone], true);
+		expect(player.stats).toBeUndefined();
+	});
+	it('stats are a new object each time (the sticker step compares references)', () => {
+		const p = bare(emptyStats());
+		const before = p.stats;
+		applyRemoved(p, [stone], true);
+		expect(p.stats).not.toBe(before);
+	});
+
+	it('a plain place bumps placed by 1 and not mined', () => {
+		const { loop, world, player } = fixture();
+		player.stats = emptyStats();
+		player.hotbar = [stone, ...Array(8).fill(AIR)];
+		player.selected = 0;
+		player.inventory = { stone: 3 };
+		expect(tryPlace({ loop, world, player, hit: base, shift: false, mustMine: true, lampColor: '#ffffff' })).toEqual({ ok: true });
+		expect(player.stats).toMatchObject({ placed: 1, mined: 0, crafted: 0 });
+	});
+	it('a free block placed in an unlimited world still counts as placed', () => {
+		// Catches: counting in onPlaced, which ignores free blocks.
+		const { loop, world, player } = fixture();
+		player.stats = emptyStats();
+		player.hotbar = [stone, ...Array(8).fill(AIR)];
+		player.selected = 0;
+		expect(tryPlace({ loop, world, player, hit: base, shift: false, mustMine: false, lampColor: '#ffffff' })).toEqual({ ok: true });
+		expect(player.stats!.placed).toBe(1);
+	});
+	it('a shift-replace counts 0 for placed and for mined (Review Focus 2)', () => {
+		// Catches: a replace counted as a place, or the replaced block counted as mined.
+		const { loop, world, player } = fixture();
+		player.stats = emptyStats();
+		player.hotbar = [stone, ...Array(8).fill(AIR)];
+		player.selected = 0;
+		player.inventory = { stone: 1 };
+		expect(tryPlace({ loop, world, player, hit: base, shift: true, mustMine: true, lampColor: '#ffffff' })).toEqual({ ok: true });
+		expect(world.getBlock(264, 38, 268)).toBe(stone); // the dirt was replaced
+		expect(player.stats).toMatchObject({ placed: 0, mined: 0 });
+	});
+	it('a refused place (no count, or the cell is taken) counts 0', () => {
+		const { loop, world, player } = fixture();
+		player.stats = emptyStats();
+		player.hotbar = [stone, ...Array(8).fill(AIR)];
+		player.selected = 0;
+		player.inventory = { stone: 0 };
+		expect(tryPlace({ loop, world, player, hit: base, shift: false, mustMine: true, lampColor: '#ffffff' })).toEqual({ ok: false, reason: 'no-count' });
+		player.inventory = { stone: 2 };
+		world.setBlock(264, 39, 268, glass);
+		expect(tryPlace({ loop, world, player, hit: base, shift: false, mustMine: true, lampColor: '#ffffff' })).toEqual({ ok: false, reason: 'blocked' });
+		expect(player.stats!.placed).toBe(0);
+	});
+	it('with no stats a place adds no stats key (Review Focus 7)', () => {
+		const { loop, world, player } = fixture();
+		player.hotbar = [stone, ...Array(8).fill(AIR)];
+		player.selected = 0;
+		player.inventory = { stone: 3 };
+		expect(tryPlace({ loop, world, player, hit: base, shift: false, mustMine: true, lampColor: '#ffffff' })).toEqual({ ok: true });
+		expect(player.stats).toBeUndefined();
 	});
 });

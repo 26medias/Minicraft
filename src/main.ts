@@ -19,7 +19,7 @@ import { BuildTool } from './game/build-tool';
 import { placeAllowance, type CountMode } from './game/inventory';
 import { EARN_RECIPES } from './data/earn/earn';
 import { EARN_RESEARCH_RECIPES } from './data/earn/earn-research';
-import { earnWorld } from './data/earn/flag';
+import { earnR2World, earnWorld } from './data/earn/flag';
 import { facingFromYaw, variantId } from './mods/variants';
 import { Hud } from './ui/hud';
 import { PerfOverlay } from './ui/perf-overlay';
@@ -69,9 +69,9 @@ import { CORE_RESEARCH_RECIPES } from './data/research.data';
 import { MpLink } from './game/mp-link';
 import { applyCraft, applyModGive, BAG_TOAST } from './game/craft-apply';
 import { learnedToast } from './game/research';
-import { runEarnLoad, questStep } from './game/earn-flow';
+import { QUEST_RELEASES, ensureStats, runEarnLoad, questStep } from './game/earn-flow';
 import { scanPlacedBlocks } from './game/earn-gift';
-import { QUESTS, questToastText, type Release } from './game/quests';
+import { QUESTS, questToastText } from './game/quests';
 import { boardView, trackerPin, trackerTarget, trackerView } from './ui/quest-model';
 import { QuestTracker, type TrackerStorage } from './ui/quest-tracker';
 import { hotbarBadges, keycapLabel, worldCraftTabs } from './ui/craft-model';
@@ -553,6 +553,10 @@ async function main() {
 		const earnOn = mustMine === 'earn';
 		const earnLoad = runEarnLoad(player, { earnOn, mp: !!mp, hasSave: !!save, mpExtrasShape: mp ? (mpExtras as PlayerSave) : undefined, scan: save ? () => scanPlacedBlocks(save.chunks) : null });
 		if (earnLoad !== 'none') earnDirty = true;
+		// R2 (earn plan 6): the counters, only in an earn world with R2 on (the flag is false: R2 ships dark; a dev build can turn it on with
+		// localStorage['minicraft:earn2']). A world with R2 off never gets a `stats` key. Counters reach the save through playerSave and the extras.
+		const earnR2On = earnR2World(extras.mustMine, world.genVersion);
+		ensureStats(player, earnR2On);
 		// At join: after resolvePlayerExtras and the stash override above. Saved with the extras once MpSync exists.
 		const joinTreasure = applyTreasureGrant(false);
 		// First paint of the bar, now that counts and the mode are known (the badges need both).
@@ -600,8 +604,8 @@ async function main() {
 		/** The recipes the Craft button resolves: the core ones plus those of the packs on in this world (refreshPacks keeps it right). */
 		const craftView = createCraftView(recipes, ACTIVE_PACKS, earn.tabs);
 		const inventory = new Inventory(app, atlas, blocks, recipes, worldCraftTabs(ACTIVE_PACKS, earn.tabs));
-		/** The releases of quests that are on. R2 (the counters) adds 'R2' in its own plan. */
-		const QUEST_RELEASES: ReadonlySet<Release> = new Set<Release>(['R1']);
+		/** The releases of quests that are on: R1, and R2 (the quests that need the counters) in an R2 world. */
+		const questReleases = QUEST_RELEASES(earnR2On);
 		/** The quest tracker (earn plan 4, Task 5): only an earn world has one. It is hidden for good by its x button (localStorage, may throw). */
 		const trackerStorage = (): TrackerStorage | null => { try { return window.localStorage; } catch { return null; } };
 		const tracker = earnOn ? new QuestTracker(app, atlas, trackerStorage()) : null;
@@ -609,9 +613,9 @@ async function main() {
 		const refreshQuestUi = (): void => {
 			if (tracker === null) return;
 			const done = new Set(player.quests?.done ?? []);
-			const pin = trackerPin(player.quests?.pinned, QUESTS, done, player.research, QUEST_RELEASES);
+			const pin = trackerPin(player.quests?.pinned, QUESTS, done, player.research, questReleases);
 			tracker.setView(trackerView(pin, { inv: player.inventory, research: player.research, tools: player.tools, stats: player.stats }, done));
-			inventory.setQuests(boardView(done, QUEST_RELEASES, pin));
+			inventory.setQuests(boardView(done, questReleases, pin));
 		};
 		/** Every HUD + I-screen view of hotbar, counts and tools. Call after ANY change to them. */
 		const syncHotbar = (flashSlot?: number) => {
@@ -622,7 +626,7 @@ async function main() {
 			inventory.setState({ inv: player.inventory, tools: player.tools, mustMine, research: player.research });
 			// Earn quests (earn plan 4): settle after every change of counts, research or tools. This runs before `let autosave` exists at the first call.
 			if (earnOn) {
-				const fresh = questStep(player, QUEST_RELEASES);
+				const fresh = questStep(player, questReleases);
 				if (fresh.length > 0) {
 					earnDirty = true;
 					if (autosaveReady) { earnDirty = false; autosave.markDirty(); }

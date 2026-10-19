@@ -3,7 +3,9 @@ import { BLOCK_BY_NAME } from '../data/blocks.data';
 import { earnWorldFor } from '../data/earn/flag';
 import { EARN_BIRTH_KIT } from '../data/earn/quests.earn.data';
 import { EARN_ROOT_IDS } from '../data/earn/earn-research';
-import { earnLoadAction, questStep, runEarnLoad, type EarnLoad } from './earn-flow';
+import { QUEST_RELEASES, earnLoadAction, ensureStats, questStep, runEarnLoad, type EarnLoad } from './earn-flow';
+import { QUESTS, settle } from './quests';
+import { emptyStats } from './stats';
 import type { Release } from './quests';
 import { Player } from './player';
 
@@ -126,5 +128,80 @@ describe('questStep: latching over three steps (Review Focus 5)', () => {
 		const b = make();
 		expect(questStep(b, R12)).toEqual(['stone_make']);
 		expect(b.quests?.done).toContain('stone_make');
+	});
+});
+
+describe('ensureStats (earn plan 6, Task 2)', () => {
+	it('creates empty stats only when R2 is on and the player has none', () => {
+		const p = new Player([0, 0, 0]);
+		ensureStats(p, true);
+		expect(p.stats).toEqual(emptyStats());
+	});
+	it('never replaces stats that exist, and does not touch the object', () => {
+		const p = new Player([0, 0, 0]);
+		const mine = { mined: 7, made: ['glass'], extra: 1 };
+		p.stats = mine;
+		ensureStats(p, true);
+		expect(p.stats).toBe(mine);
+		expect(p.stats).toEqual({ mined: 7, made: ['glass'], extra: 1 });
+	});
+	it('does nothing when R2 is off: no stats key (Review Focus 7)', () => {
+		// Catches: a counter object made in a world that is not an R2 world (it would reach the save).
+		const p = new Player([0, 0, 0]);
+		ensureStats(p, false);
+		expect(p.stats).toBeUndefined();
+		const mine = { mined: 3 };
+		p.stats = mine;
+		ensureStats(p, false);
+		expect(p.stats).toBe(mine); // a stats that exists is left as it is, not removed
+	});
+	it('gives each player its own object', () => {
+		const a = new Player([0, 0, 0]);
+		const b = new Player([0, 0, 0]);
+		ensureStats(a, true);
+		ensureStats(b, true);
+		expect(a.stats).not.toBe(b.stats);
+		expect(a.stats!.made).not.toBe(b.stats!.made);
+	});
+});
+
+describe('QUEST_RELEASES (earn plan 6, Task 2)', () => {
+	it('is R1 alone with R2 off, and R1 and R2 with R2 on', () => {
+		expect([...QUEST_RELEASES(false)]).toEqual(['R1']);
+		expect([...QUEST_RELEASES(true)].sort()).toEqual(['R1', 'R2']);
+	});
+	it('returns the same set each time (main.ts passes it on every sync)', () => {
+		expect(QUEST_RELEASES(true)).toBe(QUEST_RELEASES(true));
+		expect(QUEST_RELEASES(false)).toBe(QUEST_RELEASES(false));
+	});
+});
+
+describe('a made quest completes from stats.made and never from the inventory (earn plan 6, Review Focus 1)', () => {
+	const state = (over: { stats?: { made?: string[]; mined?: number }; inv?: Record<string, number> }) => ({
+		inv: over.inv ?? {},
+		research: new Set([...EARN_ROOT_IDS, 'stone_polish']),
+		tools: { owned: [0, 1, 2], equipped: 2 },
+		stats: over.stats,
+	});
+	const done = new Set([...HOUR, 'stone_stone_polish_learn']);
+	it('polished granite in the bag and no stats: stone_make stays open, with R1 and with R2', () => {
+		// Catches: a made quest counted from the inventory (a mined, gifted or cheated block would complete it).
+		const s = state({ inv: { polished_granite: 5 } });
+		expect(settle(QUESTS, done, s, R1)).not.toContain('stone_make');
+		expect(settle(QUESTS, done, s, R12)).not.toContain('stone_make');
+	});
+	it('polished granite in the bag and stats with no made: stays open', () => {
+		expect(settle(QUESTS, done, state({ inv: { polished_granite: 5 }, stats: emptyStats() }), R12)).not.toContain('stone_make');
+	});
+	it('stats.made with polished_granite completes it, with R2 only', () => {
+		const s = state({ stats: { made: ['polished_granite'] } });
+		expect(settle(QUESTS, done, s, R12)).toContain('stone_make');
+		expect(settle(QUESTS, done, s, R1)).not.toContain('stone_make');
+	});
+	it('every R2 quest is a made or mined quest, so R1 can never complete one', () => {
+		const r2 = QUESTS.filter((q) => q.release === 'R2');
+		expect(r2.length).toBe(13); // the 12 "make one" quests and Big Dig
+		const everything = { inv: { stone: 999 }, research: new Set(['x']), tools: { owned: [0], equipped: 0 }, stats: { mined: 1e6, made: ['glass'] } };
+		for (const q of r2) expect(settle([q], new Set(q.after), everything, R1), q.id).toEqual([]);
 	});
 });

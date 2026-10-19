@@ -2,6 +2,7 @@ import { applyBirth, isNewEarnWorld } from './earn-birth';
 import { applyGift } from './earn-gift';
 import type { Player } from './player';
 import { QUESTS, mergeDone, settle, type Release } from './quests';
+import { emptyStats } from './stats';
 
 /**
  * The earn flow of main.ts as pure functions (earn-every-block spec §4.1, §5): what to do when a world loads, and the quest step.
@@ -39,4 +40,20 @@ export function questStep(player: Player, releases: ReadonlySet<Release>): strin
 	if (fresh.length === 0) return [];
 	player.quests = { ...quests, done: mergeDone(quests.done, fresh) };
 	return fresh;
+}
+
+const RELEASES_R1: ReadonlySet<Release> = new Set<Release>(['R1']);
+const RELEASES_R12: ReadonlySet<Release> = new Set<Release>(['R1', 'R2']);
+
+/** The quest releases that are on: R1 alone, or R1 and R2 (the quests that need the counters) in an R2 world. The same set each time. */
+export function QUEST_RELEASES(r2On: boolean): ReadonlySet<Release> {
+	return r2On ? RELEASES_R12 : RELEASES_R1;
+}
+
+/**
+ * The counters of an R2 world (earn plan 6): gives the player empty stats when R2 is on and he has none. Stats that exist are never replaced.
+ * With R2 off it does nothing, so a world that is not an R2 world never gets a `stats` key.
+ */
+export function ensureStats(player: Pick<Player, 'stats'>, r2On: boolean): void {
+	if (r2On && player.stats === undefined) player.stats = emptyStats();
 }

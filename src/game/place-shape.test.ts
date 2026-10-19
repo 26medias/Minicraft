@@ -5,6 +5,7 @@ import { BLOCK_BY_NAME, AIR } from '../data/blocks.data';
 import { SHAPES } from '../data/build-shapes.data';
 import { BuildTool } from './build-tool';
 import { tryPlaceShape } from './place-shape';
+import { emptyStats } from './stats';
 import type { VoxelHit } from '../engine/input/raycast';
 
 const stone = BLOCK_BY_NAME['stone'].id;
@@ -98,6 +99,46 @@ describe('tryPlaceShape', () => {
 		s.player.inventory = {};
 		const out = tryPlaceShape({ ...args(s), mustMine: false });
 		expect(out).toMatchObject({ ok: true, placed: 100 });
+	});
+});
+
+describe('tryPlaceShape counts the cells in stats.placed (earn plan 6, Task 2)', () => {
+	const withStats = (s: ReturnType<typeof setup>) => { (s.h.player as unknown as { stats?: unknown }).stats = emptyStats(); };
+	const placedOf = (s: ReturnType<typeof setup>) => (s.h.player as unknown as { stats?: { placed?: number } }).stats?.placed;
+	it('a shape that writes 6 cells bumps placed by 6 (not by 1)', () => {
+		// Catches: a shape counted as one place.
+		const s = setup();
+		withStats(s);
+		pick(s.tool, '4x4');
+		s.player.inventory = { stone: 6 };
+		expect(tryPlaceShape(args(s))).toMatchObject({ ok: true, placed: 6 });
+		expect(placedOf(s)).toBe(6);
+	});
+	it('a full shape counts every cell, and a second one adds to it', () => {
+		const s = setup();
+		withStats(s);
+		pick(s.tool, '2x4');
+		s.player.inventory = { stone: 50 };
+		expect(tryPlaceShape(args(s))).toMatchObject({ placed: 8 });
+		expect(placedOf(s)).toBe(8);
+		s.hit.z += 8; // another place on the slab, clear of the first shape
+		expect(tryPlaceShape(args(s)).ok).toBe(true);
+		expect(placedOf(s)).toBe(16);
+	});
+	it('a refused shape (no count, or nothing to fill) counts 0', () => {
+		const s = setup();
+		withStats(s);
+		pick(s.tool, '2x4');
+		s.player.inventory = { stone: 0 };
+		expect(tryPlaceShape(args(s))).toMatchObject({ ok: false, reason: 'no-count' });
+		expect(placedOf(s)).toBe(0);
+	});
+	it('a shape with no stats adds no stats key (Review Focus 7)', () => {
+		const s = setup();
+		pick(s.tool, '2x4');
+		s.player.inventory = { stone: 50 };
+		expect(tryPlaceShape(args(s)).ok).toBe(true);
+		expect((s.h.player as unknown as { stats?: unknown }).stats).toBeUndefined();
 	});
 });
 

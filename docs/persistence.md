@@ -163,6 +163,24 @@ local record stays stripped until a cloud load happens). Pack block ids in the
 chunks are unknown cells to that bundle: they draw as nothing and survive a
 re-save.
 
+### Earn fields (both namespaces)
+
+Four more optional fields in `player` (earn-every-block spec §5; the system is described in `docs/earn-blocks.md`). All are absent from every save that predates the earn rule.
+
+| Field | Meaning |
+|---|---|
+| `stats` | counters: `mined`, `placed`, `crafted` (numbers) and `made` (block names he crafted). Nothing writes it in R1 (the counters are R2) |
+| `stickers` | ids of the stickers he earned. Nothing writes it in R1 |
+| `quests` | `{ done: string[], pinned?: string }`: the done quest ids, and the pin (`quest:<id>`, `card:<id>` or `none`) |
+| `earn` | `{ v: 1 }`: the mark that the birth kit or the one-time gift ran. A world with no mark gets the gift once |
+
+Each is a record or a list of at most 32768 bytes of JSON (`EARN_FIELD_MAX_BYTES` in `src/game/player-extras.ts` and in `api/src/schema.ts`; a test keeps them equal).
+A field over the cap is dropped on load and left out of a save, and the API keeps its stored copy, so a save never gets a 400.
+The omit rule is the same as for the mod fields: a key is written once it has a value, and only `undefined` means "never set". `{}` and `[]` are values.
+The API schema is loose on purpose (`earnFieldSchema`): a record or a list of anything, so a later release can add keys inside `stats` without a new API.
+**Old cached client:** `keepStoredExtras` carries a stored earn field over when a save omits it. The order rule is in the "Order for a release" section above:
+the API must print `earnField 1` before a site with `EARN_ALL = true` ships.
+
 ## Adapters
 
 All three implement one interface (`src/persistence/adapter.ts`).

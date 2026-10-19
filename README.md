@@ -120,6 +120,7 @@ In fly or swim mode: pitch the camera up to ascend, down to descend — W moves 
 - **Rebindable keys** via the in-game Options menu. Unknown / deprecated keybindings in old save files are silently dropped at load time so stale mappings can't shadow current actions.
 - **Play time.** Free play: the kid picks how long before each game (10 min … No limit). A parent can press **Schedule** in Single Player or Multiplayer (behind a 4-digit PIN): pick the world (or let him choose), when it starts and for how long; the menu is then locked onto that one session — "Not yet · play at 7:00 AM", then "25 minutes left", then "All done! · your world is saved" — until a parent ends it (+15 min, Change and End schedule sit behind the PIN on the locked screen). Large `END IN 5 MINUTES` / `END IN 2 MINUTES` warnings. Only visible play counts. Forgot the PIN: `localStorage.removeItem('minicraft:v1:pin')` in the browser console on the game's tab. See [`docs/playtime.md`](docs/playtime.md).
 - **Kingdoms** (multiplayer). Each player gets one Treasure Block, which cannot be crafted. Placing it claims the 31×31×31 area around it: only its owner can mine or place blocks there (friends and bots can walk through). It shows as a faint force field in the owner's colour and as "Kingdom of {name}" on the minimap and the M map. Kingdoms may touch but not overlap (the target turns red); mine your treasure to move your kingdom. See [`docs/kingdoms.md`](docs/kingdoms.md).
+- **Earn every block** (must-mine worlds on worldgen 3 or newer). All 380 core blocks are counted: he mines a block or crafts it before he can place it, and 54 research cards unlock the recipes. A quest tracker suggests the next step. See `docs/earn-blocks.md`.
 
 ## Project layout
 
@@ -169,7 +170,7 @@ Explicitly out of scope forever:
 - Redstone, command blocks, automation.
 - Crafting table UI (crafting, if added, resolves directly from inventory).
 - Mod loading / custom resource packs.
-- Achievements, quests, progression systems.
+- Achievements, quests, progression systems (apart from the earn-every-block research and quests, `docs/earn-blocks.md`).
 - Touch / iPad / Safari / Firefox support in Phase 1.
 - Water-on-lava → stone / cobblestone conversion; fluid levels / partial fill / pressure; bucket item; underwater fog tint or breathing / drowning mechanics.
 

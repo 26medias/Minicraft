@@ -64,6 +64,9 @@ the fix is a hard refresh (Ctrl+Shift+R) so the new bundle loads.
   shows its count only when its block needs a count to place. That means every
   counted block in a must-mine world, and Big/Mega TNT everywhere. At 0 the
   slot is greyed. Free blocks show no badge.
+- **Earn worlds** (`docs/earn-blocks.md`): the rules above apply to all 380 counted blocks. A block at 0 is dimmed in the Blocks tab and its
+  hotbar slot is greyed. A block that he crafts goes to the slot that already holds it, else to an empty slot, else to a greyed slot that is not the selected one; when there is none, a toast says "Made it! Find it in Blocks."
+  and the count shows in the Blocks tab. A crafted block never replaces the block in his hand. The I screen also has a Research tab and a Quests tab.
 - **HUD pickaxe:** left of slot 1, the equipped pickaxe with the Switch
   Pickaxe key on a keycap (hidden when unbound). Clicking it opens the I
   screen.

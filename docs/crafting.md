@@ -54,6 +54,12 @@ it back gives it back (see [kingdoms](kingdoms.md)).
 Unlimited worlds may farm counts (place an ore, mine it back). That is
 accepted; it is also how old worlds without ores reach the high tiers.
 
+**Earn worlds: all 380 core blocks.** A must-mine world made with worldgen 3 or newer is an *earn world*
+(`docs/earn-blocks.md`). There every core block except air, water, lava, bedrock and the treasure block is counted: 380 blocks.
+The "counted" rule above (worldgen blocks, recipe ingredients, TNT outputs) is the old rule. Unlimited worlds and must-mine worlds
+on worldgen 1 or 2 keep it. In an earn world he gets the other blocks by mining them or by crafting them from the Research
+and branch tabs (322 recipes, 54 research cards).
+
 ## Pickaxes
 
 | Tier | Name | Speed | Area (face × face × depth) | Recipe |

@@ -222,6 +222,14 @@ bots ───────┘
 The wire is in [`protocol.md`](protocol.md) section 12. The pack side is in [`mods.md`](mods.md) ("Multiplayer: Mod API v3 and the host"). The rules and the parent text are in [`siege.md`](siege.md).
 The runbook (token, unit, rollout, rollback, log) is in [`../server/README.md`](../server/README.md), "Treasure Siege in multiplayer: rollout and the host".
 
+### Earn worlds
+
+A must-mine multiplayer world on worldgen 3 or newer is an earn world (`docs/earn-blocks.md`). Each player has his own counts, research, quests and `earn` mark.
+They ride in his stored extras (`stats`, `stickers`, `quests`, `earn` next to `inventory`, `tools`, `hotbar`, `selected`; `docs/protocol.md`). There is no wire change: the server stores extras as opaque JSON.
+The earn recipes and research cards are applied on the player's own side. They are not sent to the mod host (a craft frame has no quantity).
+A player is new to a world when his extras have no hotbar, no inventory and no `earn`: he gets the birth kit. A player with extras and no `earn` gets the gift once.
+**The gift is weak in multiplayer:** the client does not scan the world, so only the blocks in his hotbar are given (16 of each). His inventory keys are never touched.
+
 ## Server internals, in one paragraph each
 
 - **Concurrency:** one goroutine per loaded world owns its cells, players and `seq`. Joins,

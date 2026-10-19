@@ -20,7 +20,7 @@ multiplayer worlds (spec C: built on branch `mobs`, **not released**; only Julie
 Mods are folders in the repo (`mods/`), built into the site. The siege's research tree is the one progression system for mobs and defences. Do not add other mobs, combat or progression outside the Treasure Siege pack.
 One core exception, asked for by Julien (2026-10-12): the Build tab of the Craft screen holds research for the placing shapes (T and R keys, `docs/crafting.md`). It only changes how many blocks one right click places. Research is a core mechanic (`src/data/research.data.ts`); it works with no pack and in multiplayer.
 
-**Earn every block** (asked for by Julien, 2026-10-18; spec `docs/superpowers/specs/2026-10-18-earn-every-block-design.md`, not built yet): in a must-mine world every placeable block must be mined or crafted, and research cards unlock recipe families. Core research, stickers (achievements), quests and the Block Book are allowed for this and only for this. Guardrails: no streaks, no daily rewards, no timers, no leaderboards, no random loot, no currency, nothing that can be lost or missed. They exist only in must-mine worlds. Quests are suggestions with no failure. Rewards are cosmetic. Do not add other progression systems.
+**Earn every block** (asked for by Julien, 2026-10-18; spec `docs/superpowers/specs/2026-10-18-earn-every-block-design.md`; the rule is built and on since 2026-10-19 (`EARN_ALL = true`, release R1; the counters, stickers and Block Book of R2 and the art of R3 are not built; see `docs/earn-blocks.md`): in a must-mine world every placeable block must be mined or crafted, and research cards unlock recipe families. Core research, stickers (achievements), quests and the Block Book are allowed for this and only for this. Guardrails: no streaks, no daily rewards, no timers, no leaderboards, no random loot, no currency, nothing that can be lost or missed. They exist only in must-mine worlds. Quests are suggestions with no failure. Rewards are cosmetic. Do not add other progression systems.
 
 **Multiplayer exists as a private two-family feature** (Noah and a friend in the same world, on a server Julien starts by hand). It is not a platform: keep it that small. See `docs/multiplayer.md` (design and UX) and `docs/protocol.md` (the wire protocol).
 
@@ -47,7 +47,7 @@ architect, foreman, landscaper; overview: `docs/bots.md`; runbook:
 `docs/bot-builders-guide.md` first; a bot that builds whole places starts at `bots/src/build/README.md`.
 
 Per-subsystem docs live in `docs/`: `lighting.md`, `liquids.md`, `movement.md`, `worldgen.md`, `worldgen-from-seed.md` (rebuild reference), `performance.md`,
-`persistence.md`, `inventory.md`, `crafting.md`, `playtime.md`, `play-log.md`, `multiplayer.md`, `protocol.md`, `bots.md`, `bot-builders-guide.md`, `voice.md`, `map.md`, `geotags.md`, `kingdoms.md`, `siege.md`, `mods.md` (the mod system: packs, the Mod API, the hosts; the pack how-to is `mods/README.md`). `docs/specs.md` is the source of truth for the tech stack.
+`persistence.md`, `inventory.md`, `crafting.md`, `playtime.md`, `play-log.md`, `multiplayer.md`, `protocol.md`, `bots.md`, `bot-builders-guide.md`, `voice.md`, `map.md`, `geotags.md`, `kingdoms.md`, `earn-blocks.md`, `siege.md`, `mods.md` (the mod system: packs, the Mod API, the hosts; the pack how-to is `mods/README.md`). `docs/specs.md` is the source of truth for the tech stack.
 
 ⚠ **The kid's real worlds live in the localStorage of
 `https://noah.leap-forward.ca` and in `gs://minicraft-worlds`. Never point tests

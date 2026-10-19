@@ -67,7 +67,7 @@ import { CORE_RESEARCH_RECIPES } from './data/research.data';
 import { MpLink } from './game/mp-link';
 import { applyCraft, applyModGive } from './game/craft-apply';
 import { learnedToast } from './game/research';
-import { hotbarBadges, keycapLabel } from './ui/craft-model';
+import { hotbarBadges, keycapLabel, worldCraftTabs } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
 import { playerSave, resolvePlayerExtras } from './game/player-extras';
@@ -81,7 +81,7 @@ import type { MenuAction } from './ui/menu';
 import { escapeAction, shouldOpenOnUnlock, type PauseState } from './game/pause-model';
 import { controlRows } from './ui/controls-model';
 import { PauseMenu } from './ui/pause-menu';
-import { createCraftView } from './ui/craft-view';
+import { createCraftView, earnCraftSet } from './ui/craft-view';
 import { OFF_TOAST } from './mods/mp-text';
 import { clampDuration } from './game/session-policy';
 import { beginSolo, boot, clearAutojoin, failRejoin, setAutojoin, type AutojoinArgs } from './game/boot';
@@ -576,10 +576,15 @@ async function main() {
 		};
 		// Multiplayer: no recipe for a block the server would reject (spec §5 catalogMax).
 		// Core research (the Build tab) is data of the game, not of a pack: it is on in solo and in multiplayer.
-		const recipes: readonly Recipe[] = [...(mp ? catalogRecipes(RECIPES, mp.welcome.catalogMax, packRanges) : RECIPES), ...CORE_RESEARCH_RECIPES];
+		// An earn world (spec §2) adds the earn research cards, the earn recipes and the 11 branch tabs (earnCraftSet).
+		const earn = earnCraftSet(mustMine);
+		const recipes: readonly Recipe[] = [
+			...(mp ? catalogRecipes([...RECIPES, ...earn.recipes], mp.welcome.catalogMax, packRanges) : [...RECIPES, ...earn.recipes]),
+			...CORE_RESEARCH_RECIPES,
+		];
 		/** The recipes the Craft button resolves: the core ones plus those of the packs on in this world (refreshPacks keeps it right). */
-		const craftView = createCraftView(recipes, ACTIVE_PACKS);
-		const inventory = new Inventory(app, atlas, blocks, recipes);
+		const craftView = createCraftView(recipes, ACTIVE_PACKS, earn.tabs);
+		const inventory = new Inventory(app, atlas, blocks, recipes, worldCraftTabs(ACTIVE_PACKS, earn.tabs));
 		/** Every HUD + I-screen view of hotbar, counts and tools. Call after ANY change to them. */
 		const syncHotbar = (flashSlot?: number) => {
 			const badges = hotbarBadges(player.hotbar, player.inventory, mustMine);

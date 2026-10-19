@@ -1,4 +1,5 @@
 // Generated once from docs/superpowers/specs/earn-blocks-draft by export-ts.mjs. From now on THIS file is the source of truth: edit it by hand.
+import type { CraftTabDef } from '../recipes.data';
 import type { EarnBranchRow } from './types';
 
 /** The Craft tab of a branch. Pack tabs are `<pack>:<id>`; core tabs have no colon. */
@@ -18,3 +19,6 @@ export const EARN_BRANCHES: readonly EarnBranchRow[] = [
 	{ id: 'ocean', label: 'Ocean', color: '#2f8fa8', icon: 'tube_coral_block' },
 	{ id: 'work', label: 'Workshop', color: '#a0714f', icon: 'crafting_table' },
 ];
+
+/** The Craft tabs of the branches, in branch order. An earn world adds them after the core tabs. */
+export const EARN_TAB_DEFS: readonly CraftTabDef[] = EARN_BRANCHES.map((b): CraftTabDef => ({ id: earnTab(b.id), title: b.label, iconBlock: b.icon }));

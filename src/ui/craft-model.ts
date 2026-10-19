@@ -135,9 +135,9 @@ export const CORE_TAB_DEFS: readonly CraftTabDef[] = Object.freeze([
 	{ id: BUILD_TAB, title: 'Build', iconBlock: 'bricks' },
 ]);
 
-/** The tab list of a world: the core tabs, then the tabs of these packs (the packs that are on in the world). */
-export function worldCraftTabs(packs: readonly PackDef[]): CraftTabDef[] {
-	return [...CORE_TAB_DEFS, ...packTabs(packs)];
+/** The tab list of a world: the core tabs, then `extra` (the branch tabs of an earn world), then the tabs of these packs (the packs that are on in the world). */
+export function worldCraftTabs(packs: readonly PackDef[], extra: readonly CraftTabDef[] = []): CraftTabDef[] {
+	return [...CORE_TAB_DEFS, ...extra, ...packTabs(packs)];
 }
 
 /** Every tab of the COMPILED packs (all on): the default of the Craft screen until a world's switches are known. */

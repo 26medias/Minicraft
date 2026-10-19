@@ -29,3 +29,12 @@ describe('main.ts wiring of the four earn fields (a source scan, like Task 8)', 
 		});
 	}
 });
+
+describe('main.ts wiring of the earn Craft screen', () => {
+	it('builds the craft lists and tabs from earnCraftSet(mustMine), and passes the tabs to the view and to Inventory', () => {
+		expect(main).toMatch(/const earn = earnCraftSet\(mustMine\);/);
+		expect(main).toMatch(/createCraftView\(recipes, ACTIVE_PACKS, earn\.tabs\)/);
+		expect(main).toMatch(/new Inventory\(app, atlas, blocks, recipes, worldCraftTabs\(ACTIVE_PACKS, earn\.tabs\)\)/);
+		expect(main).toMatch(/catalogRecipes\(\[\.\.\.RECIPES, \.\.\.earn\.recipes\]/);
+	});
+});

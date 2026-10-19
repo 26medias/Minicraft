@@ -4,6 +4,7 @@ import { ACTIVE_PACKS } from '../mods/registry';
 import { createCraftView } from './craft-view';
 import { BLOCKS } from '../data/blocks.data';
 import { RECIPES } from '../data/recipes.data';
+import { EARN_TAB_DEFS } from '../data/earn/branches.data';
 import type { LoadedAtlas } from '../engine/render/atlas';
 import { Inventory } from './inventory';
 import { FakeEl, installFakeDom } from './fake-dom.test-utils';
@@ -63,5 +64,19 @@ describe('createCraftView with a real Inventory (the Craft screen follows the ru
 		r.apply(['ghost']);
 		expect(r.view.recipe('probe_shooter')).toBeUndefined();
 		expect(r.tabs().some((t) => t!.startsWith('probe:'))).toBe(false);
+	});
+});
+
+describe('createCraftView keeps the extra tabs (spec §4.2, Review Focus 2)', () => {
+	it('set() returns the branch tabs every time, even when a pack is compiled in', () => {
+		// Catches: refreshPacks -> inventory.setPacks replaces the tab list; without extraTabs the 11 branch tabs vanish.
+		const view = createCraftView(RECIPES, ACTIVE_PACKS, EARN_TAB_DEFS);
+		for (const running of [[], ACTIVE_PACKS.map((p) => p.name)]) {
+			const ids = view.set(running).tabs.map((t) => t.id);
+			for (const t of EARN_TAB_DEFS) expect(ids, t.id).toContain(t.id);
+		}
+	});
+	it('without extra tabs the list is the old one', () => {
+		expect(createCraftView(RECIPES, ACTIVE_PACKS).set([]).tabs.map((t) => t.id)).toEqual(['pickaxes', 'boom', 'toys', 'build']);
 	});
 });

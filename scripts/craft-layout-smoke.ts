@@ -4,7 +4,7 @@
 //
 // Starts its OWN Vite dev server on --port (default 5189, --strictPort: if the port is busy it stops and says so; it never
 // reuses or kills a server it did not start) with VITE_MINICRAFT_API_URL pointed at a dead local port, and drives a headless
-// Chromium (--mute-audio). `localStorage['minicraft:earn'] = '1'` (dev build only) makes the new must-mine world an earn world.
+// Chromium (--mute-audio). The earn flag is on (EARN_ALL = true), so the new must-mine world is an earn world with no override.
 // At 1280×720 and at 1024×600 it measures the Craft screen: every tab button in the viewport, no overlap with the hotbar strip,
 // the card of the screen in the viewport with 8 px of margin, and, for each of the 11 branch tabs, the first card in view, the
 // grid scrollable inside the card, research cards first, no card wider than the grid, and the tab title in the name line.
@@ -277,7 +277,6 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 		await guard(page);
 		page.on('pageerror', (e) => console.error(`pageerror: ${e.message}`)); // a script error of the page shows in the log, not as a silent timeout
 		await page.addInitScript('window.__name = (f) => f;');
-		await page.addInitScript(() => localStorage.setItem('minicraft:earn', '1')); // dev build only: the earn rule on
 		await page.goto(`http://localhost:${PORT}/`);
 
 		// 1. A new must-mine world (home → Single Player → New World → Create → Play).
@@ -292,7 +291,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 			const m = (window as unknown as { __mc: { loop: { stats: { streamQueue: number; mounted: number } } } }).__mc;
 			return m.loop.stats.streamQueue === 0 && m.loop.stats.mounted >= 81;
 		}, null, { timeout: 60_000 });
-		check(await page.evaluate(() => (window as unknown as { __mc: Mc }).__mc.mustMine === 'earn'), 'the dev override made an earn world');
+		check(await page.evaluate(() => (window as unknown as { __mc: Mc }).__mc.mustMine === 'earn'), 'a new must-mine world is an earn world (no override)');
 
 		// 2. The model's expectations: the earn recipe set and the tab list (the same functions the game calls).
 		const earn = earnCraftSet('earn');

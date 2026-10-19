@@ -5,7 +5,7 @@
 // Starts its OWN Vite dev server on --port (default 5173, --strictPort: if the port is busy it
 // stops and says so; it never reuses or kills a server it did not start) with
 // VITE_MINICRAFT_API_URL pointed at a dead local port, drives a headless Chromium (--mute-audio) at 1280×720:
-// new must-mine world → mine → the block joins the hotbar → I → Craft → craft Wood with seeded
+// new must-mine world (an earn world: the flag is on; the kit is taken out first) → mine → the block joins the hotbar → I → Craft → craft Wood with seeded
 // counts → P switches → HUD icon opens I → craft TNT tiers → Iron → orange area highlight → toys: the three
 // icon tabs (≤ 10 cards each, all on screen), the green dot, a Slime Pad crafted, Shift = sneak, a real bounce.
 // Screenshots go to smoke-out/<timestamp>/. Exit 0 = every check passed, 1 = a check failed,
@@ -21,6 +21,7 @@ import { RECIPES, type Recipe } from '../src/data/recipes.data';
 import { CORE_RESEARCH_RECIPES } from '../src/data/research.data';
 import { ACTIVE_PACKS, packRecipes } from '../src/mods/registry';
 import { visibleCraftTabs, worldCraftTabs } from '../src/ui/craft-model';
+import { earnCraftSet } from '../src/ui/craft-view';
 import { buildNormalAtlas } from './lib/atlas';
 
 function arg(name: string, def: string) {
@@ -88,7 +89,7 @@ type Mc = {
 	loop: { setLeftMouseDown(d: boolean): void; markChunkDirtyAround(x: number, z: number): void; applyLightUpdate(x: number, y: number, z: number): void };
 	cam: { pitch: number; yaw: number };
 	highlight: { setCells(cells: Array<{ x: number; y: number; z: number }>, multi: boolean): void };
-	mustMine: boolean;
+	mustMine: boolean | string;
 	syncHotbar(): void;
 	keys: { sneak?: boolean };
 };
@@ -145,7 +146,18 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 			const m = (window as unknown as { __mc: { loop: { stats: { streamQueue: number; mounted: number } } } }).__mc;
 			return m.loop.stats.streamQueue === 0 && m.loop.stats.mounted >= 81;
 		}, null, { timeout: 60_000 });
-		check(await mc(page, (m) => m.mustMine), 'the New World checkbox made a must-mine world');
+		check(await mc(page, (m) => m.mustMine === 'earn'), 'the New World checkbox made a must-mine world, an earn world (the flag is on, no override)');
+		// The earn flag is on: the new world starts with the kit (16 oak logs, 2 coal ore). This script tests the core crafting screen from an EMPTY bag
+		// (mining joins the hotbar with a 1, Wood is disabled with no logs, no green dot), so the kit is taken out first. The kit itself is checked in
+		// earn-first-hour-smoke.ts and earn-reload-smoke.ts.
+		check(await mc(page, (m) => m.player.inventory['oak_log'] === 16 && m.player.inventory['coal_ore'] === 2), 'the earn kit is in the bag at birth (16 oak logs, 2 coal ore)');
+		await mc(page, (m) => {
+			const inv = { ...m.player.inventory };
+			delete inv['oak_log'];
+			delete inv['coal_ore'];
+			m.player.inventory = inv;
+			m.syncHotbar();
+		});
 		check(await page.locator('#hud-hotbar .hotbar-slot.grey').count() > 0, 'must-mine: counted hotbar slots at 0 are greyed');
 
 		// 2. Mine a coal ore under his feet (not on the default hotbar) → it joins the hotbar with a 1.
@@ -171,8 +183,9 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 		await page.keyboard.press('KeyI');
 		await page.click('.inventory-tab[data-tab="craft"]');
 		const tabs = await page.locator('.craft-tab').evaluateAll((els) => els.filter((e) => (e as HTMLElement).style.display !== 'none').map((e) => (e as HTMLElement).dataset.craftTab));
-		// The list comes from the model (a world that is not an earn world: the 4 core tabs, then the tabs of the packs that have cards).
-		const wantTabs = visibleCraftTabs([...RECIPES, ...CORE_RESEARCH_RECIPES, ...packRecipes(ACTIVE_PACKS)], worldCraftTabs(ACTIVE_PACKS)).map((t) => t.id);
+		// The list comes from the model (an earn world: the 4 core tabs, the 11 branch tabs, then the tabs of the packs that have cards).
+		const earn = earnCraftSet('earn');
+		const wantTabs = visibleCraftTabs([...RECIPES, ...earn.recipes, ...CORE_RESEARCH_RECIPES, ...packRecipes(ACTIVE_PACKS)], worldCraftTabs(ACTIVE_PACKS, earn.tabs)).map((t) => t.id);
 		check(JSON.stringify(tabs) === JSON.stringify(wantTabs), `craft tabs in order (want ${JSON.stringify(wantTabs)}, got ${JSON.stringify(tabs)})`);
 		check(await page.locator('.craft-tab.active[data-craft-tab="pickaxes"]').count() === 1, 'the Craft tab opens on Pickaxes');
 		check(await page.locator('.craft-tab.dot').count() === 0, 'no dot: nothing is craftable with one coal ore');

@@ -4,17 +4,18 @@
 //
 // Starts its OWN Vite dev server on --port (default 5189, --strictPort: if the port is busy it stops and says so; it never reuses or
 // kills a server it did not start) with VITE_MINICRAFT_API_URL pointed at a dead local port, and drives a headless Chromium
-// (--mute-audio). `localStorage['minicraft:earn'] = '1'` (dev build only) makes a must-mine world an earn world.
+// (--mute-audio). The earn flag is ON (EARN_ALL = true): a must-mine world is an earn world with no override. Only the gift scenario needs a world
+// under the OLD rule: there `localStorage['minicraft:earn'] = '0'` (dev build only) forces the rule off while the world is made.
 //
 // Scenario A, a NEW earn world: the kit (16 oak logs, 2 coal ore), the three free research cards, the start bar (five blocks, four empty
 // slots), the tracker ("Dig!", 0 / 10) and where it sits (no overlap with the hotbar, the toasts, the HUD pickaxe, the world name) at two sizes.
 // Then the nine first-hour quests are driven step by step with the dev hook: the tracker advances, the toast shows, `quests.done` grows in
 // order, the Stone chain is pinned after "Make 4 Glass". A tap on the tracker opens the right card. The Quests tab lists the chains and fits
 // at both sizes. A pin, the done list and the hidden tracker survive a reload. A learned pinned card leaves the tracker.
-// Scenario B, the gift: a must-mine world made with the override OFF (the old rule), blocks placed by script, saved, reloaded with the
-// override ON. `player.earn` is {v:1}, the placed blocks are in the bag with min(16, found), and a block he used up (stone at 0) stays 0.
+// Scenario B, the gift: a must-mine world made with the override '0' (the old rule), blocks placed by script, saved, reloaded with the
+// override removed (the flag alone makes it an earn world). `player.earn` is {v:1}, the placed blocks are in the bag with min(16, found), and a block he used up (stone at 0) stays 0.
 // Scenario C: the same, with the quest blocks in the world: the gift completes the nine quests at once and the toast says so once.
-// Scenario D: a world that is NOT an earn world (override off) has no tracker, no Quests tab and no kit.
+// Scenario D: an UNLIMITED world (not must-mine) is NOT an earn world: no tracker, no Quests tab and no kit.
 //
 // Screenshots go to smoke-out/<timestamp>/. Exit 0 = every check passed, 1 = a check failed, 2 = the page tried to reach a non-localhost host.
 // SAFETY: the save API is blocked twice — every request to the dead API port is aborted, and every request to any host other than
@@ -206,12 +207,11 @@ async function scenarioA(ctx: BrowserContext) {
 	page.on('pageerror', (e) => { console.error(`pageerror: ${e.message}`); check(false, `no page error (${e.message})`); });
 	page.setDefaultTimeout(45_000); // the menu of a fresh page can take a while when the machine is busy
 	await page.addInitScript('window.__name = (f) => f;');
-	await page.addInitScript(() => localStorage.setItem('minicraft:earn', '1')); // dev build only: the earn rule on
 	await page.goto(`http://localhost:${PORT}/`);
 	await page.setViewportSize({ width: SIZES[0].w, height: SIZES[0].h });
 	await newWorld(page, true);
 
-	check(await mc(page, (m) => m.mustMine === 'earn'), 'A: the dev override made an earn world');
+	check(await mc(page, (m) => m.mustMine === 'earn'), 'A: a new must-mine world is an earn world (no override)');
 	const inv = await mc(page, (m) => m.player.inventory);
 	check(inv.oak_log === 16 && inv.coal_ore === 2, `A: the bag holds 16 oak logs and 2 coal ore (${JSON.stringify(inv)})`);
 	const research = await mc(page, (m) => [...m.player.research]);
@@ -374,7 +374,7 @@ async function scenarioA(ctx: BrowserContext) {
 }
 
 type GiftSetup = { quests: boolean };
-/** A must-mine world made with the override OFF, blocks placed by script, saved; then the page reloads with the override ON. */
+/** A must-mine world made under the OLD rule (override '0'), blocks placed by script, saved; then the page reloads with the override removed (the flag is on). */
 async function giftScenario(ctx: BrowserContext, tag: string, setup: GiftSetup) {
 	console.log(`=== ${tag}`);
 	const page = await ctx.newPage();
@@ -400,9 +400,13 @@ async function giftScenario(ctx: BrowserContext, tag: string, setup: GiftSetup) 
 			}
 		}).observe(document, { childList: true, subtree: true });
 	});
+	// The override '0' is set once per tab (sessionStorage marker), so it can be removed before the reload.
+	await page.addInitScript(() => {
+		if (sessionStorage.getItem('earn-smoke-init') === null) { sessionStorage.setItem('earn-smoke-init', '1'); localStorage.setItem('minicraft:earn', '0'); }
+	});
 	await page.goto(`http://localhost:${PORT}/`);
 	await page.setViewportSize({ width: SIZES[0].w, height: SIZES[0].h });
-	check(await page.evaluate(() => localStorage.getItem('minicraft:earn')) === null, `${tag}: the override is off before the old world is made`);
+	check(await page.evaluate(() => localStorage.getItem('minicraft:earn')) === '0', `${tag}: the override is '0' (the old rule) while the old world is made`);
 	await newWorld(page, true);
 	check(await mc(page, (m) => m.mustMine === true), `${tag}: the world follows the old must-mine rule (mustMine true, not 'earn')`);
 	check(await page.locator('#quest-tracker').count() === 0, `${tag}: the old world has no tracker`);
@@ -426,7 +430,7 @@ async function giftScenario(ctx: BrowserContext, tag: string, setup: GiftSetup) 
 	}, { quests: setup.quests, ids: { stone_bricks: BLOCK_BY_NAME.stone_bricks.id, glass: BLOCK_BY_NAME.glass.id, oak_planks: BLOCK_BY_NAME.oak_planks.id, crafting_table: BLOCK_BY_NAME.crafting_table.id, cobblestone: BLOCK_BY_NAME.cobblestone.id, furnace: BLOCK_BY_NAME.furnace.id } });
 	console.log(`    old bag before the gift: ${JSON.stringify(placed.inv)}; old bar: ${placed.hotbar.join(',')}`);
 	await mc(page, (m) => m.saveNow());
-	await page.evaluate(() => localStorage.setItem('minicraft:earn', '1')); // the override ON for the next load
+	await page.evaluate(() => localStorage.removeItem('minicraft:earn')); // no override: the flag alone is on for the next load
 	await page.reload();
 	await page.click('#home-single');
 	await page.waitForSelector('#single-worlds .world-row.selected');
@@ -474,16 +478,16 @@ async function giftScenario(ctx: BrowserContext, tag: string, setup: GiftSetup) 
 	await page.close();
 }
 
-/** A world that is not an earn world: no tracker, no Quests tab, no kit. */
+/** An unlimited world is not an earn world: no tracker, no Quests tab, no kit. */
 async function notEarn(ctx: BrowserContext) {
-	console.log('=== D: not an earn world');
+	console.log('=== D: an unlimited world is not an earn world');
 	const page = await ctx.newPage();
 	await guard(page);
 	page.setDefaultTimeout(45_000); // the menu of a fresh page can take a while when the machine is busy
 	await page.addInitScript('window.__name = (f) => f;');
 	await page.goto(`http://localhost:${PORT}/`);
-	await newWorld(page, true);
-	check(await mc(page, (m) => m.mustMine === true), 'D: a must-mine world with the override off is not an earn world');
+	await newWorld(page, false);
+	check(await mc(page, (m) => m.mustMine === false), 'D: an unlimited world is not an earn world (mustMine false)');
 	check(await page.locator('#quest-tracker').count() === 0, 'D: there is no tracker element');
 	check(await page.locator('.inventory-tab[data-tab="quests"]').evaluate((e) => (e as HTMLElement).style.display === 'none'), 'D: the Quests tab is off');
 	check(await mc(page, (m) => m.player.inventory.oak_log === undefined && m.player.earn === undefined && (m.player.quests === undefined)), 'D: no kit, no earn mark, no quests field');

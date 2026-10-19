@@ -56,7 +56,7 @@ Failure modes the spec implies but no obvious task test covers. Each has a test 
 2. **A field over 32 KiB.** The API answers 400 and a client would retry for ever. The client must drop an oversize field before it saves, and the API must refuse it. [Task 1, Task 9]
 3. **An id collision.** An earn recipe id equal to a core recipe id, a pack recipe id or a research id would silently replace a card. [Task 7]
 4. **A `__proto__` key inside `stats`.** It must not reach `Object.prototype`, on the API and on the client. [Task 1, Task 9]
-5. **A world on worldgen 1 or 2, or an unlimited world, with the flag forced on.** It must NOT be an earn world. [Task 8]
+5. **A world on worldgen 1 or 2, or an unlimited world, with the flag forced on.** It must NOT be an earn world. [Task 5]
 
 ## File Structure
 
@@ -106,6 +106,7 @@ Expected: `earn-blocks` and an empty status.
 cd /home/julien/Projects/Minicraft/.claude/worktrees/earn-blocks
 cp -al /home/julien/Projects/Minicraft/node_modules ./node_modules
 cp -al /home/julien/Projects/Minicraft/api/node_modules api/node_modules
+rm -rf node_modules/.vite   # the hard-linked cache files are shared with the main checkout: do not let vitest write into them
 cp /home/julien/Projects/Minicraft/public/atlas.json /home/julien/Projects/Minicraft/public/atlas.png public/
 git status --short | head
 ```
@@ -117,7 +118,7 @@ Create `$B/compare.mjs` (in the scratchpad, not in the repo):
 
 ```js
 // node compare.mjs <before.json> <after.json>
-// Prints totals and every test that passed before and does not pass now. Exit 1 on any regression.
+// Prints totals and every test that passed before and does not pass now, and every test that is red now and was not red before. Exit 1 on either.
 import { readFileSync } from 'node:fs';
 const load = (f) => {
 	const j = JSON.parse(readFileSync(f, 'utf8'));
@@ -134,12 +135,16 @@ console.log('before:', n(a.j));
 console.log('after: ', n(b.j));
 let regress = 0;
 for (const [k, s] of a.m) if (s === 'passed' && b.m.get(k) !== 'passed') { regress++; console.log(`REGRESSION ${k} -> ${b.m.get(k) ?? 'missing'}`); }
-console.log(`${regress} regressions; ${[...b.m.keys()].filter((k) => !a.m.has(k)).length} new tests`);
-process.exit(regress ? 1 : 0);
+let newRed = 0;
+for (const [k, s] of b.m) if (s === 'failed' && a.m.get(k) !== 'failed') { newRed++; console.log(`NEW RED ${k}${a.m.has(k) ? ` (was ${a.m.get(k)})` : ' (a new test)'}`); }
+console.log(`${regress} regressions; ${newRed} new red tests; ${[...b.m.keys()].filter((k) => !a.m.has(k)).length} new tests`);
+process.exit(regress || newRed ? 1 : 0);
 ```
 A test that is red in `after` but green in `before` is a real regression only if it fails again when run alone (`seam-light` is flaky under load; `siege.sim` is a wall-time test). Re-run it alone before you decide.
 
 - [ ] **Step 4: Run the three configs once and keep the JSON**
+
+The root run takes about 8 minutes (7 min 38 s at gate 2). The foreground limit of the shell tool is 10 minutes: run each config in the background and wait for it.
 
 ```bash
 B=/tmp/claude-1000/-home-julien-Projects-Minicraft/0294ec98-b445-477e-a371-94cc97127599/scratchpad/baseline
@@ -324,7 +329,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 - Modify: `api/src/handlers.ts` (`StoredWorld` type at line 380; `keepStoredExtras` at line ~444; `/health` at line ~161; the import from `./schema`)
 - Modify: `deploy.sh` (after the `modsField` check, line ~126)
 - Test: `api/src/handlers.test.ts` (the two `/health` tests at lines 191 and 438; a new `describe` at the end; a new `deploy.sh` agreement test)
-- Modify: `docs/persistence.md` (the `/health` field list, line ~257: add `earnField`. Read the lines first.)
+- Modify: `docs/persistence.md` (the `/health` field list at line 257: add `earnField`; the rollout text at line ~355 names only `modsField 1`: add `earnField 1` there too. Read both places first.)
 
 **Interfaces:**
 - Consumes: `EARN_PLAYER_FIELDS`, `earnFieldSchema` from Task 1.
@@ -546,7 +551,7 @@ Expected: all API tests pass except `sessions.test.ts` (package `maxmind`, as in
 `./deploy.sh` for the API is pre-authorised, but R0 is the first live change of this project. Do not deploy inside this task. Report these facts to Julien and wait for his answer:
 1. R0 is the commits of Task 1 and Task 2. It is safe for the current site: the site sends none of the new fields.
 2. **Deploy from a clean worktree of those commits** (`docs/siege.md:183`: `./deploy.sh` uses `--source=api` of the current directory). `main` does not have R0. A later `./deploy.sh` from `main` would silently remove `earnField` from the live API, and `--verify` on `main` would not notice. So either Julien merges R0 to `main` right after the deploy, or every API deploy comes from `earn-blocks`.
-3. **The order rule is not enforced by any code.** No client reads `/health`. An API without the fields answers 200 and strips them, and `DualAdapter` then adopts the stripped cloud copy (`src/persistence/dual.ts:268`, the `ancestor` branch): the progress is gone with no message. R1 phases 1 to 5 write no field while `EARN_ALL` is false, so they may ship before the API. **The flip must not ship before the API reports `earnField 1`.** Put this in the flip plan.
+3. **The order rule is not enforced by any code.** No client reads `/health`. An API without the fields answers 200 and strips them, and `DualAdapter` then adopts the stripped cloud copy (`src/persistence/dual.ts:263-269`, the `ancestor` branch): the progress is gone with no message. R1 phases 1 to 5 write no field while `EARN_ALL` is false, so they may ship before the API. **The flip must not ship before the API reports `earnField 1`.** Put this in the flip plan.
 4. Rollback order (spec §5): lower `MC_MIN_CLIENT` and restart the server, restore `index.html` and purge, and only then roll back the API.
 
 - [ ] **Step 3: When Julien says deploy**
@@ -720,7 +725,7 @@ console.log(`recipes ${recipeRows.length} (alt ${recipeRows.filter((r) => r.alt)
 
 `src/ui/kid-strings.ts` (`lintKidString`) bans words for a 7-year-old; the repo rule is that each owner of kid text calls it. Gate 2 ran it over the draft: 310 strings, 3 problems, all the word "dead". Fix the draft source so the draft and the TS data agree (ids stay, only labels and lines change):
 - `research.mjs`, card `ocean_dead`: label `'Dead Reef'` becomes `'Gray Reef'`, line `'Gray dead coral.'` becomes `'Gray coral blocks.'`.
-- `achievements.mjs`, sticker `col_reef`: read its label and line. Remove the banned word.
+- `achievements.mjs`, sticker `col_reef`: the line `'Hold all 10 corals, alive and dead.'` becomes `'Hold all 10 corals, bright and gray.'`.
 The test in Step 6 runs the lint over every kid string and will find any other hit: fix those in the generated TS data (it is the source of truth after Step 4), and say so in the commit body. The published proposal pages still show "Dead Reef"; that is history.
 
 - [ ] **Step 4: Run the script and read the counts**
@@ -1055,14 +1060,14 @@ describe('every counted block has a source (spec §2, §8 test 1)', () => {
 	it('each counted block is mined, or has a main recipe, apart from the four never-generated ores', () => {
 		const noSource = earnCountedNames().filter((n) => !generated.has(n) && !mainRecipe.has(n) && !oldRecipe.has(n));
 		expect(noSource.sort()).toEqual(NEVER);
-	}, 120_000);
+	});
 
 	it('the four never-generated names are pinned in BOTH directions', () => {
 		// Catches: worldgen starting to write one (a person must decide what to do with its recipe and its sticker), or
 		// worldgen ceasing to write another (a block would lose its only source).
 		const never = WORLDGEN_BLOCKS.filter((n) => !generated.has(n));
 		expect([...never].sort()).toEqual(NEVER);
-	}, 120_000);
+	});
 
 	it('witnesses: 20 hand-typed blocks have a main earn recipe', () => {
 		for (const n of ['polished_granite', 'jungle_log', 'bookshelf', 'pumpkin', 'blue_ice', 'iron_block', 'purple_wool', 'gold_block', 'netherrack', 'purpur_block', 'redstone_lamp', 'brain_coral_block', 'sponge', 'lodestone', 'netherite_block', 'sea_lantern', 'beehive', 'cut_copper', 'bricks', 'quartz_block'])
@@ -1223,7 +1228,7 @@ export function generatedBlockNames(): ReadonlySet<string> {
 rtk proxy npx vitest run src/data/earn --reporter=verbose --silent=false 2>&1 | tail -30
 rtk proxy npx vitest run src/mods/dist-check.test.ts --silent=false 2>&1 | tail -6
 ```
-Expected: PASS. Time the coverage tests and write the time in the commit body.
+Expected: PASS. Time the whole file (the worldgen sample runs while the file loads, about 7 s at gate 2) and write the time in the commit body.
 If `counts 380 core blocks` fails: STOP. Print the real number and the names that differ from the spec, and report. Do not edit the number.
 If `the sample ... holds rare blocks` fails: the sample is too small. Compare with `docs/superpowers/specs/earn-blocks-draft/data/abund.json` (names with any value above 0 must match your sample) and report. Do not weaken the test.
 
@@ -1249,7 +1254,7 @@ git commit -m "feat(earn): the earn rule, the flag, and the coverage test
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ```
 
-## Task 6: The design checker as unit tests, and the 50 seeded faults
+## Task 6: The design checker as unit tests, and 57 seeded faults
 
 **Files:**
 - Create: `src/data/earn/earn-check.ts`
@@ -1335,7 +1340,7 @@ Expected: FAIL (`./earn-check` does not exist).
 
 - [ ] **Step 4: Write `earn-check.ts` (the full port, printed here)**
 
-This is a transliteration of `docs/superpowers/specs/earn-blocks-draft/build.mjs` lines 1-308 (the problem checks and the quest checks; line 308 is the `PROBLEMS` exit). Differences from the old file, on purpose: no file reads, no `abund`, no `cost()`, no `design.json`; the field names are the game's (`anyOf`, `count`, `research`); `rows` has 380 entries (the old `free.json` had 381, with `treasure_block`). Every message string is identical to the old one: the mutant table matches on them. Types come from `./types` and `../recipes.data`.
+This is a transliteration of `docs/superpowers/specs/earn-blocks-draft/build.mjs` lines 1-308 (the problem checks and the quest checks; line 308 is the `PROBLEMS` exit). Differences from the old file, on purpose: no file reads, no `abund`, no `cost()`, no `design.json`; the field names are the game's (`anyOf`, `count`, `research`); `rows` has 380 entries (the old `free.json` had 381, with `treasure_block`). Every message string of a check that exists in the old file is identical to the old one (the mutant table matches on them). The port is slightly STRICTER on inputs: `byName` has 380 names (so `treasure_block` is rejected as an icon), the `variety` bound is 1..380, a node on the branch `build` is refused, and a `have` or `mined` goal with no `n` is reported. All of that is green on the real data. Seven checks are NEW (gate 2, second round: it invented faults that passed the old checker too): kit names must be blocks, a need count and an output count are at most 64, a `mined` or counter `n` is at most 1000000, a recipe has a known branch and a unique id, and a card, sticker or quest has a label and a line. Types come from `./types` and `../recipes.data`.
 
 ```ts
 import type { Ingredient } from '../recipes.data';
@@ -1412,6 +1417,7 @@ export function checkEarnDesign(d: EarnDesign, w: EarnWorldInput): { problems: s
 		for (const nd of needs ?? []) {
 			if (!Array.isArray(nd.anyOf) || nd.anyOf.length === 0) bad(`${who}: a need has no names`);
 			if (!isInt(nd.count) || nd.count < 1) bad(`${who}: need count ${nd.count} is not an integer >= 1`);
+			if (isInt(nd.count) && nd.count > 64) bad(`${who}: need count ${nd.count} is above 64`);
 			for (const a of nd.anyOf ?? []) {
 				if (a === TREASURE) bad(`${who}: ${TREASURE} can never be an ingredient`);
 				if (!byName.has(a)) bad(`${who}: ${a} is not a block`);
@@ -1423,6 +1429,7 @@ export function checkEarnDesign(d: EarnDesign, w: EarnWorldInput): { problems: s
 	for (const n of nodes) {
 		if (n.needs.length === 0 && n.requires.length) bad(`node ${n.id}: free (no cost) but has parents`);
 		if (!d.branches.some((b) => b.id === n.branch)) bad(`node ${n.id}: bad branch`);
+		if (!n.label || !n.line) bad(`node ${n.id}: empty label or line`);
 		for (const r of n.requires) if (!nodeById.has(r)) bad(`node ${n.id}: unknown requires ${r}`);
 		if (!byName.has(n.icon)) bad(`node ${n.id}: icon ${n.icon} is not a block`);
 		checkNeeds(`node ${n.id}`, n.needs, true);
@@ -1444,10 +1451,15 @@ export function checkEarnDesign(d: EarnDesign, w: EarnWorldInput): { problems: s
 
 	// ---- recipes
 	const recipesOf = new Map<string, EarnRecipeRow[]>();
+	const recipeIds = new Set<string>();
 	for (const r of recipes) {
+		if (recipeIds.has(r.id)) bad(`recipe ${r.id}: duplicate id`);
+		recipeIds.add(r.id);
+		if (!d.branches.some((b) => b.id === r.branch)) bad(`recipe ${r.out}: bad branch ${r.branch}`);
 		if (!byName.has(r.out)) bad(`recipe out ${r.out}: not a block`);
 		if (r.out === TREASURE) bad(`recipe ${r.out}: ${TREASURE} is never crafted`);
 		if (!isInt(r.count) || r.count < 1) bad(`recipe ${r.out}: output count ${r.count} is not an integer >= 1`);
+		if (isInt(r.count) && r.count > 64) bad(`recipe ${r.out}: output count ${r.count} is above 64`);
 		if (r.research && !nodeById.has(r.research)) bad(`recipe ${r.out}: unknown research ${r.research}`);
 		checkNeeds(`recipe ${r.out}`, r.needs, false);
 		if (RAW.has(r.out) && !r.alt) bad(`recipe ${r.out}: output is mined but the row is not marked alt`);
@@ -1543,7 +1555,7 @@ export function checkEarnDesign(d: EarnDesign, w: EarnWorldInput): { problems: s
 				const inter = sets.reduce((acc, x) => new Set([...acc].filter((y) => x.has(y))));
 				inter.forEach((y) => s.add(y));
 			}
-			best = best ? new Set([...best].filter((y) => s.has(y))) : s;
+			best = best ? new Set<string>([...(best as Set<string>)].filter((y: string) => s.has(y))) : s;
 		}
 		guard.delete(name);
 		const res = best ?? new Set<string>();
@@ -1565,6 +1577,7 @@ export function checkEarnDesign(d: EarnDesign, w: EarnWorldInput): { problems: s
 		if (aIds.has(a.id)) bad(`achievement ${a.id}: duplicate id`);
 		aIds.add(a.id);
 		if (!byName.has(a.icon)) bad(`achievement ${a.id}: icon ${a.icon} is not a block`);
+		if (!a.label || !a.line) bad(`achievement ${a.id}: empty label or line`);
 		const r = a.rule as unknown as LooseRule;
 		if (!AKINDS.includes(r.kind)) { bad(`achievement ${a.id}: unknown rule kind ${r.kind}`); continue; }
 		if (r.kind === 'collect') {
@@ -1588,6 +1601,7 @@ export function checkEarnDesign(d: EarnDesign, w: EarnWorldInput): { problems: s
 		if (r.kind === 'pickaxe' && !(isInt(r.tier) && r.tier >= 1 && r.tier <= 7)) bad(`achievement ${a.id}: pickaxe tier ${r.tier} is not in 1..7`);
 		if (r.kind === 'scholar' && !(r.n === 'all' || (isInt(r.n) && r.n >= 1 && r.n <= paidCards))) bad(`achievement ${a.id}: scholar n ${r.n} is not in 1..${paidCards} or 'all'`);
 		if (r.kind === 'counter' && !(STATS.includes(r.stat ?? '') && isInt(r.n) && r.n >= 1)) bad(`achievement ${a.id}: counter ${r.stat} ${r.n} is not valid`);
+		if (r.kind === 'counter' && isInt(r.n) && r.n > 1000000) bad(`achievement ${a.id}: counter ${r.stat} ${r.n} is above 1000000`);
 	}
 
 	// ---- quests
@@ -1600,6 +1614,7 @@ export function checkEarnDesign(d: EarnDesign, w: EarnWorldInput): { problems: s
 		if (qIds.has(q.id)) bad(`quest ${q.id}: duplicate id`);
 		qIds.add(q.id);
 		if (!byName.has(q.icon)) bad(`quest ${q.id}: icon ${q.icon} is not a block`);
+		if (!q.label || !q.line) bad(`quest ${q.id}: empty label or line`);
 		if (!Array.isArray(q.goal) || q.goal.length === 0) bad(`quest ${q.id}: no goal`);
 		for (const a of q.after) if (!qById.has(a)) bad(`quest ${q.id}: unknown after ${a}`);
 	}
@@ -1610,6 +1625,7 @@ export function checkEarnDesign(d: EarnDesign, w: EarnWorldInput): { problems: s
 		if (needsCounter && q.release !== 'R2') bad(`quest ${q.id}: uses a counter goal but is tagged ${q.release}, not R2`);
 		if (q.release === 'R1') for (const a of q.after) if (qById.get(a)?.release === 'R2') bad(`quest ${q.id}: is R1 but waits for the R2 quest ${a} (the board would stall in R1)`);
 	}
+	for (const k of Object.keys(d.birthKit)) if (!byName.has(k)) bad(`start kit names ${k}, which is not a block`);
 	if (!((d.birthKit.oak_log ?? 0) >= d.firstHourLogs)) bad(`start kit holds ${d.birthKit.oak_log ?? 0} oak logs but the first hour needs ${d.firstHourLogs}`);
 	for (const q of quests.filter((x) => x.group === 'start')) for (const g of q.goal as LooseGoal[]) if (g.kind === 'have') for (const a of g.any ?? []) if (!startHaveOk.has(a)) bad(`quest ${q.id}: first-hour goal names ${a}, which a new player cannot reach`);
 	// A quest must not be done at birth. Birth = the kit in the inventory, the three free roots learned, no pickaxe, empty counters.
@@ -1677,6 +1693,7 @@ export function checkEarnDesign(d: EarnDesign, w: EarnWorldInput): { problems: s
 			}
 			if (g.kind === 'pickaxe' && !(isInt(g.tier) && g.tier >= 1 && g.tier <= 7)) bad(`quest ${q.id}: pickaxe tier ${g.tier} is not in 1..7`);
 			if (g.kind === 'mined' && !(isInt(g.n) && g.n >= 1)) bad(`quest ${q.id}: mined n ${g.n} is not valid`);
+			if (g.kind === 'mined' && isInt(g.n) && g.n > 1000000) bad(`quest ${q.id}: mined n ${g.n} is above 1000000`);
 		}
 	}
 
@@ -1714,7 +1731,7 @@ export function checkEarnDesign(d: EarnDesign, w: EarnWorldInput): { problems: s
 
 Port checks (run them; they are the instrument for this file):
 1. `npm run typecheck` is clean for `earn-check.ts`.
-2. The control test (Step 5) is green and its stats equal `$B/build-stats.txt` (Task 4 Step 1), number by number.
+2. The control test (Step 5) is green and every key of `EarnCheckStats` equals the same key in `$B/build-stats.txt` (Task 4 Step 1). The old file has six keys that are not ported (`achievementsNeedNewState`, `maxDepth`, `heavyScarce`, `startPlusRoots`, `rawMedian`, `rawMax`); `startPlusRoots` (27) is pinned in `earn.data.test.ts`.
 3. Compare messages: `grep -o '`[a-z ]*[^`]*`' earn-check.ts` is not needed; instead run the mutant table (Step 7). A message that differs from `build.mjs` goes red there.
 4. The old checker and the port must agree on the REAL data AND on the 50 mutants. Gate 2 already proved that the 50 edits apply to the real data and give the expected messages in the OLD checker (50 of 50, no `TypeError`): a difference now is a port defect.
 
@@ -1805,6 +1822,14 @@ export const MUTANTS: Mutant[] = [
 	{ name: 'two research cards with one id', expect: 'duplicate research ids', edit: (d) => { d.research.unshift({ id: 'stone_cut', label: 'Dup', branch: 'stone', requires: [], needs: [], icon: 'stone', line: 'x' }); } },
 	{ name: 'a backup loop through an any-of in a middle step', expect: 'any-of step', edit: (d) => { rec(d, 'cobblestone').needs = [any(['stone', 'deepslate'], 1)]; d.recipes.push(row('stone', 2, [one('cobblestone', 1)], null, true)); } },
 	{ name: 'a first-hour goal for a deep ore', expect: 'cannot reach', edit: (d) => { quest(d, 'ob_dig').goal = [have(['deepslate_diamond_ore'], 10)]; } },
+	// ---- added at the second gate of the plan: faults that passed the old checker too
+	{ name: 'a typo in the start kit (a name that is not a block)', expect: 'start kit names', edit: (d) => { delete d.birthKit.coal_ore; d.birthKit.coal_orr = 2; } },
+	{ name: 'a research need of 9999', expect: 'is above 64', edit: (d) => { node(d, 'stone_polish').needs[1].count = 9999; } },
+	{ name: 'a recipe output of 65', expect: 'output count 65 is above 64', edit: (d) => { rec(d, 'lamp').count = 65; } },
+	{ name: 'a mined goal of a billion', expect: 'is above 1000000', edit: (d) => { (quest(d, 'big_dig').goal[0] as { n: number }).n = 1e9; } },
+	{ name: 'a recipe on a branch that does not exist', expect: 'bad branch nowhere', edit: (d) => { rec(d, 'lamp').branch = 'nowhere'; } },
+	{ name: 'two recipes with one id', expect: 'duplicate id', edit: (d) => { rec(d, 'lamp').id = rec(d, 'glass').id; } },
+	{ name: 'a research card with no label', expect: 'empty label or line', edit: (d) => { node(d, 'stone_polish').label = ''; } },
 ];
 ```
 Notes for the executor:
@@ -1821,11 +1846,11 @@ import { checkEarnDesign } from './earn-check';
 import { MUTANTS } from './earn-check.mutants';
 import { realDesign, realWorld, generatedBlockNames } from './earn-world.test-util';
 
-describe('the design checker catches 50 seeded faults', () => {
-	it('has 50 mutants with distinct names', () => {
-		// Catches: a mutant deleted to make a run green.
-		expect(MUTANTS.length).toBe(50);
-		expect(new Set(MUTANTS.map((m) => m.name)).size).toBe(50);
+describe('the design checker catches 57 seeded faults', () => {
+	it('has 57 mutants with distinct names', () => {
+		// Catches: a mutant deleted to make a run green. 50 come from the design source (mutants.mjs); 7 were added at the second gate of the plan.
+		expect(MUTANTS.length).toBe(57);
+		expect(new Set(MUTANTS.map((m) => m.name)).size).toBe(57);
 	});
 
 	for (const m of MUTANTS) {
@@ -1844,7 +1869,7 @@ describe('the design checker catches 50 seeded faults', () => {
 - [ ] **Step 7: Run the mutants**
 
 Run: `rtk proxy npx vitest run src/data/earn/earn-check.mutants.test.ts --reporter=verbose --silent=false 2>&1 | tail -70`
-Expected: 51 tests PASS (50 mutants and the count test). For each FAIL: read the message. A `TypeError` means a wrong accessor (fix it). "the checker found nothing" or a wrong message means a real hole in the port (fix the port). Never change `expect` to make a mutant pass, unless the old checker (`build.mjs`) prints a different message for the same fault: then match the old message.
+Expected: 58 tests PASS (57 mutants and the count test). For each FAIL: read the message. A `TypeError` means a wrong accessor (fix it). "the checker found nothing" or a wrong message means a real hole in the port (fix the port). Never change `expect` to make a mutant pass, unless the old checker (`build.mjs`) prints a different message for the same fault: then match the old message.
 
 - [ ] **Step 8: Invent five NEW faults and prove they are caught (the lesson of rounds 1 to 3)**
 
@@ -1930,7 +1955,7 @@ describe('research lookup knows the earn cards (spec §3, test 8a)', () => {
 ```ts
 import { describe, it, expect } from 'vitest';
 import { RECIPES } from '../recipes.data';
-import { CORE_RESEARCH, CORE_RESEARCH_RECIPES } from '../research.data';
+import { CORE_RESEARCH } from '../research.data';
 import { ACTIVE_PACKS } from '../../mods/registry';
 import { EARN_RECIPES } from './earn';
 import { EARN_RESEARCH, EARN_RESEARCH_RECIPES } from './earn-research';
@@ -2024,7 +2049,7 @@ Expected: the new tests PASS. The totals for `src/game src/data src/ui src/mods`
 
 - [ ] **Step 5: Flag-inert proof**
 
-Add to `src/data/earn/flag.test.ts`, inside the second `describe`:
+Add to `src/data/earn/flag.test.ts`, inside the LAST `describe` ("the flag is off until the flip"):
 
 ```ts
 	it('the earn data does not reach the old lists', async () => {
@@ -2230,6 +2255,11 @@ describe('main.ts wiring of the earn rule', () => {
 		// Catches: `earnWorld(...)` replaced by a constant, or the generator version dropped (worldgen 1 and 2 would become earn worlds).
 		expect(main).toMatch(/const mustMine: CountMode = earnWorld\(mustMineSaved, world\.genVersion\) \? 'earn' : mustMineSaved;/);
 	});
+	it('mustMineSaved is used in exactly three places, so every other site keeps the mode', () => {
+		// Catches (gate 2): `tryPlace({ ..., mustMine: mustMineSaved })` or `applyCraft(player, recipe, mustMineSaved, ...)`: place and craft would ignore
+		// the earn mode and the type check would stay green (both parameters accept a boolean).
+		expect(main.match(/mustMineSaved/g)?.length).toBe(4); // its declaration, the earnWorld argument, the fallback after the colon, and the AutoSave line
+	});
 	it('AutoSave gets the saved boolean, not the mode', () => {
 		// Catches: writing the string 'earn' into the save (the API schema says boolean; the world would be refused).
 		expect(main).toMatch(/createdAt, mustMine: mustMineSaved \}/);
@@ -2300,7 +2330,7 @@ and change the AutoSave world info (line ~925) from `{ id: activeId, name: world
 - [ ] **Step 5: Type check until clean**
 
 Run: `npm run typecheck 2>&1 | head -30`
-Expected: errors only at sites that still say `boolean` while receiving a `CountMode`. Fix each by widening that declaration. Repeat until the check is clean. Do not cast. Expected total: gate 2 measured 9 flagged sites in `main.ts` and then 10 declaration edits in 6 files (the spec said about 14). If you need more than 25 edits, stop and report.
+Expected: errors only at sites that still say `boolean` while receiving a `CountMode`. Fix each by widening that declaration. Repeat until the check is clean. Do not cast. Gate 2 measured: the declaration edits of Step 4 are enough (9 flagged sites in `main.ts` need no edit of their own, because `mustMine` there is already a `CountMode`). Expect no further error. If you need more than 12 edits in all, stop and report.
 
 - [ ] **Step 6: Run the new tests, then the old suites**
 
@@ -2316,7 +2346,7 @@ Expected: the new tests PASS. The old suites match the Task 0 baseline (same env
 1. In `isCountedIn`, change `mode === 'earn' &&` to `true &&`. Expected RED: "cobblestone needs a count ... free in the old must-mine mode".
 2. In `autoHotbar`, put `isCounted(` back. Expected RED: "autoHotbar puts a risen block".
 3. In `needsCountName`, drop `isCraftedOnly(name) ||`. Expected RED: unlimited-world test and the old suites.
-4. In `main.ts`, change `earnWorld(mustMineSaved, world.genVersion)` to `true`. Expected RED: `asks the one predicate with the world generator` (the type check stays green; the source scan is what catches it). Also change `mustMine: mustMineSaved` in the `AutoSave` info back to `mustMine`: expected RED (and the type check fails too).
+4. In `main.ts`, change `earnWorld(mustMineSaved, world.genVersion)` to `true`. Expected RED: `asks the one predicate with the world generator` (the type check also fails here, on the now unused import; a mutant that keeps the import, such as `earnWorld(mustMineSaved, 99)`, keeps the type check green and the source scan still catches it). Also change `mustMine: mustMineSaved` in the `AutoSave` info back to `mustMine`: expected RED (and the type check fails too).
 Restore all.
 
 - [ ] **Step 8: Commit**
@@ -2336,6 +2366,8 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ## Task 9: Client pass-through of `stats`, `stickers`, `quests`, `earn`
 
 The gates, from spec §5: `PlayerSave`, `resolvePlayerExtras`, `playerSave`, the `Player` type with its assignment in `main.ts`, `fillMissingFrom`, `samePlayerAndMode`, `extrasNow`, and `ExtrasData`. `MpSync.cleanExtras` spreads unknown keys and needs no change. Gate 2 listed every place that builds or reads a player field list (`localStorage.ts:181` and `cloud.ts:129,169` store `player` whole; `save-guard.ts:23` spreads it) and found no other gate.
+
+**Needs Task 1** (the test `the client cap equals the API cap` reads `api/src/schema.ts`).
 
 **Files:**
 - Modify: `src/persistence/adapter.ts`, `src/game/player.ts`, `src/game/player-extras.ts`, `src/persistence/dual.ts`, `src/net/protocol.ts`, `src/main.ts`
@@ -2615,7 +2647,7 @@ describe('main.ts wiring of the four earn fields (a source scan, like Task 8)', 
 			expect(main).toMatch(new RegExp(`player\\.${f} = extras\\.${f};`));
 		});
 		it(`the multiplayer extras carry ${f} when the player has it`, () => {
-			expect(main).toMatch(new RegExp(`player\\.${f} !== undefined \\? \\{ ${f}: `));
+			expect(main).toMatch(new RegExp(`player\\.${f} !== undefined \\? \\{ ${f}: (structuredClone\\(player\\.${f}\\)|\\[\\.\\.\\.player\\.${f}\\]) \\}`));
 		});
 	}
 });
@@ -2786,7 +2818,7 @@ npm run typecheck 2>&1 | tail -3
 npm run build:modhost 2>&1 | tail -3 && ls -l dist-modhost/modhost.mjs
 npm run test:bot 2>&1 | tail -5
 ```
-Expected: `compare.mjs` prints `0 regressions` for all three configs. For any regression, run that test alone: if it passes alone it is flaky (note it); if it fails alone it is ours: fix it in its own commit or stop and report. The type check is clean. The API check prints only the `maxmind` line. `build:modhost` exits 0 and the size is about 545 kB (baseline 527 kB, plus the research rows only). If it is above 570 kB, `research.ts` imports too much: stop. `test:bot` passes (`research.ts` and `inventory.ts` are on the bot SDK allow-list).
+Expected: `compare.mjs` prints `0 regressions; 0 new red tests` for all three configs (a new test that is red counts: gate 2 found a first version that did not see it). Read the `after:` line too. For any regression, run that test alone: if it passes alone it is flaky (note it); if it fails alone it is ours: fix it in its own commit or stop and report. The type check is clean. The API check prints only the `maxmind` line. `build:modhost` exits 0 and the size is about 545 kB (baseline 527 kB, plus the research rows only). If it is above 570 kB, `research.ts` imports too much: stop. `test:bot` passes (`research.ts` and `inventory.ts` are on the bot SDK allow-list).
 
 - [ ] **Step 2: Measure the site bundle**
 
@@ -2825,4 +2857,4 @@ Write to Julien, in STE: what merged (R0, phases 1 and 2), the real baseline num
 
 **What gate 2 found, and what changed** (four lenses, each in its own scratch worktree, 2026-10-19): the worktree needs a real `node_modules`, `api/node_modules` and the atlas (Task 0); a `probe_` string in a comment breaks the production-build check from Task 8 (Task 5, a test); two "truthiness" mutants could not go red (Tasks 2, 9); `earn: {}` contradicted its own test (Task 9); the checker port was blind (Task 6, printed); a vacuous coverage test, a blind id test and a card-tab test (Tasks 4, 5, 7); the client save had no cap (Task 9); `research.ts` pulled all recipe rows into the mod host, +82 kB (Task 4 split); `main.ts` was uncovered although a source-scan precedent exists (Tasks 8, 9); the API-before-site order is a convention and the spec's "duplicate world" failure text was wrong (Task 3, spec §5); no dev way to see an earn world before the flip (Task 5); the kid-text lint (Task 4).
 
-**Known weak points, stated.** (a) `main.ts` is pinned by source scans, not run. (b) The worldgen sample is 3 seeds: a rare block could be missed. (c) The ids used in mutants are read from the generated data by hand in Task 6. (d) `deploy.sh` flags are read at run time, not assumed. (e) A repair pass can add defects of the kind it fixes: this repaired plan gets a second, narrower gate 2.
+**Known weak points, stated.** (a) `main.ts` is pinned by source scans, not run. (b) The worldgen sample is 3 seeds: a rare block could be missed. (c) The ids used in mutants are read from the generated data by hand in Task 6. (d) `deploy.sh` flags are read at run time, not assumed. (e) An oversize earn field is left out of a save: the API keeps its stored copy, but a LOCAL-only world (no cloud copy) loses the local value of that field on the next save, and `extrasNow` (multiplayer) has no cap (the server ignores extras above 256 KiB, `server/internal/proto/proto.go:20`). Nothing writes these fields yet; the R2 plan must cap them where it writes them. (e) A repair pass can add defects of the kind it fixes: this repaired plan gets a second, narrower gate 2.

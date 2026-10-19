@@ -2,6 +2,11 @@ import type { BlockId } from '../data/blocks.data';
 import type { WorldHeight } from '../engine/world/coords';
 import type { Inventory, PlayerTools } from '../data/crafting.data';
 
+/** Earn counters (earn-every-block spec §5): loose shapes with room for keys a later build adds. */
+export type EarnStats = { mined?: number; placed?: number; crafted?: number; made?: string[]; [key: string]: unknown };
+export type EarnQuests = { done?: string[]; pinned?: string | null; [key: string]: unknown };
+export type EarnMark = { v?: number; [key: string]: unknown };
+
 export type PlayerSave = {
 	x: number;
 	y: number;
@@ -18,6 +23,14 @@ export type PlayerSave = {
 	research?: string[];
 	/** The solo treasure block (spec §8): undefined = never granted, null = granted but not placed, else where it stands. */
 	treasure?: { x: number; y: number; z: number } | null;
+	/** Earn counters (earn-every-block spec §5). Absent in a world that is not an earn world. Unknown keys inside survive (the API keeps them). */
+	stats?: EarnStats;
+	/** The stickers he has earned (ids). */
+	stickers?: string[];
+	/** Quests: the done ids and the pinned item. */
+	quests?: EarnQuests;
+	/** The migration mark of the earn rule: `{ v: 1 }` once the one-time gift has run or the world was born with the kit. Readers check `v`. */
+	earn?: EarnMark;
 };
 
 export type WorldSummary = {

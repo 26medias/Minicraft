@@ -13,7 +13,7 @@ import { unknownGen } from './gen-guard';
 import { checkSnapshot, canonicalPlayer } from './save-guard';
 import { worldWraps } from '../engine/world/generation';
 import { isLegacyId, newWorldId } from './uuid';
-import { resolvePlayerExtras } from '../game/player-extras';
+import { EARN_PLAYER_FIELDS, resolvePlayerExtras } from '../game/player-extras';
 
 /** Planet spec §A6: checked on each copy as soon as it is read, before any arbitration, adoption, fork or stamp. */
 function refuseUnknownGen(copy: WorldSave | null, leg: 'local' | 'cloud'): void {
@@ -55,6 +55,7 @@ function sameJson(a: unknown, b: unknown): boolean {
  *
  * The mod fields (spec §6) are compared RAW, not through resolvePlayerExtras: for them "never set" (undefined) and the
  * empty value (`null`, `[]`, an empty mods record) are different states, and the omit rule depends on telling them apart.
+ * The four earn fields (earn-every-block spec §5) are compared raw in the same way.
  */
 function samePlayerAndMode(a: WorldSave, b: WorldSave): boolean {
 	const pa = a.player;
@@ -66,6 +67,7 @@ function samePlayerAndMode(a: WorldSave, b: WorldSave): boolean {
 	const ea = resolvePlayerExtras(pa, a.mustMine);
 	const eb = resolvePlayerExtras(pb, b.mustMine);
 	if (!sameJson(pa.research, pb.research) || !sameJson(pa.treasure, pb.treasure) || !sameJson(a.mods, b.mods)) return false;
+	for (const f of EARN_PLAYER_FIELDS) if (!sameJson(pa[f], pb[f])) return false;
 	if (ea.mustMine !== eb.mustMine) return false;
 	if (ea.tools.equipped !== eb.tools.equipped || !sameNumbers(ea.tools.owned, eb.tools.owned)) return false;
 	const keys = Object.keys(ea.inventory);
@@ -81,7 +83,7 @@ function samePlayerAndMode(a: WorldSave, b: WorldSave): boolean {
  * built) without wiping counts, pickaxes or the mode. A field the local copy
  * carries is kept as is, `{}` and `false` included. The mod fields follow the same rule (spec §6): only `undefined` is
  * refilled, so `treasure: null`, `research: []` and an empty mods record (the last pack off) REPLACE the cloud value, while
- * a copy an old bundle stripped gets all three back.
+ * a copy an old bundle stripped gets all three back. The four earn fields follow the same rule.
  */
 function fillMissingFrom(localCopy: WorldSave, cloudCopy: WorldSave): WorldSave {
 	const player = { ...localCopy.player };
@@ -96,6 +98,9 @@ function fillMissingFrom(localCopy: WorldSave, cloudCopy: WorldSave): WorldSave 
 	}
 	if (player.treasure === undefined && cloudCopy.player?.treasure !== undefined) {
 		player.treasure = cloudCopy.player.treasure;
+	}
+	for (const f of EARN_PLAYER_FIELDS) {
+		if (player[f] === undefined && cloudCopy.player?.[f] !== undefined) (player as Record<string, unknown>)[f] = cloudCopy.player[f];
 	}
 	const out: WorldSave = { ...localCopy, player };
 	if (localCopy.mustMine === undefined && cloudCopy.mustMine !== undefined) out.mustMine = cloudCopy.mustMine;

@@ -1,6 +1,6 @@
 import { BLOCK_BY_NAME } from '../data/blocks.data';
 import { DEFAULT_TOOLS, MAX_PICKAXE_TIER, type Inventory, type PlayerTools } from '../data/crafting.data';
-import type { PlayerSave } from '../persistence/adapter';
+import type { EarnMark, EarnQuests, EarnStats, PlayerSave } from '../persistence/adapter';
 import type { Player } from './player';
 
 /**
@@ -11,11 +11,31 @@ export type PlayerExtras = {
 	inventory: Inventory; tools: PlayerTools; mustMine: boolean;
 	research?: string[];
 	treasure?: { x: number; y: number; z: number } | null;
+	stats?: EarnStats; stickers?: string[]; quests?: EarnQuests; earn?: EarnMark;
 };
 
 /** Mod system spec §5, §6: at most this many research ids, each at most this long. The API guard checks the same numbers. */
 export const RESEARCH_MAX_COUNT = 512;
 export const RESEARCH_ID_MAX = 64;
+
+/** The API's cap for one earn field (api/src/schema.ts EARN_FIELD_MAX_BYTES; a test keeps them equal). A larger field is dropped on load and left out of a save, so a save never gets a 400. */
+export const EARN_FIELD_MAX_BYTES = 32768;
+export const EARN_PLAYER_FIELDS = ['stats', 'stickers', 'quests', 'earn'] as const;
+
+const jsonBytes = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v)).length;
+const withinCap = (v: unknown): boolean => jsonBytes(v) <= EARN_FIELD_MAX_BYTES;
+
+/** A plain object within the cap, copied (structuredClone makes `__proto__` an own key, never a prototype). Anything else: undefined. */
+function resolveEarnObject(raw: unknown): Record<string, unknown> | undefined {
+	return isPlainObject(raw) && withinCap(raw) ? structuredClone(raw) : undefined;
+}
+
+/** Strings only, once each, within the cap. An empty list is a value. */
+function resolveStickers(raw: unknown): string[] | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const out = [...new Set(raw.filter((s): s is string => typeof s === 'string'))];
+	return withinCap(out) ? out : undefined;
+}
 
 /** Strings of 1..64 characters, de-duplicated in order, the first 512. Not checked against the packs: an id of a removed pack is kept. */
 function resolveResearch(raw: unknown): string[] | undefined {
@@ -57,6 +77,8 @@ function isTier(v: unknown): v is number {
  * - mustMine is true only for a literal `true`.
  * - research keeps strings (de-duplicated, at most 512, each at most 64 long), known or not; treasure keeps a
  *   cell of integers or null (mod system spec §5, §6).
+ * - The earn fields (`stats`, `stickers`, `quests`, `earn`; earn-every-block spec §5) are kept as copies when they have the right
+ *   shape and are at most 32768 bytes of JSON; otherwise they are left out. An empty record or list is a value.
  */
 export function resolvePlayerExtras(
 	player: PlayerSave | undefined,
@@ -93,6 +115,14 @@ export function resolvePlayerExtras(
 	if (research) extras.research = research;
 	const treasure = resolveTreasure(player?.treasure);
 	if (treasure !== undefined) extras.treasure = treasure;
+	const stats = resolveEarnObject(player?.stats);
+	if (stats) extras.stats = stats as EarnStats;
+	const stickers = resolveStickers(player?.stickers);
+	if (stickers) extras.stickers = stickers;
+	const quests = resolveEarnObject(player?.quests);
+	if (quests) extras.quests = quests as EarnQuests;
+	const earn = resolveEarnObject(player?.earn);
+	if (earn) extras.earn = earn as EarnMark;
 	return extras;
 }
 /**
@@ -100,10 +130,11 @@ export function resolvePlayerExtras(
  * included (crafting spec §10), as copies: the live objects keep changing while
  * a save is in flight. `research` and `treasure` follow the omit rule (mod system spec §6): a key is written once the player has
  * ever had a value (any research learned; `treasure` null or a cell) and left out only while it is undefined, so a world that
- * never had a pack saves exactly the old player.
+ * never had a pack saves exactly the old player. The earn fields (earn-every-block spec §5) follow the same rule, and one over 32768 bytes
+ * is left out of this save (the API keeps its stored copy).
  */
 export function playerSave(
-	player: Pick<Player, 'position' | 'hotbar' | 'selected' | 'inventory' | 'tools'> & Partial<Pick<Player, 'research' | 'treasure'>>,
+	player: Pick<Player, 'position' | 'hotbar' | 'selected' | 'inventory' | 'tools'> & Partial<Pick<Player, 'research' | 'treasure' | 'stats' | 'stickers' | 'quests' | 'earn'>>,
 	yaw: number,
 	pitch: number,
 ): PlayerSave {
@@ -120,5 +151,10 @@ export function playerSave(
 	};
 	if (player.research && player.research.size > 0) save.research = [...player.research];
 	if (player.treasure !== undefined) save.treasure = player.treasure === null ? null : { x: player.treasure.x, y: player.treasure.y, z: player.treasure.z };
+	// An earn field over the API cap is left out of THIS save: the API keeps its stored copy (keepStoredExtras), so nothing is lost and no 400 loops.
+	if (player.stats !== undefined && withinCap(player.stats)) save.stats = structuredClone(player.stats);
+	if (player.stickers !== undefined && withinCap(player.stickers)) save.stickers = [...player.stickers];
+	if (player.quests !== undefined && withinCap(player.quests)) save.quests = structuredClone(player.quests);
+	if (player.earn !== undefined && withinCap(player.earn)) save.earn = structuredClone(player.earn);
 	return save;
 }

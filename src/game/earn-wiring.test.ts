@@ -18,3 +18,14 @@ describe('main.ts wiring of the earn rule', () => {
 		expect(main).toMatch(/createdAt, mustMine: mustMineSaved \}/);
 	});
 });
+
+describe('main.ts wiring of the four earn fields (a source scan, like Task 8)', () => {
+	for (const f of ['stats', 'stickers', 'quests', 'earn']) {
+		it(`loads ${f} from the extras into the player`, () => {
+			expect(main).toMatch(new RegExp(`player\\.${f} = extras\\.${f};`));
+		});
+		it(`the multiplayer extras carry ${f} when the player has it`, () => {
+			expect(main).toMatch(new RegExp(`player\\.${f} !== undefined \\? \\{ ${f}: (structuredClone\\(player\\.${f}\\)|\\[\\.\\.\\.player\\.${f}\\]) \\}`));
+		});
+	}
+});

@@ -522,6 +522,11 @@ async function main() {
 		// Mod system spec §5, §8: learned research (unknown ids kept) and the solo treasure (undefined = never granted).
 		player.research = new Set(extras.research);
 		player.treasure = extras.treasure;
+		// Earn fields (earn-every-block spec §5): undefined until an earn world writes them.
+		player.stats = extras.stats;
+		player.stickers = extras.stickers;
+		player.quests = extras.quests;
+		player.earn = extras.earn;
 		/** The saved flag of the world: a boolean. AutoSave writes this one (below). */
 		const mustMineSaved = extras.mustMine;
 		/** How this world counts blocks: 'earn' in an earn world (spec §2: one predicate), else the saved flag. */
@@ -915,6 +920,10 @@ async function main() {
 				hotbar: [...player.hotbar],
 				selected: player.selected,
 				research: [...player.research],
+				...(player.stats !== undefined ? { stats: structuredClone(player.stats) } : {}),
+				...(player.stickers !== undefined ? { stickers: [...player.stickers] } : {}),
+				...(player.quests !== undefined ? { quests: structuredClone(player.quests) } : {}),
+				...(player.earn !== undefined ? { earn: structuredClone(player.earn) } : {}),
 				mods: { on: mpActivePacks(mpListed) }, // written for an older build that still reads the player switch
 			});
 			mpSync = new MpSync(world, lights, (m) => void mp.client.send(m), extrasNow, sessionStorage, (ops) => loop.enqueueRemote(ops), stashTag);

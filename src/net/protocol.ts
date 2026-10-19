@@ -57,7 +57,7 @@ export type CloseCode = (typeof CLOSE)[keyof typeof CLOSE];
 export type Op = [x: number, y: number, z: number, id: number, fluid: number, color: number];
 
 /** The per-player state the server stores opaquely: `{inventory, tools, hotbar, selected}`. */
-export type ExtrasData = Partial<Pick<PlayerSave, 'inventory' | 'tools' | 'hotbar' | 'selected'>> & {
+export type ExtrasData = Partial<Pick<PlayerSave, 'inventory' | 'tools' | 'hotbar' | 'selected' | 'stats' | 'stickers' | 'quests' | 'earn'>> & {
 	/** Research ids the player learned for the listed packs (spec C R2). */
 	research?: string[];
 	/** The player's own mod switch: the names of the mods he turned on. */

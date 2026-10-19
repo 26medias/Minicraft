@@ -4,6 +4,7 @@ import { moveWithCollisions } from '../engine/physics/collision';
 import type { BlockId } from '../data/blocks.data';
 import { isLiquid } from '../data/blocks.data';
 import type { Inventory, PlayerTools } from '../data/crafting.data';
+import type { EarnMark, EarnQuests, EarnStats } from '../persistence/adapter';
 import { GRAVITY, JUMP_SPEED, MIN_BOUNCE_VY, padResponse, padUnderFeet } from './pads';
 import { flyBoost } from '../engine/world/planet-view';
 import { EYE_HEIGHT, FLY_SPEED, FLY_TIER_DEFAULT, WALK_SPEED } from './player-constants';
@@ -44,6 +45,11 @@ export class Player {
 	 * Loaded from the save by main.ts; the grant and the place/mine hooks are S7's.
 	 */
 	treasure: { x: number; y: number; z: number } | null | undefined = undefined;
+	/** Earn fields (earn-every-block spec §5): undefined = the world never had one. Loaded by main.ts, saved by playerSave. */
+	stats: EarnStats | undefined = undefined;
+	stickers: string[] | undefined = undefined;
+	quests: EarnQuests | undefined = undefined;
+	earn: EarnMark | undefined = undefined;
 	flying = false;
 	flySpeedTier = FLY_TIER_DEFAULT;
 	swimming = false;

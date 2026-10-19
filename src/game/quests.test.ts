@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { EARN_QUEST_ROWS, EARN_OPEN_ORDER } from '../data/earn/quests.earn.data';
 import { EARN_ROOT_IDS } from '../data/earn/earn-research';
-import { board, goalMet, mergeDone, resolvePin, settle, type QuestState, type Release } from './quests';
+import { board, goalMet, mergeDone, questLabel, questToastText, resolvePin, settle, type QuestState, type Release } from './quests';
+import { lintKidString } from '../ui/kid-strings';
 import { birthState } from './earn-birth';
 
 const R1: ReadonlySet<Release> = new Set<Release>(['R1']);
@@ -158,5 +159,18 @@ describe('resolvePin (D11)', () => {
 	});
 	it('an unknown pinned id falls back to auto', () => {
 		expect(pin('quest:no_such', [])).toEqual({ kind: 'quest', id: 'ob_dig' });
+	});
+});
+
+describe('the quest toast (kid strings)', () => {
+	it('names one quest, counts several, and passes the kid-string lint for every quest', () => {
+		expect(questToastText(['ob_dig'])).toBe('Quest done: Dig!');
+		expect(questToastText(['ob_planks'])).toBe('Quest done: Make 8 Planks!');
+		expect(questToastText(['ob_dig', 'ob_planks'])).toBe('2 quests done!');
+		for (const q of EARN_QUEST_ROWS) {
+			expect(questLabel(q.id)).toBe(q.label);
+			expect(lintKidString(questToastText([q.id])), q.id).toEqual([]);
+		}
+		expect(questLabel('no_such')).toBe('');
 	});
 });

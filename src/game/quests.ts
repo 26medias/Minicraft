@@ -21,6 +21,13 @@ export function questLabel(id: string): string {
 	return EARN_QUEST_ROWS.find((q) => q.id === id)?.label ?? '';
 }
 
+/** The toast for quests that just completed: the label of one quest, or a count (no "!!" after a label that ends with "!"). */
+export function questToastText(ids: readonly string[]): string {
+	if (ids.length !== 1) return `${ids.length} quests done!`;
+	const label = questLabel(ids[0]);
+	return `Quest done: ${label}${label.endsWith('!') ? '' : '!'}`;
+}
+
 /** The first-hour group and the group of the long goals. Every other group is a chain. */
 const START = 'start';
 const GOALS = 'goals';

@@ -69,6 +69,9 @@ import { CORE_RESEARCH_RECIPES } from './data/research.data';
 import { MpLink } from './game/mp-link';
 import { applyCraft, applyModGive, BAG_TOAST } from './game/craft-apply';
 import { learnedToast } from './game/research';
+import { runEarnLoad, questStep } from './game/earn-flow';
+import { scanPlacedBlocks } from './game/earn-gift';
+import { questToastText, type Release } from './game/quests';
 import { hotbarBadges, keycapLabel, worldCraftTabs } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
@@ -540,6 +543,14 @@ async function main() {
 		 */
 		const applyTreasureGrant = (ownsInFlight: boolean): { changed: boolean; hint: boolean } =>
 			kingdoms ? grantMpTreasure(player, kingdoms, ownsInFlight, mustMine) : { changed: false, hint: false };
+		// Earn worlds (earn plan 4): the kit of a NEW world, the one-time gift of an old one. It runs BEFORE the treasure grant (a birth must not erase a
+		// treasure count: the kit is merged, never replaced) and before the first paint of the bar. `autosave` is declared with `let` much later than the
+		// first syncHotbar(): until it exists a change sets `earnDirty`, and the flag is flushed where `autosave` is created.
+		let earnDirty = false;
+		let autosaveReady = false;
+		const earnOn = mustMine === 'earn';
+		const earnLoad = runEarnLoad(player, { earnOn, mp: !!mp, hasSave: !!save, mpExtrasShape: mp ? (mpExtras as PlayerSave) : undefined, scan: save ? () => scanPlacedBlocks(save.chunks) : null });
+		if (earnLoad !== 'none') earnDirty = true;
 		// At join: after resolvePlayerExtras and the stash override above. Saved with the extras once MpSync exists.
 		const joinTreasure = applyTreasureGrant(false);
 		// First paint of the bar, now that counts and the mode are known (the badges need both).
@@ -587,6 +598,10 @@ async function main() {
 		/** The recipes the Craft button resolves: the core ones plus those of the packs on in this world (refreshPacks keeps it right). */
 		const craftView = createCraftView(recipes, ACTIVE_PACKS, earn.tabs);
 		const inventory = new Inventory(app, atlas, blocks, recipes, worldCraftTabs(ACTIVE_PACKS, earn.tabs));
+		/** The releases of quests that are on. R2 (the counters) adds 'R2' in its own plan. */
+		const QUEST_RELEASES: ReadonlySet<Release> = new Set<Release>(['R1']);
+		/** Redraws the quest tracker and the board. Plan 4 Task 5 fills it in. */
+		const refreshQuestUi = (): void => { /* the tracker and the board are drawn by Task 5 */ };
 		/** Every HUD + I-screen view of hotbar, counts and tools. Call after ANY change to them. */
 		const syncHotbar = (flashSlot?: number) => {
 			const badges = hotbarBadges(player.hotbar, player.inventory, mustMine);
@@ -594,6 +609,16 @@ async function main() {
 			hud.setPickaxe(player.tools.equipped, pickaxeKeycap);
 			inventory.setHotbar(player.hotbar, player.selected, flashSlot, badges);
 			inventory.setState({ inv: player.inventory, tools: player.tools, mustMine, research: player.research });
+			// Earn quests (earn plan 4): settle after every change of counts, research or tools. This runs before `let autosave` exists at the first call.
+			if (earnOn) {
+				const fresh = questStep(player, QUEST_RELEASES);
+				if (fresh.length > 0) {
+					earnDirty = true;
+					if (autosaveReady) { earnDirty = false; autosave.markDirty(); }
+					toasts.show(questToastText(fresh), CHEAT_TOAST_COLOR);
+					refreshQuestUi();
+				}
+			}
 		};
 		syncHotbar();
 		const openInventory = () => {
@@ -971,6 +996,8 @@ async function main() {
 			};
 			autosave = soloSave;
 		}
+		autosaveReady = true;
+		if (earnDirty) { earnDirty = false; autosave.markDirty(); }
 		// DEV oracle (cheat codes spec §11 test 9): count calls into the real AutoSave/MpSync
 		// markDirty. Every caller goes through `autosave`, so the wrapper sees them all.
 		let markDirtyCalls = 0;

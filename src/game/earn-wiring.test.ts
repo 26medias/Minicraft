@@ -65,3 +65,48 @@ describe('main.ts wiring of the Research tab (earn plan 3, Task 3)', () => {
 		expect(main).toMatch(/inventory\.onPinCard = /);
 	});
 });
+
+describe('main.ts wiring of birth, gift and quests (earn plan 4, Task 4)', () => {
+	const at = (s: string): number => {
+		const i = main.indexOf(s);
+		expect(i, `main.ts holds: ${s}`).toBeGreaterThan(-1);
+		return i;
+	};
+	it('runs the load flow once, after the earn fields are read and BEFORE the treasure grant and the first paint of the bar (gate 2)', () => {
+		// Catches: a birth that erases the treasure count of a multiplayer join, and a first paint of the old bar.
+		const run = at('runEarnLoad(player,');
+		expect(run).toBeGreaterThan(at('player.earn = extras.earn;'));
+		expect(run).toBeLessThan(at('const joinTreasure = applyTreasureGrant(false);'));
+		expect(run).toBeLessThan(at('hud.setHotbar('));
+		expect(main.match(/runEarnLoad\(player,/g)?.length).toBe(1);
+	});
+	it('the flow runs only in an earn world: earnOn is the earn mode, and the scan reads the loaded save', () => {
+		// Catches: `earnOn: true`, which would give a kit and a gift to a world that is not an earn world (Review Focus 4).
+		expect(main).toMatch(/const earnOn = mustMine === 'earn';/);
+		expect(main).toMatch(/runEarnLoad\(player, \{ earnOn, mp: !!mp, hasSave: !!save, mpExtrasShape: mp \? \(mpExtras as PlayerSave\) : undefined, scan: save \? \(\) => scanPlacedBlocks\(save\.chunks\) : null \}\)/);
+	});
+	it('a birth or a gift marks the world dirty, but only once autosave exists', () => {
+		// Catches (gate 2): `let autosave` is declared long after the first syncHotbar() (a temporal-dead-zone crash).
+		expect(main).toMatch(/if \(earnLoad !== 'none'\) earnDirty = true;/);
+		const decl = at('let earnDirty = false;');
+		expect(at('let autosaveReady = false;')).toBeLessThan(at('const syncHotbar = '));
+		expect(decl).toBeLessThan(at('const syncHotbar = '));
+		const flush = at('if (earnDirty) { earnDirty = false; autosave.markDirty(); }');
+		expect(flush).toBeGreaterThan(at('let autosave: '));
+		expect(flush).toBeGreaterThan(at('autosave = soloSave;'));
+		expect(flush).toBeGreaterThan(at('autosave = mpSync;'));
+		expect(at('autosaveReady = true;')).toBeGreaterThan(at('autosave = soloSave;'));
+	});
+	it('syncHotbar steps the quests only in an earn world, and marks the save only when autosave is ready', () => {
+		const start = at('const syncHotbar = ');
+		const body = main.slice(start, main.indexOf('\n\t\t};', start));
+		expect(body).toMatch(/if \(earnOn\) \{/);
+		expect(body).toMatch(/questStep\(player, QUEST_RELEASES\)/);
+		expect(body).toMatch(/earnDirty = true;/);
+		expect(body).toMatch(/if \(autosaveReady\) \{ earnDirty = false; autosave\.markDirty\(\); \}/);
+		expect(body.match(/autosave\.markDirty\(\)/g)?.length).toBe(1); // only the guarded call
+	});
+	it('R1 only: the quests that need the counters wait for their plan', () => {
+		expect(main).toMatch(/const QUEST_RELEASES: ReadonlySet<Release> = new Set<Release>\(\['R1'\]\);/);
+	});
+});

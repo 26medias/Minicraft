@@ -1333,3 +1333,16 @@
 		margin-top: 2px;
 	}
 }
+
+/* A short window (1024x600): a card of an unlocked research card shows up to 6 cost rows, and the first row of cards must fit the grid
+   (the Craft smoke found it clipped by 18 px once the free roots were learned at birth). */
+@media (max-height: 640px) {
+	.craft-card {
+		padding: 6px;
+		gap: 3px;
+	}
+	.craft-button,
+	.craft-owned {
+		height: 40px;
+	}
+}

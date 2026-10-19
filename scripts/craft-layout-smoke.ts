@@ -11,7 +11,7 @@
 // Earn plan 3, Task 4: at both sizes it also opens the Research tab of the I screen and measures it: the hotbar strip stays inside the
 // viewport and below the detail panel, a wide branch scrolls sideways with the wheel, and for each of the 12 branches every card is inside
 // the canvas, no two cards overlap, every line starts at a parent and ends at a child, the scroll box scrolls when the canvas is larger, the
-// detail panel is inside the card, and a tapped card shows its name. The map shows every card. Then it learns two cards (the glow, the Learn
+// detail panel is inside the card, and a tapped card shows its name. The map shows every card. Then it learns a card (the free roots are learned at birth; the glow, the Learn
 // button, `player.research`).
 // Screenshots go to smoke-out/<timestamp>/. Exit 0 = every check passed, 1 = a check failed,
 // 2 = the page tried to reach a non-localhost host (aborted before it left the machine).
@@ -236,7 +236,7 @@ async function researchChecks(page: Page, w: number, h: number, tag: string) {
 	await page.click('.inventory-tab[data-tab="craft"]');
 }
 
-/** Learn two cards through the real game: stone_cut (free), then stone_polish (the seeded cost). */
+/** Learn a card through the real game: stone_polish (the seeded cost). A new earn world is born with the three free roots learned (earn plan 4), so stone_cut is already learned here. */
 async function learnChecks(page: Page, tag: string) {
 	console.log(`--- ${tag} learn`);
 	await page.evaluate((cost) => {
@@ -246,17 +246,12 @@ async function learnChecks(page: Page, tag: string) {
 	}, POLISH_COST);
 	await page.click('.inventory-tab[data-tab="research"]');
 	await page.click('.rt-branch[data-branch="stone"]');
-	check(await page.locator('.rt-card[data-card="stone_cut"]').evaluate((e) => e.classList.contains('ready')), `${tag}: stone_cut glows (ready)`);
-	check(await page.locator('.rt-card[data-card="stone_polish"]').evaluate((e) => e.classList.contains('locked')), `${tag}: stone_polish is locked before stone_cut is learned`);
+	check(await page.locator('.rt-card[data-card="stone_cut"]').evaluate((e) => e.classList.contains('learned')), `${tag}: stone_cut is learned at birth (a free root card)`);
+	check(await page.evaluate(() => (window as unknown as { __mc: Mc }).__mc.player.research.has('stone_cut')), `${tag}: player.research holds stone_cut from the start`);
 	check(await page.locator('.rt-branch[data-branch="stone"]').evaluate((e) => e.classList.contains('has-ready')), `${tag}: the Stone branch button shows its dot`);
-	await page.click('.rt-card[data-card="stone_cut"]');
-	check(await page.locator('.rt-learn').isEnabled(), `${tag}: Learn is enabled for a ready card`);
-	await page.screenshot({ path: `${OUT}/research-${tag}-ready.png` });
-	await page.click('.rt-learn');
-	check(await page.locator('.rt-card[data-card="stone_cut"]').evaluate((e) => e.classList.contains('learned')), `${tag}: stone_cut is learned after Learn`);
-	check(await page.evaluate(() => (window as unknown as { __mc: Mc }).__mc.player.research.has('stone_cut')), `${tag}: player.research holds stone_cut`);
 	const glow = await page.locator('.rt-card[data-card="stone_polish"]').evaluate((e) => ({ ready: e.classList.contains('ready'), shadow: getComputedStyle(e).boxShadow }));
-	check(glow.ready && glow.shadow !== 'none', `${tag}: stone_polish glows now (box-shadow ${glow.shadow})`);
+	check(glow.ready && glow.shadow !== 'none', `${tag}: stone_polish glows (parent learned at birth, cost seeded; box-shadow ${glow.shadow})`);
+	await page.screenshot({ path: `${OUT}/research-${tag}-ready.png` });
 	await page.click('.rt-card[data-card="stone_polish"]');
 	check(await page.locator('.rt-learn').isEnabled(), `${tag}: Learn is enabled for stone_polish`);
 	check(await page.locator('.rt-chip').count() === 4, `${tag}: stone_polish shows 4 cost chips`);
@@ -399,7 +394,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 		const maxButtons = await page.locator('.craft-max').count();
 		check(maxButtons > 0, `Make max shows after the stone pickaxe (${maxButtons} on the wood tab)`);
 
-		// 8. Learn two cards in the real game, at the first size.
+		// 8. Learn a card in the real game, at the first size.
 		await page.setViewportSize({ width: SIZES[0].w, height: SIZES[0].h });
 		await page.waitForTimeout(300);
 		await learnChecks(page, `${SIZES[0].w}x${SIZES[0].h}`);

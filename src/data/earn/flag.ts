@@ -45,3 +45,34 @@ export function devEarnForcedOff(storage: Pick<Storage, 'getItem'> | undefined =
 export function earnWorld(mustMine: boolean, genVersion: number): boolean {
 	return earnWorldFor(!devEarnForcedOff() && (EARN_ALL || devEarnOverride()), mustMine, genVersion);
 }
+
+/**
+ * The switch of the progress layer R2 (earn-every-block plan 6): counters, stickers and the Block Book. It is false: R2 ships DARK.
+ * R2 saves new player fields (`stats`, `stickers`), and a version-4 multiplayer client would erase them (spec §5). Julien sets it to true
+ * together with the version bump (`docs/earn-blocks.md`, "R2: counters, stickers and the Block Book").
+ */
+export const EARN_R2 = false;
+
+/** Is this an R2 world? An earn world AND `r2Flag`. `r2Flag` is a parameter so a test can force it. */
+export function earnR2WorldFor(r2Flag: boolean, mustMine: boolean, genVersion: number): boolean {
+	return earnWorldFor(r2Flag, mustMine, genVersion);
+}
+
+/**
+ * Dev builds only: `localStorage['minicraft:earn2'] = '1'` turns R2 on, so the counters, stickers and the Book can be seen in a browser while
+ * the flag is false. A production build folds `import.meta.env.DEV` to false: no override there. Warning (CLAUDE.md): a dev build still writes
+ * to the production save API. Use it only with the network blocked.
+ */
+export function devEarnR2Override(storage: Pick<Storage, 'getItem'> | undefined = typeof localStorage === 'undefined' ? undefined : localStorage): boolean {
+	if (!import.meta.env.DEV) return false;
+	try {
+		return storage?.getItem('minicraft:earn2') === '1';
+	} catch {
+		return false;
+	}
+}
+
+/** The ONE question for counters, stickers and the Book: an earn world (the rule is on and not forced off) AND R2 on (the flag or the dev override). */
+export function earnR2World(mustMine: boolean, genVersion: number): boolean {
+	return earnWorld(mustMine, genVersion) && earnR2WorldFor(EARN_R2 || devEarnR2Override(), mustMine, genVersion);
+}

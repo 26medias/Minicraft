@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { EARN_ALL, devEarnForcedOff, devEarnOverride, earnWorld, earnWorldFor } from './flag';
+import { EARN_ALL, EARN_R2, devEarnForcedOff, devEarnOverride, devEarnR2Override, earnR2World, earnR2WorldFor, earnWorld, earnWorldFor } from './flag';
 
 describe('earnWorldFor (earn-every-block spec §2)', () => {
 	const table: [boolean, boolean, number, boolean][] = [
@@ -74,5 +74,52 @@ describe('the flag is on (R1 phase 6)', () => {
 		expect(CORE_RESEARCH.length).toBe(4);
 		expect(CORE_RESEARCH_RECIPES.length).toBe(4);
 		expect(BLOCKS.filter((b) => b && b.id < 1100 && isCoreCounted(b.name)).length).toBe(66);
+	});
+});
+
+describe('R2 ships dark (earn-every-block plan 6)', () => {
+	it('EARN_R2 is false', () => {
+		// Catches: R2 turned on before Julien bumps the client version (a version-4 client would erase stats and stickers).
+		expect(EARN_R2).toBe(false);
+	});
+	const table: [boolean, boolean, number, boolean][] = [
+		[true, true, 3, true],
+		[true, true, 4, true],
+		[true, true, 2, false],
+		[true, false, 3, false],
+		[false, true, 3, false],
+		[false, true, 4, false],
+		[false, false, 3, false],
+	];
+	for (const [flag, mustMine, gen, want] of table) {
+		it(`earnR2WorldFor: flag ${flag}, mustMine ${mustMine}, worldgen ${gen} -> ${want}`, () => {
+			// Catches (Review Focus 7): R2 on in an unlimited world, on worldgen 2, or with the flag off.
+			expect(earnR2WorldFor(flag, mustMine, gen)).toBe(want);
+		});
+	}
+	it("devEarnR2Override is on only when localStorage['minicraft:earn2'] is '1'", () => {
+		expect(devEarnR2Override({ getItem: (k: string) => (k === 'minicraft:earn2' ? '1' : null) })).toBe(true);
+		expect(devEarnR2Override({ getItem: (k: string) => (k === 'minicraft:earn' ? '1' : null) })).toBe(false); // the R1 key is not the R2 key
+		expect(devEarnR2Override({ getItem: () => null })).toBe(false);
+		expect(devEarnR2Override({ getItem: () => '0' })).toBe(false);
+		expect(devEarnR2Override(undefined)).toBe(false);
+		expect(devEarnR2Override({ getItem: () => { throw new Error('blocked'); } })).toBe(false);
+	});
+	it('earnR2World: off by default; the dev override turns it on in an earn world only; the earn rule forced off wins', () => {
+		const real = globalThis.localStorage;
+		try {
+			const set = (m: Record<string, string>) => Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k: string) => m[k] ?? null }, configurable: true });
+			set({});
+			expect(earnR2World(true, 4)).toBe(false);
+			set({ 'minicraft:earn2': '1' });
+			expect(earnR2World(true, 4)).toBe(true);
+			expect(earnR2World(false, 4)).toBe(false); // not an earn world
+			expect(earnR2World(true, 2)).toBe(false);
+			set({ 'minicraft:earn2': '1', 'minicraft:earn': '0' });
+			expect(earnR2World(true, 4)).toBe(false); // the old rule is forced: no R2
+		} finally {
+			if (real === undefined) delete (globalThis as { localStorage?: unknown }).localStorage;
+			else Object.defineProperty(globalThis, 'localStorage', { value: real, configurable: true });
+		}
 	});
 });

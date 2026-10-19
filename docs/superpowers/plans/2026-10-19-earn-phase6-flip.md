@@ -46,6 +46,7 @@ describe('the flag is on (R1 phase 6)', () => {
 	});
 });
 ```
+Keep the existing third test of the old file, "the earn data does not reach the old lists" (`flag.test.ts`, RECIPES 17, research 4, 66 counted): it must stay in the file (gate 2: the plan's replacement block had dropped it).
 - [ ] **Step 2: Run, see the new test red (the flag is still false). Step 3: set `export const EARN_ALL = true;`.**
 - [ ] **Step 4: Run the three vitest configs against the Plan 1 baselines (`compare.mjs`).** Expected: every test that pinned the flag off is listed; read each one. Update on purpose only a test whose claim is "the flag is off" (the inert-list test in `flag.test.ts` keeps its assertions about `RECIPES`, `CORE_RESEARCH` and the 66: those lists do NOT change). Any other red test is a real defect: fix the code, not the test.
 - [ ] **Step 5: Mutation:** set the flag back to false: RED (the test above). Change `earnWorldFor` to ignore `genVersion`: RED. **Step 6: Commit.**
@@ -56,7 +57,7 @@ describe('the flag is on (R1 phase 6)', () => {
 
 Research ids and recipe ids become save data (`player.research`, `quests`, `stats.made`). A rename after the flip would orphan saved progress. Pin the lists.
 
-- [ ] **Step 1: Write the test.** It holds the sorted list of the 54 research ids and the sorted list of the 322 recipe ids and the 38 quest ids and the 58 sticker ids as literals (generate them once with a node one-liner from the data files and paste them; the file is long and that is fine), and asserts equality with the current data. The failure message says: "An id is saved in players' worlds. Do not rename it; add a new one."
+- [ ] **Step 1: Write the test.** It holds the sorted list of the 54 research ids and the sorted list of the 322 recipe ids and the 38 quest ids and the 58 sticker ids as literals (generate them once with a node one-liner from the data files and paste them; the file is long and that is fine), and asserts equality with the current data. The test asserts that every PINNED id still exists in the data (a SUBSET check: adding a new id must not fail it; gate 2 found the first version failed on any addition, which tells the reader to add an id and then goes red). The failure message says: "An id is saved in players' worlds. Do not rename or remove it."
 - [ ] **Step 2: Mutation:** rename one research id in the data: RED. **Step 3: Commit.**
 
 ## Task 3: End-to-end smoke without the override
@@ -72,7 +73,7 @@ Research ids and recipe ids become save data (`player.research`, `quests`, `stat
 **Files:** none changed.
 
 - [ ] **Step 1:** Check the state: `git log --oneline` shows the R0 commits (`b3115cd`, `73e5513`). Read `deploy.sh` and `docs/siege.md` around line 183.
-- [ ] **Step 2: Deploy from a clean worktree of the R0 commits** (the API pre-authorisation covers it):
+- [ ] **Step 2: Deploy from a clean worktree of the R0 commits** (the API pre-authorisation covers it). A clean worktree has no `api/geo/*.mmdb` (gitignored): `deploy.sh` downloads the country database from db-ip.com (it needs the network). If that download fails, `/health` reports `geo 0` and `--verify` prints a FAIL for the geo line even though `earnField 1` is fine: report both facts separately.
 
 ```bash
 git worktree add --detach /home/julien/Projects/Minicraft/.claude/worktrees/deploy-r0 73e5513
@@ -87,11 +88,11 @@ Show ALL of the verify output. Expected: `ok: .../health -> earnField 1`, no `FA
 
 ## Task 5: Docs
 
-**Files:** Create `docs/earn-blocks.md`; modify `docs/crafting.md`, `docs/inventory.md`, `docs/multiplayer.md`, `docs/protocol.md`, `docs/persistence.md`, `README.md`, `CLAUDE.md` (project): test `src/**/crafting-docs.test.ts` (find it: `grep -rln "crafting.md" src`) pins parts of `docs/crafting.md`.
+**Files:** Create `docs/earn-blocks.md`; modify `docs/crafting.md`, `docs/inventory.md`, `docs/multiplayer.md`, `docs/protocol.md`, `docs/persistence.md`, `README.md`, `CLAUDE.md` (project). The docs test is `src/data/crafting-docs.test.ts`: it pins the label of every `RECIPES` output and `CRAFTED_ONLY` name and the `CORE_TAB_DEFS` titles; it does not pin earn data.
 
 - [ ] **Step 1:** Read each doc and the pins in the docs test.
 - [ ] **Step 2: Write `docs/earn-blocks.md`:** the rule in one paragraph (an earn world = a must-mine world made with worldgen 3 or newer; 380 counted blocks; how a block is earned); the data files (`src/data/earn/`, what each holds, which are hand-edited); how to add a recipe, a research card, a sticker, a quest (the checker and the 64 mutants must stay green; ids are pinned); the flag and the dev override; persistence (`player.stats|stickers|quests|earn`, caps, the old-client guard, the API order rule); the gift rules; the tracker, the board; the guardrails (no streaks, daily rewards, timers, leaderboards, random loot, currency; quests are suggestions); what R2 and R3 add and that they are off or not built; how to tune: `RESEARCH_COST_SCALE` if it exists (grep; if the knob was not built, say so honestly). Every number in the doc is checked against the data (380, 322, 314, 8, 54, 51, 11, 58, 38).
-- [ ] **Step 3:** Update the other docs with short, true paragraphs; `docs/crafting.md` "Must mine blocks to build" gains "earn worlds: all 380 core blocks"; `docs/inventory.md` (badges, dimming of all counted blocks, the bag toast); `docs/multiplayer.md` and `docs/protocol.md` (the four extras fields; the gift is weak in multiplayer: hotbar only); `docs/persistence.md` (the four fields, caps); `README.md` (one line). `CLAUDE.md`: the "Earn every block" paragraph exists; add the pointer to `docs/earn-blocks.md` and fix "Mobs ... non-goals" if needed. Do not touch other rules.
+- [ ] **Step 3:** Update the other docs with short, true paragraphs; `docs/crafting.md` "Must mine blocks to build" gains "earn worlds: all 380 core blocks"; `docs/inventory.md` (badges, dimming of all counted blocks, the bag toast); `docs/multiplayer.md` and `docs/protocol.md` (the four extras fields; the gift is weak in multiplayer: hotbar only); `docs/persistence.md` (the four fields, caps); `README.md` (one line). `CLAUDE.md`: the "Earn every block" paragraph exists; line ~23 says the rule is "not built yet": change it to say it is built and on (and when), add `earn-blocks.md` to the per-subsystem doc list, and point at `docs/earn-blocks.md`. Do not touch other rules. `RESEARCH_COST_SCALE` does not exist in `src/` (gate 2 checked): the doc says that the cost knob was not built and how to scale the costs by editing the data.
 - [ ] **Step 4: Run the docs tests and the whole suite.** **Step 5: A claim check:** a node one-liner prints the counts of the data; compare with every number in `docs/earn-blocks.md`. **Step 6: Commit.**
 
 ## Task 6: Phase gate and report

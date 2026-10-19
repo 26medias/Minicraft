@@ -222,3 +222,40 @@ describe('main.ts wiring of the sticker step (earn plan 6, Task 3)', () => {
 		expect(main).toMatch(/player\.stickers = extras\.stickers;/);
 	});
 });
+
+describe('main.ts wiring of the sticker toast queue (earn plan 6, Task 4)', () => {
+	const at = (s: string): number => {
+		const i = main.indexOf(s);
+		expect(i, `main.ts holds: ${s}`).toBeGreaterThan(-1);
+		return i;
+	};
+	const pumpBody = (): string => {
+		const start = at('const pumpStickerToasts = ');
+		return main.slice(start, main.indexOf('\n\t\t};', start));
+	};
+	it('shows a sticker in its own toast kind, never the cheat kind (the cheat kind replaces the previous toast)', () => {
+		// Catches (gate 2): a sticker toast that evicts a quest toast or another sticker toast.
+		const body = pumpBody();
+		expect(body).toMatch(/toasts\.show\(plan\.show\.text, CHEAT_TOAST_COLOR, 'sticker'\);/);
+		expect(body).not.toMatch(/'cheat'/);
+	});
+	it('the new stickers of syncHotbar go through the queue, inside the earn block', () => {
+		const start = at('const syncHotbar = ');
+		const body = main.slice(start, main.indexOf('\n\t\t};', start));
+		expect(body).toMatch(/if \(freshStickers\.length > 0\) pumpStickerToasts\(freshStickers\);/);
+		expect(body.indexOf('pumpStickerToasts(')).toBeGreaterThan(body.indexOf('if (earnOn) {'));
+		expect(main.match(/pumpStickerToasts\(/g)?.length).toBe(2); // the call in syncHotbar, and the call in the timer (the definition has no paren after its name)
+	});
+	it('the queue is freed by a timer of TOAST_MS that asks for the next toast, and the chime plays with each toast', () => {
+		// Catches: a queue that is never released (one sticker toast per game), or a timer shorter than the toast (two toasts at once).
+		const body = pumpBody();
+		expect(body).toMatch(/planStickerToast\(stickerQueue, fresh, stickerBusy, /);
+		expect(body).toMatch(/stickerBusy = true;/);
+		expect(body).toMatch(/setTimeout\(\(\) => \{\s*stickerBusy = false;\s*pumpStickerToasts\(\[\]\);\s*\}, TOAST_MS\);/);
+		expect(body).toMatch(/playCraft\(\);/);
+	});
+	it('the queue exists only after the sticker step and before the first syncHotbar', () => {
+		expect(at('const stickerStep = ')).toBeLessThan(at('const pumpStickerToasts = '));
+		expect(at('const pumpStickerToasts = ')).toBeLessThan(at('const syncHotbar = '));
+	});
+});

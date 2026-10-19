@@ -72,7 +72,8 @@ import { learnedToast } from './game/research';
 import { QUEST_RELEASES, ensureStats, runEarnLoad, questStep } from './game/earn-flow';
 import { scanPlacedBlocks } from './game/earn-gift';
 import { QUESTS, questToastText } from './game/quests';
-import { createStickerStep } from './game/progress';
+import { STICKERS, createStickerStep } from './game/progress';
+import { planStickerToast } from './game/sticker-toast';
 import { boardView, trackerPin, trackerTarget, trackerView } from './ui/quest-model';
 import { QuestTracker, type TrackerStorage } from './ui/quest-tracker';
 import { hotbarBadges, keycapLabel, worldCraftTabs } from './ui/craft-model';
@@ -129,7 +130,7 @@ import { playerRows } from './ui/player-list-model';
 import { VoiceMesh, browserVoiceDeps, micNeedsPrompt, voiceSupported } from './net/voice';
 import { loadVoiceEnabled, saveVoiceEnabled } from './persistence/voice-settings';
 import { MpOverlays } from './ui/mp-overlays';
-import { CHEAT_TOAST_COLOR, Toasts } from './ui/toasts';
+import { CHEAT_TOAST_COLOR, TOAST_MS, Toasts } from './ui/toasts';
 import { applyCheat, routeCode } from './game/cheats';
 import { loadMpPrefs } from './persistence/mp-prefs';
 import { skinColor } from './data/skins.data';
@@ -609,6 +610,27 @@ async function main() {
 		const questReleases = QUEST_RELEASES(earnR2On);
 		/** The sticker step (earn plan 6): only an R2 world has one. It remembers the objects it saw, so it runs the rules only after a change. */
 		const stickerStep = earnR2On ? createStickerStep() : null;
+		/**
+		 * The sticker toast queue (earn plan 6, Task 4): one toast at a time, in its own `sticker` kind (the `cheat` kind replaces the previous toast).
+		 * `stickerBusy` is true while a sticker toast is up; the timer frees it after TOAST_MS and shows the next one. 3 or more waiting merge into one toast.
+		 */
+		const stickerLabels = new Map(STICKERS.map((r) => [r.id, r.label] as const));
+		let stickerQueue: string[] = [];
+		let stickerBusy = false;
+		let stickerTimer: ReturnType<typeof setTimeout> | undefined;
+		const pumpStickerToasts = (fresh: readonly string[]): void => {
+			const plan = planStickerToast(stickerQueue, fresh, stickerBusy, (id) => stickerLabels.get(id) ?? id);
+			stickerQueue = plan.queue;
+			if (plan.show === null) return;
+			stickerBusy = true;
+			toasts.show(plan.show.text, CHEAT_TOAST_COLOR, 'sticker');
+			playCraft();
+			clearTimeout(stickerTimer);
+			stickerTimer = setTimeout(() => {
+				stickerBusy = false;
+				pumpStickerToasts([]);
+			}, TOAST_MS);
+		};
 		/** The quest tracker (earn plan 4, Task 5): only an earn world has one. It is hidden for good by its x button (localStorage, may throw). */
 		const trackerStorage = (): TrackerStorage | null => { try { return window.localStorage; } catch { return null; } };
 		const tracker = earnOn ? new QuestTracker(app, atlas, trackerStorage()) : null;
@@ -631,13 +653,14 @@ async function main() {
 			if (earnOn) {
 				const fresh = questStep(player, questReleases);
 				// R2 stickers (earn plan 6): evaluated only when the inventory, research, tools, stats or stickers object changed since the last run.
-				// The new ids are merged into `player.stickers` by the step; this block marks the save. The toast of a sticker comes with the toast queue (Task 4).
+				// The new ids are merged into `player.stickers` by the step; this block marks the save, and the toast queue shows them (Task 4).
 				const freshStickers = stickerStep === null ? [] : stickerStep(player);
 				if (fresh.length > 0 || freshStickers.length > 0) {
 					earnDirty = true;
 					if (autosaveReady) { earnDirty = false; autosave.markDirty(); }
 				}
 				if (fresh.length > 0) toasts.show(questToastText(fresh), CHEAT_TOAST_COLOR);
+				if (freshStickers.length > 0) pumpStickerToasts(freshStickers);
 				refreshQuestUi(); // the have / need rows change with every count
 			}
 		};

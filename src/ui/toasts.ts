@@ -3,7 +3,7 @@ export const TOAST_MS = 6_000;
 /** The cheat toast's dot (spec §8). */
 export const CHEAT_TOAST_COLOR = '#f5c542';
 
-export type ToastKind = 'mp' | 'cheat' | 'mod';
+export type ToastKind = 'mp' | 'cheat' | 'mod' | 'sticker';
 
 /** Mod system spec §7.2: at most this many mod toasts on screen. */
 export const MOD_TOASTS_MAX = 3;
@@ -74,7 +74,7 @@ export class Toasts {
 
 	show(text: string, color?: string, kind: ToastKind = 'mp'): void {
 		const el = document.createElement('div');
-		el.className = 'mp-toast';
+		el.className = kind === 'sticker' ? 'mp-toast sticker-toast' : 'mp-toast';
 		if (color !== undefined) {
 			const dot = document.createElement('span');
 			dot.className = 'mp-dot';

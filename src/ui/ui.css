@@ -703,6 +703,27 @@
 	font: bold 18px system-ui, sans-serif;
 	border-radius: 10px;
 }
+/* A sticker toast (earn plan 6): a gold outline, a short pop and a few stars. */
+.mp-toast.sticker-toast {
+	position: relative;
+	border: 2px solid #ffe066;
+	animation: sticker-pop 0.7s ease-out;
+}
+.mp-toast.sticker-toast::after {
+	content: '✦ ✧ ✦';
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: -4px;
+	text-align: center;
+	color: #ffe066;
+	pointer-events: none;
+	animation: craft-stars 0.9s ease-out forwards;
+}
+@keyframes sticker-pop {
+	0% { box-shadow: 0 0 0 0 rgba(255, 224, 102, 0.9); transform: scale(1.12); }
+	100% { box-shadow: 0 0 0 12px rgba(255, 224, 102, 0); transform: scale(1); }
+}
 /* Solo (cheat codes spec §8): below the #save-status pill (top 10px, ~24px tall). */
 #mp-toasts.solo {
 	top: 44px;

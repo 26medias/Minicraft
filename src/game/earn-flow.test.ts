@@ -4,10 +4,20 @@ import { earnWorldFor } from '../data/earn/flag';
 import { EARN_BIRTH_KIT } from '../data/earn/quests.earn.data';
 import { EARN_ROOT_IDS } from '../data/earn/earn-research';
 import { QUEST_RELEASES, earnLoadAction, ensureStats, questStep, runEarnLoad, type EarnLoad } from './earn-flow';
-import { QUESTS, settle } from './quests';
+import { QUESTS, QUEST_OPEN_ORDER, board, settle } from './quests';
 import { emptyStats } from './stats';
 import type { Release } from './quests';
 import { Player } from './player';
+import { EARN_RECIPES } from '../data/earn/earn';
+import { earnCountedNames } from '../data/earn/rule';
+import { EARN_ACHIEVEMENT_ROWS } from '../data/earn/achievements.earn.data';
+import { applyCraft } from './craft-apply';
+import { applyRemoved, tryPlace } from './place';
+import { createStickerStep } from './progress';
+import { EARN_FIELD_MAX_BYTES, EARN_PLAYER_FIELDS, playerSave, resolvePlayerExtras } from './player-extras';
+import { makeLoop } from './test-loop';
+import { AIR } from '../data/blocks.data';
+import type { VoxelHit } from '../engine/input/raycast';
 
 const R1: ReadonlySet<Release> = new Set<Release>(['R1']);
 const R12: ReadonlySet<Release> = new Set<Release>(['R1', 'R2']);
@@ -205,3 +215,134 @@ describe('a made quest completes from stats.made and never from the inventory (e
 		for (const q of r2) expect(settle([q], new Set(q.after), everything, R1), q.id).toEqual([]);
 	});
 });
+
+describe('the R2 quests are on with R2 and invisible without it (earn plan 6, Task 6)', () => {
+	const r2 = QUESTS.filter((q) => q.release === 'R2');
+	const makes = r2.filter((q) => q.goal.some((g) => g.kind === 'made'));
+	const doneExcept = (id: string): Set<string> => new Set(QUESTS.filter((q) => q.id !== id).map((q) => q.id));
+	const shown = (b: ReturnType<typeof board>): string[] => [...b.firstHour.map((x) => x.id), ...b.chains.map((c) => c.quest.id), ...b.goals.map((g) => g.id)];
+	it('R2 holds the 12 make quests and Big Dig, and no other quest', () => {
+		// Catches: a quest moved to R2 that does not need a counter, or a counter quest left in R1 (it could never be done).
+		expect(r2).toHaveLength(13);
+		expect(makes).toHaveLength(12);
+		expect(makes.every((q) => q.id.endsWith('_make'))).toBe(true);
+		expect(r2.filter((q) => !makes.includes(q)).map((q) => q.id)).toEqual(['big_dig']);
+		expect(QUESTS.filter((q) => q.release === 'R1').flatMap((q) => q.goal).every((g) => g.kind !== 'made' && g.kind !== 'mined')).toBe(true);
+	});
+	it('with R2 on each make quest is the next card of its own chain once the rest is done, and Big Dig is a big goal', () => {
+		// Catches: a make quest that the board never shows (a chain that skips it).
+		for (const q of makes) {
+			const b = board(QUESTS, doneExcept(q.id), QUEST_RELEASES(true), QUEST_OPEN_ORDER);
+			expect(b.chains.map((c) => c.quest.id), q.id).toEqual([q.id]);
+		}
+		const g = board(QUESTS, doneExcept('big_dig'), QUEST_RELEASES(true), QUEST_OPEN_ORDER);
+		expect(g.goals.map((x) => x.id)).toEqual(['big_dig']);
+	});
+	it('with R2 off the board never shows one of the 13', () => {
+		// Catches (Review Focus 7): a counter quest on the board of a world that has no counter.
+		const hidden = new Set(r2.map((q) => q.id));
+		const b = board(QUESTS, new Set(), QUEST_RELEASES(false), QUEST_OPEN_ORDER);
+		expect(shown(b).filter((id) => hidden.has(id))).toEqual([]);
+		for (const q of makes) expect(shown(board(QUESTS, doneExcept(q.id), QUEST_RELEASES(false), QUEST_OPEN_ORDER)), q.id).toEqual([]);
+	});
+	it('the board never stalls with R2 on: walk the whole list in the open order', () => {
+		// Catches: a quest whose `after` is never done, so a chain stops with quests left.
+		const rel = QUEST_RELEASES(true);
+		const enabled = QUESTS.filter((q) => rel.has(q.release));
+		const done = new Set<string>();
+		for (let i = 0; i < enabled.length; i++) {
+			const b = board(QUESTS, done, rel, QUEST_OPEN_ORDER);
+			const next = b.firstHour.find((x) => x.current)?.id ?? b.chains[0]?.quest.id ?? b.goals[0]?.id;
+			expect(next, `step ${i}: done ${done.size} of ${enabled.length}`).toBeDefined();
+			done.add(next!);
+		}
+		expect(done.size).toBe(enabled.length);
+	});
+	it('Big Dig completes from stats.mined with R2 only, and not from an empty or missing counter', () => {
+		const st = (stats?: { mined?: number }) => ({ inv: {}, research: new Set<string>(), tools: { owned: [0, 1, 2], equipped: 2 }, stats });
+		const bigDig = QUESTS.find((q) => q.id === 'big_dig')!;
+		const need = bigDig.goal.find((g) => g.kind === 'mined')!;
+		const n = need.kind === 'mined' ? need.n : 0;
+		const done = new Set(bigDig.after);
+		expect(settle(QUESTS, done, st({ mined: n }), R12)).toContain('big_dig');
+		expect(settle(QUESTS, done, st({ mined: n - 1 }), R12)).not.toContain('big_dig');
+		expect(settle(QUESTS, done, st(), R12)).not.toContain('big_dig');
+		expect(settle(QUESTS, done, st({ mined: n }), R1)).not.toContain('big_dig');
+	});
+});
+
+describe('a mine, a craft and a place with R2 off save no R2 key (earn plan 6, Task 6, Review Focus 7)', () => {
+	const stone = BLOCK_BY_NAME['stone'].id;
+	const dirt = BLOCK_BY_NAME['dirt'].id;
+	const base: VoxelHit = { x: 264, y: 38, z: 268, face: 'py', distance: 3 };
+	/** One earn world session: load, ensureStats, mine, craft, place, the sticker step; then the save. */
+	function session(r2On: boolean) {
+		const { loop, world, player } = makeLoop();
+		player.flying = true;
+		player.position = [264.5, 40, 270.5];
+		world.setBlock(264, 38, 268, dirt);
+		runEarnLoad(player, load());
+		ensureStats(player, r2On);
+		const step = r2On ? createStickerStep() : null;
+		applyRemoved(player, [stone, stone], 'earn'); // a mine
+		const planks = EARN_RECIPES.find((r) => r.id === 'e_oak_planks')!;
+		player.inventory = { ...player.inventory, oak_log: 5 };
+		expect(applyCraft(player, planks, 'earn', () => {}, 1)).toMatchObject({ ok: true, kind: 'block' }); // a craft
+		player.hotbar = [stone, ...Array(8).fill(AIR)];
+		player.selected = 0;
+		expect(tryPlace({ loop, world, player, hit: base, shift: false, mustMine: 'earn', lampColor: '#ffffff' })).toEqual({ ok: true }); // a place
+		step?.(player);
+		return { player, save: playerSave(player, 0, 0) };
+	}
+	it('R2 off: the save has no stats and no stickers, and the player has none', () => {
+		// Catches: a counter or a sticker written in a world that is not an R2 world (a stale version-4 client would erase them).
+		const { player, save } = session(false);
+		expect(player.stats).toBeUndefined();
+		expect(player.stickers).toBeUndefined();
+		expect('stats' in save).toBe(false);
+		expect('stickers' in save).toBe(false);
+		expect(JSON.stringify(save)).not.toMatch(/"stats"|"stickers"/);
+		expect(save.earn).toEqual({ v: 1 }); // the earn mark and the inventory still save, as before
+		expect(save.inventory?.oak_planks).toBe(4);
+	});
+	it('the same session with R2 on does save them (the control that lets the test above fail)', () => {
+		// Catches: an R2-off test that passes only because the helpers never count.
+		const { player, save } = session(true);
+		expect(player.stats).toMatchObject({ mined: 2, placed: 1, crafted: 4, made: ['oak_planks'] });
+		expect(save.stats).toMatchObject({ mined: 2, placed: 1, crafted: 4, made: ['oak_planks'] });
+		expect(save.stickers).toEqual(expect.arrayContaining(['mined_1', 'crafted_1']));
+	});
+});
+
+describe('R2 data fits the API cap and survives a save round trip (earn plan 6, Task 6)', () => {
+	const jsonBytes = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v)).length;
+	const full = () => {
+		const p = new Player([0, 0, 0]);
+		const made = earnCountedNames();
+		p.stats = { mined: 999_999, placed: 999_999, crafted: 999_999, made };
+		p.stickers = EARN_ACHIEVEMENT_ROWS.map((r) => r.id);
+		p.earn = { v: 1 };
+		return { p, made };
+	};
+	it('the late-game player has 380 made names, 58 stickers, and every field is far under 32768 bytes', () => {
+		// Catches: a stats object that grows past the API cap, so the save drops it and he loses his counters.
+		const { p, made } = full();
+		expect(made).toHaveLength(380);
+		expect(p.stickers).toHaveLength(58);
+		expect(jsonBytes(p.stats)).toBeLessThan(8000);
+		expect(jsonBytes(p.stickers)).toBeLessThan(1500);
+		expect(jsonBytes(p.stats)).toBeLessThan(EARN_FIELD_MAX_BYTES);
+	});
+	it('playerSave writes both fields and resolvePlayerExtras gives them back equal, as copies', () => {
+		const { p } = full();
+		const save = playerSave(p, 0, 0);
+		expect(save.stats).toEqual(p.stats);
+		expect(save.stickers).toEqual(p.stickers);
+		expect(save.stats).not.toBe(p.stats);
+		const back = resolvePlayerExtras(JSON.parse(JSON.stringify(save)), true);
+		expect(back.stats).toEqual(p.stats);
+		expect(back.stickers).toEqual(p.stickers);
+		for (const f of EARN_PLAYER_FIELDS) if (f in save) expect(jsonBytes(save[f as keyof typeof save]), f).toBeLessThan(EARN_FIELD_MAX_BYTES);
+	});
+});
+

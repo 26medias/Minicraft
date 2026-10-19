@@ -1,7 +1,7 @@
 # Earn every block
 
 In an earn world a player must mine or craft every block before he can place it. Research cards unlock the recipes.
-Design: `docs/superpowers/specs/2026-10-18-earn-every-block-design.md`. Plans: `docs/superpowers/plans/` (plans 1 to 5 are built).
+Design: `docs/superpowers/specs/2026-10-18-earn-every-block-design.md`. Plans: `docs/superpowers/plans/` (plans 1 to 5 are built; plan 6, the R2 layer, is built in part and ships dark).
 The crafting basics are in `docs/crafting.md`. The save fields are in `docs/persistence.md`.
 
 Every number in this file was computed from the data on 2026-10-19 (a node script over `src/data/earn/`), not typed from memory.
@@ -93,7 +93,8 @@ In multiplayer a world is "new" for a player when his stored extras have no hotb
 - The **Quests tab** of the I screen is the board (`quest-board.ts`). It shows the next quest of at most 3 chains, and the long goals after 8 other quests are done.
   A quest or a card can be pinned. The pin is saved in `player.quests.pinned`.
 - A toast says "Quest done: <label>!" when quests complete. The quest step runs after every change of the counts, the research or the tools.
-- Of the 38 quests, 25 are `R1` (they read only saved state: counts, research, pickaxes) and 13 are `R2` (they need the counters). Only `R1` is on (`QUEST_RELEASES` in `main.ts`).
+- Of the 38 quests, 25 are `R1` (they read only saved state: counts, research, pickaxes) and 13 are `R2` (the 12 "make one" quests and Big Dig; they need the counters).
+  `R1` is on in every earn world. `R2` is on only in an R2 world (`QUEST_RELEASES(earnR2On)` in `earn-flow.ts`, called from `main.ts`). With R2 off, no R2 quest is on the board.
 - A crafted block goes to the bag, not to a hotbar slot, when no slot is free. The toast is "Made it! Find it in Blocks." (`BAG_TOAST`).
   A crafted block never replaces the block in his hand.
 
@@ -107,7 +108,7 @@ Rewards are cosmetic. These systems exist only in earn worlds. Do not add anothe
 Four optional `player` fields (`src/game/player-extras.ts`, `docs/persistence.md`): `stats`, `stickers`, `quests`, `earn`.
 Each is a record or a list, at most 32768 bytes of JSON (`EARN_FIELD_MAX_BYTES`, equal to `api/src/schema.ts`; a test keeps them equal).
 A field over the cap is dropped on load and left out of a save, so a save never gets a 400. A field is written once it has a value (the omit rule).
-R1 writes `quests` and `earn`. `stats` and `stickers` are written by nothing yet.
+R1 writes `quests` and `earn`. `stats` and `stickers` are written only in an R2 world (see "R2" below). `EARN_R2` is false, so today no world writes them.
 The multiplayer `extras` carry the same four fields (`ExtrasData` in `src/net/protocol.ts`). The server stores extras as opaque JSON.
 The earn recipes and cards are applied on the player's own side and are not sent to the mod host (`main.ts`: the host takes 4 craft frames a second and a frame has no quantity).
 
@@ -130,6 +131,42 @@ It is a subset check: a new id passes, and a missing id fails with "An id is sav
 3. Build the site in a clean worktree and upload it by hand (`docs/siege.md` steps 3 to 5, and `docs/persistence.md`): assets, then `atlas.png` and `atlas.json`, then `index.html`, then purge `/minicraft/` at once.
 4. Open the live site once on Noah's laptop. Watch him play before you tune any cost.
 
+## R2: counters, stickers and the Block Book (built, dark)
+
+**Status: built and tested, and OFF. `EARN_R2` is `false` in `src/data/earn/flag.ts`. None of the release steps below is done.** The version bump, the bot rebuild and the server restart are Julien's.
+
+**What it does.** In an R2 world (an earn world AND `EARN_R2`, `earnR2World()` in `flag.ts`) the game counts, awards stickers and shows two more tabs of the I screen.
+- **Counters** (`src/game/stats.ts`, in `player.stats`): `mined` (named, non-air, non-liquid blocks that his own actions remove: single mine, area mine and blasts), `placed` (one per block written; a placing shape counts its cells; a shift-replace counts 0),
+  `crafted` (blocks made, quantity included; a research card or a pickaxe counts 0) and `made` (the set of block names he CRAFTED at least once; at most 380). The counters live in the headless functions `applyRemoved`, `tryPlace`, `tryPlaceShape` and `applyCraft`.
+  A mined block, a gift and a friend's block never go into `made`. A remote edit counts 0.
+- **58 stickers** in 5 groups (`achievements.earn.data.ts`, engine in `src/game/progress.ts`, seven rule kinds). A sticker is latched: `mergeStickers` is a union, so a stale list cannot shrink `stickers`. Nothing is earned at birth.
+  A sticker is cosmetic. It gives no block, no count and no card. A friend cannot see his stickers (extras reach the owner only).
+- **The sticker toast** (`src/game/sticker-toast.ts`, kind `'sticker'`): one sticker at a time, `Sticker: <label>!`. When 3 or more wait at once (an old world loads, a cheat code) they merge into one toast, `<n> new stickers!`.
+- **The Stickers tab** (`sticker-screen.ts`): the count `n / 58`, the 5 groups, an earned card has a check. **The Book tab** (`book-screen.ts`): the count `n / 376`. The Book lists the 380 counted blocks minus the 4 that worldgen never writes (`EARN_NEVER_GENERATED`), so 100 percent is reachable.
+  A block he never held is a dark cube with no name, title or data attribute. A block is "held" once its key is in the inventory, even at a count of 0. Both tabs draw only while on screen. Their pictures are block icons of the existing atlas (the generated art is plan 7).
+- **Quests**: the 13 `R2` quests turn on.
+- **Size**: a late-game `stats` (380 `made` names and three counters of 999999) is 6791 bytes of JSON; 58 sticker ids are 753 bytes. Both are far under the 32768 byte cap. A test pins `stats` under 8000 bytes.
+
+**The flag and the dev override.** `EARN_R2 = false`. A dev build can set `localStorage['minicraft:earn2'] = '1'` to see it (it works only in an earn world: `minicraft:earn` set to `'0'` forces the rule off, and then R2 is off too). A production build has no override.
+Warning: a dev build still writes to the production save API. Use the override only with the network blocked, and never on a world that matters.
+A world that is not an R2 world saves no `stats` and no `stickers` key and shows no extra tab. A test runs a mine, a craft and a place with R2 off and checks the save.
+
+**Guardrails.** No streaks, no daily rewards, no timers, no leaderboards, no random loot, no currency. Nothing is lost or missed. Stickers never compare players.
+
+**Why it ships dark.** A stale version-4 multiplayer client rebuilds `player` from a fixed list of fields (`src/game/player-extras.ts`). It would erase `stats` and `stickers`.
+So R2 needs `CLIENT_VERSION` 5 and `MC_MIN_CLIENT` 5, and a bot rebuild (spec §5; `server/README.md`, "Forcing a client update"). Today `CLIENT_VERSION` is 4 (`src/net/protocol.ts`).
+
+**Release steps for R2 (for Julien; an agent does not run these). In this order. NONE of them is done.**
+0. First, the R1 release above must be done: the API must report `earnField 1` before any site that writes the earn fields is deployed (the order rule). Check the live `/health`.
+   Check the live `MC_MIN_CLIENT` in `~/minicraft-mp/env` too: `CLAUDE.md` says it stays 3, and the spec says other notes put the live minimum at 4. It was NOT checked here (an agent does not read that file).
+1. Set `EARN_R2 = true` in `src/data/earn/flag.ts`.
+2. Bump `CLIENT_VERSION` from 4 to 5 in `src/net/protocol.ts`. Build the site in a clean worktree and upload it by hand (the R1 step 3 above).
+3. Check the bare URL after Cloudflare: `curl -s https://noah.leap-forward.ca/minicraft/ | grep -o 'index-[A-Za-z0-9_]*\.js'`. It must show the new bundle hash. If not, purge `/minicraft/` and check again. Do this BEFORE step 5.
+4. Rebuild the bots (`npm run build:bot`). They send `CLIENT_VERSION`; an old build gets `OutdatedClientError` after step 5. The mod host `mcmod-siege` needs no rebuild (spec §5; the host hello checks `MinClientWithMods`, not `MC_MIN_CLIENT`).
+5. Set `MC_MIN_CLIENT=5` in `~/minicraft-mp/env`, then `systemctl --user restart minicraft-server`. Never stop the server with SIGKILL.
+6. **Rollback, in this order** (the other order is described in `server/README.md`, "Rollback"): (a) lower `MC_MIN_CLIENT` and restart the server FIRST; (b) put the old `index.html` back and purge `/minicraft/`; (c) roll back the code (`EARN_R2 = false`, `CLIENT_VERSION` 4).
+   In the short window of (a), a stale version-4 tab can erase R2 extras. R2 is being rolled back, so this is accepted.
+
 ## Smoke tests
 
 All run a local dev server with the network blocked, headless, muted. None touches the live site.
@@ -143,11 +180,12 @@ Do not edit the old `RECIPES` or `CORE_RESEARCH` for this.
 
 ## What is built, and what is not
 
-Built and on (R1, `releases = {'R1'}` in `main.ts`): the rule (380 blocks), the 322 recipes, the 54 research cards, the Research tab, the Craft branch tabs, Make 1 and Make max, the birth kit,
+Built and on (R1, `QUEST_RELEASES(false)` = `{'R1'}` in every earn world): the rule (380 blocks), the 322 recipes, the 54 research cards, the Research tab, the Craft branch tabs, Make 1 and Make max, the birth kit,
 the gift, the tracker, the Quests board (the 25 R1 quests), the id pins, the checker with 64 mutants.
 
 NOT built yet, and off (later plans):
-- **R2** (plan 6): the counters (`stats.made`, `stats.mined`), the stickers (the 58 rows exist as data only), the Block Book, the 13 `R2` quests. Needs a `CLIENT_VERSION` bump.
+- **R2 is built but OFF** (plan 6, tasks 1 to 6): the counters, the 58 stickers, the sticker toast queue, the Stickers tab, the Block Book and the 13 `R2` quests. See "R2" above. It needs the release steps there.
+- **Not built yet from plan 6:** the play-log numbers (task 7), the R2 smoke script (task 8) and the phase gate (task 9).
 - **R3** (plan 7): the generated art.
 - `RESEARCH_COST_SCALE`: the cost knob was not built.
 

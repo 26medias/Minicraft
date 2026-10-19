@@ -837,7 +837,8 @@ async function main() {
 		};
 		inventory.onEquip = equipPickaxe; // the pickaxe row goes through the one equip path (C10)
 		// The Research tab (earn plan 3): only an earn world has it. Learning a card is a craft of its research recipe, so applyCraft, the toast and the sound are reused.
-		inventory.enableTabs({ research: earn.recipes.length > 0, quests: earnOn });
+		// Stickers and Book (earn plan 6): R2 worlds only. EARN_R2 is false, so no world shows them until the release steps in docs/earn-blocks.md are done.
+		inventory.enableTabs({ research: earn.recipes.length > 0, quests: earnOn, stickers: earnR2On, book: earnR2On });
 		inventory.onLearn = (id) => inventory.onCraft?.(id, 1) ?? false;
 		// The pin (earn plan 4, D11): the Quests board and the tree's Pin button write `player.quests.pinned` ('quest:<id>', 'card:<id>', or 'none'
 		// = cleared on purpose). Pinning shows a hidden tracker again. Before `autosave` exists the save waits in `earnDirty`.

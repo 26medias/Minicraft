@@ -60,7 +60,7 @@ describe('main.ts wiring of a craft with no free slot (spec §4.1)', () => {
 describe('main.ts wiring of the Research tab (earn plan 3, Task 3)', () => {
 	it('enables the tab from the earn craft set, and wires onLearn to the craft path with a quantity of 1', () => {
 		// Catches: the tab on in every world (Review Focus 4), or a Learn button that goes nowhere.
-		expect(main).toMatch(/inventory\.enableTabs\(\{ research: earn\.recipes\.length > 0, quests: earnOn \}\);/);
+		expect(main).toMatch(/inventory\.enableTabs\(\{ research: earn\.recipes\.length > 0, quests: earnOn, stickers: earnR2On, book: earnR2On \}\);/);
 		expect(main).toMatch(/inventory\.onLearn = \(id\) => inventory\.onCraft\?\.\(id, 1\) \?\? false;/);
 		expect(main).toMatch(/inventory\.onPinCard = \(id\) => setPin\(`card:\$\{id\}`\);/);
 	});
@@ -270,3 +270,17 @@ describe('main.ts wiring of the Stickers screen (earn plan 6, Task 5)', () => {
 		expect(body.indexOf('inventory.setStickers(')).toBeGreaterThan(body.indexOf('if (earnOn) {'));
 	});
 });
+
+describe('main.ts turns the Stickers and Book tabs on for an R2 world only (earn plan 6, Task 6)', () => {
+	it('enableTabs gets the R2 flag for both tabs, and there is exactly one enableTabs call', () => {
+		// Catches (Review Focus 7): the tabs on in every earn world (the flag is off, so a world that is not R2 must show neither), or a second call that overrides the first.
+		expect(main.match(/inventory\.enableTabs\(/g)?.length).toBe(1);
+		expect(main).toMatch(/stickers: earnR2On, book: earnR2On/);
+		expect(main.indexOf('const earnR2On = ')).toBeLessThan(main.indexOf('inventory.enableTabs('));
+	});
+	it('the R2 flag of main.ts is the one predicate, and nothing else decides it', () => {
+		expect(main).toMatch(/const earnR2On = earnR2World\(extras\.mustMine, world\.genVersion\);/);
+		expect(main.match(/earnR2World\(/g)?.length).toBe(1);
+	});
+});
+

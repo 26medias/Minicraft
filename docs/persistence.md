@@ -169,8 +169,8 @@ Four more optional fields in `player` (earn-every-block spec §5; the system is 
 
 | Field | Meaning |
 |---|---|
-| `stats` | counters: `mined`, `placed`, `crafted` (numbers) and `made` (block names he crafted). Nothing writes it in R1 (the counters are R2) |
-| `stickers` | ids of the stickers he earned. Nothing writes it in R1 |
+| `stats` | counters: `mined`, `placed`, `crafted` (numbers) and `made` (block names he crafted). Written only in an R2 world (`EARN_R2`, off until the release steps in `docs/earn-blocks.md` are done) |
+| `stickers` | ids of the stickers he earned. Written only in an R2 world, like `stats` |
 | `quests` | `{ done: string[], pinned?: string }`: the done quest ids, and the pin (`quest:<id>`, `card:<id>` or `none`) |
 | `earn` | `{ v: 1 }`: the mark that the birth kit or the one-time gift ran. A world with no mark gets the gift once |
 

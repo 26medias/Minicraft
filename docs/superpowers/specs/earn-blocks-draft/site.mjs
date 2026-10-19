@@ -195,8 +195,8 @@ ${NAV('overview')}
 <p class="muted">The skills say designer intuition loses to a playtest. I could not measure the real pace, so these are for two or three sessions with him.</p>
 <ul id="ptq"></ul>
 
-<h2>What the two review rounds found</h2>
-<p class="muted">Four reviewers read the spec and ran code (rigour, engine, order of work, Noah's point of view). Then the same four checked my repair and found new problems that the repair had caused. This is what they found and what I changed. I checked the important ones myself before I used them.</p>
+<h2>What the three review rounds found</h2>
+<p class="muted">Four reviewers read the spec and ran code (rigour, engine, order of work, Noah's point of view). Then the same four checked my repair and found new problems that the repair had caused. A third, narrow check found a few more. This is what they found and what I changed. I checked the important ones myself before I used them.</p>
 <div class="panel scroll"><table id="t-gate"><thead><tr><th>Finding</th><th>Change</th></tr></thead><tbody></tbody></table></div>
 
 <h2>What I checked, and what I did not</h2>
@@ -277,13 +277,18 @@ const GATE=[
 ['SECOND REVIEW. The 54 new research cards would show in every world, even with the flag off.','New cards live in their own list until the flip. Their ids join the core ids at once, so the siege hints stay right.'],
 ['SECOND REVIEW. The gift "at least 16" could give back blocks he had already spent.','The gift gives 16 only of blocks that have no entry yet. A spent block keeps its entry at 0 and is never refilled.'],
 ['SECOND REVIEW. The gift ignored the worldgen rule, and the rule had no way to know the world.','One test, "is this an earn world", is used for the rule, the gift, the kit, the tabs and the counters. It widens the existing mustMine flag.'],
-['SECOND REVIEW. The checker still missed 6 of 18 new faults.','11 more seeded faults. All 39 are caught, and the pins (free root cards, never-written ores) fail on any drift.'],
+['SECOND REVIEW. The checker still missed 6 of 18 new faults.','11 more seeded faults. All 50 are caught. Pins (free root cards, never-written ores, the board order) fail on any drift.'],
 ['SECOND REVIEW. The rollback order was backwards, and R1 had the rule but no tutorial.','Rollback lowers the minimum version first. The first-hour quests and the tracker move into R1.'],
 ['SECOND REVIEW. The start kit (8 logs) covered only half of what the first hour needs.','16 logs and 2 coal ore.'],
 ['SECOND REVIEW. "Red block" hid that common granite counts. Four names promised things that do not work.','Chips show the accepted blocks, granite first. Yellow accepts sand. Lodestone, Gadget Blocks, Odd Sand, The End.'],
 ['SECOND REVIEW. A make quest would complete by mining or by a block a friend placed, and minute 12 had no pinned quest.','A list of crafted blocks is saved. The Stone chain is pinned first, 3 quests show, long goals wait.'],
 ['SECOND REVIEW. Craft tabs were dropped when the pack list refreshed, and a full hotbar fix would break the treasure block.','Extra tabs are added after the pack tabs. The slot fix changes only earn worlds.'],
 ['SECOND REVIEW. The layout test cannot run in the unit test setup (no browser).','It is a headless browser smoke script, plus a plain test of the tab count and width.'],
+
+['THIRD CHECK. Nine of the 25 first-release quests waited behind a second-release quest, so the board would stop after the first Stone quest.','Chains start after the learn quest of the card they need. The checker enforces the release order.'],
+['THIRD CHECK. A stale browser also drops the saved quest list, not only the gift marker. The research lookup did not know the new cards.','The spec says what is lost and why it is harmless. The lookup searches the new list, and a test pins it.'],
+['THIRD CHECK. The second family member joins a multiplayer world as "near", so he would get no start kit.','A new multiplayer player is found by his empty extras. Solo uses "no save and not multiplayer".'],
+['THIRD CHECK. The checker missed 10 of 14 new faults again, mostly in my newest checks.','11 more seeded faults. All 50 are caught.'],
 ];
 $('#t-gate tbody').append(...GATE.map(r=>el('tr',{},el('td',{},r[0]),el('td',{},r[1]))));
 // decisions

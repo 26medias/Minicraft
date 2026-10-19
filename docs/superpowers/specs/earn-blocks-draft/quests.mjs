@@ -16,6 +16,10 @@ export const BIRTH_KIT = { oak_log: 16, coal_ore: 2 };
 export const OPEN_ORDER = ['stone', 'wood', 'work', 'garden', 'ice', 'metal'];
 /** A first-hour quest must be reachable with a wood or stone pickaxe. */
 export const STARTER_MAX_TIER = 2;
+/** A first-hour `have` goal may name only blocks a new player can reach with a wood or stone pickaxe, or craft from them. */
+export const START_HAVE_OK = new Set(['stone', 'oak_planks', 'birch_planks', 'spruce_planks', 'acacia_planks', 'cherry_planks', 'crafting_table', 'cobblestone', 'furnace', 'stone_bricks', 'glass', 'oak_log']);
+/** The first hour needs this many logs: 8 planks (2 logs) + wood pickaxe (8) + stone pickaxe (4). The kit must cover it. */
+export const FIRST_HOUR_LOGS = 14;
 
 export function buildQuests(nodes) {
 	const Q = [];
@@ -24,14 +28,14 @@ export function buildQuests(nodes) {
 	// ---- onboarding: the first hour, taught by doing (R1: state only)
 	const ob = [
 		['ob_dig', 'Dig!', 'stone', [have('stone', 10)]],
-		['ob_planks', 'Make Planks', 'oak_planks', [have(PLANKS, 8)]],
+		['ob_planks', 'Make 8 Planks', 'oak_planks', [have(PLANKS, 8)]],
 		['ob_bench', 'A Workbench', 'crafting_table', [have('crafting_table', 1)]],
 		['ob_wood_pick', 'Wood Pickaxe', 'oak_planks', [{ kind: 'pickaxe', tier: 1 }]],
-		['ob_cobble', 'Get Cobblestone', 'cobblestone', [have('cobblestone', 16)]],
+		['ob_cobble', 'Get 16 Cobblestone', 'cobblestone', [have('cobblestone', 16)]],
 		['ob_furnace', 'A Furnace', 'furnace', [have('furnace', 1)]],
-		['ob_bricks', 'Stone Bricks', 'stone_bricks', [have('stone_bricks', 8)]],
+		['ob_bricks', 'Make 8 Stone Bricks', 'stone_bricks', [have('stone_bricks', 8)]],
 		['ob_stone_pick', 'Stone Pickaxe', 'cobblestone', [{ kind: 'pickaxe', tier: 2 }]],
-		['ob_glass', 'See-Through', 'glass', [have('glass', 4)]],
+		['ob_glass', 'Make 4 Glass', 'glass', [have('glass', 4)]],
 	];
 	ob.forEach(([id, label, icon, goal], i) => add({ id, label, icon, group: 'start', after: i ? [ob[i - 1][0]] : [], goal, line: label, release: 'R1' }));
 	// ---- chains: learn a card, then make its signature block once. A chain starts only when the cards it needs are learned.
@@ -42,12 +46,12 @@ export function buildQuests(nodes) {
 		['garden', 'ob_glass', ['garden_grow'], 'pumpkin'],
 		['ice', 'ob_glass', ['ice_work'], 'blue_ice'],
 		['metal', 'ob_glass', ['metal_smelt'], 'iron_block'],
-		['color', 'work_make', ['color_weave', 'color_mix'], 'purple_wool'],
-		['gold', 'metal_make', ['metal_precious'], 'gold_block'],
-		['nether', 'metal_make', ['nether_forge'], 'netherrack'],
-		['end', 'stone_make', ['stone_deep', 'stone_obsidian', 'end_edge'], 'purpur_block'],
-		['light', 'gold_make', ['light_red'], 'redstone_lamp'],
-		['ocean', 'color_make', ['ocean_reef'], 'brain_coral_block'],
+		['color', 'ob_glass', ['color_weave', 'color_mix'], 'purple_wool'],
+		['gold', 'metal_metal_smelt_learn', ['metal_precious'], 'gold_block'],
+		['nether', 'metal_metal_smelt_learn', ['nether_forge'], 'netherrack'],
+		['end', 'stone_stone_polish_learn', ['stone_deep', 'stone_obsidian', 'end_edge'], 'purpur_block'],
+		['light', 'gold_metal_precious_learn', ['light_red'], 'redstone_lamp'],
+		['ocean', 'color_color_mix_learn', ['ocean_reef'], 'brain_coral_block'],
 	];
 	for (const [chain, start, nids, sig] of CHAINS) {
 		let prev = start;

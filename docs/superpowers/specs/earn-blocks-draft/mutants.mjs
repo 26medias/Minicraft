@@ -32,7 +32,7 @@ const M = [
 	['quest have n 0', 'quests.mjs', "have('crafting_table', 1)", "have('crafting_table', 0)", 'have n 0'],
 	['quest after an unknown id', 'quests.mjs', "['wood', 'ob_glass', ['wood_graft']", "['wood', 'ob_glassx', ['wood_graft']", 'unknown after'],
 	['quest cycle', 'quests.mjs', "after: i ? [ob[i - 1][0]] : []", "after: i ? [ob[i - 1][0]] : ['ob_glass']", 'quest cycle'],
-	['chain starts before its research is learned', 'quests.mjs', "['nether', 'metal_make', ['nether_forge']", "['nether', 'ob_glass', ['nether_forge']", 'are not learned before it'],
+	['chain starts before its research is learned', 'quests.mjs', "['nether', 'metal_metal_smelt_learn', ['nether_forge']", "['nether', 'ob_glass', ['nether_forge']", 'are not learned before it'],
 	['make quest for a mined block', 'quests.mjs', "['wood', 'ob_glass', ['wood_graft'], 'jungle_log']", "['wood', 'ob_glass', ['wood_graft'], 'stone']", 'is not crafted'],
 	['color chain stops before Color Mixing', 'quests.mjs', "['color_weave', 'color_mix'], 'purple_wool'", "['color_weave'], 'purple_wool'", 'is not makeable with the research'],
 	['quest goal kind typo', 'quests.mjs', "kind: 'made', block: sig", "kind: 'mdae', block: sig", 'unknown goal kind'],
@@ -48,6 +48,18 @@ const M = [
 	['a made sticker for a mined block', 'achievements.mjs', "{ kind: 'made', block: 'glass' }", "{ kind: 'made', block: 'stone' }", 'is not crafted'],
 	['a sticker group of two never-written names', 'achievements.mjs', "blocks: [ore('diamond')] }, 'Mine your first diamond.'", "blocks: [['diamond_ore', 'redstone_ore']] }, 'Mine your first diamond.'", 'can be had'],
 	['the board opens a chain that does not exist', 'quests.mjs', "export const OPEN_ORDER = ['stone', ", "export const OPEN_ORDER = ['ghost', 'stone', ", 'no chain called ghost'],
+	// ---- added after the third check
+	['an R1 quest waits for an R2 make quest (the board stalls)', 'quests.mjs', "['color', 'ob_glass', ['color_weave', 'color_mix'], 'purple_wool']", "['color', 'work_make', ['color_weave', 'color_mix'], 'purple_wool']", 'would stall in R1'],
+	['the start kit shrinks to 8 logs', 'quests.mjs', "oak_log: 16", "oak_log: 8", 'start kit holds'],
+	['an any-of goal the kit meets only as a sum', 'quests.mjs', "[have(PLANKS, 8)]", "[have(['oak_log', 'coal_ore'], 18)]", 'already true at birth'],
+	['a first-hour sticker goes back to a held key', 'achievements.mjs', "{ kind: 'made', block: 'glass' }", "{ kind: 'collect', blocks: ['glass'] }", 'not made'],
+	['a make quest is tagged R1', 'quests.mjs', "line: 'Craft one.', release: 'R2'", "line: 'Craft one.', release: 'R1'", 'uses a counter goal but is tagged'],
+	['the board opens Wood before Stone', 'quests.mjs', "export const OPEN_ORDER = ['stone', 'wood',", "export const OPEN_ORDER = ['wood', 'stone',", 'OPEN_ORDER changed'],
+	['the board drops the Metal chain', 'quests.mjs', "'ice', 'metal'", "'ice'", 'OPEN_ORDER changed'],
+	['the board lists a chain twice', 'quests.mjs', "'ice', 'metal'", "'ice', 'ice', 'metal'", 'OPEN_ORDER changed'],
+	['two research cards with one id', 'research.mjs', "export const RESEARCH = [", "export const RESEARCH = [\n\t['stone_cut', 'Dup', 'stone', [], [], 'stone', 'x'],", 'duplicate research ids'],
+	['a backup loop through an any-of in a middle step', 'recipes.mjs', "add('cobblestone', 2, [one('stone', 1)], null);", "add('cobblestone', 2, [anyOf(['stone', 'deepslate'], 1)], null);\n\tadd('stone', 2, [one('cobblestone', 1)], null, { alt: true });", 'any-of step'],
+	['a first-hour goal for a deep ore', 'quests.mjs', "[have('stone', 10)]", "[have('deepslate_diamond_ore', 10)]", 'cannot reach'],
 ];
 // The copies run from a temp folder, so the repo path must be passed in (default: four levels above this file).
 const env = { ...process.env, NO_WRITE: '1', REPO_ROOT: process.env.REPO_ROOT ?? resolve(HERE, '../../../..') };

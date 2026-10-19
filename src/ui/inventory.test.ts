@@ -10,6 +10,7 @@ import { CRAFT_TAB_DEFS, chipPictures, craftCards, readyRecipeIds, worldCraftTab
 import { earnCraftSet } from './craft-view';
 import { FakeEl, installFakeDom } from './fake-dom.test-utils';
 import { lintKidString } from './kid-strings';
+import { boardView } from './quest-model';
 
 // Mod system spec §5: the Craft screen's tabs, locked cards and Inventory.setPacks, driven through a fake DOM.
 // Two packs are compiled in (the test pack and the pending siege). The world these tests draw has the test pack's recipes only, so the siege's
@@ -676,5 +677,61 @@ describe('Inventory: the Research tab (earn plan 3, Task 3)', () => {
 		const h = rig();
 		h.inv.enableTabs({ research: true, quests: true });
 		for (const t of ['blocks', 'craft', 'research', 'quests']) expect(lintKidString(h.button(t).textContent)).toEqual([]);
+	});
+});
+
+describe('Inventory: the Quests tab (earn plan 4, Task 5)', () => {
+	const earn = earnCraftSet('earn');
+	const ALL_EARN = [...RECIPES, ...earn.recipes];
+	const R1 = new Set<'R1'>(['R1']);
+	function rig() {
+		const container = new FakeEl('div');
+		const inv = new Inventory(container as unknown as HTMLElement, atlas, BLOCKS, ALL_EARN, worldCraftTabs(ACTIVE_PACKS, earn.tabs));
+		const root = container.children[0];
+		return {
+			inv, root,
+			shown: () => root.find((e) => e.has('inventory-tab')).filter((b) => b.style.display !== 'none').map((b) => b.dataset.tab),
+			panels: () => root.find((e) => e.has('inventory-panel') && !e.has('hidden')),
+			board: () => root.find((e) => e.id === 'quest-board'),
+		};
+	}
+
+	it('enableTabs({ quests: true }) shows the Quests tab; setTab(quests) shows the board panel and nothing else', () => {
+		// Catches: a Quests tab that opens an empty panel, a board that draws on another tab.
+		const h = rig();
+		h.inv.enableTabs({ research: true, quests: true });
+		expect(h.shown()).toEqual(['blocks', 'craft', 'research', 'quests']);
+		h.inv.setQuests(boardView(new Set(['ob_dig']), R1, null));
+		h.inv.open();
+		h.inv.setTab('quests');
+		expect(h.inv.activeTab).toBe('quests');
+		const panels = h.panels();
+		expect(panels).toHaveLength(1);
+		expect(panels[0].find((e) => e.id === 'quest-board')).toHaveLength(1);
+		expect(panels[0].has('craft-panel')).toBe(true); // a flex column, so the board scrolls inside the card
+		expect(panels[0].find((e) => e.has('qb-step'))).toHaveLength(9);
+		h.inv.setTab('craft');
+		expect(h.panels().some((p) => p.find((e) => e.id === 'quest-board').length > 0)).toBe(false);
+	});
+
+	it('a world with the Quests tab off never shows the board', () => {
+		// Catches: the board in a world that is not an earn world.
+		const h = rig();
+		h.inv.enableTabs({ research: true });
+		expect(h.shown()).toEqual(['blocks', 'craft', 'research']);
+		h.inv.setTab('quests');
+		expect(h.inv.activeTab).toBe('blocks');
+		expect(h.panels().some((p) => p.find((e) => e.id === 'quest-board').length > 0)).toBe(false);
+	});
+
+	it('a Pin tap on the board reaches onPinQuest', () => {
+		const h = rig();
+		h.inv.enableTabs({ quests: true });
+		const pins: string[] = [];
+		h.inv.onPinQuest = (p) => pins.push(p);
+		h.inv.setQuests(boardView(new Set(['ob_dig']), R1, null));
+		h.inv.setTab('quests');
+		h.board()[0].find((e) => e.has('qb-pin'))[0].fire('click');
+		expect(pins).toEqual(['quest:ob_planks']);
 	});
 });

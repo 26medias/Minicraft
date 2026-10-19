@@ -7,6 +7,8 @@ import {
 	CRAFT_TAB_DEFS, NO_DOTS, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, resolveInventoryTab, stepDots, tabRecipes, visibleCraftTabs,
 	type CraftCardView, type CraftDots, type ExtraTabs, type HotbarBadge, type InventoryTab, type Picture,
 } from './craft-model';
+import { QuestBoard } from './quest-board';
+import type { BoardPanelView } from './quest-model';
 import { ResearchTree } from './research-tree';
 
 const TILE_PX = 48;
@@ -17,8 +19,7 @@ const NO_RESEARCH: ReadonlySet<string> = new Set();
 export type InventoryState = { inv: Counts; tools: PlayerTools; mustMine: CountMode; research?: ReadonlySet<string> };
 
 /**
- * Full-screen I screen with two tabs (spec §9), and two more in an earn world: Research (the research tree, earn plan 3) and Quests (plan 4;
- * the panel is empty until then). A world that is not an earn world has the two tabs it always had (`enableTabs`). Blocks: the pickaxe row (click to
+ * Full-screen I screen with two tabs (spec §9), and two more in an earn world: Research (the research tree, earn plan 3) and Quests (the board of quests, earn plan 4). A world that is not an earn world has the two tabs it always had (`enableTabs`). Blocks: the pickaxe row (click to
  * equip) over today's block grid, with count badges, must-mine dimming and
  * crafted-only blocks hidden at 0. Craft: three icon tabs (toys spec §5), each
  * showing its recipes' cards, with a green dot for "something new is craftable".
@@ -34,8 +35,9 @@ export class Inventory {
 	private craftPanel: HTMLDivElement;
 	/** Holds the research tree (earn worlds). */
 	private researchPanel: HTMLDivElement;
-	/** Empty until plan 4. */
+	/** Holds the quest board (earn worlds). */
 	private questsPanel: HTMLDivElement;
+	private board: QuestBoard;
 	private tree: ResearchTree;
 	/** Which of the two extra tabs are on: both off until main.ts calls `enableTabs`. */
 	private enabled: ExtraTabs = { research: false, quests: false };
@@ -73,8 +75,10 @@ export class Inventory {
 	onEquip: ((tier: number) => void) | null = null;
 	/** The Learn button of the research tree: returns true when the learn happened (main.ts sends it down the Craft path with a quantity of 1). */
 	onLearn: ((recipeId: string) => boolean) | null = null;
-	/** The Pin button of the research tree (the tracker is plan 4). */
+	/** The Pin button of the research tree: the card id (main.ts pins it to the tracker). */
 	onPinCard: ((id: string) => void) | null = null;
+	/** The Pin and Unpin buttons of the quest board: `quest:<id>`, or `none`. */
+	onPinQuest: ((pin: string) => void) | null = null;
 	/** Enter over a code-shaped query (cheat codes spec §5). True: a code was granted, and the box is emptied. */
 	onSearchEnter: ((text: string) => boolean) | null = null;
 
@@ -184,6 +188,8 @@ export class Inventory {
 		card.appendChild(this.researchPanel);
 		this.questsPanel = document.createElement('div');
 		this.questsPanel.className = 'inventory-panel craft-panel';
+		this.board = new QuestBoard(this.questsPanel, atlas);
+		this.board.onPin = (pin) => this.onPinQuest?.(pin);
 		card.appendChild(this.questsPanel);
 
 		this.nameEl = document.createElement('div');
@@ -360,6 +366,11 @@ export class Inventory {
 		// Also runs from the constructor while the screen is hidden: keepSearchFocus checks isOpen.
 		if (tab === 'blocks') this.keepSearchFocus();
 		else this.search.blur();
+	}
+
+	/** What the Quests tab draws (main.ts, after every change). It costs nothing while nothing changed. */
+	setQuests(view: BoardPanelView): void {
+		this.board.setView(view);
 	}
 
 	/** An earn world turns the Research and Quests tabs on (main.ts, once). A tab that is turned off while it is on screen falls back to Blocks. */

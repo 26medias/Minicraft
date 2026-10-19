@@ -71,7 +71,9 @@ import { applyCraft, applyModGive, BAG_TOAST } from './game/craft-apply';
 import { learnedToast } from './game/research';
 import { runEarnLoad, questStep } from './game/earn-flow';
 import { scanPlacedBlocks } from './game/earn-gift';
-import { questToastText, type Release } from './game/quests';
+import { QUESTS, questToastText, type Release } from './game/quests';
+import { boardView, trackerPin, trackerTarget, trackerView } from './ui/quest-model';
+import { QuestTracker, type TrackerStorage } from './ui/quest-tracker';
 import { hotbarBadges, keycapLabel, worldCraftTabs } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
 import { resolveHotbar } from './game/hotbar';
@@ -600,8 +602,17 @@ async function main() {
 		const inventory = new Inventory(app, atlas, blocks, recipes, worldCraftTabs(ACTIVE_PACKS, earn.tabs));
 		/** The releases of quests that are on. R2 (the counters) adds 'R2' in its own plan. */
 		const QUEST_RELEASES: ReadonlySet<Release> = new Set<Release>(['R1']);
-		/** Redraws the quest tracker and the board. Plan 4 Task 5 fills it in. */
-		const refreshQuestUi = (): void => { /* the tracker and the board are drawn by Task 5 */ };
+		/** The quest tracker (earn plan 4, Task 5): only an earn world has one. It is hidden for good by its x button (localStorage, may throw). */
+		const trackerStorage = (): TrackerStorage | null => { try { return window.localStorage; } catch { return null; } };
+		const tracker = earnOn ? new QuestTracker(app, atlas, trackerStorage()) : null;
+		/** Redraws the quest tracker and the board from the player. Call after ANY change to the counts, the research, the tools, the done list or the pin. */
+		const refreshQuestUi = (): void => {
+			if (tracker === null) return;
+			const done = new Set(player.quests?.done ?? []);
+			const pin = trackerPin(player.quests?.pinned, QUESTS, done, player.research, QUEST_RELEASES);
+			tracker.setView(trackerView(pin, { inv: player.inventory, research: player.research, tools: player.tools, stats: player.stats }, done));
+			inventory.setQuests(boardView(done, QUEST_RELEASES, pin));
+		};
 		/** Every HUD + I-screen view of hotbar, counts and tools. Call after ANY change to them. */
 		const syncHotbar = (flashSlot?: number) => {
 			const badges = hotbarBadges(player.hotbar, player.inventory, mustMine);
@@ -616,8 +627,8 @@ async function main() {
 					earnDirty = true;
 					if (autosaveReady) { earnDirty = false; autosave.markDirty(); }
 					toasts.show(questToastText(fresh), CHEAT_TOAST_COLOR);
-					refreshQuestUi();
 				}
+				refreshQuestUi(); // the have / need rows change with every count
 			}
 		};
 		syncHotbar();
@@ -792,9 +803,27 @@ async function main() {
 		};
 		inventory.onEquip = equipPickaxe; // the pickaxe row goes through the one equip path (C10)
 		// The Research tab (earn plan 3): only an earn world has it. Learning a card is a craft of its research recipe, so applyCraft, the toast and the sound are reused.
-		inventory.enableTabs({ research: earn.recipes.length > 0 }); // plan 4 adds `quests`
+		inventory.enableTabs({ research: earn.recipes.length > 0, quests: earnOn });
 		inventory.onLearn = (id) => inventory.onCraft?.(id, 1) ?? false;
-		inventory.onPinCard = () => {}; // plan 4 wires the tracker
+		// The pin (earn plan 4, D11): the Quests board and the tree's Pin button write `player.quests.pinned` ('quest:<id>', 'card:<id>', or 'none'
+		// = cleared on purpose). Pinning shows a hidden tracker again. Before `autosave` exists the save waits in `earnDirty`.
+		const setPin = (pinned: string): void => {
+			if (!earnOn) return;
+			player.quests = { ...(player.quests ?? { done: [] }), pinned };
+			if (pinned !== 'none') tracker?.setHidden(false);
+			if (autosaveReady) autosave.markDirty(); else earnDirty = true;
+			refreshQuestUi();
+		};
+		inventory.onPinQuest = setPin;
+		inventory.onPinCard = (id) => setPin(`card:${id}`);
+		// A tap on the tracker opens the I screen on the card it names (a Research card, or the Craft card of the block); a quest with no card only opens the screen.
+		if (tracker !== null) {
+			tracker.onOpen = (view) => {
+				const target = trackerTarget(view);
+				if (target !== null) inventory.pointAt(target);
+				openInventory();
+			};
+		}
 
 		const onKey = (down: boolean) => (e: KeyboardEvent) => {
 			const a = actionForKey(e.code, e.key, keyToAction);

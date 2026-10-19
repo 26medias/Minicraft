@@ -60,9 +60,9 @@ describe('main.ts wiring of a craft with no free slot (spec §4.1)', () => {
 describe('main.ts wiring of the Research tab (earn plan 3, Task 3)', () => {
 	it('enables the tab from the earn craft set, and wires onLearn to the craft path with a quantity of 1', () => {
 		// Catches: the tab on in every world (Review Focus 4), or a Learn button that goes nowhere.
-		expect(main).toMatch(/inventory\.enableTabs\(\{ research: earn\.recipes\.length > 0 \}\);/);
+		expect(main).toMatch(/inventory\.enableTabs\(\{ research: earn\.recipes\.length > 0, quests: earnOn \}\);/);
 		expect(main).toMatch(/inventory\.onLearn = \(id\) => inventory\.onCraft\?\.\(id, 1\) \?\? false;/);
-		expect(main).toMatch(/inventory\.onPinCard = /);
+		expect(main).toMatch(/inventory\.onPinCard = \(id\) => setPin\(`card:\$\{id\}`\);/);
 	});
 });
 
@@ -108,5 +108,49 @@ describe('main.ts wiring of birth, gift and quests (earn plan 4, Task 4)', () =>
 	});
 	it('R1 only: the quests that need the counters wait for their plan', () => {
 		expect(main).toMatch(/const QUEST_RELEASES: ReadonlySet<Release> = new Set<Release>\(\['R1'\]\);/);
+	});
+});
+
+describe('main.ts wiring of the tracker and the board (earn plan 4, Task 5)', () => {
+	const at = (s: string): number => {
+		const i = main.indexOf(s);
+		expect(i, `main.ts holds: ${s}`).toBeGreaterThan(-1);
+		return i;
+	};
+	it('a world that is not an earn world builds no tracker', () => {
+		// Catches (Review Focus 4): a tracker element in every world.
+		expect(main).toMatch(/const tracker = earnOn \? new QuestTracker\(app, atlas, trackerStorage\(\)\) : null;/);
+		expect(main.match(/new QuestTracker\(/g)?.length).toBe(1);
+	});
+	it('the tracker storage read is wrapped in try/catch (a private window throws)', () => {
+		expect(main).toMatch(/const trackerStorage = \(\): TrackerStorage \| null => \{ try \{ return window\.localStorage; \} catch \{ return null; \} \};/);
+	});
+	it('refreshQuestUi draws the tracker from trackerPin (a learned pinned card is hidden) and the board from the same pin', () => {
+		const start = at('const refreshQuestUi = ');
+		const body = main.slice(start, main.indexOf('\n\t\t};', start));
+		expect(body).toMatch(/trackerPin\(player\.quests\?\.pinned, QUESTS, done, player\.research, QUEST_RELEASES\)/);
+		expect(body).toMatch(/tracker\.setView\(trackerView\(pin,/);
+		expect(body).toMatch(/inventory\.setQuests\(boardView\(done, QUEST_RELEASES, pin\)\)/);
+		expect(main).not.toMatch(/resolvePin\(/); // main never calls the raw resolver: it accepts any card
+	});
+	it('syncHotbar redraws the quest UI after every change, in an earn world only, after the quest step', () => {
+		const start = at('const syncHotbar = ');
+		const body = main.slice(start, main.indexOf('\n\t\t};', start));
+		expect(body.indexOf('refreshQuestUi()')).toBeGreaterThan(body.indexOf('questStep('));
+		expect(body.indexOf('refreshQuestUi()')).toBeGreaterThan(body.indexOf('if (earnOn) {'));
+	});
+	it('the pin writes quests.pinned, keeps done, and marks the save only when autosave is ready', () => {
+		// Catches: a pin that drops `done` (a latched quest would reopen), or a pin before autosave exists (a temporal-dead-zone crash).
+		const start = at('const setPin = ');
+		const body = main.slice(start, main.indexOf('\n\t\t};', start));
+		expect(body).toMatch(/player\.quests = \{ \.\.\.\(player\.quests \?\? \{ done: \[\] \}\), pinned \};/);
+		expect(body).toMatch(/if \(autosaveReady\) autosave\.markDirty\(\); else earnDirty = true;/);
+		expect(main).toMatch(/inventory\.onPinQuest = setPin;/);
+	});
+	it('a tap on the tracker points at the card, then opens the I screen (pointAt does not open it)', () => {
+		const start = at('tracker.onOpen = ');
+		const body = main.slice(start, start + 260);
+		expect(body.indexOf('inventory.pointAt(target)')).toBeGreaterThan(-1);
+		expect(body.indexOf('openInventory()')).toBeGreaterThan(body.indexOf('inventory.pointAt(target)'));
 	});
 });

@@ -1123,3 +1123,213 @@
 	font-weight: bold;
 	font-size: 18px;
 }
+
+/* The quest tracker (earn plan 4): one pinned item at the left edge. The mods' HUD (#mod-hud) stacks down from top 48px at the same left edge,
+   so the tracker starts lower (room for the world name and a few mod rows). Under the I screen (15), the map (16) and the menus; above the 3D view. */
+#quest-tracker {
+	position: fixed;
+	top: 200px;
+	left: 12px;
+	z-index: 6;
+	box-sizing: border-box;
+	width: 232px;
+	max-width: 44vw;
+	padding: 8px 30px 8px 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	color: #fff;
+	font: 600 15px system-ui, sans-serif;
+	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+	background: rgba(0, 0, 0, 0.55);
+	border: 2px solid rgba(255, 224, 102, 0.6);
+	border-radius: 8px;
+	cursor: pointer;
+	user-select: none;
+}
+#quest-tracker.qt-done {
+	border-color: #5fd35f;
+}
+.qt-hide {
+	position: absolute;
+	top: 2px;
+	right: 2px;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	font: bold 18px/22px system-ui, sans-serif;
+	color: #fff;
+	background: rgba(255, 255, 255, 0.12);
+	border: 0;
+	border-radius: 4px;
+	cursor: pointer;
+}
+.qt-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.qt-pic,
+.qt-row-pic,
+.qb-pic {
+	flex: none;
+	background-repeat: no-repeat;
+	image-rendering: pixelated;
+}
+.qt-pic {
+	width: 32px;
+	height: 32px;
+}
+.qt-text {
+	min-width: 0;
+}
+.qt-label {
+	font-weight: bold;
+	font-size: 16px;
+}
+.qt-line {
+	font-weight: normal;
+	font-size: 13px;
+	color: #ddd;
+}
+.qt-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 14px;
+}
+.qt-row-pic {
+	width: 22px;
+	height: 22px;
+}
+.qt-row-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: normal;
+}
+.qt-row-count {
+	flex: none;
+	color: #8fe08f;
+}
+.qt-row.short .qt-row-count {
+	color: #ff9a8a;
+}
+/* A short window: the tracker keeps clear of the hotbar. */
+@media (max-height: 480px) {
+	#quest-tracker {
+		top: 150px;
+		width: 200px;
+	}
+}
+
+/* The Quests board (earn plan 4): a panel of the I screen. It scrolls inside the card. */
+.quest-board {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	width: min(88vw, 1300px);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	color: #fff;
+	font: 15px system-ui, sans-serif;
+}
+.qb-count {
+	font: bold 18px system-ui, sans-serif;
+	color: #ffe066;
+}
+.qb-heading {
+	font: bold 18px system-ui, sans-serif;
+	letter-spacing: 0.06em;
+	margin-top: 6px;
+}
+.qb-step,
+.qb-card {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	box-sizing: border-box;
+	padding: 6px 10px;
+	background: #2c2c2c;
+	border: 3px solid rgba(255, 255, 255, 0.18);
+	border-radius: 10px;
+}
+.qb-step {
+	padding: 3px 10px;
+}
+.qb-step.done {
+	opacity: 0.6;
+	border-color: rgba(95, 211, 95, 0.5);
+}
+.qb-step.current {
+	border-color: #ffe066;
+	background: #3a3a2a;
+}
+.qb-pic {
+	width: 40px;
+	height: 40px;
+}
+.qb-step .qb-pic {
+	width: 32px;
+	height: 32px;
+}
+.qb-text {
+	flex: 1;
+	min-width: 0;
+}
+.qb-label {
+	font-weight: bold;
+	font-size: 18px;
+}
+.qb-line {
+	color: #ddd;
+}
+.qb-pin {
+	flex: none;
+	height: 38px;
+	padding: 0 16px;
+	font: bold 16px system-ui, sans-serif;
+	color: #fff;
+	background: #3a3a3a;
+	border: 2px solid rgba(255, 255, 255, 0.3);
+	border-radius: 6px;
+	cursor: pointer;
+}
+/* The pinned item (the one on the tracker) has an outline. */
+.qb-step.pinned,
+.qb-card.pinned {
+	border-color: #5fd35f;
+	box-shadow: 0 0 0 2px rgba(95, 211, 95, 0.45);
+}
+.qb-card.pinned .qb-pin,
+.qb-step.pinned .qb-pin {
+	background: #3fa33f;
+	border-color: #7be07b;
+}
+
+/* A short window (1024x600): the nine first-hour steps are lower, so the list fits without a scroll. */
+@media (max-height: 640px) {
+	.quest-board {
+		gap: 5px;
+	}
+	.qb-step {
+		padding: 2px 8px;
+		border-width: 2px;
+	}
+	.qb-step .qb-pic {
+		width: 26px;
+		height: 26px;
+	}
+	.qb-step .qb-label {
+		font-size: 16px;
+	}
+	.qb-pin {
+		height: 30px;
+	}
+	.qb-heading {
+		margin-top: 2px;
+	}
+}

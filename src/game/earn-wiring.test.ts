@@ -1,0 +1,20 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+
+const main = readFileSync('src/main.ts', 'utf8');
+
+describe('main.ts wiring of the earn rule', () => {
+	it('asks the one predicate with the world generator, and keeps the saved flag a boolean', () => {
+		// Catches: `earnWorld(...)` replaced by a constant, or the generator version dropped (worldgen 1 and 2 would become earn worlds).
+		expect(main).toMatch(/const mustMine: CountMode = earnWorld\(mustMineSaved, world\.genVersion\) \? 'earn' : mustMineSaved;/);
+	});
+	it('mustMineSaved is used in exactly three places, so every other site keeps the mode', () => {
+		// Catches (gate 2): `tryPlace({ ..., mustMine: mustMineSaved })` or `applyCraft(player, recipe, mustMineSaved, ...)`: place and craft would ignore
+		// the earn mode and the type check would stay green (both parameters accept a boolean).
+		expect(main.match(/mustMineSaved/g)?.length).toBe(4); // its declaration, the earnWorld argument, the fallback after the colon, and the AutoSave line
+	});
+	it('AutoSave gets the saved boolean, not the mode', () => {
+		// Catches: writing the string 'earn' into the save (the API schema says boolean; the world would be refused).
+		expect(main).toMatch(/createdAt, mustMine: mustMineSaved \}/);
+	});
+});

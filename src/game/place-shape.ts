@@ -3,7 +3,7 @@ import { facingFromYaw, variantId } from '../mods/variants';
 import type { BuildTool } from './build-tool';
 import type { GameLoop } from './loop';
 import type { Player } from './player';
-import { onPlacedMany, placeAllowance } from './inventory';
+import { onPlacedMany, placeAllowance, type CountMode } from './inventory';
 import type { PlaceResult } from './place';
 
 /**
@@ -12,7 +12,7 @@ import type { PlaceResult } from './place';
  * only when he holds none. 'blocked' when no cell can be filled (this includes a shape that a foreign kingdom refuses whole: the ghost
  * shows nothing there). Mutates `player.inventory` on success only.
  */
-export function tryPlaceShape(args: { loop: GameLoop; player: Player; tool: BuildTool; hit: VoxelHit; mustMine: boolean; lampColor: string; yaw: number }): PlaceResult & { placed: number } {
+export function tryPlaceShape(args: { loop: GameLoop; player: Player; tool: BuildTool; hit: VoxelHit; mustMine: CountMode; lampColor: string; yaw: number }): PlaceResult & { placed: number } {
 	const { loop, player, tool, hit, mustMine, lampColor, yaw } = args;
 	const held = player.hotbar[player.selected];
 	if (!tool.canShape(held)) return { ok: false, reason: 'blocked', placed: 0 };

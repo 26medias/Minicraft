@@ -1,5 +1,6 @@
 import { AIR, BLOCKS, type BlockId } from '../data/blocks.data';
 import { CRAFTED_ONLY, STARTING_COUNT, WORLDGEN_BLOCKS, packCountedNames, packCraftedOnly, type Inventory } from '../data/crafting.data';
+import { earnCounted } from '../data/earn/rule';
 import { RECIPES } from '../data/recipes.data';
 import { ACTIVE_PACKS } from '../mods/registry';
 import type { PackDef } from '../mods/types';
@@ -50,19 +51,31 @@ export function isCraftedOnly(name: string): boolean {
 	return CRAFTED.has(name);
 }
 
+/**
+ * How a world counts blocks (earn-every-block spec §2): `false` = every counted block is free (an unlimited world), `true` = the old
+ * must-mine rule (the 66 counted blocks), `'earn'` = the earn rule (the 380 core blocks). The parameter keeps its name `mustMine`.
+ */
+export type CountMode = boolean | 'earn';
+
+/** Is this name counted in this mode? A pack-counted name counts in every must-mine mode; `'earn'` adds the core catalog (src/data/earn/rule.ts). */
+export function isCountedIn(name: string, mode: CountMode): boolean {
+	if (mode === false) return false;
+	return isCounted(name) || (mode === 'earn' && earnCounted(name));
+}
+
 /** Name form of needsCount, for names that have no block id yet (big_tnt before Phase D) and for recipe checks. */
-export function needsCountName(name: string, mustMine: boolean): boolean {
-	return isCraftedOnly(name) || (mustMine && isCounted(name));
+export function needsCountName(name: string, mustMine: CountMode): boolean {
+	return isCraftedOnly(name) || isCountedIn(name, mustMine);
 }
 
 /** Spec §3: crafted-only anywhere, or a counted block in a must-mine world. */
-export function needsCount(blockId: BlockId, mustMine: boolean): boolean {
+export function needsCount(blockId: BlockId, mustMine: CountMode): boolean {
 	const name = nameOf(blockId);
 	return name !== undefined && needsCountName(name, mustMine);
 }
 
 /** A plain place and a shift-replace are refused exactly when this is false (spec §2). */
-export function canPlace(inv: Inventory, blockId: BlockId, mustMine: boolean, start: number = STARTING_COUNT): boolean {
+export function canPlace(inv: Inventory, blockId: BlockId, mustMine: CountMode, start: number = STARTING_COUNT): boolean {
 	if (!needsCount(blockId, mustMine)) return true;
 	return countOf(inv, nameOf(blockId)!, start) > 0;
 }
@@ -89,14 +102,14 @@ export function onRemoved(inv: Inventory, blockIds: BlockId[], start: number = S
 }
 
 /** −1, floor 0, only when placing needed a count. A free place returns the inventory unchanged (no key written). */
-export function onPlaced(inv: Inventory, blockId: BlockId, mustMine: boolean, start: number = STARTING_COUNT): Inventory {
+export function onPlaced(inv: Inventory, blockId: BlockId, mustMine: CountMode, start: number = STARTING_COUNT): Inventory {
 	if (!needsCount(blockId, mustMine)) return inv;
 	const name = nameOf(blockId)!;
 	return { ...inv, [name]: Math.max(0, countOf(inv, name, start) - 1) };
 }
 
 /** Shift-replace: the placed block as onPlaced, the replaced block +1 always. */
-export function onReplaced(inv: Inventory, placedId: BlockId, oldId: BlockId, mustMine: boolean, start: number = STARTING_COUNT): Inventory {
+export function onReplaced(inv: Inventory, placedId: BlockId, oldId: BlockId, mustMine: CountMode, start: number = STARTING_COUNT): Inventory {
 	return onRemoved(onPlaced(inv, placedId, mustMine, start), [oldId], start).inv;
 }
 /**
@@ -110,13 +123,13 @@ export function autoHotbar(
 	selected: number,
 	inv: Inventory,
 	rose: BlockId[],
-	mustMine: boolean,
+	mustMine: CountMode,
 	start: number = STARTING_COUNT,
 ): BlockId[] | null {
 	if (!mustMine) return null;
 	const bar = [...hotbar];
 	let changed = false;
-	const countedId = (id: BlockId) => id !== AIR && nameOf(id) !== undefined && isCounted(nameOf(id)!);
+	const countedId = (id: BlockId) => id !== AIR && nameOf(id) !== undefined && isCountedIn(nameOf(id)!, mustMine);
 	for (const risen of rose) {
 		const id = baseIdOf(risen); // the bar holds items, never a variant (mod system spec §4)
 		if (!countedId(id) || bar.includes(id)) continue;
@@ -132,12 +145,12 @@ export function autoHotbar(
 }
 
 /** How many blocks of `blockId` a placing shape may spend: all of them for a free block, else the count held. */
-export function placeAllowance(inv: Inventory, blockId: BlockId, mustMine: boolean, start: number = STARTING_COUNT): number {
+export function placeAllowance(inv: Inventory, blockId: BlockId, mustMine: CountMode, start: number = STARTING_COUNT): number {
 	return needsCount(blockId, mustMine) ? countOf(inv, nameOf(blockId)!, start) : Infinity;
 }
 
 /** onPlaced for `n` blocks at once (a placing shape): the count falls by `n`, never below 0. */
-export function onPlacedMany(inv: Inventory, blockId: BlockId, mustMine: boolean, n: number, start: number = STARTING_COUNT): Inventory {
+export function onPlacedMany(inv: Inventory, blockId: BlockId, mustMine: CountMode, n: number, start: number = STARTING_COUNT): Inventory {
 	if (n <= 0 || !needsCount(blockId, mustMine)) return inv;
 	const name = nameOf(blockId)!;
 	return { ...inv, [name]: Math.max(0, countOf(inv, name, start) - n) };

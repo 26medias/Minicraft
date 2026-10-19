@@ -15,7 +15,7 @@ import type { Cell, PackDef } from '../mods/types';
 import { variantInfo } from '../mods/variants';
 import { keyText } from '../ui/controls-model';
 import { craftedBlockSlot } from './craft-apply';
-import { countOf } from './inventory';
+import { countOf, type CountMode } from './inventory';
 import { ownsPackResearch } from './research';
 import { buildKeyToAction } from './input-gate';
 import type { Player } from './player';
@@ -57,7 +57,7 @@ export type MpGrantPlayer = Pick<Player, 'inventory' | 'hotbar' | 'selected'>;
  * Mutates `player`. `changed` says the inventory or the bar changed (the caller refreshes the HUD and marks the save dirty); `hint` is the
  * first-time hint rule of `treasureGrant`. A call a second time, with the same facts, returns `changed: false` and leaves the bar alone.
  */
-export function grantMpTreasure(player: MpGrantPlayer, store: KingdomStore, ownsInFlight: boolean, mustMine: boolean): { changed: boolean; hint: boolean } {
+export function grantMpTreasure(player: MpGrantPlayer, store: KingdomStore, ownsInFlight: boolean, mustMine: CountMode): { changed: boolean; hint: boolean } {
 	const g = treasureGrant(player.inventory, store, ownsInFlight);
 	if (g.count === null) return { changed: false, hint: false };
 	const changed = countOf(player.inventory, TREASURE) !== g.count;
@@ -102,7 +102,7 @@ export type MpTreasureEnv = {
 	store: KingdomStore;
 	/** True when a treasure op of mine is in flight (sent or not): it may still make my kingdom. */
 	inFlight(): boolean;
-	mustMine: boolean;
+	mustMine: CountMode;
 	/** The live inventory key (`inventoryKeyText` over the current bindings). */
 	inventoryKey(): string;
 	toast(text: string): void;

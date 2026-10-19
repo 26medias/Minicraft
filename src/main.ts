@@ -16,7 +16,8 @@ import { raycastVoxel } from './engine/input/raycast';
 import { tryPlace, applyRemoved } from './game/place';
 import { tryPlaceShape } from './game/place-shape';
 import { BuildTool } from './game/build-tool';
-import { placeAllowance } from './game/inventory';
+import { placeAllowance, type CountMode } from './game/inventory';
+import { earnWorld } from './data/earn/flag';
 import { facingFromYaw, variantId } from './mods/variants';
 import { Hud } from './ui/hud';
 import { PerfOverlay } from './ui/perf-overlay';
@@ -521,7 +522,10 @@ async function main() {
 		// Mod system spec §5, §8: learned research (unknown ids kept) and the solo treasure (undefined = never granted).
 		player.research = new Set(extras.research);
 		player.treasure = extras.treasure;
-		const mustMine = extras.mustMine;
+		/** The saved flag of the world: a boolean. AutoSave writes this one (below). */
+		const mustMineSaved = extras.mustMine;
+		/** How this world counts blocks: 'earn' in an earn world (spec §2: one predicate), else the saved flag. */
+		const mustMine: CountMode = earnWorld(mustMineSaved, world.genVersion) ? 'earn' : mustMineSaved;
 		/**
 		 * Kingdoms spec §3.1: one treasure block while the player owns no kingdom in this world, none while they own one
 		 * (or has a treasure op in flight, which may still make one). A grant also puts it on the hotbar, the way a
@@ -922,7 +926,7 @@ async function main() {
 				adapter,
 				world,
 				() => playerSave(player, cam.yaw, cam.pitch),
-				{ id: activeId, name: worldName, createdAt, mustMine },
+				{ id: activeId, name: worldName, createdAt, mustMine: mustMineSaved },
 				() => {
 					saveStatus.textContent = 'Storage on this device is full';
 				},

@@ -3,7 +3,7 @@ import { PICKAXES, type Inventory, type PlayerTools } from '../data/crafting.dat
 import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import { pickaxeIconName } from '../data/atlas-derive';
 import { BUILD_TAB } from '../data/research.data';
-import { countOf, isCraftedOnly, needsCount, needsCountName } from '../game/inventory';
+import { countOf, isCraftedOnly, needsCount, needsCountName, type CountMode } from '../game/inventory';
 import { craftState, haveOf, missingResearch } from '../game/crafting';
 import { researchDef, researchLabel, researchTabOf } from '../game/research';
 import { normalizeCode } from '../game/cheats';
@@ -219,7 +219,7 @@ export type TileView = { visible: boolean; badge: string | null; dimmed: boolean
  * any block shows its count when > 0; in must-mine worlds a counted block at 0 is dimmed
  * but still assignable.
  */
-export function blockTileView(def: BlockDef, inv: Inventory, mustMine: boolean): TileView {
+export function blockTileView(def: BlockDef, inv: Inventory, mustMine: CountMode): TileView {
 	const item = def.variantOf ?? def.name; // a variant is counted under its row's item
 	const n = countOf(inv, item);
 	return {
@@ -232,7 +232,7 @@ export function blockTileView(def: BlockDef, inv: Inventory, mustMine: boolean):
 export type HotbarBadge = { text: string; grey: boolean };
 
 /** A slot shows its count only when its block needs a count to place; greyed at 0. */
-export function hotbarBadges(hotbar: BlockId[], inv: Inventory, mustMine: boolean): Array<HotbarBadge | null> {
+export function hotbarBadges(hotbar: BlockId[], inv: Inventory, mustMine: CountMode): Array<HotbarBadge | null> {
 	return hotbar.map((id) => {
 		if (id === AIR || !BLOCKS[id] || !needsCount(id, mustMine)) return null;
 		const n = countOf(inv, itemNameOf(id));

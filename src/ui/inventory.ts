@@ -2,6 +2,7 @@ import { AIR, GROUP_ORDER, type BlockDef, type BlockId } from '../data/blocks.da
 import type { Inventory as Counts, PlayerTools } from '../data/crafting.data';
 import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import type { LoadedAtlas, TileRect } from '../engine/render/atlas';
+import type { CountMode } from '../game/inventory';
 import {
 	CRAFT_TAB_DEFS, NO_DOTS, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, stepDots, tabRecipes, visibleCraftTabs,
 	type CraftCardView, type CraftDots, type HotbarBadge, type InventoryTab, type Picture,
@@ -12,7 +13,7 @@ const TILE_PX = 48;
 const NO_RESEARCH: ReadonlySet<string> = new Set();
 
 /** What the I screen shows counts and cards from; pushed by main.ts on every change. `research` (mod system spec §5) opens the locked cards. */
-export type InventoryState = { inv: Counts; tools: PlayerTools; mustMine: boolean; research?: ReadonlySet<string> };
+export type InventoryState = { inv: Counts; tools: PlayerTools; mustMine: CountMode; research?: ReadonlySet<string> };
 
 /**
  * Full-screen I screen with two tabs (spec §9). Blocks: the pickaxe row (click to

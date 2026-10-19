@@ -4,7 +4,7 @@ import type { World } from '../engine/world/world';
 import type { VoxelHit } from '../engine/input/raycast';
 import type { GameLoop } from './loop';
 import type { Player } from './player';
-import { autoHotbar, canPlace, onPlaced, onRemoved, onReplaced } from './inventory';
+import { autoHotbar, canPlace, onPlaced, onRemoved, onReplaced, type CountMode } from './inventory';
 import { placeCell } from './actions';
 import { facingFromYaw, isItemOnly, variantId } from '../mods/variants';
 
@@ -21,7 +21,7 @@ export type PlaceResult = { ok: boolean; reason?: 'no-count' | 'blocked' | 'king
  * faces away from the player (a plain place and a shift-replace alike). Without a yaw the base id (north) is written. An
  * `itemOnly` block is refused ('blocked'). The count is spent on the base name (inventory.ts reads every id through its item).
  */
-export function tryPlace(args: { loop: GameLoop; world: World; player: Player; hit: VoxelHit; shift: boolean; mustMine: boolean; lampColor: string; yaw?: number }): PlaceResult {
+export function tryPlace(args: { loop: GameLoop; world: World; player: Player; hit: VoxelHit; shift: boolean; mustMine: CountMode; lampColor: string; yaw?: number }): PlaceResult {
 	const { loop, world, player, hit, shift, mustMine, lampColor, yaw = 0 } = args;
 	const held = player.hotbar[player.selected];
 	if (held === undefined || held === AIR) return { ok: false, reason: 'blocked' };
@@ -49,7 +49,7 @@ export function tryPlace(args: { loop: GameLoop; world: World; player: Player; h
 export function applyRemoved(
 	player: { inventory: Player['inventory']; hotbar: BlockId[]; selected: number },
 	blockIds: BlockId[],
-	mustMine: boolean,
+	mustMine: CountMode,
 	start: number = STARTING_COUNT,
 ): boolean {
 	const { inv, rose } = onRemoved(player.inventory, blockIds, start);

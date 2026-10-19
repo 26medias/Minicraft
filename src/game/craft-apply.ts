@@ -4,7 +4,7 @@ import type { Recipe } from '../data/recipes.data';
 import { canCraft, craft } from './crafting';
 import { researchLabel } from './research';
 import { itemNameOf } from '../mods/variants';
-import { countOf, needsCount } from './inventory';
+import { countOf, needsCount, type CountMode } from './inventory';
 
 /**
  * Where a crafted block goes (spec §9): the slot already holding it, else the first empty slot, else the
@@ -12,7 +12,7 @@ import { countOf, needsCount } from './inventory';
  * must-mine world the bar starts full of greyed blocks, so without the third step every craft would
  * replace the block in his hand (gate-2 playtest; parent's decision).
  */
-export function craftedBlockSlot(hotbar: BlockId[], selected: number, id: BlockId, inv: Inventory, mustMine: boolean): number {
+export function craftedBlockSlot(hotbar: BlockId[], selected: number, id: BlockId, inv: Inventory, mustMine: CountMode): number {
 	const holding = hotbar.indexOf(id);
 	if (holding >= 0) return holding;
 	const empty = hotbar.indexOf(AIR);
@@ -38,7 +38,7 @@ export type CraftOutcome =
 export function applyCraft(
 	player: { inventory: Inventory; tools: PlayerTools; hotbar: BlockId[]; selected: number; research?: Set<string> },
 	recipe: Recipe,
-	mustMine: boolean,
+	mustMine: CountMode,
 	markDirty: () => void,
 ): CraftOutcome {
 	const owned = player.research ?? new Set<string>();

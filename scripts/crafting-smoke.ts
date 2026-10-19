@@ -4,7 +4,7 @@
 //
 // Starts its OWN Vite dev server on --port (default 5173, --strictPort: if the port is busy it
 // stops and says so; it never reuses or kills a server it did not start) with
-// VITE_MINICRAFT_API_URL pointed at a dead local port, drives a headed Chromium at 1280×720:
+// VITE_MINICRAFT_API_URL pointed at a dead local port, drives a headless Chromium (--mute-audio) at 1280×720:
 // new must-mine world → mine → the block joins the hotbar → I → Craft → craft Wood with seeded
 // counts → P switches → HUD icon opens I → craft TNT tiers → Iron → orange area highlight → toys: the three
 // icon tabs (≤ 10 cards each, all on screen), the green dot, a Slime Pad crafted, Shift = sneak, a real bounce.
@@ -18,6 +18,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { BLOCK_BY_NAME } from '../src/data/blocks.data';
 import { RECIPES, type Recipe } from '../src/data/recipes.data';
+import { CORE_RESEARCH_RECIPES } from '../src/data/research.data';
+import { ACTIVE_PACKS, packRecipes } from '../src/mods/registry';
+import { visibleCraftTabs, worldCraftTabs } from '../src/ui/craft-model';
 import { buildNormalAtlas } from './lib/atlas';
 
 function arg(name: string, def: string) {
@@ -164,11 +167,13 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 		const coalSlot = (await mc(page, (m) => m.player.hotbar)).indexOf(COAL);
 		check((await page.locator('#hud-hotbar .hotbar-slot').nth(coalSlot).innerText()).trim() === '1', 'its hotbar slot shows the badge 1');
 
-		// 3. I → Craft: three icon tabs (toys spec §5), each ≤ 10 cards, all on screen at 1280×720, no scrolling.
+		// 3. I → Craft: the icon tabs (toys spec §5), each ≤ 10 cards, all on screen at 1280×720, no scrolling.
 		await page.keyboard.press('KeyI');
 		await page.click('.inventory-tab[data-tab="craft"]');
-		const tabs = await page.locator('.craft-tab').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.craftTab));
-		check(JSON.stringify(tabs) === '["pickaxes","boom","toys"]', `three craft tabs in order (got ${JSON.stringify(tabs)})`);
+		const tabs = await page.locator('.craft-tab').evaluateAll((els) => els.filter((e) => (e as HTMLElement).style.display !== 'none').map((e) => (e as HTMLElement).dataset.craftTab));
+		// The list comes from the model (a world that is not an earn world: the 4 core tabs, then the tabs of the packs that have cards).
+		const wantTabs = visibleCraftTabs([...RECIPES, ...CORE_RESEARCH_RECIPES, ...packRecipes(ACTIVE_PACKS)], worldCraftTabs(ACTIVE_PACKS)).map((t) => t.id);
+		check(JSON.stringify(tabs) === JSON.stringify(wantTabs), `craft tabs in order (want ${JSON.stringify(wantTabs)}, got ${JSON.stringify(tabs)})`);
 		check(await page.locator('.craft-tab.active[data-craft-tab="pickaxes"]').count() === 1, 'the Craft tab opens on Pickaxes');
 		check(await page.locator('.craft-tab.dot').count() === 0, 'no dot: nothing is craftable with one coal ore');
 		for (const tab of ['pickaxes', 'boom', 'toys'] as const) {

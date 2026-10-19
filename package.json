@@ -31,6 +31,7 @@
 		"lint": "eslint .",
 		"perf:bench": "tsx scripts/perf-bench.ts",
 		"smoke:crafting": "tsx scripts/crafting-smoke.ts",
+		"smoke:craft-layout": "tsx scripts/craft-layout-smoke.ts",
 		"smoke:menu": "tsx scripts/menu-smoke.ts",
 		"smoke:cheats": "tsx scripts/cheat-smoke.ts",
 		"smoke:sound": "tsx scripts/sound-smoke.ts",

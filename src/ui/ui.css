@@ -438,7 +438,7 @@
 }
 /* A locked card of an earn world: the output block, dim and grey, so the child can tell WHAT is locked (293 of 322 outputs are opaque squares, a black silhouette would look the same for all). */
 .craft-silhouette {
-	filter: grayscale(1) brightness(0.35);
+	filter: grayscale(1) brightness(0.5);
 }
 .craft-pic.craft-research-icon {
 	position: absolute;

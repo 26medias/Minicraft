@@ -1,4 +1,4 @@
-# Earn Every Block — Plan 3: the research tree view (R1 phase 4)
+# Earn Every Block — Plan 3: the research tree view (R1 phase 4), v2 after gate 2
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,9 @@
 
 **Tech Stack:** TypeScript, DOM + one SVG layer for the lines, vitest (`environment: 'node'`), Playwright headless for the smoke.
 
-**Spec:** `docs/superpowers/specs/2026-10-18-earn-every-block-design.md` §4.3. Plans 1 and 2 are merged first: this plan uses `EARN_RESEARCH_ROWS`, `EARN_BRANCHES`, `EARN_RESEARCH_RECIPES`, `earnTab`, `CountMode`, `craftCards`, `craftState`, `EARN_TAB_DEFS`.
+**Spec:** `docs/superpowers/specs/2026-10-18-earn-every-block-design.md` §4.3. Plans 1 and 2 are merged first: this plan uses `EARN_RESEARCH_ROWS`, `EARN_BRANCHES`, `EARN_RESEARCH_RECIPES`, `earnTab`, `CountMode`, `craftCards`, `craftState`, `EARN_TAB_DEFS`, `IngredientView.pictures` and `chipPictures` (Plan 2, Task 3), `onCraft(recipeId, qty)` (Plan 2, Task 4), and the fake DOM helper `src/ui/fake-dom.test-utils.ts` (`FakeEl`).
+
+**Execution sessions.** Session A: Tasks 1 and 2. Session B: Tasks 3 and 4.
 
 ## Global Constraints
 
@@ -17,7 +19,8 @@ All of Plan 1's and Plan 2's Global Constraints apply. In addition:
 - The Research tab exists only when `mustMine === 'earn'`. A world that is not an earn world draws exactly the I screen it draws today.
 - Branch view by default (kid lens): one branch at a time, 4 to 14 big cards. A parent in another branch is named on the card as "also needs". The map of all branches is a second view, reached by a button.
 - Icon-first: a card shows the picture and a short name; the one-line text (`line`) shows only on the selected card. Cost chips (icon, have / need) show only on the selected card.
-- No new progression system, no timers, nothing lost. Pinning to the tracker is a callback only in this plan (`onPin`); the tracker and the stored pin are Plan 4.
+- No new progression system, no timers, nothing lost. Pinning to the tracker is a callback only in this plan (`ResearchTree.onPin` -> `Inventory.onPinCard`); the tracker and the stored pin are Plan 4.
+- **The hotbar strip must stay on screen.** The Research panel is a flex column (`display:flex; flex-direction:column; flex:1; min-height:0`), the scroll box is `flex:1; min-height:0`, the detail panel has a fixed maximum height. Gate 2 mocked the first version (`max-height: calc(100vh - 290px)` plus a detail panel): the strip ended at y=795 in a 720 px viewport.
 - Cards use block icons from the atlas (`paintBlock` style of `inventory.ts`). No image files: R3 adds art.
 - Every kid string passes `lintKidString` (`src/ui/kid-strings.ts`).
 - Smoke: headless, `--mute-audio`, a free port that is not 5173, network blocked (the pattern of Plan 2 Task 7).
@@ -28,7 +31,9 @@ All of Plan 1's and Plan 2's Global Constraints apply. In addition:
 2. **A branch with too many cards** (more than 14) or none. [Task 1]
 3. **A learnable card that cannot be learned** (a parent missing but the card glows), and the reverse. [Task 1]
 4. **The Research tab in a world that is not an earn world.** [Task 3]
-5. **A cross-branch parent that is invisible.** Metal Netherite needs cards of three other branches: the child must see which. [Task 1, Task 2]
+5. **A cross-branch parent that is invisible.** Metal Netherite needs cards of three other branches: the child must see which, and be able to tap it. [Task 1, Task 2]
+6. **The hotbar strip pushed off screen** by the Research panel, at 1024×600. [Task 2, Task 4]
+7. **A wide branch that cannot be scrolled with a mouse wheel.** The Stone branch is 1618×508 px at the branch card size. [Task 2]
 
 ## File Structure
 
@@ -242,10 +247,15 @@ export class ResearchTree {
 	onPin: ((id: string) => void) | null;                // callback only in this plan
 	readonly branch: string | null;                      // the branch shown, null = map
 	readonly selected: string | null;
+	/** Show the branch of this card and select it (used by the "also needs" tags, the tracker and a locked Craft card). Unknown id: nothing. */
+	select(id: string): void;
 }
 ```
 DOM (class names are the contract of the smoke script):
-- `.rt-root` holds: `.rt-branches` (12 icon buttons `.rt-branch[data-branch=...]`, a `.rt-map-button`), `.rt-scroll` (overflow auto) containing `.rt-canvas` (position relative, sized to the layout) with an `<svg class="rt-lines">` and the cards `.rt-card[data-card=<id>]` absolutely positioned; `.rt-detail` below (the selected card: name, `line`, cost chips `.rt-chip`, the "also needs" row `.rt-also`, `.rt-learn` button, `.rt-pin` button).
+- `.rt-root` is `display:flex; flex-direction:column; min-height:0; flex:1`. It holds: `.rt-branches` (12 icon buttons `.rt-branch[data-branch=...]`, a `.rt-map-button`), `.rt-scroll` (overflow auto) containing `.rt-canvas` (position relative, sized to the layout) with an `<svg class="rt-lines">` and the cards `.rt-card[data-card=<id>]` absolutely positioned; `.rt-detail` below (the selected card: name, `line`, cost chips `.rt-chip`, the "also needs" row `.rt-also`, `.rt-learn` button, `.rt-pin` button).
+- The "also needs" tag on a card and in the detail is a BUTTON: a tap calls `select(parentId)` (it shows the parent's branch and selects the parent). Gate 2: 19 of the 54 cards have a parent in another branch.
+- The scroll box converts the mouse wheel to a horizontal scroll when the canvas is wider than the box and not taller (`wheel` handler: `scrollLeft += deltaY`), and scrolls by dragging (pointer down, move, up; a drag of more than 5 px does not select a card). Both are small and use native `scrollLeft`/`scrollTop`.
+- Cost chips draw `IngredientView.pictures` (up to 3 accepted blocks, never a never-generated block first: Plan 2, Task 3), as the Craft cards do.
 - A card draws the picture (atlas block icon, 40 px), the label, and a state class: `learned`, `ready` (glow), `short`, `locked` (dimmed). A card in the map view is smaller (`MAP_DIMS`) and shows the picture only.
 - A branch button shows the branch icon and a dot when the branch has a `ready` card.
 - Click a card: select it (the detail updates; the card gets an outline). Click `.rt-learn` (enabled only when `ready`): `onLearn(recipeId)`; on `true` the card is re-rendered as learned.
@@ -259,22 +269,25 @@ DOM (class names are the contract of the smoke script):
 ## Task 3: The Research tab in the I screen
 
 **Files:**
-- Modify: `src/ui/inventory.ts`, `src/ui/craft-model.ts` (`InventoryTab`), `src/ui/ui.css`, `src/main.ts`
-- Test: `src/ui/inventory.layout.test.ts` (extend, source scans), `src/game/earn-wiring.test.ts` (extend)
+- Modify: `src/ui/inventory.ts`, `src/ui/craft-model.ts` (`InventoryTab`, `resolveInventoryTab`), `src/ui/ui.css`, `src/main.ts`
+- Test: `src/ui/inventory.test.ts` (fake DOM), `src/ui/craft-model.earn.test.ts` (extend), `src/game/earn-wiring.test.ts` (extend)
 
 **Interfaces:**
-- `InventoryTab = 'blocks' | 'craft' | 'research'`.
-- `Inventory.enableResearchTab(on: boolean): void` — shows or hides the third tab button; off by default.
-- `Inventory.onLearn: ((recipeId: string) => boolean) | null` — set by `main.ts` to the same function as `onCraft` with `qty` 1.
+- `InventoryTab = 'blocks' | 'craft' | 'research' | 'quests'` (Plan 4 uses `'quests'`; this plan defines the type and the tab machinery for both).
+- `Inventory.enableTabs(tabs: { research?: boolean; quests?: boolean }): void` — shows or hides the extra tab buttons; both off by default. (This replaces a single-purpose `enableResearchTab`: gate 2 found that Plan 4 needed a second tab.)
+- `resolveInventoryTab(tab: InventoryTab, enabled: { research: boolean; quests: boolean }): InventoryTab` (pure, in `craft-model.ts`) — a disabled extra tab resolves to `'blocks'`.
+- `Inventory.onLearn: ((recipeId: string) => boolean) | null` — set by `main.ts` to `onCraft` with `qty` 1.
+- `Inventory.onPinCard: ((id: string) => void) | null` — wired from `ResearchTree.onPin`.
+- `Inventory.pointAt(target: { tab: 'craft' | 'research'; id: string }): void` — opens the I screen's tab and shows the card: for `'research'` it calls `tree.select(id)`; for `'craft'` it sets `highlight = id`, switches to the tab of the recipe `id` (`this.recipes.find`), and scrolls it into view (the existing locked-card jump logic). Plan 4's tracker and Plan 2's locked-card tap use it.
 - `Inventory.setState` pushes `{ inv, tools, research }` to the tree.
 
-- [ ] **Step 1: Tests (source scans and the model).** In `inventory.layout.test.ts`: the tab list in `inventory.ts` is built from `['blocks', 'Blocks'], ['craft', 'Craft']` plus the research tab only after `enableResearchTab(true)`: assert `ts` contains `enableResearchTab` and that the default `tabButtons` loop has no `'research'` entry (Review Focus 4). In `earn-wiring.test.ts`: `main` matches `inventory.enableResearchTab(earnOn)` and `inventory.onLearn = `. Add a pure test for the behaviour that matters: `resolveInventoryTab(tab, researchEnabled)` (new, in `craft-model.ts`) returns `'blocks'` for `'research'` when the tab is off, else the tab. Test the three cases.
-- [ ] **Step 2-3:** build the tab button like the others but with `hidden` when off; a `researchPanel` `div.inventory-panel` holding `tree.root`; `setTab('research')` toggles the panels (`blocksPanel`, `craftPanel`, `researchPanel`) and calls `tree.show(...)` the first time. `Esc` and `I` close as today. Focus: the search box takes focus only on the Blocks tab (unchanged). `main.ts`: after `inventory` is built: `inventory.enableResearchTab(earnOn); inventory.onLearn = (id) => inventory.onCraft?.(id, 1) ?? false;`.
-- [ ] **Step 4: Run, old suites, type check.** **Step 5: Mutation:** show the tab by default: RED (source scan). **Step 6: Commit.**
+- [ ] **Step 1: Tests (fake DOM and the model).** `inventory.test.ts` (fake DOM; stub `ResearchTree` with a small fake by injecting the class through the constructor option `researchTreeFactory?: (container, atlas) => { root: FakeEl; ... }`, or build the real one if it works with `FakeEl`): (a) by default the tab strip has two buttons (`blocks`, `craft`) and no `research` or `quests` (Review Focus 4); (b) after `enableTabs({ research: true })` there are three; after `{ research: true, quests: true }` four; (c) `setTab('research')` while disabled leaves `blocks` active; (d) `pointAt({ tab: 'research', id: 'stone_polish' })` opens the research tab and the tree reports `selected === 'stone_polish'`; (e) `pointAt({ tab: 'craft', id: <an earn recipe id> })` switches to that recipe's tab and highlights it; (f) a card pin tap calls `onPinCard(id)`. `craft-model.earn.test.ts`: `resolveInventoryTab` for each of the four tabs, enabled and disabled. `earn-wiring.test.ts`: `main` matches `inventory.enableTabs(` and `inventory.onLearn = `.
+- [ ] **Step 2-3:** build the extra tab buttons like the others but hidden when off; a `researchPanel` `div.inventory-panel` holding `tree.root` (and, for Plan 4, a `questsPanel` that stays empty here); `setTab` toggles the panels and calls `tree.show(...)` the first time the research tab opens. `Esc` and `I` close as today. Focus: the search box takes focus only on the Blocks tab (unchanged). `main.ts`: after `inventory` is built: `inventory.enableTabs({ research: earn.recipes.length > 0 });` (Plan 4 adds `quests`), `inventory.onLearn = (id) => inventory.onCraft?.(id, 1) ?? false;`, `inventory.onPinCard = () => {};` (Plan 4 wires it).
+- [ ] **Step 4: Run, old suites, type check.** **Step 5: Mutation:** show the research tab by default: RED. Make `resolveInventoryTab` ignore the enabled set: RED. **Step 6: Commit.**
 
 ## Task 4: Smoke, screenshots, gate
 
-- [ ] **Step 1:** Extend `scripts/craft-layout-smoke.ts` (Plan 2, Task 7): at both sizes open the Research tab; for each of the 12 branches click `.rt-branch[data-branch=...]`: every `.rt-card` box is inside the `.rt-canvas` box; no two card boxes overlap (compute from `getBoundingClientRect`); `.rt-scroll` is scrollable when the canvas is larger; the detail panel is visible and inside the I card; click the first card and check the detail shows its name; click the map button and check 58 cards. Seed the bag so one card is `ready` (use the dev hook `window.__mc` as `crafting-smoke.ts` does; give the player the cost of `stone_polish` and learn `stone_cut` first) and check `.rt-card.ready` exists and `.rt-learn` is enabled; click it and check the card becomes `.learned` and `player.research` holds it.
+- [ ] **Step 1:** Extend `scripts/craft-layout-smoke.ts` (Plan 2, Task 7): at both sizes open the Research tab; **the hotbar strip bottom is inside the viewport and does not overlap the detail panel (Review Focus 6: gate 2 mocked a strip at y=795 in a 720 px viewport)**; the wheel scrolls a wide branch sideways; for each of the 12 branches click `.rt-branch[data-branch=...]`: every `.rt-card` box is inside the `.rt-canvas` box; no two card boxes overlap (compute from `getBoundingClientRect`); `.rt-scroll` is scrollable when the canvas is larger; the detail panel is visible and inside the I card; click the first card and check the detail shows its name; click the map button and check 58 cards. Seed the bag so one card is `ready` (use the dev hook `window.__mc` as `crafting-smoke.ts` does; give the player the cost of `stone_polish` and learn `stone_cut` first) and check `.rt-card.ready` exists and `.rt-learn` is enabled; click it and check the card becomes `.learned` and `player.research` holds it.
 - [ ] **Step 2: Run the smoke twice and LOOK at the screenshots** (a branch view, the map, a selected card with chips). Fix what looks wrong: a 7-year-old must read the picture first.
 - [ ] **Step 3: Gate:** the three vitest configs with `compare.mjs` against the Plan 1 baselines (0 regressions, 0 new red), `npm run typecheck`, `npm run build:modhost` (size unchanged from Plan 2), `npm run test:bot`, both smoke scripts. Report to Julien in STE. The next plan is phase 5 (the first hour).
 

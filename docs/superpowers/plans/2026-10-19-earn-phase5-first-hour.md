@@ -1,4 +1,4 @@
-# Earn Every Block — Plan 4: the first hour (R1 phase 5)
+# Earn Every Block — Plan 4: the first hour (R1 phase 5), v2 after gate 2
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,9 @@
 
 **Tech Stack:** TypeScript, DOM, vitest (`environment: 'node'`), Playwright headless (smoke).
 
-**Spec:** `docs/superpowers/specs/2026-10-18-earn-every-block-design.md` §3 (quest model, board), §4.1 (hotbar, new-world detection), §4.4 (tracker), §5 (gift, persistence), decisions D3, D9, D11. Plans 1 to 3 are merged first.
+**Spec:** `docs/superpowers/specs/2026-10-18-earn-every-block-design.md` §3 (quest model, board), §4.1 (hotbar, new-world detection), §4.4 (tracker), §5 (gift, persistence), decisions D3, D9, D11. Plans 1 to 3 are merged first. It uses `Inventory.enableTabs`, `Inventory.pointAt`, `Inventory.onPinCard`, `InventoryTab = 'quests'` and `ResearchTree.select` (Plan 3), `treeCard` (Plan 3), `craftCards` and `IngredientView.pictures` (Plan 2).
+
+**Execution sessions.** Session A: Tasks 1 and 2 (birth and gift). Session B: Tasks 3 and 4 (quest engine and wiring). Session C: Tasks 5 and 6 (DOM and smoke).
 
 ## Global Constraints
 
@@ -21,6 +23,7 @@ All Global Constraints of Plans 1 and 2 apply. In addition:
 - The first-hour labels name their numbers ("Make 8 Planks"). The tracker shows have and need.
 - Kid strings pass `lintKidString`.
 - Quest data is read from `src/data/earn/quests.earn.data.ts` only through `src/game/quests.ts`.
+- **Load order in `main.ts` (gate 2, two bugs found by reading the code):** `runEarnLoad` runs BEFORE `applyTreasureGrant(false)` (`joinTreasure`, near the first `hud.setHotbar(`) so a birth never erases a treasure count, and `applyBirth` MERGES the kit into the inventory (`{ ...player.inventory, ...kit }` for names without a key) instead of replacing it. `autosave` is declared with `let` LATER than the first `syncHotbar()` call (a temporal-dead-zone crash): the quest step in `syncHotbar` sets a flag `earnDirty = true` and never calls `autosave.markDirty()` before `autosave` exists; the flag is flushed where `autosave` is created.
 - Save data stays inside `earn` and `quests` (Plan 1 rule). `quests = { done: string[], pinned?: string | null }`. `pinned` is `'quest:<id>'`, `'card:<id>'`, `'none'` (he cleared it on purpose: no auto pin) or absent/null (auto).
 
 ## Review Focus
@@ -138,7 +141,7 @@ describe('applyBirth', () => {
 });
 ```
 
-- [ ] **Step 2: Run, see red. Step 3: write `earn-birth.ts`:**
+- [ ] **Step 2: Run, see red.** Add to the tests: `applyBirth` keeps an existing key (`treasure_block: 1` stays 1, and an existing `oak_log: 3` stays 3), and `applyBirth` on a player with an empty inventory gives the kit. **Step 3: write `earn-birth.ts`:**
 
 ```ts
 import { AIR, BLOCK_BY_NAME, HOTBAR_SIZE, type BlockId } from '../data/blocks.data';
@@ -166,7 +169,8 @@ export function isNewEarnWorld(a: { mp: boolean; hasSave: boolean; extras?: { ho
 
 export function applyBirth(player: Pick<Player, 'inventory' | 'research' | 'hotbar' | 'selected' | 'earn'>): void {
 	const b = birthState();
-	player.inventory = b.inventory;
+	// Merge: a name that already has a key (the treasure block of a multiplayer join) keeps its count.
+	player.inventory = { ...b.inventory, ...player.inventory };
 	player.research = new Set(b.research);
 	player.hotbar = b.hotbar;
 	player.selected = b.selected;
@@ -502,8 +506,8 @@ export function questStep(player: Player, releases: ReadonlySet<Release>): strin
 `earnLoadAction`: `!earnOn` → `'none'`; `isNewEarnWorld({mp, hasSave, extras: mpExtrasShape})` → `'birth'`; else `player.earn === undefined` → `'gift'`; else `'none'`. (Take `earn` from the player, so pass `player` too: `runEarnLoad` reads `player.earn`.) `questStep`: `quests = player.quests ?? { done: [] }`; `fresh = settle(...)`; if empty return `[]`; `player.quests = { ...quests, done: mergeDone(quests.done, fresh) }`; return `fresh`.
 
 - [ ] **Step 1: Tests (`earn-flow.test.ts`).** Cases: (a) earn world, solo, no save → `'birth'` and the player has the kit; (b) earn world, solo, save, no `earn` → `'gift'`, scan result used, mark set; (c) earn world with `earn` set → `'none'`, nothing changes; (d) NOT an earn world (`earnOn: false`) with every other input → `'none'` and the player is untouched (Review Focus 4); (e) a multiplayer second member (`mp: true`, extras shape `{}`) → `'birth'`; (f) `questStep` returns the new ids, merges them, and a second call returns `[]`; (g) `questStep` with `releases` R1 never completes a `made` quest. For worldgen 1 or 2: `earnOn` is computed by `earnWorld(...)` (Plan 1), so add one test that `earnLoadAction({ earnOn: earnWorldFor(true, true, 2), ... })` is `'none'`.
-Source scans in `earn-wiring.test.ts`: `main` matches `runEarnLoad(player,`, `questStep(player, `, and that the call to `runEarnLoad` sits after `player.earn = extras.earn;` (index comparison) and before `hud.setHotbar(` (the first paint of the bar).
-- [ ] **Step 2-3:** write `earn-flow.ts`; in `main.ts`, after the earn fields are assigned (Plan 1 Task 9 lines) and BEFORE the first `hud.setHotbar(`: `const earnLoad = runEarnLoad(player, { earnOn: mustMine === 'earn', mp: !!mp, hasSave: !!save, mpExtrasShape: mp ? (mpExtras as PlayerSave) : undefined, scan: save ? () => scanPlacedBlocks(save.chunks) : null });` and `if (earnLoad !== 'none') autosave.markDirty()` once `autosave` exists (set a flag and mark it where `autosave` is created). Solo gift scan: `save.chunks` is the loaded save's chunk list (check `WorldSave` in `adapter.ts` for the exact shape and use its `blocks` field). In `syncHotbar` (it runs on every inventory, research or tool change), after the existing body: `if (earnOn) { const fresh = questStep(player, QUEST_RELEASES); if (fresh.length) { autosave.markDirty(); questToast(fresh); refreshQuestUi(); } }` with `QUEST_RELEASES = new Set(['R1'])` (R2 adds 'R2' in its plan). `questToast`: one toast "Quest done: <label>!" for one id, "<n> quests done!" for more; use `toasts.show(text, CHEAT_TOAST_COLOR)` (not the `'cheat'` kind) and `lintKidString`.
+Source scans in `earn-wiring.test.ts`: `main` matches `runEarnLoad(player,`, `questStep(player, `, and that the call to `runEarnLoad` sits after `player.earn = extras.earn;` and BEFORE `applyTreasureGrant(false)` and before `hud.setHotbar(` (index comparisons), and that `syncHotbar` contains no `autosave.markDirty()` in its quest block but sets `earnDirty = true`.
+- [ ] **Step 2-3:** write `earn-flow.ts`; in `main.ts`, after the earn fields are assigned (Plan 1 Task 9 lines) and BEFORE `const joinTreasure = applyTreasureGrant(false)` and the first `hud.setHotbar(`: `const earnLoad = runEarnLoad(player, { earnOn: mustMine === 'earn', mp: !!mp, hasSave: !!save, mpExtrasShape: mp ? (mpExtras as PlayerSave) : undefined, scan: save ? () => scanPlacedBlocks(save.chunks) : null });` and `if (earnLoad !== 'none') earnDirty = true;` and, where `autosave` is created (`let autosave` declaration region), `if (earnDirty) { earnDirty = false; autosave.markDirty(); }`. Solo gift scan: `save.chunks` is the loaded save's chunk list (check `WorldSave` in `adapter.ts` for the exact shape and use its `blocks` field). In `syncHotbar` (it runs on every inventory, research or tool change), after the existing body: `if (earnOn) { const fresh = questStep(player, QUEST_RELEASES); if (fresh.length) { earnDirty = true; if (autosaveReady) { earnDirty = false; autosave.markDirty(); } questToast(fresh); refreshQuestUi(); } }` (`autosaveReady` is a boolean set to true right after `autosave` is assigned; it avoids reading the `let` in its temporal dead zone: gate 2 found that `syncHotbar()` first runs at `main.ts:591` while `let autosave` is declared at `main.ts:911`). with `QUEST_RELEASES = new Set(['R1'])` (R2 adds 'R2' in its plan). `questToast`: one toast "Quest done: <label>!" for one id, "<n> quests done!" for more; use `toasts.show(text, CHEAT_TOAST_COLOR)` (not the `'cheat'` kind) and `lintKidString`.
   Multiplayer: `extrasNow` already carries the four fields (Plan 1).
 - [ ] **Step 4: Run all `src/game src/ui src/data` suites + type check.** **Step 5: Mutation:** (1) move `runEarnLoad` after `hud.setHotbar(`: RED (scan); (2) call `runEarnLoad` with `earnOn: true` always: RED (test d is on the function, so the scan `mustMine === 'earn'` must also be pinned: add that scan and make this mutation red). **Step 6: Commit.**
 
@@ -511,7 +515,7 @@ Source scans in `earn-wiring.test.ts`: `main` matches `runEarnLoad(player,`, `qu
 
 **Files:**
 - Create: `src/ui/quest-model.ts`, `src/ui/quest-tracker.ts`, `src/ui/quest-board.ts`, `src/ui/quest-model.test.ts`
-- Modify: `src/ui/inventory.ts` (a Quests tab), `src/ui/craft-model.ts` (`InventoryTab` gains `'quests'`), `src/ui/ui.css`, `src/main.ts`
+- Modify: `src/ui/inventory.ts` (the Quests panel host: Plan 3 built the tab machinery `enableTabs`, `pointAt`, `onPinCard`), `src/ui/ui.css`, `src/main.ts`
 
 **Interfaces (`quest-model.ts`, pure):**
 ```ts
@@ -521,7 +525,8 @@ export type TrackerView = { kind: 'quest' | 'card'; id: string; label: string; l
 export function trackerView(pin: { kind: 'quest' | 'card'; id: string } | null, state: QuestState, done: ReadonlySet<string>): TrackerView | null;
 ```
 - [ ] **Step 1: Tests** for `trackerView`: a `have` quest (Make 8 Planks with 5 planks: row 5 / 8, short); a `learn` quest shows the card cost rows (use `stone_stone_polish_learn`: 3 stone kinds + table, from `treeCard` costs); a pinned card; a done quest has `done: true` and no rows; `null` pin gives `null`; the label of a first-hour quest keeps its number ("Make 8 Planks").
-- [ ] **Step 2-3: Write the DOM.** Tracker: `#quest-tracker`, left edge below `#mod-hud` (read `mod-hud.ts:30` for its position and stay below it), icon + label + rows (`.qt-row`: picture, `have / need`) + a small hide button `×` (persisted in `localStorage['minicraft:tracker-hidden']`, wrapped in try/catch); tapping the body calls `onOpen(view)` (main opens I on the Craft tab for a `have` quest of a craftable block, on the Research tab with the card selected for a `learn` quest or a card pin). Board (`#quest-board` panel in the Quests tab): the first-hour checklist while unfinished (current step highlighted), then up to 3 chain cards (picture, label, `line`, a Pin button), then the long goals; a done count. Pin button: `onPin('quest:<id>')`. A pinned item shows an outline. `main.ts`: `onPin` writes `player.quests = { ...quests, pinned }` and marks dirty; clear = `'none'`.
+- [ ] **Step 2: Fake-DOM tests for the two DOM classes** (`src/ui/quest-tracker.test.ts`, `src/ui/quest-board.test.ts`, with `FakeEl`; the classes take the container and callbacks and build elements with `document.createElement`, so the tests install `FakeEl` as `globalThis.document` the way `inventory.test.ts` does): the tracker draws the label and one `qt-row` per `rows` entry, shows nothing for a `null` view, the `×` hides it and the hidden state is read from the injected storage (an object with `getItem`/`setItem`, wrapped in try/catch; a throwing storage leaves the tracker visible); a tap calls `onOpen(view)`; the board draws the nine first-hour steps with the current one marked until all are done, up to three chain cards, the goals only when given, and a Pin tap calls `onPin('quest:<id>')`; `inventory.enableTabs({ quests: true })` shows the Quests tab and `setTab('quests')` shows the board panel.
+- [ ] **Step 3: Write the DOM.** Tracker: `#quest-tracker`, left edge below `#mod-hud` (read `mod-hud.ts:30` for its position and stay below it), icon + label + rows (`.qt-row`: picture, `have / need`) + a small hide button `×` (persisted in `localStorage['minicraft:tracker-hidden']`, wrapped in try/catch); tapping the body calls `onOpen(view)`; `main.ts` maps it to `inventory.pointAt({ tab: 'research', id: <card id> })` for a `learn` quest (its `card`) or a card pin, and `inventory.pointAt({ tab: 'craft', id: <recipe id of the quest's goal block> })` for a `have` quest of a craftable block (`e_<name>`; the first-hour quests with no craft recipe, such as stone, only open the I screen), then `openInventory()`. Board (`#quest-board` panel in the Quests tab): the first-hour checklist while unfinished (current step highlighted), then up to 3 chain cards (picture, label, `line`, a Pin button), then the long goals; a done count. Pin button: `onPin('quest:<id>')`. A pinned item shows an outline. `main.ts`: `inventory.enableTabs({ research: ..., quests: earnOn })`; `board.onPin` and `inventory.onPinCard` (Plan 3: the tree's Pin button) both write `player.quests = { ...(player.quests ?? { done: [] }), pinned }` (`'quest:<id>'` or `'card:<id>'`; the tracker's clear button writes `'none'`) and mark dirty; refresh the tracker after every state change and every pin.
 - [ ] **Step 4: Run tests and type check; start the dev server and look.** **Step 5: Mutation on `trackerView`.** **Step 6: Commit.**
 
 ## Task 6: Smoke and gate

@@ -185,3 +185,40 @@ describe('main.ts wiring of the R2 counters (earn plan 6, Task 2)', () => {
 		expect(main).not.toMatch(/bump(Mined|Placed|Crafted)\(/);
 	});
 });
+
+describe('main.ts wiring of the sticker step (earn plan 6, Task 3)', () => {
+	const at = (s: string): number => {
+		const i = main.indexOf(s);
+		expect(i, `main.ts holds: ${s}`).toBeGreaterThan(-1);
+		return i;
+	};
+	const syncBody = (): string => {
+		const start = at('const syncHotbar = ');
+		return main.slice(start, main.indexOf('\n\t\t};', start));
+	};
+	it('only an R2 world has a sticker step', () => {
+		// Catches (Review Focus 7): a step in every world (stickers saved in a world that is not an R2 world).
+		expect(main).toMatch(/const stickerStep = earnR2On \? createStickerStep\(\) : null;/);
+		expect(main.match(/createStickerStep\(/g)?.length).toBe(1);
+		expect(at('const earnR2On = ')).toBeLessThan(at('const stickerStep = '));
+		expect(at('const stickerStep = ')).toBeLessThan(at('const syncHotbar = '));
+	});
+	it('syncHotbar runs the step inside the earn block, after the quest step', () => {
+		const body = syncBody();
+		expect(body).toMatch(/stickerStep === null \? \[\] : stickerStep\(player\)/);
+		expect(body.indexOf('stickerStep(player)')).toBeGreaterThan(body.indexOf('questStep('));
+		expect(body.indexOf('stickerStep(player)')).toBeGreaterThan(body.indexOf('if (earnOn) {'));
+		expect(body.indexOf('refreshQuestUi()')).toBeGreaterThan(body.indexOf('stickerStep(player)'));
+	});
+	it('a new sticker marks the save, but only once autosave is ready (the temporal dead zone)', () => {
+		// Catches: a sticker that is never saved, or a markDirty before `let autosave` exists (the first syncHotbar runs before it).
+		const body = syncBody();
+		expect(body).toMatch(/if \(fresh\.length > 0 \|\| freshStickers\.length > 0\) \{\s*earnDirty = true;\s*if \(autosaveReady\) \{ earnDirty = false; autosave\.markDirty\(\); \}/);
+		expect(body.match(/autosave\.markDirty\(\)/g)?.length).toBe(1);
+	});
+	it('main.ts never writes player.stickers except the load from the save', () => {
+		// Catches: a sticker written outside the step (it would not be a union, and a stale list could shrink it).
+		expect(main.match(/player\.stickers\s*=(?!=)/g)?.length).toBe(1);
+		expect(main).toMatch(/player\.stickers = extras\.stickers;/);
+	});
+});

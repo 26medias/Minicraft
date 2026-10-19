@@ -72,6 +72,7 @@ import { learnedToast } from './game/research';
 import { QUEST_RELEASES, ensureStats, runEarnLoad, questStep } from './game/earn-flow';
 import { scanPlacedBlocks } from './game/earn-gift';
 import { QUESTS, questToastText } from './game/quests';
+import { createStickerStep } from './game/progress';
 import { boardView, trackerPin, trackerTarget, trackerView } from './ui/quest-model';
 import { QuestTracker, type TrackerStorage } from './ui/quest-tracker';
 import { hotbarBadges, keycapLabel, worldCraftTabs } from './ui/craft-model';
@@ -606,6 +607,8 @@ async function main() {
 		const inventory = new Inventory(app, atlas, blocks, recipes, worldCraftTabs(ACTIVE_PACKS, earn.tabs));
 		/** The releases of quests that are on: R1, and R2 (the quests that need the counters) in an R2 world. */
 		const questReleases = QUEST_RELEASES(earnR2On);
+		/** The sticker step (earn plan 6): only an R2 world has one. It remembers the objects it saw, so it runs the rules only after a change. */
+		const stickerStep = earnR2On ? createStickerStep() : null;
 		/** The quest tracker (earn plan 4, Task 5): only an earn world has one. It is hidden for good by its x button (localStorage, may throw). */
 		const trackerStorage = (): TrackerStorage | null => { try { return window.localStorage; } catch { return null; } };
 		const tracker = earnOn ? new QuestTracker(app, atlas, trackerStorage()) : null;
@@ -627,11 +630,14 @@ async function main() {
 			// Earn quests (earn plan 4): settle after every change of counts, research or tools. This runs before `let autosave` exists at the first call.
 			if (earnOn) {
 				const fresh = questStep(player, questReleases);
-				if (fresh.length > 0) {
+				// R2 stickers (earn plan 6): evaluated only when the inventory, research, tools, stats or stickers object changed since the last run.
+				// The new ids are merged into `player.stickers` by the step; this block marks the save. The toast of a sticker comes with the toast queue (Task 4).
+				const freshStickers = stickerStep === null ? [] : stickerStep(player);
+				if (fresh.length > 0 || freshStickers.length > 0) {
 					earnDirty = true;
 					if (autosaveReady) { earnDirty = false; autosave.markDirty(); }
-					toasts.show(questToastText(fresh), CHEAT_TOAST_COLOR);
 				}
+				if (fresh.length > 0) toasts.show(questToastText(fresh), CHEAT_TOAST_COLOR);
 				refreshQuestUi(); // the have / need rows change with every count
 			}
 		};

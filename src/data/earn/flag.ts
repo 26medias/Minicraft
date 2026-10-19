@@ -1,8 +1,8 @@
 /**
- * The one switch of the earn rule (earn-every-block spec §9). It stays false until the flip phase (R1 phase 6): until then the earn
- * lists exist but no world uses them, and the game plays exactly as before.
+ * The one switch of the earn rule (earn-every-block spec §9). It is true since the flip (R1 phase 6): every must-mine world on worldgen 3
+ * or newer is an earn world. Set it to false to turn the rule off again.
  */
-export const EARN_ALL = false;
+export const EARN_ALL = true;
 
 /** The first worldgen that writes logs and coal. Worldgen 1 and 2 write only grass, dirt, stone, sand, water and bedrock (D10). */
 export const EARN_GEN_MIN = 3;
@@ -29,6 +29,19 @@ export function devEarnOverride(storage: Pick<Storage, 'getItem'> | undefined = 
 	}
 }
 
+/**
+ * Dev builds only: `localStorage['minicraft:earn'] = '0'` forces the rule OFF, so a smoke script can make a world under the OLD rule
+ * (the gift scenario needs one) now that `EARN_ALL` is true. A production build folds `import.meta.env.DEV` to false: no override there.
+ */
+export function devEarnForcedOff(storage: Pick<Storage, 'getItem'> | undefined = typeof localStorage === 'undefined' ? undefined : localStorage): boolean {
+	if (!import.meta.env.DEV) return false;
+	try {
+		return storage?.getItem('minicraft:earn') === '0';
+	} catch {
+		return false;
+	}
+}
+
 export function earnWorld(mustMine: boolean, genVersion: number): boolean {
-	return earnWorldFor(EARN_ALL || devEarnOverride(), mustMine, genVersion);
+	return earnWorldFor(!devEarnForcedOff() && (EARN_ALL || devEarnOverride()), mustMine, genVersion);
 }

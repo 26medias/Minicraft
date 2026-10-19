@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { EARN_ALL, devEarnOverride, earnWorld, earnWorldFor } from './flag';
+import { EARN_ALL, devEarnForcedOff, devEarnOverride, earnWorld, earnWorldFor } from './flag';
 
 describe('earnWorldFor (earn-every-block spec §2)', () => {
 	const table: [boolean, boolean, number, boolean][] = [
@@ -31,11 +31,38 @@ describe('devEarnOverride (a dev build can see the earn rule before the flip)', 
 	});
 });
 
-describe('the flag is off until the flip (R1 phases 1 to 5)', () => {
-	it('EARN_ALL is false and earnWorld is false for every input (node has no localStorage)', () => {
-		// This test is UPDATED in the flip phase (phase 6), on purpose.
-		expect(EARN_ALL).toBe(false);
-		for (const gen of [1, 2, 3, 4]) for (const m of [true, false]) expect(earnWorld(m, gen), `${m} ${gen}`).toBe(false);
+describe("devEarnForcedOff (a dev build can make a world under the OLD rule after the flip)", () => {
+	it("is on only when localStorage['minicraft:earn'] is '0'", () => {
+		// Catches: a smoke script that needs an old-rule world (the gift scenario) cannot make one once EARN_ALL is true.
+		expect(devEarnForcedOff({ getItem: (k: string) => (k === 'minicraft:earn' ? '0' : null) })).toBe(true);
+		expect(devEarnForcedOff({ getItem: () => null })).toBe(false);
+		expect(devEarnForcedOff({ getItem: () => '1' })).toBe(false);
+		expect(devEarnForcedOff(undefined)).toBe(false);
+		expect(devEarnForcedOff({ getItem: () => { throw new Error('blocked'); } })).toBe(false);
+	});
+	it('forces earnWorld off even with the flag on, and leaves it on for any other value', () => {
+		const real = globalThis.localStorage;
+		try {
+			const set = (v: string | null) => Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => v }, configurable: true });
+			set('0');
+			expect(earnWorld(true, 4)).toBe(false);
+			set('1');
+			expect(earnWorld(true, 4)).toBe(true);
+			set(null);
+			expect(earnWorld(true, 4)).toBe(true);
+		} finally {
+			if (real === undefined) delete (globalThis as { localStorage?: unknown }).localStorage;
+			else Object.defineProperty(globalThis, 'localStorage', { value: real, configurable: true });
+		}
+	});
+});
+
+describe('the flag is on (R1 phase 6)', () => {
+	it('EARN_ALL is true', () => expect(EARN_ALL).toBe(true));
+	it('earnWorld is true only for a must-mine world on worldgen 3 or newer', () => {
+		// Catches (Review Focus 1): an unlimited world or a world on worldgen 1 or 2 becoming an earn world.
+		const table: [boolean, number, boolean][] = [[true, 3, true], [true, 4, true], [true, 2, false], [true, 1, false], [false, 3, false], [false, 4, false]];
+		for (const [mustMine, gen, want] of table) expect(earnWorld(mustMine, gen), `${mustMine} ${gen}`).toBe(want);
 	});
 	it('the earn data does not reach the old lists', async () => {
 		// Catches: a new earn row added to RECIPES or CORE_RESEARCH (the live rule would change: the order reviewer saw 24 tests red).

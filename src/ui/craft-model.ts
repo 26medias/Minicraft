@@ -109,26 +109,31 @@ function outputPicture(recipe: Recipe): Picture {
 	return { kind: 'block', id: BLOCK_BY_NAME[out.name].id };
 }
 
+/** The have / need chips of a recipe, one per ingredient, whatever its state. `craftCards` hides them on an owned or a locked card; the research tree shows them on a selected card. */
+export function ingredientViews(recipe: Recipe, inv: Inventory): IngredientView[] {
+	return recipe.needs.map((n): IngredientView => {
+		const have = haveOf(n, inv);
+		const first = BLOCK_BY_NAME[n.anyOf[0]];
+		return {
+			picture: { kind: 'block', id: first.id },
+			label: first.label,
+			title: n.anyOf.map((name) => BLOCK_BY_NAME[name]?.label ?? name).join(' or '),
+			have,
+			need: n.count,
+			fill: Math.min(1, have / n.count),
+			short: have < n.count,
+			pictures: chipPictures(n.anyOf),
+		};
+	});
+}
+
 /**
  * One card per recipe, in recipe order (core: 7 pickaxes then 3 TNT; packs: their recipes and research). `research` is the
  * player's set: a recipe whose `requires` are not all owned is `locked`. A learned research and an owned pickaxe show only a check.
  */
 export function craftCards(recipes: readonly Recipe[], inv: Inventory, tools: PlayerTools, research: ReadonlySet<string> = NO_RESEARCH): CraftCardView[] {
 	return recipes.map((recipe) => {
-		const ingredients = recipe.needs.map((n): IngredientView => {
-			const have = haveOf(n, inv);
-			const first = BLOCK_BY_NAME[n.anyOf[0]];
-			return {
-				picture: { kind: 'block', id: first.id },
-				label: first.label,
-				title: n.anyOf.map((name) => BLOCK_BY_NAME[name]?.label ?? name).join(' or '),
-				have,
-				need: n.count,
-				fill: Math.min(1, have / n.count),
-				short: have < n.count,
-				pictures: chipPictures(n.anyOf),
-			};
-		});
+		const ingredients = ingredientViews(recipe, inv);
 		const out = recipe.output;
 		const state = craftState(recipe, inv, tools, research);
 		const card: CraftCardView = {

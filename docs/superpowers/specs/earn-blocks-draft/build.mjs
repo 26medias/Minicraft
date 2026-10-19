@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { buildRecipes } from './recipes.mjs';
 import { RESEARCH, BUILD_EXISTING, BRANCHES } from './research.mjs';
 import { buildAchievements, GROUPS as AGROUPS } from './achievements.mjs';
-import { buildQuests, GOAL_KINDS } from './quests.mjs';
+import { buildQuests, GOAL_KINDS, BIRTH_KIT, OPEN_ORDER, STARTER_MAX_TIER } from './quests.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = process.env.REPO_ROOT ?? resolve(HERE, '../../../..');
@@ -25,13 +25,19 @@ const neverGenerated = WORLDGEN.filter((n) => !GENERATED.has(n));
 const RAW = new Set(WORLDGEN.filter((n) => GENERATED.has(n)));
 const KEEP = new Set(['tnt', 'big_tnt', 'mega_tnt', 'slime_pad', 'launch_pad', 'fireworks', 'tunnel_tnt', 'block_bomb', 'flatten_tnt', 'lake_tnt', 'treasure_block']);
 // Listed as worldgen but never written, and nothing in this design needs them. They stay unobtainable and are hidden from the Block Book.
-const NO_SOURCE_OK = new Set(neverGenerated);
+// PINNED: the four names are the whole list. If worldgen starts to write one, or stops writing another, this fails and a person decides.
+const EXPECTED_NEVER = ['redstone_ore', 'diamond_ore', 'deepslate_coal_ore', 'deepslate_emerald_ore'];
+if ([...neverGenerated].sort().join() !== [...EXPECTED_NEVER].sort().join()) bad(`worldgen never-written list changed: got ${neverGenerated.join(',') || '(none)'}, expected ${EXPECTED_NEVER.join(',')}`);
+const EXPECTED_ROOTS = ['stone_cut', 'work_tools', 'wood_strip'];
+const STUDY = new Set(['crafting_table', 'furnace', 'loom', 'smithing_table']);
 const TREASURE = 'treasure_block';
 
 const recipes = buildRecipes();
 const nodes = RESEARCH.map(([id, label, branch, requires, needs, icon, line]) => ({ id, label, branch, requires, needs, icon, line }));
 const nodeById = new Map(nodes.map((n) => [n.id, n]));
 const paidCards = nodes.filter((n) => n.needs.length > 0).length;
+const rootIds = nodes.filter((n) => n.needs.length === 0).map((n) => n.id);
+if ([...rootIds].sort().join() !== [...EXPECTED_ROOTS].sort().join()) bad(`free root cards changed: got ${rootIds.join(',')}, expected ${EXPECTED_ROOTS.join(',')} (the start kit, the gift and the first sticker depend on them)`);
 
 // ---- need lists: shape and size
 const checkNeeds = (who, needs, allowEmpty) => {
@@ -116,7 +122,7 @@ for (const n of nodes) {
 	for (const nd of n.needs) if (!nd.any.some(can)) bad(`node ${n.id}: cost ${nd.any.join('|')} is not makeable from its ancestors`);
 }
 const unlocks = new Map(nodes.map((n) => [n.id, []]));
-for (const r of recipes) if (r.rs && unlocks.has(r.rs)) unlocks.get(r.rs).push(r.out);
+for (const r of recipes) if (!r.alt && r.rs && unlocks.has(r.rs)) unlocks.get(r.rs).push(r.out);
 for (const [id, u] of unlocks) if (u.length === 0) bad(`node ${id}: unlocks no recipe`);
 
 // ---- recipe DAG over main rows (a mined name is a leaf)
@@ -156,11 +162,11 @@ function reqAnc(name, guard = new Set()) {
 	return res;
 }
 for (const r of recipes.filter((x) => x.alt))
-	for (const nd of r.needs) if (nd.any.length === 1 && reqAnc(nd.any[0]).has(r.out)) bad(`backup recipe for ${r.out} needs ${nd.any[0]}, which needs ${r.out} (a free copy loop)`);
+	for (const nd of r.needs) for (const a of nd.any) if (reqAnc(a).has(r.out)) bad(`backup recipe for ${r.out} can use ${a}, which needs ${r.out} (a free copy loop)`);
 
 // ---- achievements
 const achievements = buildAchievements(BRANCHES);
-const AKINDS = ['pickaxe', 'branch', 'scholar', 'collect', 'variety', 'counter'];
+const AKINDS = ['pickaxe', 'branch', 'scholar', 'collect', 'variety', 'counter', 'made'];
 const STATS = ['placed', 'mined', 'crafted'];
 const aIds = new Set();
 const canAny = makeObtainable(new Set(nodes.map((n) => n.id))); // with every card learned
@@ -182,6 +188,10 @@ for (const a of achievements) {
 			if (!group.some(obtainable)) bad(`achievement ${a.id}: none of ${group.join('|')} can be had (not written by worldgen, no recipe)`);
 		}
 	}
+	if (r.kind === 'made') {
+		if (!byName.has(r.block)) bad(`achievement ${a.id}: ${r.block} is not a block`);
+		else if (RAW.has(r.block) || !recipesOf.has(r.block)) bad(`achievement ${a.id}: made ${r.block}, but it is not crafted`);
+	}
 	if (r.kind === 'branch' && !nodes.some((n) => n.branch === r.branch)) bad(`achievement ${a.id}: branch ${r.branch} has no cards`);
 	if (r.kind === 'variety' && (!isInt(r.n) || r.n < 1 || r.n > rows.length)) bad(`achievement ${a.id}: variety ${r.n} is not in 1..${rows.length}`);
 	if (r.kind === 'pickaxe' && !(isInt(r.tier) && r.tier >= 1 && r.tier <= 7)) bad(`achievement ${a.id}: pickaxe tier ${r.tier} is not in 1..7`);
@@ -201,6 +211,21 @@ for (const q of quests) {
 	if (!Array.isArray(q.goal) || q.goal.length === 0) bad(`quest ${q.id}: no goal`);
 	for (const a of q.after) if (!qById.has(a)) bad(`quest ${q.id}: unknown after ${a}`);
 }
+// A quest must not be done at birth. Birth = BIRTH_KIT in the inventory, the three free roots learned, no pickaxe, empty counters.
+for (const q of quests) for (const g of q.goal) {
+	if (g.kind === 'have' && (g.any ?? []).some((a) => (BIRTH_KIT[a] ?? 0) >= g.n)) bad(`quest ${q.id}: already true at birth (the start kit holds ${g.any.join('|')})`);
+	if (g.kind === 'learn' && roots.has(g.research)) bad(`quest ${q.id}: learn ${g.research}, a free root card (already learned at birth)`);
+	if (g.kind === 'mined' && g.n < 1) bad(`quest ${q.id}: mined n ${g.n}`);
+	if (g.kind === 'pickaxe' && q.group === 'start' && g.tier > STARTER_MAX_TIER) bad(`quest ${q.id}: first-hour pickaxe tier ${g.tier} is above ${STARTER_MAX_TIER} (needs ore a new player cannot reach)`);
+}
+for (const q of quests) if (q.card !== undefined) {
+	const learnGoals = q.goal.filter((g) => g.kind === 'learn').map((g) => g.research);
+	if (learnGoals.length !== 1 || learnGoals[0] !== q.card) bad(`quest ${q.id}: card ${q.card} does not match its learn goal ${learnGoals.join(',')}`);
+}
+// the board opens in OPEN_ORDER: each chain must exist, start after the first hour, and the first one must be pinnable at once
+for (const c of OPEN_ORDER) if (!quests.some((q) => q.group === c)) bad(`OPEN_ORDER: no chain called ${c}`);
+const firstOpen = quests.find((q) => q.group === OPEN_ORDER[0] && q.card);
+if (!firstOpen || !firstOpen.after.includes('ob_glass')) bad(`OPEN_ORDER: the first chain (${OPEN_ORDER[0]}) does not start right after the first hour`);
 const qColor = new Map();
 (function () {
 	const dfsq = (id, p) => {
@@ -298,6 +323,7 @@ const stats = {
 	rawMedian: out.map((r) => r.raw).sort((a, b) => a - b)[Math.floor(out.length / 2)],
 	rawMax: Math.max(...out.map((r) => r.raw)),
 	cardsWith3to5Kinds: nodes.filter((n) => n.needs.length && kinds(n) >= 3 && kinds(n) <= 5).length,
+	cardsWith3to5MinedKinds: nodes.filter((n) => { const k = new Set(n.needs.filter((x) => !x.any.every((a) => STUDY.has(a))).map((x) => x.any.join('|'))).size; return n.needs.length && k >= 3 && k <= 5; }).length,
 	cardsWithBigStack: nodes.filter((n) => n.needs.some((x) => x.n >= 16)).length,
 	neverGenerated,
 	heavyScarce,

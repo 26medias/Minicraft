@@ -6,6 +6,7 @@
 //   collect  { blocks:[name | [any-of names]] }  every entry's inventory key was touched (a touched key = he held it once). An array entry accepts any
 //            of its names: plain and deepslate ores are different blocks, and worldgen v3 writes only some of them (never plain diamond or redstone).
 //   variety  { n }                       n different blocks held once              (existing)
+//   made     { block }                   the block was made by crafting at least once (stats.made, NEW). First-time makes use this, not a held key.
 //   counter  { stat, n }                 stats.placed | stats.mined | stats.crafted (NEW: three integers in the player extras)
 export const COLORS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
 const set = (suffix) => COLORS.map((c) => `${c}_${suffix}`);
@@ -60,9 +61,9 @@ export function buildAchievements(branches) {
 	add('first_emerald', 'Emerald Eyes', 'emerald_ore', 'dig', { kind: 'collect', blocks: [ore('emerald')] }, 'Mine your first emerald.');
 	add('first_amethyst', 'Crystal Cave', 'amethyst_block', 'dig', { kind: 'collect', blocks: ['amethyst_block'] }, 'Find amethyst.');
 	add('deep_diver', 'Deep Diver', 'deepslate', 'dig', { kind: 'collect', blocks: ['deepslate'] }, 'Dig down to the deepslate.');
-	add('first_glass', 'Glassmaker', 'glass', 'dig', { kind: 'collect', blocks: ['glass'] }, 'Make glass.');
-	add('first_bricks', 'Brick Baker', 'bricks', 'dig', { kind: 'collect', blocks: ['bricks'] }, 'Bake red bricks.');
-	add('first_obsidian', 'Obsidian Maker', 'obsidian', 'dig', { kind: 'collect', blocks: ['obsidian'] }, 'Make obsidian.');
-	add('first_netherite', 'Netherite!', 'netherite_block', 'dig', { kind: 'collect', blocks: ['netherite_block'] }, 'Make a netherite block.');
+	add('first_glass', 'Glassmaker', 'glass', 'dig', { kind: 'made', block: 'glass' }, 'Make glass.');
+	add('first_bricks', 'Brick Baker', 'bricks', 'dig', { kind: 'made', block: 'bricks' }, 'Bake red bricks.');
+	add('first_obsidian', 'Obsidian Maker', 'obsidian', 'dig', { kind: 'made', block: 'obsidian' }, 'Make obsidian.');
+	add('first_netherite', 'Netherite!', 'netherite_block', 'dig', { kind: 'made', block: 'netherite_block' }, 'Make a netherite block.');
 	return A;
 }

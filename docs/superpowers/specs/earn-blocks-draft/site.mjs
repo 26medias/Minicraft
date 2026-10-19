@@ -16,7 +16,7 @@ function needLabel(any) {
 	if (same(any, STRIPPED)) return { label: 'any stripped log', icon: 'stripped_oak_log' };
 	if (same(any, WET)) return { label: 'ice or snow', icon: 'ice' };
 	if (any.length === 2 && any[0].endsWith('_ore') && any[1] === `deepslate_${any[0]}`) return { label: any[0].replace('_ore', '') + ' ore', icon: any[0] };
-	for (const [c, l] of Object.entries(PIGMENT)) if (same(any, l)) return { label: `${c} pigment`, icon: l[0] };
+	for (const [c, l] of Object.entries(PIGMENT)) if (same(any, l)) return { label: `${c} block`, icon: l[0] };
 	if (any.length === 1) return { label: LABEL[any[0]] ?? any[0], icon: any[0] };
 	return { label: any.map((a) => LABEL[a] ?? a).join(' / '), icon: any[0] };
 }
@@ -114,7 +114,7 @@ const ico=(n,c='')=>{const s=ICONS[n];return s?el('img',{class:'ic '+c,src:s,alt
 const LAB=n=>DATA.labels[n]||n.replace(/_/g,' ');
 const NODE=Object.fromEntries(DATA.nodes.map(n=>[n.id,n]));
 const BR=DATA.branches;
-const need=(x)=>el('span',{class:'chip',title:x.any.length>1?x.any.map(LAB).join(', '):LAB(x.any[0])},ico(x.icon,'sm'),x.n+'× '+x.label);
+const need=(x)=>{const icons=[...new Set((x.any.length>1?x.any:[x.icon]).filter(a=>ICONS[a]))].slice(0,3);return el('span',{class:'chip',title:x.any.length>1?'any of: '+x.any.map(LAB).join(', '):LAB(x.any[0])},icons.length?icons.map(a=>ico(a,'sm')):ico(x.icon,'sm'),x.n+'× '+x.label)};
 `;
 
 // ---------------------------------------------------------------- PAGE 1: overview
@@ -184,7 +184,7 @@ ${NAV('overview')}
 <h2>Stickers and quests</h2>
 <div class="grid g2">
  <div class="panel"><h3>Stickers (achievements)</h3><p>${S.achievements} stickers in 5 groups: Pickaxes, Learning (research), Collecting, Building, Digging and making. Most read data the game already saves. ${S.achievementsNeedNewState} need three small counters (blocks placed, mined, crafted). A sticker is a picture and a sparkle. It is never a currency.</p></div>
- <div class="panel"><h3>Quests</h3><p>${S.quests} quests. A 9-step first hour teaches the game by doing it, and a new world starts with a small kit (8 oak logs, 2 coal ore). Then each branch has a chain: learn a card, then make one of its signature block. A quest is a suggestion. It has no timer and cannot fail or be lost. He can pin any card, not only a quest, and the corner shows its cost.</p></div>
+ <div class="panel"><h3>Quests</h3><p>${S.quests} quests. A 9-step first hour teaches the game by doing it, and a new world starts with a small kit (16 oak logs, 2 coal ore: enough for planks, a wood pickaxe and a stone pickaxe). Then each branch has a chain: learn a card, then make one of its signature block. A quest is a suggestion. It has no timer and cannot fail or be lost. He can pin any card, not only a quest, and the corner shows its cost.</p></div>
 </div>
 <p class="muted" style="margin-top:10px">Both are on the Stickers and quests page, together with the Block Book. You approved the edit to <span class="mono">CLAUDE.md</span>, which lists achievements and quests as non-goals.</p>
 
@@ -195,8 +195,8 @@ ${NAV('overview')}
 <p class="muted">The skills say designer intuition loses to a playtest. I could not measure the real pace, so these are for two or three sessions with him.</p>
 <ul id="ptq"></ul>
 
-<h2>What the four-lens review found</h2>
-<p class="muted">Four reviewers read the spec and ran code: rigour, engine, order of work, and Noah's point of view. This is what they found and what I changed. I checked each of these myself before I used it.</p>
+<h2>What the two review rounds found</h2>
+<p class="muted">Four reviewers read the spec and ran code (rigour, engine, order of work, Noah's point of view). Then the same four checked my repair and found new problems that the repair had caused. This is what they found and what I changed. I checked the important ones myself before I used them.</p>
 <div class="panel scroll"><table id="t-gate"><thead><tr><th>Finding</th><th>Change</th></tr></thead><tbody></tbody></table></div>
 
 <h2>What I checked, and what I did not</h2>
@@ -274,6 +274,16 @@ const GATE=[
 ['A full hotbar would let a craft overwrite the block in his hand.','A crafted block stays in the inventory when no slot is free.'],
 ['The rule would also count siege variant rows.','The rule covers core ids below 1100 only: 380 blocks, 66 counted today.'],
 ['Old worlds on worldgen 1 and 2 have no logs and no coal.','The rule applies only from worldgen 3. Julien: do any such must-mine worlds exist?'],
+['SECOND REVIEW. The 54 new research cards would show in every world, even with the flag off.','New cards live in their own list until the flip. Their ids join the core ids at once, so the siege hints stay right.'],
+['SECOND REVIEW. The gift "at least 16" could give back blocks he had already spent.','The gift gives 16 only of blocks that have no entry yet. A spent block keeps its entry at 0 and is never refilled.'],
+['SECOND REVIEW. The gift ignored the worldgen rule, and the rule had no way to know the world.','One test, "is this an earn world", is used for the rule, the gift, the kit, the tabs and the counters. It widens the existing mustMine flag.'],
+['SECOND REVIEW. The checker still missed 6 of 18 new faults.','11 more seeded faults. All 39 are caught, and the pins (free root cards, never-written ores) fail on any drift.'],
+['SECOND REVIEW. The rollback order was backwards, and R1 had the rule but no tutorial.','Rollback lowers the minimum version first. The first-hour quests and the tracker move into R1.'],
+['SECOND REVIEW. The start kit (8 logs) covered only half of what the first hour needs.','16 logs and 2 coal ore.'],
+['SECOND REVIEW. "Red block" hid that common granite counts. Four names promised things that do not work.','Chips show the accepted blocks, granite first. Yellow accepts sand. Lodestone, Gadget Blocks, Odd Sand, The End.'],
+['SECOND REVIEW. A make quest would complete by mining or by a block a friend placed, and minute 12 had no pinned quest.','A list of crafted blocks is saved. The Stone chain is pinned first, 3 quests show, long goals wait.'],
+['SECOND REVIEW. Craft tabs were dropped when the pack list refreshed, and a full hotbar fix would break the treasure block.','Extra tabs are added after the pack tabs. The slot fix changes only earn worlds.'],
+['SECOND REVIEW. The layout test cannot run in the unit test setup (no browser).','It is a headless browser smoke script, plus a plain test of the tab count and width.'],
 ];
 $('#t-gate tbody').append(...GATE.map(r=>el('tr',{},el('td',{},r[0]),el('td',{},r[1]))));
 // decisions
@@ -283,7 +293,7 @@ const DEC=[
 ['Block Book','A page of all 381 blocks as dark silhouettes. A block fills in the first time he holds it. No points. Needs no new saved data: it reads the inventory keys the game already saves.','Decided by you: yes.'],
 ['CLAUDE.md','The non-goal lines about research, achievements and quests are replaced with the new rules and the guardrails on the Stickers page.','Decided by you: yes. Done in the spec commit.'],
 ['Study blocks','Kept for now. A study block is a block you hand in to learn a card, for example a loom to learn Weaving. It makes the workshop blocks matter.','You had no preference, so I chose. Each card needs one line to drop it. We can cut them after watching Noah.'],
-['Defaults, unless you object','Locked cards show a dark silhouette. One pinned quest or card in a corner, picked by him. A Make 1 / Make max choice on each card. 3 cards start free (27 recipes known at the start). A new world starts with 8 oak logs and 2 coal ore (the first-hour bundle). The rule applies only to worlds made with worldgen 3 or newer.','Say so if any of these feels wrong.'],
+['Defaults, unless you object','Locked cards show a dark silhouette. One pinned quest or card in a corner, picked by him. A Make 1 / Make max choice on each card. 3 cards start free (27 recipes known at the start). A new world starts with 16 oak logs and 2 coal ore (the first-hour bundle). The rule applies only to worlds made with worldgen 3 or newer.','Say so if any of these feels wrong.'],
 ];
 $('#dec').append(...DEC.map(d=>el('div',{class:'panel'},el('h3',{},d[0]),el('p',{},d[1]),el('p',{class:'muted'},d[2]))));
 </script>`;
@@ -497,11 +507,11 @@ ${NAV('stickers')}
 <div class="panel" id="stk-mock"></div>
 
 <h2>The Block Book</h2>
-<p class="muted">A page of all 381 blocks. Blocks he has not held yet are dark silhouettes with a question mark. The first time he holds one, it fills in with a small pop. The page shows \"87 / 381\" and groups by family. It needs no new saved data.</p>
+<p class="muted">A page of all 381 blocks. Blocks he has not held yet are dark silhouettes with a question mark. The first time he holds one, it fills in with a small pop. The page shows \"87 / 376\" and groups by family. Four blocks that no world makes are hidden, so 100% is reachable. It needs no new saved data.</p>
 <div class="panel" id="book-mock"></div>
 
 <h2>Quests</h2>
-<p class="muted">The first hour is nine small steps. After that, each branch has a chain: learn a card, then make one of its signature block. A chain starts only when the cards it needs are learned. The checker verifies this order. He can also pin any research card, and the corner then shows what the card costs.</p>
+<p class="muted">The first hour is nine small steps, and the Stone chain is pinned for him next. After that the board opens one chain at a time (Stone, Wood, Workshop, Garden, Ice, Metal) and shows 3. The long goals wait until 8 other quests are done. Each chain: learn a card, then make one of its signature block. A make quest counts only a block he crafted, not one he mined or a friend placed. A chain starts only when the cards it needs are learned. The checker verifies this order. He can also pin any research card, and the corner then shows what the card costs.</p>
 <div class="panel scroll"><div id="q-start" style="display:flex;gap:10px;align-items:stretch;min-width:max-content"></div></div>
 <h3 style="margin-top:18px">Chains by branch</h3>
 <div class="grid" id="q-chains" style="gap:10px"></div>
@@ -512,7 +522,7 @@ ${NAV('stickers')}
 
 <h2>What gets saved</h2>
 <div class="grid g3">
- <div class="panel"><h3>Counters (new)</h3><p class="mono">stats: placed, mined, crafted</p><p class="muted">Three integers. They drive ${S.achievementsNeedNewState} stickers and 2 quests.</p></div>
+ <div class="panel"><h3>Counters (new)</h3><p class="mono">stats: placed, mined, crafted, made[]</p><p class="muted">Three integers and a list of the blocks he has crafted at least once (about 322 short names at most). They drive ${S.achievementsNeedNewState} stickers, 4 first-make stickers and the make quests.</p></div>
  <div class="panel"><h3>Stickers</h3><p class="mono">stickers: [ids]</p><p class="muted">A list of earned ids, about ${S.achievements} short names at most.</p></div>
  <div class="panel"><h3>Quests</h3><p class="mono">quests: done[], pinned</p><p class="muted">Done ids and the pinned one. In multiplayer these ride in the player extras the server already stores as opaque data (256 KiB cap). Not checked: the cloud save API schema.</p></div>
 </div>
@@ -525,7 +535,7 @@ const qImg=(q,c)=>{const n=qNode(q);return n&&RS[n]?el('img',{class:'stk '+(c||'
 const stk=(a,c='')=>ART[a.id]?el('img',{class:'stk '+c,src:ART[a.id],alt:a.label,loading:'lazy'}):ico(a.icon,'lg');
 const AG=DATA.agroups,ACH=DATA.achievements,Q=DATA.quests;
 const gsel=$('#ag');Object.entries(AG).forEach(([k,g])=>gsel.append(el('option',{value:k},g.label)));
-const how=a=>({pickaxe:'reads tools',branch:'reads research',scholar:'reads research',collect:'reads held blocks',variety:'reads held blocks',counter:'new counter'})[a.rule.kind];
+const how=a=>({pickaxe:'reads tools',branch:'reads research',scholar:'reads research',collect:'reads held blocks',variety:'reads held blocks',made:'reads crafted list',counter:'new counter'})[a.rule.kind];
 function drawA(){const f=gsel.value;const box=$('#stk');box.replaceChildren();let n=0;
 for(const a of ACH){if(f&&a.group!==f)continue;n++;
 const blocks=(a.rule.blocks||[]).map(b=>Array.isArray(b)?(b.find(x=>ICONS[x])||b[0]):b);
@@ -542,7 +552,7 @@ m.append(g)})();
 // block book mock
 (function(){const m=$('#book-mock');const names=['stone','granite','diorite','andesite','tuff','calcite','deepslate','dirt','sand','gravel','clay','snow_block','oak_log','oak_planks','birch_planks','glass','white_wool','red_wool','blue_wool','bricks','stone_bricks','cobblestone','coal_ore','iron_ore','gold_ore','diamond_ore','magenta_concrete','cyan_glazed_terracotta','netherrack','obsidian','sea_lantern','pumpkin','sponge','tube_coral_block','copper_block','purple_stained_glass'];
 const held=new Set(['stone','granite','diorite','dirt','sand','gravel','oak_log','oak_planks','glass','white_wool','red_wool','cobblestone','coal_ore','iron_ore','stone_bricks','bricks','clay','snow_block','blue_wool']);
-const head=el('div',{style:'display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:10px'},el('b',{},'Sample page (the real book groups by family)'),el('span',{class:'mono'},held.size+' / '+names.length+' shown (381 in all)'));
+const head=el('div',{style:'display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:10px'},el('b',{},'Sample page (the real book groups by family)'),el('span',{class:'mono'},held.size+' / '+names.length+' shown (376 in all; 4 blocks no world makes are hidden)'));
 const g=el('div',{style:'display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px'});
 names.forEach(n=>{const e=held.has(n);const im=ico(n,'lg');im.style.width='40px';im.style.height='40px';if(!e)im.style.filter='brightness(0) opacity(.28)';g.append(el('div',{style:'text-align:center;padding:8px 2px;border:1px solid '+(e?'var(--accent)':'var(--line)')+';border-radius:8px;background:var(--surface)'},im,el('div',{style:'font-size:11px;margin-top:4px;min-height:28px;color:'+(e?'var(--fg)':'var(--muted)')},e?LAB(n):'?')))});
 m.append(head,g)})();

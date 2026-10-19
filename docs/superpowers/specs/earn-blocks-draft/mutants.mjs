@@ -36,6 +36,18 @@ const M = [
 	['make quest for a mined block', 'quests.mjs', "['wood', 'ob_glass', ['wood_graft'], 'jungle_log']", "['wood', 'ob_glass', ['wood_graft'], 'stone']", 'is not crafted'],
 	['color chain stops before Color Mixing', 'quests.mjs', "['color_weave', 'color_mix'], 'purple_wool'", "['color_weave'], 'purple_wool'", 'is not makeable with the research'],
 	['quest goal kind typo', 'quests.mjs', "kind: 'made', block: sig", "kind: 'mdae', block: sig", 'unknown goal kind'],
+	// ---- added after the second review (each one is a fault the reviewers found or that the repair could bring)
+	['backup recipe loops through an any-of need', 'recipes.mjs', "add('cobblestone', 2, [one('stone', 1)], null);", "add('cobblestone', 2, [one('stone', 1)], null);\n\tadd('stone', 2, [anyOf(['cobblestone', 'cobbled_deepslate'], 1)], null, { alt: true });", 'free copy loop'],
+	['first-hour quest needs pickaxe tier 7', 'quests.mjs', "[{ kind: 'pickaxe', tier: 2 }]", "[{ kind: 'pickaxe', tier: 7 }]", 'first-hour pickaxe tier'],
+	['worldgen starts to write plain redstone ore (pinned list drifts)', 'build.mjs', "const EXPECTED_NEVER = ['redstone_ore', ", "const EXPECTED_NEVER = [", 'never-written list changed'],
+	['a fourth free root card', 'research.mjs', "['ice_work', 'Ice and Tint', 'ice', ['stone_cut'], [one('glass', 2), wet(8), one('calcite', 4)]", "['ice_work', 'Ice and Tint', 'ice', [], []", 'free root cards changed'],
+	['a quest already true at birth (start kit holds 16 logs)', 'quests.mjs', "[have('crafting_table', 1)]", "[have('oak_log', 8)]", 'already true at birth'],
+	['a learn quest for a free root card', 'quests.mjs', "['stone', 'ob_glass', ['stone_polish'], 'polished_granite']", "['stone', 'ob_glass', ['stone_cut', 'stone_polish'], 'polished_granite']", 'free root card'],
+	['a quest card that does not match its learn goal', 'quests.mjs', "goal: [{ kind: 'learn', research: nid }], card: nid,", "goal: [{ kind: 'learn', research: nid }], card: 'stone_cut',", 'does not match its learn goal'],
+	['a paid card that unlocks only a backup recipe', [['research.mjs', "export const RESEARCH = [", "export const RESEARCH = [\n\t['zz_alt', 'Zz', 'wood', ['wood_strip'], [CT], 'oak_log', 'x'],"], ['recipes.mjs', "add('cobblestone', 2, [one('stone', 1)], null);", "add('cobblestone', 2, [one('stone', 1)], null);\n\tadd('gravel', 2, [one('sand', 1)], 'zz_alt', { alt: true });"]], 'unlocks no recipe'],
+	['a made sticker for a mined block', 'achievements.mjs', "{ kind: 'made', block: 'glass' }", "{ kind: 'made', block: 'stone' }", 'is not crafted'],
+	['a sticker group of two never-written names', 'achievements.mjs', "blocks: [ore('diamond')] }, 'Mine your first diamond.'", "blocks: [['diamond_ore', 'redstone_ore']] }, 'Mine your first diamond.'", 'can be had'],
+	['the board opens a chain that does not exist', 'quests.mjs', "export const OPEN_ORDER = ['stone', ", "export const OPEN_ORDER = ['ghost', 'stone', ", 'no chain called ghost'],
 ];
 // The copies run from a temp folder, so the repo path must be passed in (default: four levels above this file).
 const env = { ...process.env, NO_WRITE: '1', REPO_ROOT: process.env.REPO_ROOT ?? resolve(HERE, '../../../..') };
@@ -47,13 +59,20 @@ const control = run(join(base, 'd'));
 const ctlOk = control.stdout.includes('VALID: no problems');
 console.log(`${ctlOk ? 'ok  ' : 'FAIL'} control (no change) is valid`);
 if (!ctlOk) { fails++; console.log(control.stdout.slice(0, 400), control.stderr.slice(0, 400)); }
-for (const [name, file, from, to, expect] of M) {
+for (const entry of M) {
+	const name = entry[0];
+	const edits = Array.isArray(entry[1]) ? entry[1] : [[entry[1], entry[2], entry[3]]];
+	const expect = Array.isArray(entry[1]) ? entry[2] : entry[4];
 	const dir = join(base, 'm');
 	rmSync(dir, { recursive: true, force: true });
 	cpSync(join(base, 'd'), dir, { recursive: true });
-	const src = readFileSync(join(dir, file), 'utf8');
-	if (!src.includes(from)) { console.log(`FAIL ${name}: pattern not found in ${file}`); fails++; continue; }
-	writeFileSync(join(dir, file), src.replace(from, to));
+	let missing = null;
+	for (const [file, from, to] of edits) {
+		const src = readFileSync(join(dir, file), 'utf8');
+		if (!src.includes(from)) { missing = file; break; }
+		writeFileSync(join(dir, file), src.replace(from, to));
+	}
+	if (missing) { console.log(`FAIL ${name}: pattern not found in ${missing}`); fails++; continue; }
 	const r = run(dir);
 	const out = r.stdout + r.stderr;
 	const red = out.includes('PROBLEMS') && out.includes(expect);

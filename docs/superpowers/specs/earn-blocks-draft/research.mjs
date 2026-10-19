@@ -57,7 +57,7 @@ export const RESEARCH = [
 	['metal_smelt', 'Smelting', 'metal', ['stone_cut', 'work_tools'], [FU, ore('coal', 8), ore('iron', 8), ore('copper', 8)], 'iron_block', 'Iron, copper and coal blocks. Iron bars.'],
 	['metal_precious', 'Precious Metals', 'metal', ['metal_smelt'], [FU, ore('gold', 8), ore('lapis', 6), ore('redstone', 6)], 'gold_block', 'Gold, lapis and redstone blocks.'],
 	['metal_gems', 'Gem Cutting', 'metal', ['metal_precious'], [SM, ore('diamond', 4), ore('emerald', 2)], 'diamond_block', 'Diamond and emerald blocks.'],
-	['metal_weather', 'Green Copper', 'metal', ['metal_smelt'], [FU, one('copper_block', 2), one('moss_block', 8)], 'exposed_copper', 'Copper turns green over time.'],
+	['metal_weather', 'Green Copper', 'metal', ['metal_smelt'], [FU, one('copper_block', 2), one('moss_block', 8)], 'exposed_copper', 'Make copper turn green.'],
 	['metal_cut', 'Copper Cutting', 'metal', ['metal_smelt'], [SM, one('copper_block', 2), ore('iron', 4)], 'cut_copper', 'Fancy copper blocks and copper lights.'],
 	['metal_aged', 'Aged Copper', 'metal', ['metal_weather', 'metal_cut'], [SM, one('copper_block', 4), one('moss_block', 8), ore('redstone', 4)], 'oxidized_cut_copper', 'Cut every stage of copper.'],
 	['metal_netherite', 'Netherite', 'metal', ['metal_gems', 'nether_ore', 'stone_obsidian'], [SM, ore('diamond', 4), one('gold_block', 1), one('obsidian', 2)], 'netherite_block', 'The toughest block of all.'],
@@ -69,7 +69,7 @@ export const RESEARCH = [
 	['nether_fungus2', 'Warm Glow', 'nether', ['nether_fungus', 'nether_brick'], [FU, one('crimson_stem', 4), one('warped_stem', 4), one('lamp', 1)], 'shroomlight', 'Red nether bricks and shroomlight.'],
 	['nether_ore', 'Nether Ores', 'nether', ['nether_brick'], [FU, one('netherrack', 16), ore('gold', 4), one('calcite', 8)], 'magma_block', 'Gold and quartz from the Nether, and hot magma.'],
 
-	['end_edge', 'Edge of the World', 'end', ['stone_obsidian'], [one('obsidian', 4), one('amethyst_block', 2), one('sandstone', 8), ore('emerald', 1)], 'purpur_block', 'End stone and purpur.'],
+	['end_edge', 'The End', 'end', ['stone_obsidian'], [one('obsidian', 4), one('amethyst_block', 2), one('sandstone', 8), ore('emerald', 1)], 'purpur_block', 'End stone and purpur.'],
 
 	['light_red', 'Redstone Lamps', 'light', ['metal_precious'], [one('lamp', 2), ore('redstone', 8)], 'redstone_lamp', 'A lamp with a red heart.'],
 	['light_frog', 'Glow Frogs', 'light', ['light_red', 'color_mix'], [one('lamp', 4), one('moss_block', 8), one('amethyst_block', 2)], 'pearlescent_froglight', 'Three glowing frog lights.'],
@@ -81,13 +81,13 @@ export const RESEARCH = [
 
 	['ocean_reef', 'Coral Reef', 'ocean', ['color_mix'], [one('sand', 16), one('moss_block', 4), one('blue_wool', 2), one('pink_wool', 2)], 'brain_coral_block', 'Five colors of living coral.'],
 	['ocean_dead', 'Dead Reef', 'ocean', ['ocean_reef'], [one('tube_coral_block', 2), one('gravel', 8)], 'dead_brain_coral_block', 'Gray dead coral.'],
-	['ocean_buried', 'Secret Sand', 'ocean', ['ocean_reef'], [one('sand', 16), one('gravel', 16), one('clay', 4), ore('gold', 2)], 'suspicious_sand', 'Suspicious sand and gravel.'],
+	['ocean_buried', 'Odd Sand', 'ocean', ['ocean_reef'], [one('sand', 16), one('gravel', 16), one('clay', 4), ore('gold', 2)], 'suspicious_sand', 'Suspicious sand and gravel.'],
 	['ocean_sponge', 'Sponges', 'ocean', ['ocean_reef'], [one('sand', 16), one('clay', 8), wet(4)], 'sponge', 'Sponges that soak up water.'],
 
 	['work_tools', 'Workshop Tools', 'work', [], [], 'loom', 'Loom, barrel, smithing table and more.'],
 	['work_books', 'Library', 'work', ['work_tools'], [CT, planks(12), leaves(12)], 'bookshelf', 'Bookshelves.'],
-	['work_machine', 'Machines', 'work', ['work_tools', 'metal_smelt', 'stone_quartz', 'garden_grow'], [SM, ore('iron', 8), ore('redstone', 8)], 'dispenser', 'Dispenser, jukebox, observer and more.'],
-	['work_compass', 'Pointing Stone', 'work', ['work_machine', 'metal_gems'], [SM, one('iron_block', 1), one('chiseled_stone_bricks', 4)], 'lodestone', 'A stone that points the way.'],
+	['work_machine', 'Gadget Blocks', 'work', ['work_tools', 'metal_smelt', 'stone_quartz', 'garden_grow'], [SM, ore('iron', 8), ore('redstone', 8)], 'dispenser', 'Dispenser, jukebox, observer and more blocks.'],
+	['work_compass', 'Lodestone', 'work', ['work_machine', 'metal_gems'], [SM, one('iron_block', 1), one('chiseled_stone_bricks', 4)], 'lodestone', 'The lodestone block.'],
 ];
 
 // The four that already exist in the game (src/data/research.data.ts). Shown for context, not redesigned.

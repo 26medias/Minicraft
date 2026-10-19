@@ -858,3 +858,268 @@
 	white-space: nowrap;
 	pointer-events: none;
 }
+
+/* --- Research tree (earn worlds, spec 4.3) ------------------------------ */
+/* The panel is a flex column: the branch row and the detail panel keep their size, the scroll box takes what is left and scrolls,
+   so the hotbar strip under the I card stays on screen (gate 2 mocked max-height: calc(100vh - 290px) plus a detail panel: the strip ended at y=795 in 720 px). */
+.rt-root {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	flex: 1;
+	min-height: 0;
+	color: #fff;
+	font: 15px system-ui, sans-serif;
+}
+.rt-branches {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	flex: none;
+}
+.rt-branch {
+	position: relative;
+	width: 48px;
+	height: 48px;
+	padding: 6px;
+	background: #1b1b1b;
+	border: 2px solid rgba(255, 255, 255, 0.15);
+	border-radius: 8px;
+	cursor: pointer;
+}
+.rt-branch.active,
+.rt-map-button.active {
+	border-color: #fff;
+	background: #3a3a3a;
+}
+.rt-branch-pic {
+	width: 32px;
+	height: 32px;
+	background-repeat: no-repeat;
+	image-rendering: pixelated;
+}
+.rt-dot {
+	display: none;
+	position: absolute;
+	right: -5px;
+	top: -5px;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background: #ffe066;
+	border: 2px solid #1b1b1b;
+}
+.rt-branch.has-ready .rt-dot {
+	display: block;
+}
+.rt-map-button {
+	height: 48px;
+	padding: 0 16px;
+	font: bold 17px system-ui, sans-serif;
+	color: #ddd;
+	background: #1b1b1b;
+	border: 2px solid rgba(255, 255, 255, 0.15);
+	border-radius: 8px;
+	cursor: pointer;
+}
+.rt-scroll {
+	flex: 1;
+	min-height: 0;
+	width: min(88vw, 1300px);
+	overflow: auto;
+	background: #141414;
+	border-radius: 8px;
+	cursor: grab;
+}
+.rt-canvas {
+	position: relative;
+}
+.rt-lines {
+	position: absolute;
+	left: 0;
+	top: 0;
+	pointer-events: none;
+}
+.rt-card {
+	position: absolute;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 6px 10px;
+	background: #2c2c2c;
+	border: 3px solid rgba(255, 255, 255, 0.18);
+	border-radius: 10px;
+	cursor: pointer;
+	user-select: none;
+}
+.rt-card.map {
+	justify-content: center;
+	padding: 4px;
+}
+.rt-card.learned {
+	border-color: #5fd35f;
+}
+.rt-card.ready {
+	border-color: #ffe066;
+	box-shadow: 0 0 12px 3px #ffe066;
+}
+.rt-card.locked {
+	opacity: 0.55;
+}
+.rt-card.selected {
+	outline: 3px solid #fff;
+	outline-offset: 2px;
+}
+.rt-pic {
+	width: 40px;
+	height: 40px;
+	flex: none;
+	background-repeat: no-repeat;
+	image-rendering: pixelated;
+}
+.rt-name {
+	flex: 1;
+	min-width: 0;
+	font-weight: bold;
+	font-size: 17px;
+	line-height: 1.15;
+}
+.rt-check {
+	color: #5fd35f;
+	font-size: 26px;
+}
+.rt-tags {
+	position: absolute;
+	right: 6px;
+	bottom: 4px;
+	display: flex;
+	gap: 4px;
+}
+.rt-tag {
+	display: flex;
+	padding: 2px;
+	background: #1b1b1b;
+	border: 2px solid #8e6bc4;
+	border-radius: 6px;
+	cursor: pointer;
+}
+.rt-tag.done {
+	border-color: #5fd35f;
+}
+.rt-tag-pic {
+	width: 20px;
+	height: 20px;
+	background-repeat: no-repeat;
+	image-rendering: pixelated;
+}
+/* The detail panel has a fixed maximum height; it scrolls inside. */
+.rt-detail {
+	flex: none;
+	max-height: 150px;
+	overflow-y: auto;
+	display: flex;
+	gap: 12px;
+	justify-content: space-between;
+	align-items: flex-start;
+	padding: 8px 10px;
+	background: #1b1b1b;
+	border-radius: 8px;
+}
+.rt-info {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+.rt-hint {
+	color: #bbb;
+}
+.rt-detail-head {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.rt-detail-name {
+	font-weight: bold;
+	font-size: 19px;
+}
+.rt-line {
+	color: #ddd;
+}
+.rt-costs,
+.rt-also {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.rt-chip {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 3px 8px;
+	background: #2c2c2c;
+	border: 2px solid rgba(255, 255, 255, 0.15);
+	border-radius: 16px;
+}
+.rt-chip.short {
+	border-color: #e04848;
+	color: #ff7070;
+}
+.rt-chip-icons {
+	display: flex;
+}
+.rt-chip-icon {
+	width: 24px;
+	height: 24px;
+	background-repeat: no-repeat;
+	image-rendering: pixelated;
+}
+.rt-chip-icon + .rt-chip-icon {
+	margin-left: -8px;
+}
+.rt-also-tag {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 3px 8px;
+	font: 15px system-ui, sans-serif;
+	color: #fff;
+	background: #2c2c2c;
+	border: 2px solid #8e6bc4;
+	border-radius: 16px;
+	cursor: pointer;
+}
+.rt-also-tag.done {
+	border-color: #5fd35f;
+}
+.rt-actions {
+	display: flex;
+	flex: none;
+	gap: 8px;
+	align-items: center;
+}
+.rt-learn,
+.rt-pin {
+	height: 44px;
+	padding: 0 18px;
+	font: bold 18px system-ui, sans-serif;
+	color: #fff;
+	background: #3fa33f;
+	border: 2px solid #7be07b;
+	border-radius: 6px;
+	cursor: pointer;
+}
+.rt-learn:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.rt-pin {
+	background: #3a3a3a;
+	border-color: rgba(255, 255, 255, 0.3);
+}
+.rt-learned {
+	color: #5fd35f;
+	font-weight: bold;
+	font-size: 18px;
+}

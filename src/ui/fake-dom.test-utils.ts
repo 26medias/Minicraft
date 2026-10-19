@@ -1,5 +1,5 @@
 // A very small DOM for tests of the UI classes that only build elements and listen to clicks (not shipped; only *.test.ts import it).
-// Enough for ui/inventory.ts: createElement, classList, dataset, style, children, listeners. It is not a browser: no layout, no CSS.
+// Enough for ui/inventory.ts and ui/research-tree.ts: createElement, createElementNS (an SVG element is a FakeEl too), setAttribute, classList, dataset, style, children, listeners. It is not a browser: no layout, no CSS.
 type Handler = (e: Record<string, unknown>) => void;
 
 export class FakeEl {
@@ -16,6 +16,12 @@ export class FakeEl {
 	disabled = false;
 	offsetWidth = 0;
 	scrollTop = 0;
+	scrollLeft = 0;
+	clientWidth = 0;
+	clientHeight = 0;
+	scrollWidth = 0;
+	scrollHeight = 0;
+	attrs: Record<string, string> = {};
 	dataset: Record<string, string> = {};
 	style: Record<string, string> = {};
 	private classes = new Set<string>();
@@ -37,6 +43,8 @@ export class FakeEl {
 	append(...cs: FakeEl[]): void { this.children.push(...cs); }
 	replaceChildren(...cs: FakeEl[]): void { this.children = [...cs]; }
 	addEventListener(type: string, fn: Handler): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]); }
+	setAttribute(name: string, value: string): void { this.attrs[name] = value; }
+	getAttribute(name: string): string | null { return this.attrs[name] ?? null; }
 	focus(): void {}
 	blur(): void {}
 	scrollIntoView(): void {}
@@ -55,7 +63,7 @@ export class FakeEl {
 export function installFakeDom(): () => void {
 	const g = globalThis as unknown as Record<string, unknown>;
 	const saved = { document: g.document, window: g.window, requestAnimationFrame: g.requestAnimationFrame };
-	g.document = { createElement: (tag: string) => new FakeEl(tag) };
+	g.document = { createElement: (tag: string) => new FakeEl(tag), createElementNS: (_ns: string, tag: string) => new FakeEl(tag) };
 	g.window = { addEventListener() {} };
 	g.requestAnimationFrame = () => 0;
 	return () => {

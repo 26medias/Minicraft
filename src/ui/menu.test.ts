@@ -9,14 +9,12 @@ import type { Plan } from '../game/plan';
 import { FakeEl, installFakeDom } from './fake-dom.test-utils';
 import { MainMenu } from './menu';
 
-/** The small fake DOM, plus what the menu screens use beyond the inventory's needs. */
+/** The small fake DOM, plus what the menu screens use beyond the inventory's needs (`attrs` and `setAttribute` are in FakeEl now). */
 class El extends FakeEl {
 	parent: El | null = null;
 	onclick: (() => void) | null = null;
 	onkeydown: ((e: { key: string }) => void) | null = null;
-	attrs: Record<string, string> = {};
 	htmlFor = ''; src = ''; alt = ''; inputMode = ''; maxLength = 0;
-	setAttribute(k: string, v: string): void { this.attrs[k] = v; }
 	querySelector<T = El>(sel: string): T | null {
 		const id = sel.startsWith('#') ? sel.slice(1) : '';
 		return (this.find((e) => e.id === id)[0] ?? null) as unknown as T | null;

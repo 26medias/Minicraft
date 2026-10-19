@@ -1,34 +1,58 @@
-// Validate the design and write design.json. Run: node build.mjs
+// Validate the earn-blocks design and write design.json.  Run: REPO_ROOT=<repo> node build.mjs
+// Inputs (committed beside this file): data/free.json (the 381 block rows), data/abund.json (blocks per chunk written by worldgen v3, 3 seeds x 576 chunks).
+// "Mined" means worldgen REALLY writes the block (abund.json), not that it is in WORLDGEN_BLOCKS: plain diamond and redstone ore are listed but never written.
 import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildRecipes } from './recipes.mjs';
 import { RESEARCH, BUILD_EXISTING, BRANCHES } from './research.mjs';
 import { buildAchievements, GROUPS as AGROUPS } from './achievements.mjs';
-import { buildQuests } from './quests.mjs';
+import { buildQuests, GOAL_KINDS } from './quests.mjs';
 
-const SCR = '/tmp/claude-1000/-home-julien-Projects-Minicraft/0294ec98-b445-477e-a371-94cc97127599/scratchpad';
-const rows = JSON.parse(readFileSync(`${SCR}/free.json`, 'utf8')).rows;
-const abund = JSON.parse(readFileSync(`${SCR}/abund.json`, 'utf8'));
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = process.env.REPO_ROOT ?? resolve(HERE, '../../../..');
+const rows = JSON.parse(readFileSync(`${HERE}/data/free.json`, 'utf8')).rows;
+const abund = JSON.parse(readFileSync(`${HERE}/data/abund.json`, 'utf8'));
 const byName = new Map(rows.map((r) => [r.name, r]));
 const problems = [];
 const bad = (m) => problems.push(m);
+const isInt = (v) => Number.isInteger(v);
 
-// Raw = blocks the world writes (mined). Read from the real list: counted rows that are not crafted-only and not a pack block.
-const WORLDGEN = readFileSync('/home/julien/Projects/Minicraft/src/data/crafting.data.ts', 'utf8')
+const WORLDGEN = readFileSync(`${REPO}/src/data/crafting.data.ts`, 'utf8')
 	.match(/WORLDGEN_BLOCKS[\s\S]*?\]\);/)[0].match(/'([a-z_]+)'/g).map((s) => s.slice(1, -1));
-const RAW = new Set(WORLDGEN);
-// Blocks that exist today and are crafted already (kept as they are, not part of this design).
+const GENERATED = new Set(Object.keys(abund).filter((k) => abund[k].some((v) => v > 0)));
+const neverGenerated = WORLDGEN.filter((n) => !GENERATED.has(n));
+const RAW = new Set(WORLDGEN.filter((n) => GENERATED.has(n)));
 const KEEP = new Set(['tnt', 'big_tnt', 'mega_tnt', 'slime_pad', 'launch_pad', 'fireworks', 'tunnel_tnt', 'block_bomb', 'flatten_tnt', 'lake_tnt', 'treasure_block']);
+// Listed as worldgen but never written, and nothing in this design needs them. They stay unobtainable and are hidden from the Block Book.
+const NO_SOURCE_OK = new Set(neverGenerated);
+const TREASURE = 'treasure_block';
 
 const recipes = buildRecipes();
 const nodes = RESEARCH.map(([id, label, branch, requires, needs, icon, line]) => ({ id, label, branch, requires, needs, icon, line }));
 const nodeById = new Map(nodes.map((n) => [n.id, n]));
+const paidCards = nodes.filter((n) => n.needs.length > 0).length;
+
+// ---- need lists: shape and size
+const checkNeeds = (who, needs, allowEmpty) => {
+	if (!Array.isArray(needs) || (!allowEmpty && needs.length === 0)) bad(`${who}: needs is empty (a free block for ever)`);
+	for (const nd of needs ?? []) {
+		if (!Array.isArray(nd.any) || nd.any.length === 0) bad(`${who}: a need has no names`);
+		if (!isInt(nd.n) || nd.n < 1) bad(`${who}: need count ${nd.n} is not an integer >= 1`);
+		for (const a of nd.any ?? []) {
+			if (a === TREASURE) bad(`${who}: ${TREASURE} can never be an ingredient`);
+			if (!byName.has(a)) bad(`${who}: ${a} is not a block`);
+		}
+	}
+};
 
 // ---- research graph: names, DAG, closure
-for (const n of nodes) if (n.needs.length === 0 && n.requires.length) bad(`node ${n.id}: free (no cost) but has parents`);
 for (const n of nodes) {
+	if (n.needs.length === 0 && n.requires.length) bad(`node ${n.id}: free (no cost) but has parents`);
 	if (!BRANCHES[n.branch]) bad(`node ${n.id}: bad branch`);
 	for (const r of n.requires) if (!nodeById.has(r)) bad(`node ${n.id}: unknown requires ${r}`);
 	if (!byName.has(n.icon)) bad(`node ${n.id}: icon ${n.icon} is not a block`);
+	checkNeeds(`node ${n.id}`, n.needs, true);
 }
 const closure = new Map();
 const visiting = new Set();
@@ -44,12 +68,14 @@ function anc(id) {
 }
 nodes.forEach((n) => anc(n.id));
 
-// ---- recipes: names, one primary recipe per free block, research ids exist
+// ---- recipes
 const recipesOf = new Map();
 for (const r of recipes) {
 	if (!byName.has(r.out)) bad(`recipe out ${r.out}: not a block`);
+	if (r.out === TREASURE) bad(`recipe ${r.out}: ${TREASURE} is never crafted`);
+	if (!isInt(r.n) || r.n < 1) bad(`recipe ${r.out}: output count ${r.n} is not an integer >= 1`);
 	if (r.rs && !nodeById.has(r.rs)) bad(`recipe ${r.out}: unknown research ${r.rs}`);
-	for (const nd of r.needs) for (const a of nd.any) if (!byName.has(a)) bad(`recipe ${r.out}: ingredient ${a} is not a block`);
+	checkNeeds(`recipe ${r.out}`, r.needs, false);
 	if (RAW.has(r.out) && !r.alt) bad(`recipe ${r.out}: output is mined but the row is not marked alt`);
 	(recipesOf.get(r.out) ?? recipesOf.set(r.out, []).get(r.out)).push(r);
 }
@@ -60,7 +86,7 @@ for (const [out, rs] of recipesOf) if (rs.filter((x) => !x.alt).length > 1) bad(
 const extra = [...recipesOf.keys()].filter((o) => !free.some((b) => b.name === o) && !RAW.has(o));
 if (extra.length) bad(`recipes for blocks that are not free and not mined: ${extra.join(', ')}`);
 
-// ---- obtainable(name, allowed): raw, or a recipe whose research is in `allowed` and whose every ingredient has an obtainable option
+// ---- obtainable(name, allowed): mined, or a recipe whose research is in `allowed` and whose every ingredient has an obtainable option
 function makeObtainable(allowed) {
 	const memo = new Map();
 	const stack = new Set();
@@ -80,27 +106,21 @@ function makeObtainable(allowed) {
 	};
 	return can;
 }
-// every recipe works for a player who has exactly the ancestors of its research (plus itself)
 for (const r of recipes) {
 	const allowed = new Set(r.rs ? [r.rs, ...anc(r.rs)] : []);
 	const can = makeObtainable(allowed);
 	for (const nd of r.needs) if (!nd.any.some(can)) bad(`recipe ${r.out} (${r.rs}): ingredient ${nd.any.join('|')} is not makeable from its own ancestors`);
 }
-// every research cost works for a player who has the node's ancestors only
 for (const n of nodes) {
 	const can = makeObtainable(new Set(anc(n.id)));
-	for (const nd of n.needs) {
-		if (!nd.any.every((a) => byName.has(a))) bad(`node ${n.id}: bad name in ${nd.any}`);
-		if (!nd.any.some(can)) bad(`node ${n.id}: cost ${nd.any.join('|')} is not makeable from its ancestors`);
-	}
+	for (const nd of n.needs) if (!nd.any.some(can)) bad(`node ${n.id}: cost ${nd.any.join('|')} is not makeable from its ancestors`);
 }
-// every research unlocks something; every research id used is reachable (tree connected from a root)
 const unlocks = new Map(nodes.map((n) => [n.id, []]));
 for (const r of recipes) if (r.rs && unlocks.has(r.rs)) unlocks.get(r.rs).push(r.out);
 for (const [id, u] of unlocks) if (u.length === 0) bad(`node ${id}: unlocks no recipe`);
 
-// ---- recipe DAG on crafted names (raw names are leaves)
-const crafted = new Set(recipes.filter((r) => !RAW.has(r.out) || false).map((r) => r.out));
+// ---- recipe DAG over main rows (a mined name is a leaf)
+const crafted = new Set(recipes.filter((r) => !RAW.has(r.out)).map((r) => r.out));
 const color = new Map();
 function dfs(name, path) {
 	if (color.get(name) === 2) return;
@@ -111,45 +131,127 @@ function dfs(name, path) {
 	color.set(name, 2);
 }
 for (const o of crafted) dfs(o, []);
+// ---- backup rows: a backup recipe for a MINED block must not need that block back (a free copy loop, such as stone > cobblestone > stone).
+// reqAnc(name) = mined names that making `name` REQUIRES (for an any-of need: only what every option requires).
+const reqMemo = new Map();
+function reqAnc(name, guard = new Set()) {
+	if (RAW.has(name)) return new Set([name]);
+	if (reqMemo.has(name)) return reqMemo.get(name);
+	if (guard.has(name)) return new Set();
+	guard.add(name);
+	const mains = (recipesOf.get(name) ?? []).filter((x) => !x.alt);
+	let best = null;
+	for (const r of mains) {
+		const s = new Set();
+		for (const nd of r.needs) {
+			const sets = nd.any.map((a) => reqAnc(a, guard));
+			const inter = sets.reduce((acc, x) => new Set([...acc].filter((y) => x.has(y))));
+			inter.forEach((y) => s.add(y));
+		}
+		best = best ? new Set([...best].filter((y) => s.has(y))) : s;
+	}
+	guard.delete(name);
+	const res = best ?? new Set();
+	reqMemo.set(name, res);
+	return res;
+}
+for (const r of recipes.filter((x) => x.alt))
+	for (const nd of r.needs) if (nd.any.length === 1 && reqAnc(nd.any[0]).has(r.out)) bad(`backup recipe for ${r.out} needs ${nd.any[0]}, which needs ${r.out} (a free copy loop)`);
 
-
-// ---- achievements and quests: names exist, every collected block can be had, every quest can be done, quest graph is a DAG
+// ---- achievements
 const achievements = buildAchievements(BRANCHES);
+const AKINDS = ['pickaxe', 'branch', 'scholar', 'collect', 'variety', 'counter'];
+const STATS = ['placed', 'mined', 'crafted'];
 const aIds = new Set();
+const canAny = makeObtainable(new Set(nodes.map((n) => n.id))); // with every card learned
+const obtainable = (b) => RAW.has(b) || KEEP.has(b) || canAny(b);
 for (const a of achievements) {
-	if (aIds.has(a.id)) bad(`achievement ${a.id}: duplicate id`); aIds.add(a.id);
+	if (aIds.has(a.id)) bad(`achievement ${a.id}: duplicate id`);
+	aIds.add(a.id);
 	if (!byName.has(a.icon)) bad(`achievement ${a.id}: icon ${a.icon} is not a block`);
 	const r = a.rule;
-	if (r.kind === 'collect') for (const b of r.blocks) {
-		if (!byName.has(b)) bad(`achievement ${a.id}: ${b} is not a block`);
-		else if (!RAW.has(b) && !KEEP.has(b) && !recipesOf.has(b)) bad(`achievement ${a.id}: ${b} cannot be had (no recipe, not mined)`);
+	if (!AKINDS.includes(r.kind)) { bad(`achievement ${a.id}: unknown rule kind ${r.kind}`); continue; }
+	if (r.kind === 'collect') {
+		if (!Array.isArray(r.blocks) || r.blocks.length === 0) bad(`achievement ${a.id}: collect has no blocks`);
+		for (const entry of r.blocks ?? []) {
+			const group = Array.isArray(entry) ? entry : [entry];
+			for (const b of group) {
+				if (b === TREASURE) bad(`achievement ${a.id}: ${TREASURE} cannot be collected`);
+				if (!byName.has(b)) bad(`achievement ${a.id}: ${b} is not a block`);
+			}
+			if (!group.some(obtainable)) bad(`achievement ${a.id}: none of ${group.join('|')} can be had (not written by worldgen, no recipe)`);
+		}
 	}
 	if (r.kind === 'branch' && !nodes.some((n) => n.branch === r.branch)) bad(`achievement ${a.id}: branch ${r.branch} has no cards`);
-	if (r.kind === 'variety' && r.n > rows.length) bad(`achievement ${a.id}: variety ${r.n} > ${rows.length} blocks`);
+	if (r.kind === 'variety' && (!isInt(r.n) || r.n < 1 || r.n > rows.length)) bad(`achievement ${a.id}: variety ${r.n} is not in 1..${rows.length}`);
+	if (r.kind === 'pickaxe' && !(isInt(r.tier) && r.tier >= 1 && r.tier <= 7)) bad(`achievement ${a.id}: pickaxe tier ${r.tier} is not in 1..7`);
+	if (r.kind === 'scholar' && !(r.n === 'all' || (isInt(r.n) && r.n >= 1 && r.n <= paidCards))) bad(`achievement ${a.id}: scholar n ${r.n} is not in 1..${paidCards} or 'all'`);
+	if (r.kind === 'counter' && !(STATS.includes(r.stat) && isInt(r.n) && r.n >= 1)) bad(`achievement ${a.id}: counter ${r.stat} ${r.n} is not valid`);
 }
+
+// ---- quests
 const quests = buildQuests(nodes);
 const qById = new Map(quests.map((q) => [q.id, q]));
 const roots = new Set(nodes.filter((n) => n.needs.length === 0).map((n) => n.id));
+const qIds = new Set();
 for (const q of quests) {
+	if (qIds.has(q.id)) bad(`quest ${q.id}: duplicate id`);
+	qIds.add(q.id);
 	if (!byName.has(q.icon)) bad(`quest ${q.id}: icon ${q.icon} is not a block`);
+	if (!Array.isArray(q.goal) || q.goal.length === 0) bad(`quest ${q.id}: no goal`);
 	for (const a of q.after) if (!qById.has(a)) bad(`quest ${q.id}: unknown after ${a}`);
 }
 const qColor = new Map();
-(function () { const dfsq = (id, p) => { if (qColor.get(id) === 2) return; if (qColor.get(id) === 1) { bad(`quest cycle: ${[...p, id].join(' > ')}`); return; } qColor.set(id, 1); for (const a of qById.get(id)?.after ?? []) dfsq(a, [...p, id]); qColor.set(id, 2); }; quests.forEach((q) => dfsq(q.id, [])); })();
-// can a quest be done? research known BEFORE it = roots + every `learn` goal on the quests it comes after (and their ancestors). Its own goal does not count.
-const qLearned = (q) => { const s = new Set(roots); const seen = new Set(); const walk = (x) => { if (seen.has(x.id)) return; seen.add(x.id); for (const g of x.goal) if (g.kind === 'learn') { s.add(g.research); anc(g.research).forEach((c) => s.add(c)); } x.after.forEach((a) => walk(qById.get(a))); }; q.after.forEach((a) => walk(qById.get(a))); return s; };
+(function () {
+	const dfsq = (id, p) => {
+		if (qColor.get(id) === 2) return;
+		if (qColor.get(id) === 1) { bad(`quest cycle: ${[...p, id].join(' > ')}`); return; }
+		qColor.set(id, 1);
+		for (const a of qById.get(id)?.after ?? []) if (qById.has(a)) dfsq(a, [...p, id]);
+		qColor.set(id, 2);
+	};
+	quests.forEach((q) => dfsq(q.id, []));
+})();
+// research known BEFORE a quest = roots + every `learn` goal on the quests it comes after (and their ancestors). Its own goal does not count.
+const qLearned = (q) => {
+	const s = new Set(roots);
+	const seen = new Set();
+	const walk = (x) => {
+		if (!x || seen.has(x.id)) return;
+		seen.add(x.id);
+		for (const g of x.goal) if (g.kind === 'learn') { s.add(g.research); anc(g.research).forEach((c) => s.add(c)); }
+		x.after.forEach((a) => walk(qById.get(a)));
+	};
+	q.after.forEach((a) => walk(qById.get(a)));
+	return s;
+};
 for (const q of quests) {
 	const learned = qLearned(q);
 	const can = makeObtainable(new Set(learned));
 	for (const g of q.goal) {
-		if (g.kind === 'have') { if (!g.any.some((a) => byName.has(a))) bad(`quest ${q.id}: bad names ${g.any}`); else if (!g.any.some(can)) bad(`quest ${q.id}: ${g.any.join('|')} is not makeable with the research learned before it`); }
-		if (g.kind === 'learn') { if (!nodeById.has(g.research)) bad(`quest ${q.id}: unknown research ${g.research}`); else { const need = [...anc(g.research)].filter((x) => !learned.has(x)); if (need.length) bad(`quest ${q.id}: learn ${g.research} but its parents are not learned before it: ${need.join(',')}`); } }
+		if (!GOAL_KINDS.includes(g.kind)) { bad(`quest ${q.id}: unknown goal kind ${g.kind}`); continue; }
+		if (g.kind === 'have') {
+			if (!isInt(g.n) || g.n < 1 || g.n > 100) bad(`quest ${q.id}: have n ${g.n} is not in 1..100`);
+			for (const a of g.any ?? []) { if (a === TREASURE) bad(`quest ${q.id}: ${TREASURE} cannot be a goal`); if (!byName.has(a)) bad(`quest ${q.id}: ${a} is not a block`); }
+			if (!(g.any ?? []).some(can)) bad(`quest ${q.id}: ${(g.any ?? []).join('|')} is not makeable with the research learned before it`);
+		}
+		if (g.kind === 'made') {
+			if (!byName.has(g.block)) bad(`quest ${q.id}: ${g.block} is not a block`);
+			else if (RAW.has(g.block) || !recipesOf.has(g.block)) bad(`quest ${q.id}: made ${g.block}, but it is not crafted`);
+			else if (!can(g.block)) bad(`quest ${q.id}: ${g.block} is not makeable with the research learned before it`);
+		}
+		if (g.kind === 'learn') {
+			if (!nodeById.has(g.research)) bad(`quest ${q.id}: unknown research ${g.research}`);
+			else { const need = [...anc(g.research)].filter((x) => !learned.has(x)); if (need.length) bad(`quest ${q.id}: learn ${g.research} but its parents are not learned before it: ${need.join(',')}`); }
+		}
+		if (g.kind === 'pickaxe' && !(isInt(g.tier) && g.tier >= 1 && g.tier <= 7)) bad(`quest ${q.id}: pickaxe tier ${g.tier} is not in 1..7`);
+		if (g.kind === 'mined' && !(isInt(g.n) && g.n >= 1)) bad(`quest ${q.id}: mined n ${g.n} is not valid`);
 	}
 }
 
 if (problems.length) { console.log(`PROBLEMS (${problems.length}):\n` + problems.join('\n')); process.exit(1); }
 
-// ---- cost: raw blocks for one unit by the cheapest way, and crafting depth
+// ---- cost: mined blocks for one unit by the cheapest way, and crafting depth
 const costMemo = new Map();
 function cost(name) {
 	if (RAW.has(name) || KEEP.has(name)) return { raw: 1, depth: 0, list: { [name]: 1 } };
@@ -169,27 +271,23 @@ function cost(name) {
 	costMemo.set(name, best ?? { raw: 999, depth: 9, list: {} });
 	return costMemo.get(name);
 }
-
 const out = recipes.map((r) => {
 	const c = cost(r.out);
 	const b = byName.get(r.out);
 	return { out: r.out, label: b.label, group: b.group, id: b.id, n: r.n, needs: r.needs, rs: r.rs, alt: !!r.alt, raw: Math.round(c.raw * 10) / 10, depth: c.depth, rawList: c.list };
 });
-
-// ---- scarce raw check: how much of a recipe's raw cost sits on blocks that are rare in the world sample
 const rare = {};
 for (const name of Object.keys(abund)) rare[name] = abund[name].reduce((a, b) => a + b, 0) / 3;
-const scarce = new Set(['emerald_ore', 'deepslate_emerald_ore', 'amethyst_block', 'budding_amethyst', 'acacia_log', 'cherry_log']);
+const scarce = new Set(['emerald_ore', 'amethyst_block', 'budding_amethyst', 'acacia_log', 'cherry_log']);
 const heavyScarce = out.filter((r) => !r.alt && Object.entries(r.rawList).some(([k, v]) => scarce.has(k) && v > 3)).map((r) => `${r.out}:${Object.entries(r.rawList).filter(([k]) => scarce.has(k)).map(([k, v]) => `${k}=${v.toFixed(1)}`).join(',')}`);
-
-const byGroup = {};
-for (const r of out) (byGroup[r.rs ?? 'start'] ??= []).push(r.out);
+const kinds = (n) => new Set(n.needs.map((x) => x.any.join('|'))).size;
 const stats = {
 	freeBlocks: free.length,
 	recipes: out.length,
 	primary: out.filter((r) => !r.alt).length,
 	alt: out.filter((r) => r.alt).length,
 	research: nodes.length,
+	paidCards,
 	startRecipes: out.filter((r) => !r.rs).length,
 	freeRoots: nodes.filter((n) => n.needs.length === 0).map((n) => n.id),
 	startPlusRoots: out.filter((r) => !r.rs || nodes.find((n) => n.id === r.rs).needs.length === 0).length,
@@ -199,9 +297,11 @@ const stats = {
 	maxDepth: Math.max(...out.map((r) => r.depth)),
 	rawMedian: out.map((r) => r.raw).sort((a, b) => a - b)[Math.floor(out.length / 2)],
 	rawMax: Math.max(...out.map((r) => r.raw)),
+	cardsWith3to5Kinds: nodes.filter((n) => n.needs.length && kinds(n) >= 3 && kinds(n) <= 5).length,
+	cardsWithBigStack: nodes.filter((n) => n.needs.some((x) => x.n >= 16)).length,
+	neverGenerated,
 	heavyScarce,
 };
-
 const design = {
 	stats,
 	branches: BRANCHES,
@@ -212,6 +312,6 @@ const design = {
 	raw: [...RAW],
 	abund: rare,
 };
-writeFileSync(`${SCR}/design/design.json`, JSON.stringify(design));
+if (!process.env.NO_WRITE) writeFileSync(`${HERE}/design.json`, JSON.stringify(design));
 console.log(JSON.stringify(stats, null, 1));
-console.log(problems.length ? `PROBLEMS (${problems.length}):\n` + problems.join('\n') : 'VALID: no problems');
+console.log('VALID: no problems');

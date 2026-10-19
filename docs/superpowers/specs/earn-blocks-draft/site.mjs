@@ -33,11 +33,11 @@ const data = {
 	labels: LABEL,
 	achievements: D.achievements,
 	agroups: D.agroups,
-	quests: D.quests.map((q) => ({ ...q, goal: q.goal.map((g) => (g.kind === 'have' ? { kind: 'have', ...needLabel(g.any), any: g.any, n: g.n } : g)) })),
+	quests: D.quests.map((q) => ({ ...q, goal: q.goal.map((g) => (g.kind === 'have' ? { kind: 'have', ...needLabel(g.any), any: g.any, n: g.n } : g.kind === 'made' ? { ...g, icon: g.block, label: LABEL[g.block] ?? g.block } : g)) })),
 };
 // only ship icons the pages can show
 const used = new Set(data.raw);
-data.achievements.forEach((a) => { used.add(a.icon); if (a.rule.blocks) a.rule.blocks.forEach((b) => used.add(b)); });
+data.achievements.forEach((a) => { used.add(a.icon); if (a.rule.blocks) a.rule.blocks.flat().forEach((b) => used.add(b)); });
 data.quests.forEach((q) => { used.add(q.icon); q.goal.forEach((g) => { if (g.icon) used.add(g.icon); if (g.any) g.any.forEach((a) => used.add(a)); }); });
 Object.values(D.agroups).forEach((g) => used.add(g.icon));
 for (const r of data.recipes) { used.add(r.out); r.needs.forEach((n) => { used.add(n.icon); n.any.forEach((a) => used.add(a)); }); }
@@ -157,7 +157,7 @@ ${NAV('overview')}
  <div class="panel stat"><b>${S.research}</b><span>new research cards, in 11 branches</span></div>
  <div class="panel stat"><b>${S.startPlusRoots}</b><span>recipes known from the first minute (10 plain, 17 from 3 free cards)</span></div>
  <div class="panel stat"><b>${S.achievements}</b><span>stickers (achievements), ${S.achievementsNeedNewState} need a new counter</span></div>
- <div class="panel stat"><b>${S.quests}</b><span>quests, from a 10-step first hour to one chain per branch</span></div>
+ <div class="panel stat"><b>${S.quests}</b><span>quests: a 9-step first hour, then one chain per branch</span></div>
  <div class="panel stat"><b>${S.maxDepth}</b><span>longest crafting chain, ore to block</span></div>
  <div class="panel stat"><b>${S.rawMedian}</b><span>mined blocks for the median block</span></div>
 </div>
@@ -184,9 +184,9 @@ ${NAV('overview')}
 <h2>Stickers and quests</h2>
 <div class="grid g2">
  <div class="panel"><h3>Stickers (achievements)</h3><p>${S.achievements} stickers in 5 groups: Pickaxes, Learning (research), Collecting, Building, Digging and making. Most read data the game already saves. ${S.achievementsNeedNewState} need three small counters (blocks placed, mined, crafted). A sticker is a picture and a sparkle. It is never a currency.</p></div>
- <div class="panel"><h3>Quests</h3><p>${S.quests} quests. A 10-step first hour teaches the game by doing it. Then each branch has a chain: gather what a card costs, learn it, make 8 of its signature block. A quest is a suggestion. It has no timer and cannot fail or be lost.</p></div>
+ <div class="panel"><h3>Quests</h3><p>${S.quests} quests. A 9-step first hour teaches the game by doing it, and a new world starts with a small kit (8 oak logs, 2 coal ore). Then each branch has a chain: learn a card, then make one of its signature block. A quest is a suggestion. It has no timer and cannot fail or be lost. He can pin any card, not only a quest, and the corner shows its cost.</p></div>
 </div>
-<p class="muted" style="margin-top:10px">Both are on the Stickers and quests page. Both need an edit to <span class="mono">CLAUDE.md</span>, which lists achievements and quests as non-goals.</p>
+<p class="muted" style="margin-top:10px">Both are on the Stickers and quests page, together with the Block Book. You approved the edit to <span class="mono">CLAUDE.md</span>, which lists achievements and quests as non-goals.</p>
 
 <h2>What the game-design skills changed</h2>
 <p class="muted">I read the three skills you asked for (game-design-core, game-design-theory, gamification-loops) and checked this proposal against each lens. I used them as questions and did not copy them as rules.</p>
@@ -194,6 +194,10 @@ ${NAV('overview')}
 <h3 style="margin-top:16px">Questions to settle by watching Noah</h3>
 <p class="muted">The skills say designer intuition loses to a playtest. I could not measure the real pace, so these are for two or three sessions with him.</p>
 <ul id="ptq"></ul>
+
+<h2>What the four-lens review found</h2>
+<p class="muted">Four reviewers read the spec and ran code: rigour, engine, order of work, and Noah's point of view. This is what they found and what I changed. I checked each of these myself before I used it.</p>
+<div class="panel scroll"><table id="t-gate"><thead><tr><th>Finding</th><th>Change</th></tr></thead><tbody></tbody></table></div>
 
 <h2>What I checked, and what I did not</h2>
 <div class="grid g2">
@@ -203,9 +207,9 @@ ${NAV('overview')}
    <li>Every recipe works for a player who has only its own research and the ones before it.</li>
    <li>Every research cost can be paid with the research before it. No study block comes from the research that needs it.</li>
    <li>No cycles in the research tree or the recipe graph.</li>
-   <li>The checker fails on five seeded faults: a missing recipe, a loom that needs wool, a recipe cycle, a research cost from a later research, and a bad research id.</li>
+   <li>The checker fails on 28 seeded faults, and the unchanged design passes. They include every fault the reviewers found that the first checker missed: a recipe that makes 0 blocks, a block with no ingredients, a backup recipe that loops back to stone, a sticker for a block that worldgen never writes, a quest before its research.</li>
    <li>Rarity comes from 3 seeds × 576 generated chunks, not from guesses.</li>
-   <li>Every sticker can be earned: each block it asks for is mined or craftable. Quests run in an order that never asks for a block before its research. Five seeded faults, including a cycle, fail the checker.</li>
+   <li>Every sticker can be earned: each block it asks for is really written by worldgen (counted from generated chunks, not from a list) or craftable. Quests run in an order that never asks for a block before its research.</li>
   </ul></div>
  <div class="panel"><h3>Not checked yet (NOT TRACED)</h3>
   <ul>
@@ -218,7 +222,7 @@ ${NAV('overview')}
   </ul></div>
 </div>
 
-<h2>Decisions for you</h2>
+<h2>Decisions</h2>
 <div class="grid g2" id="dec"></div>
 </div>
 <script>${SHARED_JS}
@@ -246,7 +250,7 @@ const g=el('div',{class:'grid g4',style:'flex:1'},card('stone_bricks','ok'),card
 m.append(el('div',{style:'display:flex;gap:14px;flex-wrap:wrap'},side,g))})();
 
 const REV=[
-['Three loops (30 seconds, 30 minutes, 30 hours)','Mining and placing is already fun. The first proposal gave no target to a 20-minute session.','Quests give each session a target: gather, learn, make. Collections and the tree carry the long game.'],
+['Three loops (30 seconds, 30 minutes, 30 hours)','Mining and placing is already fun. The first proposal gave no target to a 20-minute session.','Quests give each session a target: learn a card, then make its block. Collections and the tree carry the long game.'],
 ['Friction test','Costs like "64 dirt" are bulk of one block. Area pickaxes break 9 to 125 blocks a swing (src/game/tools.ts), so bulk is free after the iron pickaxe. That is grind with no decision.','Research costs now ask for 3 to 5 kinds in small counts. Kinds send him to caves, biomes and ore layers.'],
 ['Endowed progress','A child who starts at 0% tends to quit. One who starts at 20% keeps going.','Three cards start learned. 27 recipes are known in the first minute. The first paid card is Polishing.'],
 ['Kinds of fun','This game is Expression, Discovery and Sensation. It is not Challenge.','Locked cards show a dark silhouette. Stickers reward collecting and building. No scores, no rankings.'],
@@ -257,18 +261,29 @@ const REV=[
 ];
 $('#t-rev tbody').append(...REV.map(r=>el('tr',{},el('td',{},el('b',{},r[0])),el('td',{},r[1]),el('td',{},r[2]))));
 $('#ptq').append(...['Does he open the Research screen by himself, and how soon?','Which quest does he pin first? Does he finish it or switch?','Does he read the card text, or only look at the pictures?','Where does he stop and ask for help?','Does he ask for more than 8 of a block at once?','Which stickers does he chase? Which does he ignore?','Does he build more or less than before the earn rule?'].map(x=>el('li',{style:'margin-bottom:4px'},x)));
+const GATE=[
+['Two stickers could never be earned. Worldgen never writes plain diamond ore or plain redstone ore. My checker trusted a list and passed them.','Stickers take either ore variant. The checker now counts a block as mined only if generated chunks contain it.'],
+['The checker missed 13 of 19 new faults.','It is hardened and has a mutation runner: 28 seeded faults, all caught.'],
+['The EARN_ALL flag did not protect the live rule. One new recipe row changed it, and 24 tests went red.','The 322 recipes live in their own list until the flip. The flag is the only switch.'],
+['A stale browser tab could grant the old-world gift twice.','The gift sets "at least 16", not "add 16". New worlds are born marked. An API-only release goes first.'],
+['"Make 8 gold blocks" lost its progress when he built, and cost 48 gold ore. 37 of 54 cards had no quest, and 8 quests showed at once.','"Make one" is latched. Gather quests are gone. He can pin any card, and one next quest is pinned for him.'],
+['The whole tree is too much for a 7-year-old on one screen.','A one-branch view shows 4 to 14 cards, big. Open the Research tree page and pick a branch.'],
+['Red and amethyst were needed too early, and 10 names were hard to read.','Granite counts as red. Ice and Tint no longer needs amethyst. Ten names and four lines are simpler.'],
+['The emerald sticker looked like a smiling slime. The obsidian card looked like a butterfly.','Both and the sculk card are redrawn.'],
+['The Craft tab strip has 17 tabs, not 15, and does not fit at 1024 px.','Tabs wrap. The card grid is shorter.'],
+['A full hotbar would let a craft overwrite the block in his hand.','A crafted block stays in the inventory when no slot is free.'],
+['The rule would also count siege variant rows.','The rule covers core ids below 1100 only: 380 blocks, 66 counted today.'],
+['Old worlds on worldgen 1 and 2 have no logs and no coal.','The rule applies only from worldgen 3. Julien: do any such must-mine worlds exist?'],
+];
+$('#t-gate tbody').append(...GATE.map(r=>el('tr',{},el('td',{},r[0]),el('td',{},r[1]))));
 // decisions
 const DEC=[
-['Old must-mine worlds','Apply the new rule to worlds that already exist?','Recommended: yes, with a one-time gift. Each existing must-mine world gets 16 of every block it has placed, so nothing he built becomes unplaceable. New worlds get no gift.'],
-['"Research blocks"','You asked for "a mix of research blocks". I read it as study blocks: ordinary crafted blocks (crafting table, furnace, loom, smithing table) that every research spends. No new block ids.','If you meant placeable lab blocks that give research by standing near them, say so. That needs new blocks and server catalog work.'],
-['Scope note in CLAUDE.md','The project file says: "Do not add other core research" and lists achievements and quests as non-goals. This proposal adds 54 cards, 58 stickers and 54 quests.','Recommended: after you approve, I replace those lines with the new rules and the guardrails on the Stickers page.'],
-['Quest rewards','A finished quest shows a check and opens the next one. A sticker comes at the end of a chain.','Recommended: no block gifts, except one small bundle in the first-hour quests so a new child is never stuck. Gifts everywhere would undo "earn every block".'],
-['Quest tracker','One pinned quest shows in a corner of the screen, with its icons and counts. He picks which one.','Recommended: yes, one pinned quest, picked by him. It is quiet and can be hidden.'],
-['Locked cards','Show locked recipes with the research they need, or hide them until learned?','Recommended: show a dark silhouette of the block and the research icon. He sees that something is there and wants it, without reading.'],
-['Start set','10 recipes need nothing, and 3 cards (Stone Cutting, Axe Work, Workshop Tools) start learned: 27 recipes in all. A child who starts at 0% quits; one who starts at 20% keeps going.','Say if you want more or fewer at the start.'],
-['Make many at once','Crafting 4 blocks per click is slow when he wants 200 bricks.','Recommended: a Make 1 / Make max choice on each card. This is a new UI part, in the spec.'],
-['Block collection page','A page of all 381 blocks as dark silhouettes that fill in when he first owns one. Quiet and optional, no points.','CLAUDE.md lists "Achievements" as a non-goal. A silhouette page is close to it. Your call. I lean to no.'],
-['Tree size','54 new research cards plus the 4 Wide Placing cards. About 5 per branch.','If this feels like too much for a 7-year-old, I can merge branches. Garden, Ocean and End merge well.'],
+['Old must-mine worlds','Yes. The new rule applies, with a one-time gift of 16 of each block the world has already placed, so nothing he built becomes unplaceable. New worlds get no gift.','Decided by you.'],
+['Quest rewards','No block gifts, except one small bundle in the first-hour quests. A finished quest shows a check and opens the next one. A sticker comes at the end of a chain.','Decided by you ("Sure").'],
+['Block Book','A page of all 381 blocks as dark silhouettes. A block fills in the first time he holds it. No points. Needs no new saved data: it reads the inventory keys the game already saves.','Decided by you: yes.'],
+['CLAUDE.md','The non-goal lines about research, achievements and quests are replaced with the new rules and the guardrails on the Stickers page.','Decided by you: yes. Done in the spec commit.'],
+['Study blocks','Kept for now. A study block is a block you hand in to learn a card, for example a loom to learn Weaving. It makes the workshop blocks matter.','You had no preference, so I chose. Each card needs one line to drop it. We can cut them after watching Noah.'],
+['Defaults, unless you object','Locked cards show a dark silhouette. One pinned quest or card in a corner, picked by him. A Make 1 / Make max choice on each card. 3 cards start free (27 recipes known at the start). A new world starts with 8 oak logs and 2 coal ore (the first-hour bundle). The rule applies only to worlds made with worldgen 3 or newer.','Say so if any of these feels wrong.'],
 ];
 $('#dec').append(...DEC.map(d=>el('div',{class:'panel'},el('h3',{},d[0]),el('p',{},d[1]),el('p',{class:'muted'},d[2]))));
 </script>`;
@@ -280,10 +295,10 @@ function research() {
 <div class="wrap">
 <span class="tag">Proposal · nothing is built yet</span>
 <h1 style="margin-top:10px">Research Tree</h1>
-<p class="lede">${D.nodes.length} new research cards in 11 branches. A line means "learn this first". Click a card to see its cost and what it unlocks.</p>
+<p class="lede">${D.nodes.length} new research cards in 11 branches. Pick a branch to see its cards big, as a child would. Pick "All branches" for the whole map. A line means "learn this first".</p>
 ${NAV('research')}
 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-block:16px 10px">
- <label for="f-br" class="muted">Branch</label><select id="f-br"><option value="">All branches</option></select>
+ <label for="f-br" class="muted">Branch</label><select id="f-br"><option value="">All branches (map)</option></select>
  <button class="btn ghost" id="b-clear">Clear selection</button>
  <span class="muted" id="count"></span>
 </div>
@@ -292,58 +307,66 @@ ${NAV('research')}
 <div class="panel" id="detail" style="margin-top:12px"><p class="muted" style="margin:0">Click a research card.</p></div>
 <h2>How a research works</h2>
 <div class="grid g3">
- <div class="panel"><h3>Cost</h3><p>Mined blocks plus one study block. The study block always comes from an earlier research, so you cannot get stuck.</p></div>
- <div class="panel"><h3>Unlock</h3><p>A research opens a family of recipes in the Craft screen. It gives no block itself.</p></div>
- <div class="panel"><h3>Order</h3><p>Lines show the order. A card with two lines needs both parents. The 4 Wide Placing cards already exist in the game and stay as they are.</p></div>
+ <div class="panel"><h3>Cost</h3><p>A few kinds of mined blocks plus one study block. The study block always comes from an earlier research, so you cannot get stuck.</p></div>
+ <div class="panel"><h3>Unlock</h3><p>A research opens a family of recipes in the Craft screen. It gives no block itself. He can pin any card to follow its cost in a corner of the screen.</p></div>
+ <div class="panel"><h3>Order</h3><p>Lines show the order. A parent in another branch is named on the card as "also needs". The 4 Wide Placing cards already exist in the game and stay as they are.</p></div>
 </div>
 </div>
 <script>${SHARED_JS}
-const ALL=[...DATA.nodes,...DATA.build.map(b=>({...b,closure:[],needs:[],unlocks:[],isBuild:true}))];
-ALL.forEach(n=>{if(n.isBuild)n.closure=[]});
-const byId=Object.fromEntries(ALL.map(n=>[n.id,n]));
-const depth={};const dp=id=>depth[id]??(depth[id]=byId[id].requires.length?1+Math.max(...byId[id].requires.map(dp)):0);ALL.forEach(n=>dp(n.id));
-const ORDER=['work','wood','stone','color','ice','metal','nether','end','light','garden','ocean','build'];
 const RS=${JSON.stringify(ART_RS)};
-const NW=214,NH=66,CW=254,PADX=14,PADY=16,LANE_PAD=14,HEAD_W=0;
-const lanes=ORDER.map(k=>({k,nodes:ALL.filter(n=>n.branch===k)}));
-let y=PADY;const pos={};
-for(const l of lanes){const per={};for(const n of l.nodes){per[depth[n.id]]=(per[depth[n.id]]??0);n._row=per[depth[n.id]]++}const rows=Math.max(1,...Object.values(per));l.y=y;l.h=rows*(NH+8)-8+LANE_PAD*2;for(const n of l.nodes)pos[n.id]={x:PADX+depth[n.id]*CW,y:y+LANE_PAD+n._row*(NH+8)};y+=l.h+10}
-const maxD=Math.max(...Object.values(depth));const W=PADX*2+(maxD+1)*CW-(CW-NW),H=y;
-const svg=$('#svg');svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.setAttribute('width',W);svg.setAttribute('height',H);svg.style.display='block';
+const ALL=[...DATA.nodes,...DATA.build.map(b=>({...b,closure:[],needs:[],unlocks:[],isBuild:true}))];
+const byId=Object.fromEntries(ALL.map(n=>[n.id,n]));
+const gdepth={};const gdp=id=>gdepth[id]??(gdepth[id]=byId[id].requires.length?1+Math.max(...byId[id].requires.map(gdp)):0);ALL.forEach(n=>gdp(n.id));
+const ORDER=['work','wood','stone','color','ice','metal','nether','end','light','garden','ocean','build'];
 const NS='http://www.w3.org/2000/svg';const s=(t,a={},...k)=>{const e=document.createElementNS(NS,t);for(const[x,v]of Object.entries(a))e.setAttribute(x,v);k.forEach(c=>e.append(c));return e};
-const gE=s('g'),gN=s('g');
-for(const l of lanes){const b=BR[l.k];svg.append(s('rect',{x:4,y:l.y,width:W-8,height:l.h,rx:8,fill:'var(--surface2)',opacity:.45}),s('rect',{x:4,y:l.y,width:5,height:l.h,rx:2,fill:b.color}))}
-svg.append(gE,gN);
-const edges=[];
-for(const n of ALL)for(const r of n.requires){const a=pos[r],b=pos[n.id];const x1=a.x+NW,y1=a.y+NH/2,x2=b.x,y2=b.y+NH/2;const dx=Math.max(34,(x2-x1)/2);const p=s('path',{d:'M'+x1+','+y1+' C'+(x1+dx)+','+y1+' '+(x2-dx)+','+y2+' '+x2+','+y2,fill:'none',stroke:'var(--muted)','stroke-width':1.6,opacity:.5});gE.append(p);edges.push({from:r,to:n.id,p})}
-const nodeEls={};
-for(const n of ALL){const p=pos[n.id],b=BR[n.branch];const g=s('g',{transform:'translate('+p.x+','+p.y+')',style:'cursor:pointer',tabindex:0,role:'button','aria-label':n.label});
-g.append(s('rect',{width:NW,height:NH,rx:7,fill:'var(--surface)',stroke:b.color,'stroke-width':2}));
-g.append(s('rect',{width:6,height:NH,rx:3,fill:b.color}));
-const im=RS[n.id]?s('image',{href:RS[n.id],x:8,y:(NH-54)/2,width:54,height:54}):s('image',{href:ICONS[n.icon]||'',x:14,y:(NH-28)/2,width:28,height:28,style:'image-rendering:pixelated'});g.append(im);
-const words=n.label.split(' ');let l1=n.label,l2='';if(n.label.length>15){let a='';for(const w of words){if((a+' '+w).trim().length>15&&a){break}a=(a+' '+w).trim()}l1=a;l2=n.label.slice(a.length).trim()}
-const t=s('text',{x:68,y:l2?24:NH/2+2,fill:'var(--fg)','font-size':13,'font-weight':700,'font-family':'Nunito Sans, sans-serif'});t.textContent=l1;g.append(t);
-if(l2){const t2=s('text',{x:68,y:40,fill:'var(--fg)','font-size':13,'font-weight':700,'font-family':'Nunito Sans, sans-serif'});t2.textContent=l2;g.append(t2)}
-if(!n.isBuild){const c=s('text',{x:NW-8,y:NH-7,fill:'var(--muted)','font-size':10,'text-anchor':'end','font-family':'JetBrains Mono, monospace'});c.textContent=(n.free?'FREE · ':'')+n.unlocks.length+(n.unlocks.length===1?' recipe':' recipes');g.append(c)}else{const c=s('text',{x:NW-8,y:NH-7,fill:'var(--muted)','font-size':10,'text-anchor':'end','font-family':'JetBrains Mono, monospace'});c.textContent='exists';g.append(c)}
-g.addEventListener('click',()=>select(n.id));g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(n.id)}});
-gN.append(g);nodeEls[n.id]=g}
-let sel=null;
+const svg=$('#svg');
+let sel=null,view='',nodeEls={},edges=[],pos={},shown=[];
+function build(){
+ svg.replaceChildren();nodeEls={};edges=[];pos={};
+ const big=!!view;const NW=big?270:214,NH=big?88:66,CW=big?330:254,IMG=big?70:54,FS=big?15:13,PADX=14,PADY=16,LANE_PAD=14;
+ shown=view?ALL.filter(n=>n.branch===view):ALL;
+ const ids=new Set(shown.map(n=>n.id));
+ const depth={};const dp=id=>depth[id]??(depth[id]=(byId[id].requires.filter(r=>ids.has(r)).length?1+Math.max(...byId[id].requires.filter(r=>ids.has(r)).map(dp)):0));shown.forEach(n=>dp(n.id));
+ const lanes=(view?[view]:ORDER).map(k=>({k,nodes:shown.filter(n=>n.branch===k)}));
+ let y=PADY;
+ for(const l of lanes){const per={};for(const n of l.nodes){per[depth[n.id]]=(per[depth[n.id]]??0);n._row=per[depth[n.id]]++}const rows=Math.max(1,...Object.values(per));l.y=y;l.h=rows*(NH+10)-10+LANE_PAD*2;for(const n of l.nodes)pos[n.id]={x:PADX+depth[n.id]*CW,y:y+LANE_PAD+n._row*(NH+10)};y+=l.h+10}
+ const maxD=Math.max(...Object.values(depth));const W=PADX*2+(maxD+1)*CW-(CW-NW),H=y;
+ svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.setAttribute('width',W);svg.setAttribute('height',H);svg.style.display='block';
+ const gE=s('g'),gN=s('g');
+ for(const l of lanes){const b=BR[l.k];svg.append(s('rect',{x:4,y:l.y,width:W-8,height:l.h,rx:8,fill:'var(--surface2)',opacity:.45}),s('rect',{x:4,y:l.y,width:5,height:l.h,rx:2,fill:b.color}))}
+ svg.append(gE,gN);
+ for(const n of shown)for(const r of n.requires){if(!pos[r])continue;const a=pos[r],b=pos[n.id];const x1=a.x+NW,y1=a.y+NH/2,x2=b.x,y2=b.y+NH/2;const dx=Math.max(34,(x2-x1)/2);const p=s('path',{d:'M'+x1+','+y1+' C'+(x1+dx)+','+y1+' '+(x2-dx)+','+y2+' '+x2+','+y2,fill:'none',stroke:'var(--muted)','stroke-width':big?2.4:1.6,opacity:.5});gE.append(p);edges.push({from:r,to:n.id,p})}
+ for(const n of shown){const p=pos[n.id],b=BR[n.branch];const g=s('g',{transform:'translate('+p.x+','+p.y+')',style:'cursor:pointer',tabindex:0,role:'button','aria-label':n.label});
+  g.append(s('rect',{width:NW,height:NH,rx:8,fill:'var(--surface)',stroke:b.color,'stroke-width':2}));
+  g.append(s('rect',{width:6,height:NH,rx:3,fill:b.color}));
+  g.append(RS[n.id]?s('image',{href:RS[n.id],x:10,y:(NH-IMG)/2,width:IMG,height:IMG}):s('image',{href:ICONS[n.icon]||'',x:14,y:(NH-28)/2,width:28,height:28,style:'image-rendering:pixelated'}));
+  const lim=big?17:15;const words=n.label.split(' ');let l1=n.label,l2='';if(n.label.length>lim){let a='';for(const w of words){if((a+' '+w).trim().length>lim&&a){break}a=(a+' '+w).trim()}l1=a;l2=n.label.slice(a.length).trim()}
+  const tx=IMG+22;
+  const t=s('text',{x:tx,y:l2?(big?30:24):NH/2+(big?-2:2),fill:'var(--fg)','font-size':FS,'font-weight':700,'font-family':'Nunito Sans, sans-serif'});t.textContent=l1;g.append(t);
+  if(l2){const t2=s('text',{x:tx,y:big?50:40,fill:'var(--fg)','font-size':FS,'font-weight':700,'font-family':'Nunito Sans, sans-serif'});t2.textContent=l2;g.append(t2)}
+  const c=s('text',{x:NW-8,y:big?18:NH-7,fill:'var(--muted)','font-size':10,'text-anchor':'end','font-family':'JetBrains Mono, monospace'});c.textContent=n.isBuild?'exists':((n.free?'FREE · ':'')+n.unlocks.length+(n.unlocks.length===1?' recipe':' recipes'));g.append(c);
+  if(big){const out=n.requires.filter(r=>!ids.has(r)).map(r=>byId[r].label);if(out.length){const o=s('text',{x:tx,y:NH-7,fill:'var(--warn)','font-size':11,'font-family':'Nunito Sans, sans-serif'});o.textContent='also needs: '+out.join(', ').slice(0,26);g.append(o)}}
+  g.addEventListener('click',()=>select(n.id));g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(n.id)}});
+  gN.append(g);nodeEls[n.id]=g}
+}
 function related(id){const up=new Set(),down=new Set();const u=x=>byId[x].requires.forEach(r=>{if(!up.has(r)){up.add(r);u(r)}});u(id);const kids={};ALL.forEach(n=>n.requires.forEach(r=>(kids[r]??=[]).push(n.id)));const d=x=>(kids[x]||[]).forEach(k=>{if(!down.has(k)){down.add(k);d(k)}});d(id);return{up,down}}
-function paint(){const brf=$('#f-br').value;const rel=sel?related(sel):null;let shown=0;
-for(const n of ALL){let o=1;if(brf&&n.branch!==brf)o=.25;if(rel&&!(n.id===sel||rel.up.has(n.id)||rel.down.has(n.id)))o=Math.min(o,.18);nodeEls[n.id].setAttribute('opacity',o);if(o>.5)shown++;nodeEls[n.id].firstChild.setAttribute('stroke-width',n.id===sel?4:2)}
-for(const e of edges){let o=.5,w=1.6,c='var(--muted)';if(rel){const on=(e.to===sel&&rel.up.has(e.from))||(e.from===sel&&rel.down.has(e.to))||(rel.up.has(e.from)&&(rel.up.has(e.to)||e.to===sel))||(rel.down.has(e.to)&&(rel.down.has(e.from)||e.from===sel));if(on){o=1;w=2.6;c='var(--accent)'}else o=.08}else if(brf&&byId[e.from].branch!==brf&&byId[e.to].branch!==brf)o=.1;e.p.setAttribute('opacity',o);e.p.setAttribute('stroke-width',w);e.p.setAttribute('stroke',c)}
-$('#count').textContent=shown+' of '+ALL.length+' cards in view'}
+function paint(){const rel=sel?related(sel):null;
+ for(const n of shown){const g=nodeEls[n.id];let o=1;if(rel&&!(n.id===sel||rel.up.has(n.id)||rel.down.has(n.id)))o=.18;g.setAttribute('opacity',o);g.firstChild.setAttribute('stroke-width',n.id===sel?4:2)}
+ for(const e of edges){let o=.5,w=svg.getAttribute('height')>0&&view?2.4:1.6,c='var(--muted)';if(rel){const on=(e.to===sel&&rel.up.has(e.from))||(e.from===sel&&rel.down.has(e.to))||(rel.up.has(e.from)&&(rel.up.has(e.to)||e.to===sel))||(rel.down.has(e.to)&&(rel.down.has(e.from)||e.from===sel));if(on){o=1;w=3;c='var(--accent)'}else o=.08}e.p.setAttribute('opacity',o);e.p.setAttribute('stroke-width',w);e.p.setAttribute('stroke',c)}
+ $('#count').textContent=shown.length+' cards shown'+(view?' ('+BR[view].label+')':' of '+ALL.length)}
 function select(id){sel=id;paint();show(id)}
 function show(id){const n=byId[id],b=BR[n.branch],d=$('#detail');d.replaceChildren();
-d.append(el('div',{style:'display:flex;gap:12px;align-items:center;flex-wrap:wrap'},RS[n.id]?el('img',{class:'stk lg',src:RS[n.id],alt:''}):ico(n.icon,'lg'),el('div',{},el('h3',{style:'margin:0'},n.label),el('div',{class:'muted'},n.line)),el('span',{class:'chip br',style:'--c:'+b.color},b.label),el('span',{class:'chip'},'Step '+(depth[id]+1))));
-if(n.isBuild){d.append(el('p',{class:'muted',style:'margin-top:10px'},'Already in the game. Costs and rules are in docs/crafting.md.'));return}
-d.append(el('h3',{style:'margin-top:14px'},'Cost'),n.free?el('span',{class:'tag',style:'background:var(--accent-soft);color:var(--accent)'},'Free. Known from the first minute.'):el('div',{class:'chips'},n.needs.map(need)));
-d.append(el('h3',{style:'margin-top:14px'},'Learn first'),n.requires.length?el('div',{class:'chips'},n.requires.map(r=>el('button',{class:'chip',style:'cursor:pointer',onclick:()=>select(r)},RS[r]?el('img',{src:RS[r],alt:'',style:'width:22px;height:22px;object-fit:contain'}):ico(byId[r].icon,'sm'),byId[r].label))):el('span',{class:'muted'},'Nothing. Available from the start.'));
-d.append(el('h3',{style:'margin-top:14px'},'Unlocks '+n.unlocks.length+(n.unlocks.length===1?' recipe':' recipes')),el('div',{class:'chips'},n.unlocks.map(u=>el('span',{class:'chip',title:LAB(u)},ico(u,'sm'),LAB(u)))))}
-const sb=$('#f-br');ORDER.forEach(k=>sb.append(el('option',{value:k},BR[k].label)));sb.addEventListener('change',paint);
+ d.append(el('div',{style:'display:flex;gap:12px;align-items:center;flex-wrap:wrap'},RS[n.id]?el('img',{class:'stk lg',src:RS[n.id],alt:''}):ico(n.icon,'lg'),el('div',{},el('h3',{style:'margin:0'},n.label),el('div',{class:'muted'},n.line)),el('span',{class:'chip br',style:'--c:'+b.color},b.label),el('span',{class:'chip'},'Step '+(gdepth[id]+1))));
+ if(n.isBuild){d.append(el('p',{class:'muted',style:'margin-top:10px'},'Already in the game. Costs and rules are in docs/crafting.md.'));return}
+ d.append(el('h3',{style:'margin-top:14px'},'Cost'),n.free?el('span',{class:'tag',style:'background:var(--accent-soft);color:var(--accent)'},'Free. Known from the first minute.'):el('div',{class:'chips'},n.needs.map(need)));
+ d.append(el('h3',{style:'margin-top:14px'},'Learn first'),n.requires.length?el('div',{class:'chips'},n.requires.map(r=>el('button',{class:'chip',style:'cursor:pointer',onclick:()=>{if(view&&byId[r].branch!==view)setView('');select(r)}},RS[r]?el('img',{src:RS[r],alt:'',style:'width:22px;height:22px;object-fit:contain'}):ico(byId[r].icon,'sm'),byId[r].label))):el('span',{class:'muted'},'Nothing. Available from the start.'));
+ d.append(el('h3',{style:'margin-top:14px'},'Unlocks '+n.unlocks.length+(n.unlocks.length===1?' recipe':' recipes')),el('div',{class:'chips'},n.unlocks.map(u=>el('span',{class:'chip',title:LAB(u)},ico(u,'sm'),LAB(u)))))}
+const sb=$('#f-br');ORDER.filter(k=>k!=='build').forEach(k=>sb.append(el('option',{value:k},BR[k].label)));
+function setView(v){view=v;sb.value=v;sel=null;build();paint();$('#detail').replaceChildren(el('p',{class:'muted',style:'margin:0'},'Click a research card.'))}
+sb.addEventListener('change',()=>setView(sb.value));
 $('#b-clear').addEventListener('click',()=>{sel=null;paint();$('#detail').replaceChildren(el('p',{class:'muted',style:'margin:0'},'Click a research card.'))});
-$('#legend').append(...ORDER.map(k=>el('span',{class:'chip br',style:'--c:'+BR[k].color},ico(BR[k].icon,'sm'),BR[k].label)));
-paint();
+$('#legend').append(...ORDER.filter(k=>k!=='build').map(k=>el('button',{class:'chip br',style:'--c:'+BR[k].color+';cursor:pointer',onclick:()=>setView(k)},ico(BR[k].icon,'sm'),BR[k].label)));
+build();paint();
 </script>`;
 }
 
@@ -473,8 +496,12 @@ ${NAV('stickers')}
 <p class="muted">A sketch. Stickers he has not earned are dark silhouettes. Collections show how many he holds.</p>
 <div class="panel" id="stk-mock"></div>
 
+<h2>The Block Book</h2>
+<p class="muted">A page of all 381 blocks. Blocks he has not held yet are dark silhouettes with a question mark. The first time he holds one, it fills in with a small pop. The page shows \"87 / 381\" and groups by family. It needs no new saved data.</p>
+<div class="panel" id="book-mock"></div>
+
 <h2>Quests</h2>
-<p class="muted">The first hour is ten small steps. After that, each branch has a chain: gather the cost of a card, learn it, make 8 of its signature block. A chain starts only when the cards it needs are learned. The checker verifies this order.</p>
+<p class="muted">The first hour is nine small steps. After that, each branch has a chain: learn a card, then make one of its signature block. A chain starts only when the cards it needs are learned. The checker verifies this order. He can also pin any research card, and the corner then shows what the card costs.</p>
 <div class="panel scroll"><div id="q-start" style="display:flex;gap:10px;align-items:stretch;min-width:max-content"></div></div>
 <h3 style="margin-top:18px">Chains by branch</h3>
 <div class="grid" id="q-chains" style="gap:10px"></div>
@@ -501,7 +528,7 @@ const gsel=$('#ag');Object.entries(AG).forEach(([k,g])=>gsel.append(el('option',
 const how=a=>({pickaxe:'reads tools',branch:'reads research',scholar:'reads research',collect:'reads held blocks',variety:'reads held blocks',counter:'new counter'})[a.rule.kind];
 function drawA(){const f=gsel.value;const box=$('#stk');box.replaceChildren();let n=0;
 for(const a of ACH){if(f&&a.group!==f)continue;n++;
-const blocks=a.rule.blocks||[];
+const blocks=(a.rule.blocks||[]).map(b=>Array.isArray(b)?(b.find(x=>ICONS[x])||b[0]):b);
 box.append(el('div',{class:'panel',style:'display:grid;gap:8px;align-content:start'},el('div',{style:'display:flex;gap:12px;align-items:center'},stk(a),el('div',{},el('b',{},a.label),el('div',{class:'muted',style:'font-size:13px'},a.line))),blocks.length?el('div',{class:'chips'},blocks.slice(0,16).map(b=>el('span',{title:LAB(b)},ico(b,'sm')))):null,el('div',{style:'display:flex;gap:6px;flex-wrap:wrap'},el('span',{class:'chip',style:'padding-left:8px'},AG[a.group].label),el('span',{class:'chip',style:'padding-left:8px;'+(a.rule.kind==='counter'?'background:var(--warn-soft);color:var(--warn);border-color:transparent':'')},how(a)))))}
 $('#acnt').textContent=n+' stickers'}
 gsel.addEventListener('change',drawA);drawA();
@@ -512,18 +539,25 @@ const g=el('div',{class:'grid',style:'grid-template-columns:repeat(auto-fill,min
 pick.forEach(id=>{const a=ACH.find(x=>x.id===id);const e=earned.has(id);const im=stk(a,'lg');if(!e)im.style.filter='brightness(0) opacity(.3)';
 g.append(el('div',{class:'panel',style:'text-align:center;padding:12px 8px;'+(e?'border-color:var(--accent)':'')},im,el('div',{style:'font-weight:700;font-size:13px;margin-top:6px'},e?a.label:'?'),el('div',{class:'mono muted',style:'font-size:12px'},e?'✓':(prog[id]||a.label))))});
 m.append(g)})();
+// block book mock
+(function(){const m=$('#book-mock');const names=['stone','granite','diorite','andesite','tuff','calcite','deepslate','dirt','sand','gravel','clay','snow_block','oak_log','oak_planks','birch_planks','glass','white_wool','red_wool','blue_wool','bricks','stone_bricks','cobblestone','coal_ore','iron_ore','gold_ore','diamond_ore','magenta_concrete','cyan_glazed_terracotta','netherrack','obsidian','sea_lantern','pumpkin','sponge','tube_coral_block','copper_block','purple_stained_glass'];
+const held=new Set(['stone','granite','diorite','dirt','sand','gravel','oak_log','oak_planks','glass','white_wool','red_wool','cobblestone','coal_ore','iron_ore','stone_bricks','bricks','clay','snow_block','blue_wool']);
+const head=el('div',{style:'display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:10px'},el('b',{},'Sample page (the real book groups by family)'),el('span',{class:'mono'},held.size+' / '+names.length+' shown (381 in all)'));
+const g=el('div',{style:'display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px'});
+names.forEach(n=>{const e=held.has(n);const im=ico(n,'lg');im.style.width='40px';im.style.height='40px';if(!e)im.style.filter='brightness(0) opacity(.28)';g.append(el('div',{style:'text-align:center;padding:8px 2px;border:1px solid '+(e?'var(--accent)':'var(--line)')+';border-radius:8px;background:var(--surface)'},im,el('div',{style:'font-size:11px;margin-top:4px;min-height:28px;color:'+(e?'var(--fg)':'var(--muted)')},e?LAB(n):'?')))});
+m.append(head,g)})();
 // onboarding chain
-const goalChip=g=>g.kind==='have'?el('span',{class:'chip',title:g.any.map(LAB).join(', ')},ico(g.icon,'sm'),g.n+'× '+g.label):g.kind==='learn'?el('span',{class:'chip'},'learn: '+DATA.nodes.find(n=>n.id===g.research).label):g.kind==='pickaxe'?el('span',{class:'chip'},'pickaxe tier '+g.tier):el('span',{class:'chip'},'mine '+g.n.toLocaleString('en-US')+' blocks');
+const goalChip=g=>g.kind==='have'?el('span',{class:'chip',title:g.any.map(LAB).join(', ')},ico(g.icon,'sm'),g.n+'× '+g.label):g.kind==='made'?el('span',{class:'chip'},ico(g.icon,'sm'),'make '+g.label):g.kind==='learn'?el('span',{class:'chip'},'learn: '+DATA.nodes.find(n=>n.id===g.research).label):g.kind==='pickaxe'?el('span',{class:'chip'},'pickaxe tier '+g.tier):el('span',{class:'chip'},'mine '+g.n.toLocaleString('en-US')+' blocks');
 const st=$('#q-start');Q.filter(q=>q.group==='start').forEach((q,i,arr)=>{st.append(el('div',{class:'panel',style:'padding:10px 12px;min-width:128px;text-align:center'},el('div',{class:'mono muted',style:'font-size:11px'},'Step '+(i+1)),ico(q.icon,'lg'),el('div',{style:'font-weight:700;font-size:13px;margin-top:4px'},q.label),el('div',{style:'margin-top:6px;display:flex;justify-content:center'},goalChip(q.goal[0]))));if(i<arr.length-1)st.append(el('div',{style:'align-self:center;color:var(--muted);font-size:20px'},'→'))});
 // chains
 const CH={};Q.filter(q=>!['start','goals'].includes(q.group)).forEach(q=>(CH[q.group]??=[]).push(q));
 const CL={wood:'wood',stone:'stone',work:'work',garden:'garden',ice:'ice',metal:'metal',color:'color',gold:'metal',nether:'nether',end:'end',light:'light',ocean:'ocean'};
 $('#q-chains').append(...Object.entries(CH).map(([k,qs])=>{const b=DATA.branches[CL[k]];return el('div',{class:'panel scroll',style:'border-left:4px solid '+b.color},el('div',{style:'display:flex;gap:10px;align-items:center;min-width:max-content'},el('b',{style:'min-width:92px'},b.label+(k==='gold'?' (2)':'')),qs.map((q,i)=>[el('div',{style:'display:flex;gap:6px;align-items:center;padding:4px 8px;border:1px solid var(--line);border-radius:6px;font-size:13px'},qImg(q,'sm'),q.label),i<qs.length-1?el('span',{class:'muted'},'→'):null])))}));
 // tracker mock
-(function(){const q=Q.find(x=>x.id==='stone_stone_polish_gather');const t=$('#trk');
-t.append(el('div',{style:'display:flex;gap:10px;align-items:center'},qImg(q,'lg'),el('div',{},el('b',{},q.label),el('div',{class:'muted',style:'font-size:12px'},'Pinned quest'))));
+(function(){const q=Q.find(x=>x.id==='stone_stone_polish_learn');const node=DATA.nodes.find(n=>n.id===q.card);const t=$('#trk');
+t.append(el('div',{style:'display:flex;gap:10px;align-items:center'},qImg(q,'lg'),el('div',{},el('b',{},q.label),el('div',{class:'muted',style:'font-size:12px'},'Pinned. The rows are the card cost.'))));
 const have={granite:6,diorite:3,andesite:6,crafting_table:0};
-q.goal.forEach(g=>{const h=Math.min(g.n,have[g.any[0]]??0);t.append(el('div',{style:'display:grid;grid-template-columns:24px 1fr auto;gap:8px;align-items:center;margin-top:8px'},ico(g.icon,'sm'),el('div',{style:'height:10px;background:var(--surface2);border-radius:3px;overflow:hidden'},el('div',{style:'height:100%;width:'+(h/g.n*100)+'%;background:'+(h>=g.n?'var(--ok)':'var(--accent)')})),el('span',{class:'mono',style:'font-size:12px'},h+' / '+g.n)))})})();
+node.needs.forEach(g=>{const h=Math.min(g.n,have[g.any[0]]??0);t.append(el('div',{style:'display:grid;grid-template-columns:24px 1fr auto;gap:8px;align-items:center;margin-top:8px'},ico(g.icon,'sm'),el('div',{style:'height:10px;background:var(--surface2);border-radius:3px;overflow:hidden'},el('div',{style:'height:100%;width:'+(h/g.n*100)+'%;background:'+(h>=g.n?'var(--ok)':'var(--accent)')})),el('span',{class:'mono',style:'font-size:12px'},h+' / '+g.n)))})})();
 </script>`;
 }
 

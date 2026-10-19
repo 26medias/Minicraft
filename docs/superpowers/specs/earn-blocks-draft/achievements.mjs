@@ -3,11 +3,13 @@
 //   pickaxe  { tier }                    player.tools.owned has the tier           (existing state)
 //   branch   { branch }                  every research of the branch is learned   (existing: player.research)
 //   scholar  { n }                       n research cards learned                  (existing)
-//   collect  { blocks:[names] }          every block's inventory key was touched   (existing: a touched key = he held it once)
+//   collect  { blocks:[name | [any-of names]] }  every entry's inventory key was touched (a touched key = he held it once). An array entry accepts any
+//            of its names: plain and deepslate ores are different blocks, and worldgen v3 writes only some of them (never plain diamond or redstone).
 //   variety  { n }                       n different blocks held once              (existing)
 //   counter  { stat, n }                 stats.placed | stats.mined | stats.crafted (NEW: three integers in the player extras)
 export const COLORS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
 const set = (suffix) => COLORS.map((c) => `${c}_${suffix}`);
+const ore = (x) => [`${x}_ore`, `deepslate_${x}_ore`];
 
 export const GROUPS = {
 	tools: { label: 'Pickaxes', icon: 'iron_block', blurb: 'Climb the pickaxe ladder.' },
@@ -25,10 +27,10 @@ export function buildAchievements(branches) {
 	for (const [t, l, i] of PICKS) add(`pick_${t}`, l, i, 'tools', { kind: 'pickaxe', tier: t }, `Craft the ${l}.`);
 	// branches (each branch with at least one card)
 	for (const [k, b] of Object.entries(branches)) if (k !== 'build') add(`master_${k}`, `${b.label} Master`, b.icon, 'learn', { kind: 'branch', branch: k }, `Learn every ${b.label} card.`);
-	add('scholar_1', 'First Lesson', 'oak_planks', 'learn', { kind: 'scholar', n: 1 }, 'Learn your first research card.');
+	add('scholar_1', 'First Lesson', 'oak_planks', 'learn', { kind: 'scholar', n: 1 }, 'Learn your first card that costs something.');
 	add('scholar_10', 'Student', 'oak_planks', 'learn', { kind: 'scholar', n: 10 }, 'Learn 10 research cards.');
 	add('scholar_25', 'Scholar', 'bookshelf', 'learn', { kind: 'scholar', n: 25 }, 'Learn 25 research cards.');
-	add('scholar_all', 'Professor', 'lodestone', 'learn', { kind: 'scholar', n: 'all' }, 'Learn every research card.');
+	add('scholar_all', 'Professor', 'lodestone', 'learn', { kind: 'scholar', n: 'all' }, 'Learn every research card that costs something.');
 	// collections
 	add('col_wool', 'Rainbow', 'magenta_wool', 'collect', { kind: 'collect', blocks: set('wool') }, 'Hold all 16 colors of wool.');
 	add('col_concrete', 'Concrete Painter', 'lime_concrete', 'collect', { kind: 'collect', blocks: set('concrete') }, 'Hold all 16 concrete colors.');
@@ -37,7 +39,7 @@ export function buildAchievements(branches) {
 	add('col_glass', 'Stained Glass Window', 'light_blue_stained_glass', 'collect', { kind: 'collect', blocks: set('stained_glass') }, 'Hold all 16 stained glass colors.');
 	add('col_planks', 'All the Woods', 'cherry_planks', 'collect', { kind: 'collect', blocks: ['oak', 'birch', 'spruce', 'acacia', 'cherry', 'dark_oak', 'jungle', 'mangrove', 'pale_oak', 'bamboo', 'crimson', 'warped'].map((s) => `${s}_planks`) }, 'Hold planks of all 12 woods.');
 	add('col_rocks', 'Rock Collector', 'granite', 'collect', { kind: 'collect', blocks: ['stone', 'granite', 'diorite', 'andesite', 'tuff', 'calcite', 'deepslate', 'dripstone_block', 'smooth_basalt', 'basalt', 'blackstone'] }, 'Hold 11 kinds of rock.');
-	add('col_ores', 'Ore Hunter', 'diamond_ore', 'collect', { kind: 'collect', blocks: ['coal_ore', 'iron_ore', 'copper_ore', 'gold_ore', 'lapis_ore', 'redstone_ore', 'diamond_ore', 'emerald_ore'] }, 'Hold all 8 ores.');
+	add('col_ores', 'Ore Hunter', 'diamond_ore', 'collect', { kind: 'collect', blocks: ['coal', 'iron', 'copper', 'gold', 'lapis', 'redstone', 'diamond', 'emerald'].map(ore) }, 'Hold all 8 ores.');
 	add('col_reef', 'Reef Keeper', 'brain_coral_block', 'collect', { kind: 'collect', blocks: ['tube', 'brain', 'bubble', 'fire', 'horn'].flatMap((k) => [`${k}_coral_block`, `dead_${k}_coral_block`]) }, 'Hold all 10 corals, alive and dead.');
 	add('col_copper', 'Copper Ages', 'oxidized_copper', 'collect', { kind: 'collect', blocks: ['copper_block', 'exposed_copper', 'weathered_copper', 'oxidized_copper'] }, 'Hold all 4 ages of copper.');
 	add('col_light', 'Light Show', 'sea_lantern', 'collect', { kind: 'collect', blocks: ['lamp', 'redstone_lamp', 'sea_lantern', 'jack_o_lantern', 'shroomlight', 'ochre_froglight', 'verdant_froglight', 'pearlescent_froglight'] }, 'Hold 8 glowing blocks.');
@@ -52,10 +54,10 @@ export function buildAchievements(branches) {
 	for (const [n, l] of [[1, 'First Dig'], [1000, 'Digger'], [20000, 'Mole']]) add(`mined_${n}`, l, 'stone', 'dig', { kind: 'counter', stat: 'mined', n }, n === 1 ? 'Mine your first block.' : `Mine ${n.toLocaleString('en-US')} blocks.`);
 	for (const [n, l] of [[1, 'First Craft'], [50, 'Crafter'], [500, 'Workshop']]) add(`crafted_${n}`, l, 'crafting_table', 'dig', { kind: 'counter', stat: 'crafted', n }, n === 1 ? 'Craft your first block.' : `Craft ${n} times.`);
 	// firsts: mining and crafting
-	add('first_iron', 'Iron Found', 'iron_ore', 'dig', { kind: 'collect', blocks: ['iron_ore'] }, 'Mine your first iron.');
-	add('first_gold', 'Gold Found', 'gold_ore', 'dig', { kind: 'collect', blocks: ['gold_ore'] }, 'Mine your first gold.');
-	add('first_diamond', 'Diamonds!', 'diamond_ore', 'dig', { kind: 'collect', blocks: ['diamond_ore'] }, 'Mine your first diamond.');
-	add('first_emerald', 'Emerald Eyes', 'emerald_ore', 'dig', { kind: 'collect', blocks: ['emerald_ore'] }, 'Mine your first emerald.');
+	add('first_iron', 'Iron Found', 'iron_ore', 'dig', { kind: 'collect', blocks: [ore('iron')] }, 'Mine your first iron.');
+	add('first_gold', 'Gold Found', 'gold_ore', 'dig', { kind: 'collect', blocks: [ore('gold')] }, 'Mine your first gold.');
+	add('first_diamond', 'Diamonds!', 'diamond_ore', 'dig', { kind: 'collect', blocks: [ore('diamond')] }, 'Mine your first diamond.');
+	add('first_emerald', 'Emerald Eyes', 'emerald_ore', 'dig', { kind: 'collect', blocks: [ore('emerald')] }, 'Mine your first emerald.');
 	add('first_amethyst', 'Crystal Cave', 'amethyst_block', 'dig', { kind: 'collect', blocks: ['amethyst_block'] }, 'Find amethyst.');
 	add('deep_diver', 'Deep Diver', 'deepslate', 'dig', { kind: 'collect', blocks: ['deepslate'] }, 'Dig down to the deepslate.');
 	add('first_glass', 'Glassmaker', 'glass', 'dig', { kind: 'collect', blocks: ['glass'] }, 'Make glass.');

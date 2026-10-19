@@ -17,7 +17,7 @@ export const COLORS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'li
 // Mined pigment blocks, common ones first. Used to dye white wool.
 export const PIGMENT = {
 	white: ['snow_block', 'calcite'],
-	red: ['red_terracotta', 'redstone_ore', 'deepslate_redstone_ore', 'red_sand'],
+	red: ['red_terracotta', 'redstone_ore', 'deepslate_redstone_ore', 'red_sand', 'granite'],
 	yellow: ['yellow_terracotta', 'gold_ore', 'deepslate_gold_ore'],
 	blue: ['lapis_ore', 'deepslate_lapis_ore'],
 	black: ['coal_ore', 'deepslate_coal_ore'],

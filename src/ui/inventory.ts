@@ -7,9 +7,14 @@ import {
 	CRAFT_TAB_DEFS, NO_DOTS, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, resolveInventoryTab, stepDots, tabRecipes, visibleCraftTabs,
 	type CraftCardView, type CraftDots, type ExtraTabs, type HotbarBadge, type InventoryTab, type Picture,
 } from './craft-model';
+import { EARN_ACHIEVEMENT_GROUPS, EARN_ACHIEVEMENT_ROWS } from '../data/earn/achievements.earn.data';
+import { BookScreen } from './book-screen';
+import { bookView } from './book-model';
 import { QuestBoard } from './quest-board';
 import type { BoardPanelView } from './quest-model';
 import { ResearchTree } from './research-tree';
+import { stickerView } from './sticker-model';
+import { StickerScreen } from './sticker-screen';
 
 const TILE_PX = 48;
 
@@ -19,7 +24,8 @@ const NO_RESEARCH: ReadonlySet<string> = new Set();
 export type InventoryState = { inv: Counts; tools: PlayerTools; mustMine: CountMode; research?: ReadonlySet<string> };
 
 /**
- * Full-screen I screen with two tabs (spec §9), and two more in an earn world: Research (the research tree, earn plan 3) and Quests (the board of quests, earn plan 4). A world that is not an earn world has the two tabs it always had (`enableTabs`). Blocks: the pickaxe row (click to
+ * Full-screen I screen with two tabs (spec §9), and two more in an earn world: Research (the research tree, earn plan 3) and Quests (the board of quests, earn plan 4),
+ * and two more in an R2 world: Stickers and Book (earn plan 6; they draw only while on screen). A world that is not an earn world has the two tabs it always had (`enableTabs`). Blocks: the pickaxe row (click to
  * equip) over today's block grid, with count badges, must-mine dimming and
  * crafted-only blocks hidden at 0. Craft: three icon tabs (toys spec §5), each
  * showing its recipes' cards, with a green dot for "something new is craftable".
@@ -38,9 +44,18 @@ export class Inventory {
 	/** Holds the quest board (earn worlds). */
 	private questsPanel: HTMLDivElement;
 	private board: QuestBoard;
+	/** Holds the Stickers screen and the Block Book (R2 worlds). */
+	private stickersPanel: HTMLDivElement;
+	private bookPanel: HTMLDivElement;
+	private stickerScreen: StickerScreen;
+	private bookScreen: BookScreen;
+	/** The sticker ids he has earned (main.ts pushes them). */
+	private stickersEarned: ReadonlySet<string> = new Set();
+	/** The catalog the Book lists from (the same list as the Blocks tab). */
+	private blocks: BlockDef[];
 	private tree: ResearchTree;
-	/** Which of the two extra tabs are on: both off until main.ts calls `enableTabs`. */
-	private enabled: ExtraTabs = { research: false, quests: false };
+	/** Which of the extra tabs are on: all off until main.ts calls `enableTabs`. */
+	private enabled: ExtraTabs = { research: false, quests: false, stickers: false, book: false };
 	private craftGrid: HTMLDivElement;
 	private craftTabsEl: HTMLDivElement;
 	private craftTabButtons = new Map<string, HTMLButtonElement>();
@@ -84,6 +99,7 @@ export class Inventory {
 
 	constructor(container: HTMLElement, private atlas: LoadedAtlas, blocks: BlockDef[], private recipes: readonly Recipe[], tabDefs: readonly CraftTabDef[] = CRAFT_TAB_DEFS) {
 		this.tabDefs = tabDefs;
+		this.blocks = blocks;
 		this.root = document.createElement('div');
 		this.root.id = 'inventory-root';
 		this.root.classList.add('hidden');
@@ -97,13 +113,13 @@ export class Inventory {
 
 		const tabs = document.createElement('div');
 		tabs.className = 'inventory-tabs';
-		for (const [tab, text] of [['blocks', 'Blocks'], ['craft', 'Craft'], ['research', 'Research'], ['quests', 'Quests']] as const) {
+		for (const [tab, text] of [['blocks', 'Blocks'], ['craft', 'Craft'], ['research', 'Research'], ['quests', 'Quests'], ['stickers', 'Stickers'], ['book', 'Book']] as const) {
 			const b = document.createElement('button');
 			b.className = 'inventory-tab';
 			b.dataset.tab = tab;
 			b.textContent = text;
 			b.tabIndex = -1;
-			if (tab === 'research' || tab === 'quests') b.style.display = 'none'; // off until enableTabs
+			if (tab !== 'blocks' && tab !== 'craft') b.style.display = 'none'; // off until enableTabs
 			b.addEventListener('click', (e) => {
 				e.stopPropagation();
 				b.blur();
@@ -191,6 +207,15 @@ export class Inventory {
 		this.board = new QuestBoard(this.questsPanel, atlas);
 		this.board.onPin = (pin) => this.onPinQuest?.(pin);
 		card.appendChild(this.questsPanel);
+		// The Stickers screen and the Block Book (earn plan 6): two more flex columns that scroll inside the card. They draw only while shown (see render).
+		this.stickersPanel = document.createElement('div');
+		this.stickersPanel.className = 'inventory-panel craft-panel';
+		this.stickerScreen = new StickerScreen(this.stickersPanel, atlas);
+		card.appendChild(this.stickersPanel);
+		this.bookPanel = document.createElement('div');
+		this.bookPanel.className = 'inventory-panel craft-panel';
+		this.bookScreen = new BookScreen(this.bookPanel, atlas);
+		card.appendChild(this.bookPanel);
 
 		this.nameEl = document.createElement('div');
 		this.nameEl.className = 'inventory-name';
@@ -288,6 +313,7 @@ export class Inventory {
 		this.recipes = recipes;
 		this.tabDefs = tabs;
 		this.isPackOn = isPackOn;
+		this.blocks = blocks;
 		this.buildBlockRows(blocks);
 		this.buildCraftTabs();
 		this.dots = NO_DOTS;
@@ -359,8 +385,10 @@ export class Inventory {
 		this.craftPanel.classList.toggle('hidden', tab !== 'craft');
 		this.researchPanel.classList.toggle('hidden', tab !== 'research');
 		this.questsPanel.classList.toggle('hidden', tab !== 'quests');
+		this.stickersPanel.classList.toggle('hidden', tab !== 'stickers');
+		this.bookPanel.classList.toggle('hidden', tab !== 'book');
 		this.tree.setVisible(this.isOpen && tab === 'research'); // the tree draws only while it is on screen
-		this.nameEl.style.display = tab === 'research' || tab === 'quests' ? 'none' : ''; // those tabs have no name line: its 36 px go to the tree (the smoke at 1024x600 showed an empty band above the strip)
+		this.nameEl.style.display = tab === 'research' || tab === 'quests' || tab === 'stickers' || tab === 'book' ? 'none' : ''; // those tabs have no name line: its 36 px go to the tree (the smoke at 1024x600 showed an empty band above the strip)
 		this.refreshDots();
 		this.render();
 		// Also runs from the constructor while the screen is hidden: keepSearchFocus checks isOpen.
@@ -373,11 +401,20 @@ export class Inventory {
 		this.board.setView(view);
 	}
 
-	/** An earn world turns the Research and Quests tabs on (main.ts, once). A tab that is turned off while it is on screen falls back to Blocks. */
-	enableTabs(tabs: { research?: boolean; quests?: boolean }): void {
-		this.enabled = { research: tabs.research === true, quests: tabs.quests === true };
+	/** The sticker ids he has earned (main.ts, after every change). The Stickers tab redraws at once when it is on screen; otherwise it costs nothing. */
+	setStickers(earned: readonly string[] | undefined): void {
+		this.stickersEarned = new Set(earned ?? []);
+		if (this.isOpen && this.tab === 'stickers') this.render();
+	}
+
+	/**
+	 * An earn world turns the Research and Quests tabs on, and an R2 world the Stickers and Book tabs (main.ts, once). A tab that is turned off while
+	 * it is on screen falls back to Blocks.
+	 */
+	enableTabs(tabs: { research?: boolean; quests?: boolean; stickers?: boolean; book?: boolean }): void {
+		this.enabled = { research: tabs.research === true, quests: tabs.quests === true, stickers: tabs.stickers === true, book: tabs.book === true };
 		for (const [t, b] of this.tabButtons) {
-			if (t === 'research' || t === 'quests') b.style.display = this.enabled[t] ? '' : 'none';
+			if (t !== 'blocks' && t !== 'craft') b.style.display = this.enabled[t] ? '' : 'none';
 		}
 		if (resolveInventoryTab(this.tab, this.enabled) !== this.tab) this.setTab('blocks');
 	}
@@ -448,7 +485,12 @@ export class Inventory {
 	private render(): void {
 		if (this.tab === 'blocks') this.renderBlocks();
 		else if (this.tab === 'craft') this.renderCraft();
-		else this.nameEl.textContent = ' '; // Research and Quests draw themselves
+		else {
+			this.nameEl.textContent = ' '; // the other tabs have no name line
+			// Research and Quests draw themselves. Stickers and Book draw here, only while on screen: the Book has 376 tiles.
+			if (this.tab === 'stickers') this.stickerScreen.setView(stickerView(EARN_ACHIEVEMENT_ROWS, EARN_ACHIEVEMENT_GROUPS, this.stickersEarned));
+			else if (this.tab === 'book') this.bookScreen.setView(bookView(this.blocks, this.state.inv));
+		}
 	}
 
 	private renderBlocks(): void {

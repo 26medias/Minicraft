@@ -259,3 +259,14 @@ describe('main.ts wiring of the sticker toast queue (earn plan 6, Task 4)', () =
 		expect(at('const pumpStickerToasts = ')).toBeLessThan(at('const syncHotbar = '));
 	});
 });
+
+describe('main.ts wiring of the Stickers screen (earn plan 6, Task 5)', () => {
+	it('pushes the earned stickers to the I screen after the sticker step, in an R2 world only', () => {
+		// Catches: a Stickers tab that never shows a sticker (no push), or a push in every world.
+		const start = main.indexOf('const syncHotbar = ');
+		const body = main.slice(start, main.indexOf('\n\t\t};', start));
+		expect(body).toMatch(/if \(stickerStep !== null\) inventory\.setStickers\(player\.stickers\);/);
+		expect(body.indexOf('inventory.setStickers(')).toBeGreaterThan(body.indexOf('stickerStep(player)'));
+		expect(body.indexOf('inventory.setStickers(')).toBeGreaterThan(body.indexOf('if (earnOn) {'));
+	});
+});

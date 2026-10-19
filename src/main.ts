@@ -655,6 +655,7 @@ async function main() {
 				// R2 stickers (earn plan 6): evaluated only when the inventory, research, tools, stats or stickers object changed since the last run.
 				// The new ids are merged into `player.stickers` by the step; this block marks the save, and the toast queue shows them (Task 4).
 				const freshStickers = stickerStep === null ? [] : stickerStep(player);
+				if (stickerStep !== null) inventory.setStickers(player.stickers); // the Stickers tab draws only while on screen; the Book reads the counts from setState
 				if (fresh.length > 0 || freshStickers.length > 0) {
 					earnDirty = true;
 					if (autosaveReady) { earnDirty = false; autosave.markDirty(); }

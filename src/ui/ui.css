@@ -1331,6 +1331,114 @@
 	border-color: #7be07b;
 }
 
+/* The Stickers screen and the Block Book (earn plan 6): panels of the I screen. They scroll inside the card. */
+.sticker-screen,
+.block-book {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	width: min(88vw, 1300px);
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	color: #fff;
+	font: 15px system-ui, sans-serif;
+}
+.ss-count,
+.bk-count {
+	font: bold 18px system-ui, sans-serif;
+	color: #ffe066;
+}
+.ss-head {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.ss-group-pic,
+.ss-pic {
+	flex: none;
+	background-repeat: no-repeat;
+	image-rendering: pixelated;
+}
+.ss-group-pic {
+	width: 28px;
+	height: 28px;
+}
+.ss-pic {
+	width: 40px;
+	height: 40px;
+}
+.ss-heading,
+.bk-heading {
+	font: bold 18px system-ui, sans-serif;
+	letter-spacing: 0.06em;
+}
+.ss-blurb {
+	color: #ddd;
+}
+.ss-cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+	gap: 8px;
+	margin-top: 6px;
+}
+.ss-card {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	box-sizing: border-box;
+	padding: 6px 10px;
+	background: #2c2c2c;
+	border: 3px solid rgba(255, 255, 255, 0.18);
+	border-radius: 10px;
+}
+.ss-card.earned {
+	border-color: #ffe066;
+	background: #3a3a2a;
+}
+.ss-card.locked {
+	opacity: 0.6;
+}
+.ss-card.locked .ss-pic {
+	filter: grayscale(1) brightness(0.7);
+}
+.ss-text {
+	flex: 1;
+	min-width: 0;
+}
+.ss-label {
+	font-weight: bold;
+	font-size: 17px;
+}
+.ss-line {
+	color: #ddd;
+}
+.ss-check {
+	flex: none;
+	font: bold 24px system-ui, sans-serif;
+	color: #5fd35f;
+}
+.bk-grid {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	margin-top: 6px;
+}
+.bk-tile {
+	flex: none;
+	width: 40px;
+	height: 40px;
+	background-repeat: no-repeat;
+	image-rendering: pixelated;
+	box-sizing: border-box;
+	border: 1px solid rgba(255, 255, 255, 0.12);
+}
+/* A block he never held is a dark cube: the same atlas picture under a filter, so it shows no colour. */
+.bk-tile.unknown {
+	filter: brightness(0);
+	opacity: 0.55;
+}
+
 /* A short window (1024x600): the nine first-hour steps are lower, so the list fits without a scroll. */
 @media (max-height: 640px) {
 	.quest-board {

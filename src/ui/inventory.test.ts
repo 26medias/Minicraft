@@ -735,3 +735,121 @@ describe('Inventory: the Quests tab (earn plan 4, Task 5)', () => {
 		expect(pins).toEqual(['quest:ob_planks']);
 	});
 });
+
+describe('Inventory: the Stickers and Block Book tabs (earn plan 6, Task 5)', () => {
+	const earn = earnCraftSet('earn');
+	const ALL_EARN = [...RECIPES, ...earn.recipes];
+	const earnState = (inv: Record<string, number> = {}) => ({ inv, tools: HAND, mustMine: 'earn' as const, research: new Set<string>() });
+	function rig() {
+		const container = new FakeEl('div');
+		const inv = new Inventory(container as unknown as HTMLElement, atlas, BLOCKS, ALL_EARN, worldCraftTabs(ACTIVE_PACKS, earn.tabs));
+		const root = container.children[0];
+		return {
+			inv, root,
+			shown: () => root.find((e) => e.has('inventory-tab')).filter((b) => b.style.display !== 'none').map((b) => b.dataset.tab),
+			button: (tab: string) => root.find((e) => e.has('inventory-tab')).find((b) => b.dataset.tab === tab)!,
+			panels: () => root.find((e) => e.has('inventory-panel') && !e.has('hidden')),
+			count: (cls: string) => root.find((e) => e.has(cls))[0]?.textContent,
+		};
+	}
+
+	it('by default the strip has no Stickers and no Book tab (Review Focus 7: a world that is not an R2 world)', () => {
+		// Catches: the two tabs in every world.
+		const h = rig();
+		expect(h.shown()).toEqual(['blocks', 'craft']);
+		h.inv.enableTabs({ research: true, quests: true });
+		expect(h.shown()).toEqual(['blocks', 'craft', 'research', 'quests']);
+	});
+	it('enableTabs({ stickers, book }) shows the two buttons after Quests, in that order', () => {
+		const h = rig();
+		h.inv.enableTabs({ research: true, quests: true, stickers: true, book: true });
+		expect(h.shown()).toEqual(['blocks', 'craft', 'research', 'quests', 'stickers', 'book']);
+		expect(h.button('stickers').textContent).toBe('Stickers');
+		expect(h.button('book').textContent).toBe('Book');
+		h.inv.enableTabs({ research: true, quests: true, stickers: true });
+		expect(h.shown()).toEqual(['blocks', 'craft', 'research', 'quests', 'stickers']);
+		h.inv.enableTabs({});
+		expect(h.shown()).toEqual(['blocks', 'craft']);
+	});
+	it('setTab(stickers) or setTab(book) while the tab is off leaves Blocks active and draws nothing', () => {
+		const h = rig();
+		h.inv.enableTabs({ research: true, quests: true });
+		h.inv.open();
+		h.inv.setTab('stickers');
+		expect(h.inv.activeTab).toBe('blocks');
+		h.inv.setTab('book');
+		expect(h.inv.activeTab).toBe('blocks');
+		expect(h.root.find((e) => e.has('ss-card'))).toHaveLength(0);
+		expect(h.root.find((e) => e.has('bk-tile'))).toHaveLength(0);
+	});
+	it('turning a tab off while it is on screen falls back to Blocks', () => {
+		const h = rig();
+		h.inv.enableTabs({ stickers: true, book: true });
+		h.inv.setTab('book');
+		expect(h.inv.activeTab).toBe('book');
+		h.inv.enableTabs({ stickers: true });
+		expect(h.inv.activeTab).toBe('blocks');
+		h.inv.setTab('stickers');
+		h.inv.enableTabs({});
+		expect(h.inv.activeTab).toBe('blocks');
+	});
+	it('the Stickers tab shows only the sticker panel, 58 cards and the count "n / 58"; the earned list moves the count while it is open', () => {
+		// Catches: a Stickers tab that opens an empty panel, a count that does not follow setStickers.
+		const h = rig();
+		h.inv.enableTabs({ stickers: true, book: true });
+		h.inv.setState(earnState());
+		h.inv.setStickers(['pick_1', 'mined_1']);
+		h.inv.open();
+		h.inv.setTab('stickers');
+		expect(h.inv.activeTab).toBe('stickers');
+		const panels = h.panels();
+		expect(panels).toHaveLength(1);
+		expect(panels[0].find((e) => e.id === 'sticker-screen')).toHaveLength(1);
+		expect(panels[0].has('craft-panel')).toBe(true); // a flex column, so the screen scrolls inside the card
+		expect(panels[0].find((e) => e.has('ss-card'))).toHaveLength(58);
+		expect(h.count('ss-count')).toBe('2 / 58');
+		h.inv.setStickers(['pick_1', 'mined_1', 'crafted_1']);
+		expect(h.count('ss-count')).toBe('3 / 58');
+		h.inv.setTab('craft');
+		expect(h.panels().some((p) => p.find((e) => e.id === 'sticker-screen').length > 0)).toBe(false);
+	});
+	it('the Book tab shows only the book panel, 376 tiles and "n / 376"; a block he holds moves the count while it is open', () => {
+		const h = rig();
+		h.inv.enableTabs({ stickers: true, book: true });
+		h.inv.setState(earnState({ stone: 0, dirt: 3 }));
+		h.inv.open();
+		h.inv.setTab('book');
+		const panels = h.panels();
+		expect(panels).toHaveLength(1);
+		expect(panels[0].find((e) => e.id === 'block-book')).toHaveLength(1);
+		expect(panels[0].has('craft-panel')).toBe(true);
+		expect(panels[0].find((e) => e.has('bk-tile'))).toHaveLength(376);
+		expect(h.count('bk-count')).toBe('2 / 376');
+		h.inv.setState(earnState({ stone: 0, dirt: 3, glass: 1 }));
+		expect(h.count('bk-count')).toBe('3 / 376');
+	});
+	it('the tabs draw only while they are on screen (the I screen is closed, or another tab is up: no work)', () => {
+		// Catches: a 376-tile rebuild on every inventory change.
+		const h = rig();
+		h.inv.enableTabs({ stickers: true, book: true });
+		h.inv.setState(earnState({ stone: 1 }));
+		h.inv.setStickers(['pick_1']);
+		expect(h.root.find((e) => e.has('ss-card'))).toHaveLength(0);
+		expect(h.root.find((e) => e.has('bk-tile'))).toHaveLength(0);
+		h.inv.open();
+		expect(h.root.find((e) => e.has('bk-tile'))).toHaveLength(0); // Blocks is up
+	});
+	it('a tab that is not Stickers or Book keeps the name line off for the two new tabs', () => {
+		const h = rig();
+		h.inv.enableTabs({ stickers: true, book: true });
+		h.inv.open();
+		const name = h.root.find((e) => e.has('inventory-name'))[0];
+		h.inv.setTab('stickers');
+		expect(name.style.display).toBe('none');
+		h.inv.setTab('book');
+		expect(name.style.display).toBe('none');
+		h.inv.setTab('blocks');
+		expect(name.style.display).toBe('');
+	});
+});
+

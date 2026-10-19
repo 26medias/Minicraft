@@ -12,15 +12,20 @@ import type { PackDef } from '../mods/types';
 import { isItemOnly, itemNameOf } from '../mods/variants';
 import { EARN_NEVER_GENERATED } from '../data/earn/rule';
 
-export type InventoryTab = 'blocks' | 'craft' | 'research' | 'quests';
+export type InventoryTab = 'blocks' | 'craft' | 'research' | 'quests' | 'stickers' | 'book';
 
-/** Which of the two extra tabs of the I screen are on (an earn world turns them on; every other world has Blocks and Craft only). */
-export type ExtraTabs = { research: boolean; quests: boolean };
+/**
+ * Which of the extra tabs of the I screen are on (an earn world turns Research and Quests on; an R2 world also turns Stickers and Book on; every
+ * other world has Blocks and Craft only). A flag that is missing is off.
+ */
+export type ExtraTabs = { research: boolean; quests: boolean; stickers?: boolean; book?: boolean };
 
 /** The tab the I screen can show: an extra tab that is off resolves to Blocks. Blocks and Craft are always on. */
 export function resolveInventoryTab(tab: InventoryTab, enabled: ExtraTabs): InventoryTab {
 	if (tab === 'research' && !enabled.research) return 'blocks';
 	if (tab === 'quests' && !enabled.quests) return 'blocks';
+	if (tab === 'stickers' && enabled.stickers !== true) return 'blocks';
+	if (tab === 'book' && enabled.book !== true) return 'blocks';
 	return tab;
 }
 

@@ -165,3 +165,24 @@ describe('resolveInventoryTab (earn plan 3, Task 3)', () => {
 		expect(resolveInventoryTab('quests', { research: true, quests: false })).toBe('blocks');
 	});
 });
+
+describe('resolveInventoryTab with the Stickers and Book tabs (earn plan 6, Task 5)', () => {
+	const off = { research: true, quests: true, stickers: false, book: false };
+	it('Stickers and Book resolve to themselves only when their own flag is on', () => {
+		expect(resolveInventoryTab('stickers', { ...off, stickers: true })).toBe('stickers');
+		expect(resolveInventoryTab('book', { ...off, book: true })).toBe('book');
+	});
+	it('a tab that is off resolves to blocks, and one flag does not turn the other tab on', () => {
+		// Catches: a resolver that reads one flag for both tabs, or that treats a missing flag as on.
+		expect(resolveInventoryTab('stickers', off)).toBe('blocks');
+		expect(resolveInventoryTab('book', off)).toBe('blocks');
+		expect(resolveInventoryTab('stickers', { ...off, book: true })).toBe('blocks');
+		expect(resolveInventoryTab('book', { ...off, stickers: true })).toBe('blocks');
+		expect(resolveInventoryTab('stickers', { research: true, quests: true })).toBe('blocks');
+		expect(resolveInventoryTab('book', { research: true, quests: true })).toBe('blocks');
+	});
+	it('Research and Quests keep their own flags', () => {
+		expect(resolveInventoryTab('research', { research: false, quests: true, stickers: true, book: true })).toBe('blocks');
+		expect(resolveInventoryTab('quests', { research: true, quests: false, stickers: true, book: true })).toBe('blocks');
+	});
+});

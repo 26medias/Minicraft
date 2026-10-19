@@ -546,6 +546,21 @@ describe('Inventory: the Research tab (earn plan 3, Task 3)', () => {
 		expect(h.panels().some((p) => p.find((e) => e.has('rt-root')).length > 0)).toBe(false);
 	});
 
+	it('the name line is drawn on Blocks and Craft only: on Research it would be an empty band above the strip', () => {
+		const h = rig();
+		const nameLine = () => h.root.find((e) => e.has('inventory-name'))[0];
+		h.inv.enableTabs({ research: true, quests: true });
+		expect(nameLine().style.display).toBe('');
+		h.inv.setTab('craft');
+		expect(nameLine().style.display).toBe('');
+		h.inv.setTab('research');
+		expect(nameLine().style.display).toBe('none');
+		h.inv.setTab('quests');
+		expect(nameLine().style.display).toBe('none');
+		h.inv.setTab('blocks');
+		expect(nameLine().style.display).toBe('');
+	});
+
 	it('pointAt(research) shows the tab and selects the card, in its own branch', () => {
 		const h = rig();
 		h.inv.enableTabs({ research: true });

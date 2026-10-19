@@ -8,6 +8,11 @@
 // At 1280×720 and at 1024×600 it measures the Craft screen: every tab button in the viewport, no overlap with the hotbar strip,
 // the card of the screen in the viewport with 8 px of margin, and, for each of the 11 branch tabs, the first card in view, the
 // grid scrollable inside the card, research cards first, no card wider than the grid, and the tab title in the name line.
+// Earn plan 3, Task 4: at both sizes it also opens the Research tab of the I screen and measures it: the hotbar strip stays inside the
+// viewport and below the detail panel, a wide branch scrolls sideways with the wheel, and for each of the 12 branches every card is inside
+// the canvas, no two cards overlap, every line starts at a parent and ends at a child, the scroll box scrolls when the canvas is larger, the
+// detail panel is inside the card, and a tapped card shows its name. The map shows every card. Then it learns two cards (the glow, the Learn
+// button, `player.research`).
 // Screenshots go to smoke-out/<timestamp>/. Exit 0 = every check passed, 1 = a check failed,
 // 2 = the page tried to reach a non-localhost host (aborted before it left the machine).
 // SAFETY: the save API is blocked twice — every request to the dead API port is aborted, and every request to any host other
@@ -22,6 +27,7 @@ import { EARN_TAB_DEFS } from '../src/data/earn/branches.data';
 import { ACTIVE_PACKS, packRecipes } from '../src/mods/registry';
 import { earnCraftSet } from '../src/ui/craft-view';
 import { tabRecipes, tabRowCount, visibleCraftTabs, worldCraftTabs } from '../src/ui/craft-model';
+import { TREE_BRANCHES, treeRows } from '../src/ui/research-tree-model';
 import { buildNormalAtlas } from './lib/atlas';
 
 function arg(name: string, def: string) {
@@ -95,6 +101,173 @@ const boxOf = (page: Page, sel: string) => page.evaluate((s) => {
 	return { top: r.top, left: r.left, bottom: r.bottom, right: r.right, width: r.width, height: r.height };
 }, sel) as Promise<Box | null>;
 
+type Rect = { top: number; left: number; bottom: number; right: number };
+const ROWS = treeRows();
+const MAP_CARDS = ROWS.length;
+const POLISH_COST = { crafting_table: 1, granite: 6, diorite: 6, andesite: 6 };
+
+/** What one branch (or the map) looks like on screen: card boxes against the canvas, overlaps, lines against cards, the scroll box and the detail. */
+const measureTree = (page: Page) => page.evaluate(() => {
+	const rect = (e: Element): Rect => { const r = e.getBoundingClientRect(); return { top: r.top, left: r.left, bottom: r.bottom, right: r.right }; };
+	const canvas = document.querySelector('.rt-canvas') as HTMLElement;
+	const scroll = document.querySelector('.rt-scroll') as HTMLElement;
+	const detail = document.querySelector('.rt-detail') as HTMLElement;
+	const c = rect(canvas);
+	const cards = [...document.querySelectorAll('.rt-card')] as HTMLElement[];
+	const boxes = cards.map(rect);
+	let outside = 0;
+	for (const b of boxes) if (b.left < c.left - 0.5 || b.top < c.top - 0.5 || b.right > c.right + 0.5 || b.bottom > c.bottom + 0.5) outside++;
+	let overlaps = 0;
+	for (let i = 0; i < boxes.length; i++) {
+		for (let j = i + 1; j < boxes.length; j++) {
+			const a = boxes[i]; const b = boxes[j];
+			if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5) overlaps++;
+		}
+	}
+	// Lines: every path leaves the middle of a card's right edge and arrives at the middle of a card's left edge (canvas coordinates).
+	const local = cards.map((e) => ({ l: e.offsetLeft, t: e.offsetTop, r: e.offsetLeft + e.offsetWidth, mid: e.offsetTop + e.offsetHeight / 2 }));
+	let badLines = 0;
+	const paths = [...document.querySelectorAll('.rt-lines path')];
+	for (const p of paths) {
+		const n = (p.getAttribute('d') ?? '').match(/-?\d+(\.\d+)?/g)?.map(Number) ?? [];
+		const [x1, y1] = n; const x2 = n[n.length - 2]; const y2 = n[n.length - 1];
+		const from = local.some((k) => Math.abs(k.r - x1) < 1.5 && Math.abs(k.mid - y1) < 1.5);
+		const to = local.some((k) => Math.abs(k.l - x2) < 1.5 && Math.abs(k.mid - y2) < 1.5);
+		if (!from || !to) badLines++;
+	}
+	const names = [...document.querySelectorAll('.rt-name')] as HTMLElement[];
+	const card = document.querySelector('.inventory-card') as HTMLElement;
+	return {
+		count: cards.length, outside, overlaps, paths: paths.length, badLines,
+		clippedNames: names.filter((n) => n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1).length,
+		canvasW: canvas.offsetWidth, canvasH: canvas.offsetHeight,
+		scroll: { cw: scroll.clientWidth, ch: scroll.clientHeight, sw: scroll.scrollWidth, sh: scroll.scrollHeight, overflow: getComputedStyle(scroll).overflow, box: rect(scroll) },
+		detail: { box: rect(detail), visible: getComputedStyle(detail).display !== 'none' && detail.offsetHeight > 0, scrollH: detail.scrollHeight, clientH: detail.clientHeight },
+		cardBox: rect(card),
+		strip: rect(document.querySelector('.inventory-strip') as HTMLElement),
+		pageScroll: document.documentElement.scrollHeight > window.innerHeight || document.documentElement.scrollWidth > window.innerWidth,
+	};
+});
+
+/** The Research tab at one viewport size. Starts and ends on the Craft tab. */
+async function researchChecks(page: Page, w: number, h: number, tag: string) {
+	await page.click('.inventory-tab[data-tab="research"]');
+	await page.waitForSelector('.rt-card');
+	console.log(`--- ${tag} research`);
+	const first = await measureTree(page);
+	check(first.strip.bottom <= h, `${tag} research: the hotbar strip is inside the viewport (strip bottom ${round(first.strip.bottom)} <= ${h})`);
+	check(first.strip.top >= first.detail.box.bottom - 0.5, `${tag} research: the hotbar strip is below the detail panel (strip top ${round(first.strip.top)} >= detail bottom ${round(first.detail.box.bottom)})`);
+	check(first.strip.bottom <= first.cardBox.bottom + 0.5 && first.strip.top >= first.cardBox.top, `${tag} research: the strip is inside the I card`);
+	check(first.cardBox.top >= MARGIN && first.cardBox.left >= MARGIN && first.cardBox.bottom <= h - MARGIN && first.cardBox.right <= w - MARGIN, `${tag} research: the I card is inside the viewport with ${MARGIN} px of margin (top ${round(first.cardBox.top)}, bottom ${round(first.cardBox.bottom)} of ${h}, right ${round(first.cardBox.right)} of ${w})`);
+	check(!first.pageScroll, `${tag} research: the page does not scroll`);
+	check(first.detail.visible && first.detail.box.top >= first.cardBox.top && first.detail.box.bottom <= first.cardBox.bottom + 0.5, `${tag} research: the detail panel is visible and inside the I card`);
+	console.log(`    scroll box ${first.scroll.cw}x${first.scroll.ch}, detail ${round(first.detail.box.bottom - first.detail.box.top)} px high, strip ${round(first.strip.top)}..${round(first.strip.bottom)}`);
+	await page.screenshot({ path: `${OUT}/research-${tag}-default.png` });
+
+	for (const b of TREE_BRANCHES) {
+		const t = `${tag} research ${b.id}`;
+		await page.click(`.rt-branch[data-branch="${b.id}"]`);
+		const want = ROWS.filter((r) => r.branch === b.id).length;
+		const m = await measureTree(page);
+		check(m.count === want && want > 0 && want <= 14, `${t}: ${m.count} cards (model: ${want})`);
+		check(m.outside === 0, `${t}: every card is inside the canvas (${m.canvasW}x${m.canvasH})`);
+		check(m.overlaps === 0, `${t}: no two cards overlap`);
+		check(m.badLines === 0 && (want < 2 || m.paths > 0), `${t}: ${m.paths} lines, each from the right edge of a card to the left edge of a card (bad: ${m.badLines})`);
+		check(m.clippedNames === 0, `${t}: no card name is clipped`);
+		const bigger = m.canvasW > m.scroll.cw + 1 || m.canvasH > m.scroll.ch + 1;
+		check(!bigger || (m.scroll.sw > m.scroll.cw || m.scroll.sh > m.scroll.ch), `${t}: the scroll box scrolls when the canvas is larger (canvas ${m.canvasW}x${m.canvasH}, box ${m.scroll.cw}x${m.scroll.ch}, overflow ${m.scroll.overflow})`);
+		check(m.detail.visible && m.detail.box.bottom <= m.cardBox.bottom + 0.5 && m.strip.top >= m.detail.box.bottom - 0.5, `${t}: the detail panel is visible, inside the card and above the strip`);
+		check(m.strip.bottom <= h && !m.pageScroll, `${t}: the strip is inside the viewport and the page does not scroll`);
+		// A tap on the first card shows its name in the detail.
+		const id = await page.locator('.rt-card').first().getAttribute('data-card');
+		await page.locator('.rt-card').first().click();
+		const shown = await page.locator('.rt-detail-name').textContent();
+		const label = ROWS.find((r) => r.id === id)?.label ?? '';
+		check(label !== '' && shown === label, `${t}: a tap on the first card shows "${shown}" in the detail (model: "${label}")`);
+		const after = await measureTree(page);
+		check(after.strip.bottom <= h && after.strip.top >= after.detail.box.bottom - 0.5 && after.detail.box.bottom <= after.cardBox.bottom + 0.5, `${t}: with a card selected the strip is still inside the viewport, below the detail`);
+	}
+
+	// A wide branch scrolls sideways with the mouse wheel (Review Focus 7). The Color branch is wider than the box and not taller: one wheel turn moves it sideways.
+	const scrollOf = () => page.evaluate(() => { const e = document.querySelector('.rt-scroll') as HTMLElement; return { left: e.scrollLeft, top: e.scrollTop }; });
+	const wheelOver = async (box: Rect, dy: number) => {
+		await page.mouse.move((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+		await page.mouse.wheel(0, dy);
+		await page.waitForTimeout(150);
+	};
+	await page.click('.rt-branch[data-branch="color"]');
+	const flat = await measureTree(page);
+	check(flat.canvasW > flat.scroll.cw && flat.canvasH <= flat.scroll.ch + 1, `${tag} research color: the branch is wider than the box and not taller (${flat.canvasW}x${flat.canvasH} in ${flat.scroll.cw}x${flat.scroll.ch})`);
+	await wheelOver(flat.scroll.box, 300);
+	const flatLeft = (await scrollOf()).left;
+	check(flatLeft > 0, `${tag} research color: one wheel turn scrolls the branch sideways (scrollLeft ${round(flatLeft)})`);
+	// The Stone branch is wider AND taller than the box: the wheel scrolls it down first (the browser's own rule), then sideways.
+	await page.click('.rt-branch[data-branch="stone"]');
+	const wide = await measureTree(page);
+	check(wide.canvasW > wide.scroll.cw, `${tag} research stone: the branch is wider than the box (${wide.canvasW} > ${wide.scroll.cw})`);
+	let at = await scrollOf();
+	for (let i = 0; i < 6 && at.left === 0; i++) {
+		await wheelOver(wide.scroll.box, 300);
+		at = await scrollOf();
+	}
+	check(at.left > 0, `${tag} research stone: the wheel scrolls the wide branch sideways after the vertical range is used (scrollLeft ${round(at.left)}, scrollTop ${round(at.top)})`);
+	await page.screenshot({ path: `${OUT}/research-${tag}-stone-scrolled.png` });
+
+	// The map: every card, once.
+	await page.click('.rt-map-button');
+	const map = await measureTree(page);
+	check(map.count === MAP_CARDS, `${tag} research map: ${map.count} cards (model: ${MAP_CARDS})`);
+	check(map.outside === 0 && map.overlaps === 0, `${tag} research map: every card is inside the canvas and no two overlap (outside ${map.outside}, overlaps ${map.overlaps})`);
+	check(map.badLines === 0, `${tag} research map: every line joins two cards (bad: ${map.badLines} of ${map.paths})`);
+	check(map.detail.visible && map.strip.bottom <= h && map.strip.top >= map.detail.box.bottom - 0.5 && !map.pageScroll, `${tag} research map: the strip is inside the viewport and below the detail`);
+	await page.screenshot({ path: `${OUT}/research-${tag}-map.png` });
+
+	// A card with a parent in another branch: the tag, the detail, and a tap on the tag goes to the parent.
+	const cross = ROWS.find((r) => r.requires.some((p) => ROWS.find((q) => q.id === p)?.branch !== r.branch))!;
+	const parent = ROWS.find((q) => q.id === cross.requires.find((p) => ROWS.find((x) => x.id === p)?.branch !== cross.branch))!;
+	await page.click(`.rt-branch[data-branch="${cross.branch}"]`);
+	await page.click(`.rt-card[data-card="${cross.id}"]`);
+	const also = await page.locator('.rt-also-tag').count();
+	check(also > 0, `${tag} research: ${cross.id} shows "Also needs" in the detail (${also})`);
+	await page.screenshot({ path: `${OUT}/research-${tag}-selected-${cross.id}.png` });
+	await page.locator(`.rt-also-tag[data-parent="${parent.id}"]`).click();
+	check((await page.locator('.rt-card.selected').getAttribute('data-card')) === parent.id && (await page.locator('.rt-branch.active').getAttribute('data-branch')) === parent.branch, `${tag} research: a tap on "Also needs" shows ${parent.id} in its own branch (${parent.branch})`);
+
+	await page.click('.inventory-tab[data-tab="craft"]');
+}
+
+/** Learn two cards through the real game: stone_cut (free), then stone_polish (the seeded cost). */
+async function learnChecks(page: Page, tag: string) {
+	console.log(`--- ${tag} learn`);
+	await page.evaluate((cost) => {
+		const m = (window as unknown as { __mc: Mc }).__mc;
+		m.player.inventory = { ...m.player.inventory, ...cost };
+		m.syncHotbar();
+	}, POLISH_COST);
+	await page.click('.inventory-tab[data-tab="research"]');
+	await page.click('.rt-branch[data-branch="stone"]');
+	check(await page.locator('.rt-card[data-card="stone_cut"]').evaluate((e) => e.classList.contains('ready')), `${tag}: stone_cut glows (ready)`);
+	check(await page.locator('.rt-card[data-card="stone_polish"]').evaluate((e) => e.classList.contains('locked')), `${tag}: stone_polish is locked before stone_cut is learned`);
+	check(await page.locator('.rt-branch[data-branch="stone"]').evaluate((e) => e.classList.contains('has-ready')), `${tag}: the Stone branch button shows its dot`);
+	await page.click('.rt-card[data-card="stone_cut"]');
+	check(await page.locator('.rt-learn').isEnabled(), `${tag}: Learn is enabled for a ready card`);
+	await page.screenshot({ path: `${OUT}/research-${tag}-ready.png` });
+	await page.click('.rt-learn');
+	check(await page.locator('.rt-card[data-card="stone_cut"]').evaluate((e) => e.classList.contains('learned')), `${tag}: stone_cut is learned after Learn`);
+	check(await page.evaluate(() => (window as unknown as { __mc: Mc }).__mc.player.research.has('stone_cut')), `${tag}: player.research holds stone_cut`);
+	const glow = await page.locator('.rt-card[data-card="stone_polish"]').evaluate((e) => ({ ready: e.classList.contains('ready'), shadow: getComputedStyle(e).boxShadow }));
+	check(glow.ready && glow.shadow !== 'none', `${tag}: stone_polish glows now (box-shadow ${glow.shadow})`);
+	await page.click('.rt-card[data-card="stone_polish"]');
+	check(await page.locator('.rt-learn').isEnabled(), `${tag}: Learn is enabled for stone_polish`);
+	check(await page.locator('.rt-chip').count() === 4, `${tag}: stone_polish shows 4 cost chips`);
+	await page.screenshot({ path: `${OUT}/research-${tag}-chips.png` });
+	await page.click('.rt-learn');
+	check(await page.locator('.rt-card[data-card="stone_polish"]').evaluate((e) => e.classList.contains('learned')), `${tag}: stone_polish is learned after Learn`);
+	check(await page.evaluate(() => (window as unknown as { __mc: Mc }).__mc.player.research.has('stone_polish')), `${tag}: player.research holds stone_polish`);
+	check(await page.locator('.rt-learned').count() === 1 && await page.locator('.rt-learn').count() === 0, `${tag}: the detail says Learned and has no Learn button`);
+	await page.screenshot({ path: `${OUT}/research-${tag}-learned.png` });
+}
+
 // However the run ends (Ctrl-C, a pipe closing, an exception), the server it started goes with it.
 process.on('exit', () => stopDev?.());
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => process.exit(130));
@@ -107,6 +280,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 	try {
 		const page = await browser.newPage({ viewport: SIZES[0] ? { width: SIZES[0].w, height: SIZES[0].h } : undefined });
 		await guard(page);
+		page.on('pageerror', (e) => console.error(`pageerror: ${e.message}`)); // a script error of the page shows in the log, not as a silent timeout
 		await page.addInitScript('window.__name = (f) => f;');
 		await page.addInitScript(() => localStorage.setItem('minicraft:earn', '1')); // dev build only: the earn rule on
 		await page.goto(`http://localhost:${PORT}/`);
@@ -215,12 +389,20 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 			}
 			await page.click('.craft-tab[data-craft-tab="earn:stone"]');
 			await page.screenshot({ path: `${OUT}/craft-${tag}-stone.png` });
+
+			// 6b. The Research tab at this size.
+			await researchChecks(page, w, h, tag);
 		}
 
 		// 7. Make max: the stone pickaxe is seeded, so a card with stock for 2 or more shows the button.
 		await page.click('.craft-tab[data-craft-tab="earn:wood"]');
 		const maxButtons = await page.locator('.craft-max').count();
 		check(maxButtons > 0, `Make max shows after the stone pickaxe (${maxButtons} on the wood tab)`);
+
+		// 8. Learn two cards in the real game, at the first size.
+		await page.setViewportSize({ width: SIZES[0].w, height: SIZES[0].h });
+		await page.waitForTimeout(300);
+		await learnChecks(page, `${SIZES[0].w}x${SIZES[0].h}`);
 
 		console.log(`save API requests blocked: ${blockedApiCalls}`);
 	} finally {

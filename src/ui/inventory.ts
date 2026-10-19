@@ -354,6 +354,7 @@ export class Inventory {
 		this.researchPanel.classList.toggle('hidden', tab !== 'research');
 		this.questsPanel.classList.toggle('hidden', tab !== 'quests');
 		this.tree.setVisible(this.isOpen && tab === 'research'); // the tree draws only while it is on screen
+		this.nameEl.style.display = tab === 'research' || tab === 'quests' ? 'none' : ''; // those tabs have no name line: its 36 px go to the tree (the smoke at 1024x600 showed an empty band above the strip)
 		this.refreshDots();
 		this.render();
 		// Also runs from the constructor while the screen is hidden: keepSearchFocus checks isOpen.

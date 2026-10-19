@@ -12,6 +12,24 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const short = (max: number) => z.string().max(max);
 
+const count = z.number().int().min(0).max(1e9);
+
+/**
+ * The week-one numbers of an earn world with the progress layer on (docs/play-log.md, docs/earn-blocks.md). A zod object STRIPS keys it does not
+ * know. `.catch(undefined)` on the field below: a bad `earn` is dropped alone, so it can never cost the time data of the report.
+ */
+export const earnReportSchema = z.object({
+	mined: count,
+	placed: count,
+	crafted: count,
+	/** Paid research cards learned. */
+	cards: count,
+	stickers: count,
+	/** 1 when a pin is set on the tracker, else 0. */
+	pinned: z.number().int().min(0).max(1),
+});
+export type EarnReport = z.infer<typeof earnReportSchema>;
+
 export const playEventSchema = z.object({
 	event: z.enum(['start', 'beat', 'end']),
 	mode: z.enum(['solo', 'mp']),
@@ -25,6 +43,7 @@ export const playEventSchema = z.object({
 	/** Time in the game with the tab visible (ms). */
 	activeMs: z.number().finite().min(0).max(7 * 24 * 3_600_000),
 	endReason: z.enum(['quit', 'timeup', 'closed']).optional(),
+	earn: earnReportSchema.optional().catch(undefined),
 });
 export type PlayEvent = z.infer<typeof playEventSchema>;
 
@@ -50,6 +69,8 @@ export type PlayRecord = {
 	durationMs: number;
 	activeMs: number;
 	beats: number;
+	/** The latest week-one numbers reported (R2 worlds only). Absent when no report carried them. */
+	earn?: EarnReport;
 };
 
 /** IP → ISO country code, or null when unknown. */
@@ -184,6 +205,8 @@ async function writeEvent(
 		durationMs: lastSeenAt - startedAt,
 		activeMs: Math.max(prev?.activeMs ?? 0, ev.activeMs),
 		beats: (prev?.beats ?? 0) + 1,
+		// The LATEST numbers win (they only grow over a game); a report without them keeps the ones already stored.
+		...((ev.earn ?? prev?.earn) ? { earn: ev.earn ?? prev?.earn } : {}),
 	};
 	await bucket.file(objectName).save(JSON.stringify(rec), {
 		preconditionOpts: { ifGenerationMatch: generation },

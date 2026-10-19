@@ -159,6 +159,7 @@ So R2 needs `CLIENT_VERSION` 5 and `MC_MIN_CLIENT` 5, and a bot rebuild (spec §
 **Release steps for R2 (for Julien; an agent does not run these). In this order. NONE of them is done.**
 0. First, the R1 release above must be done: the API must report `earnField 1` before any site that writes the earn fields is deployed (the order rule). Check the live `/health`.
    Check the live `MC_MIN_CLIENT` in `~/minicraft-mp/env` too: `CLAUDE.md` says it stays 3, and the spec says other notes put the live minimum at 4. It was NOT checked here (an agent does not read that file).
+   The play log also has a new field, `earn` (the week-one numbers; `docs/play-log.md`). The API must be deployed BEFORE the site, so the numbers are kept. Julien runs `./deploy.sh` (an agent does not). If the site goes first, nothing breaks: the old API strips the `earn` key, and the numbers are lost until the API is deployed. The API change is built and tested but NOT deployed.
 1. Set `EARN_R2 = true` in `src/data/earn/flag.ts`.
 2. Bump `CLIENT_VERSION` from 4 to 5 in `src/net/protocol.ts`. Build the site in a clean worktree and upload it by hand (the R1 step 3 above).
 3. Check the bare URL after Cloudflare: `curl -s https://noah.leap-forward.ca/minicraft/ | grep -o 'index-[A-Za-z0-9_]*\.js'`. It must show the new bundle hash. If not, purge `/minicraft/` and check again. Do this BEFORE step 5.
@@ -185,7 +186,7 @@ the gift, the tracker, the Quests board (the 25 R1 quests), the id pins, the che
 
 NOT built yet, and off (later plans):
 - **R2 is built but OFF** (plan 6, tasks 1 to 6): the counters, the 58 stickers, the sticker toast queue, the Stickers tab, the Block Book and the 13 `R2` quests. See "R2" above. It needs the release steps there.
-- **Not built yet from plan 6:** the play-log numbers (task 7), the R2 smoke script (task 8) and the phase gate (task 9).
+- **Built from plan 6, task 7:** the week-one numbers in the play log (client and API; `docs/play-log.md`). The API change is NOT deployed. **Not built yet from plan 6:** the R2 smoke script (task 8) and the phase gate (task 9).
 - **R3** (plan 7): the generated art.
 - `RESEARCH_COST_SCALE`: the cost knob was not built.
 

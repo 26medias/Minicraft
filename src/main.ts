@@ -54,7 +54,8 @@ import { resolveContinue, type LoadOutcome } from './game/continue-policy';
 import type { WorldSave } from './persistence/adapter';
 import { PlaytimeController } from './game/playtime-controller';
 import { loadSession, saveSession } from './persistence/playtime';
-import { isLocalHost, PlayLog } from './persistence/play-log';
+import { browserDeps, isLocalHost, PlayLog } from './persistence/play-log';
+import { earnReport } from './game/earn-report';
 import { loadPlan } from './persistence/plan';
 import { planAllows, planDayEnd, planKey, playStatus, resolveSession } from './game/plan';
 import { PlaytimeOverlay } from './ui/playtime-overlay';
@@ -1371,6 +1372,10 @@ async function main() {
 				name: mp ? mp.args.name : prefs.name,
 				skin: mp ? mp.args.skin : prefs.skin,
 				bid: prefs.bid,
+			}, {
+				...browserDeps(),
+				// The week-one numbers (earn plan 6): null unless this is an R2 world, so a world that is not one sends no `earn`.
+				getEarn: () => earnReport(player, earnR2On),
 			})
 			: null;
 		let playtime: PlaytimeController | null = null;

@@ -284,3 +284,10 @@ describe('main.ts turns the Stickers and Book tabs on for an R2 world only (earn
 	});
 });
 
+
+describe('main.ts wiring of the play log week-one numbers (a source scan)', () => {
+	it('gives the PlayLog a getEarn that asks earnReport with the R2 answer of this world', () => {
+		// Catches: no getEarn (the numbers are never sent), or earnReport(player, true) (a world that is not an R2 world would report).
+		expect(main).toMatch(/\.\.\.browserDeps\(\),\s*(\/\/[^\n]*\n\s*)*getEarn: \(\) => earnReport\(player, earnR2On\),/);
+	});
+});

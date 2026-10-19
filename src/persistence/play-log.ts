@@ -1,3 +1,4 @@
+import { cleanEarnReport, type EarnReport } from '../game/earn-report';
 import { newWorldId } from './uuid';
 
 /**
@@ -32,6 +33,11 @@ export type PlayLogDeps = {
 	setInterval: (fn: () => void, ms: number) => unknown;
 	clearInterval: (h: unknown) => void;
 	newId: () => string;
+	/**
+	 * The week-one numbers (docs/play-log.md), or null when the world is not an R2 world. Read at each beat and at the end, never at the start.
+	 * Absent in a test and in a game with no player to ask: no `earn` key is sent then.
+	 */
+	getEarn?: () => EarnReport | null;
 };
 
 /** text/plain keeps the POST a CORS simple request: no preflight, which a closing page never waits for. */
@@ -109,6 +115,16 @@ export class PlayLog {
 		}
 	}
 
+	/** `{ earn }` when the numbers are there and valid, else nothing. A throwing or bad getEarn never costs the report. */
+	private earn(): { earn: EarnReport } | Record<string, never> {
+		try {
+			const earn = cleanEarnReport(this.deps.getEarn?.() ?? null);
+			return earn ? { earn } : {};
+		} catch {
+			return {};
+		}
+	}
+
 	private report(event: 'start' | 'beat' | 'end', endReason?: EndReason): void {
 		this.checkpoint();
 		const body = {
@@ -117,6 +133,7 @@ export class PlayLog {
 			startedAt: this.startedAt,
 			activeMs: this.activeMs,
 			...(endReason ? { endReason } : {}),
+			...(event !== 'start' ? this.earn() : {}),
 		};
 		try {
 			this.deps.send(`${this.apiUrl.replace(/\/$/, '')}/sessions/${this.id}`, JSON.stringify(body));

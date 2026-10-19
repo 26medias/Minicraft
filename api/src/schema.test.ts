@@ -290,3 +290,77 @@ describe('mod fields (spec §6)', () => {
 		expect(worldSaveWireSchemaV3.safeParse(v3With({}, { mods: MODS, bogus: 1 })).success).toBe(false);
 	});
 });
+
+describe('earn fields (earn-every-block spec §5, R0)', () => {
+	const v2With = (player: object) => ({ ...validWire(), player: { ...validWire().player, ...player } }) as unknown;
+	const v3With = (player: object) => ({ ...validWireV3(), player: { ...validWireV3().player, ...player } }) as unknown;
+	const both = [
+		['v2', worldSaveWireSchema, v2With],
+		['v3', worldSaveWireSchemaV3, v3With],
+	] as const;
+	const FIELDS = ['stats', 'stickers', 'quests', 'earn'] as const;
+	/** A record whose JSON text is exactly `bytes` long: `{"a":"xxx"}` is 8 bytes of frame. */
+	const recordOfBytes = (bytes: number) => ({ a: 'x'.repeat(bytes - 8) });
+
+	for (const [name, schema, make] of both) {
+		it(`${name}: keeps all four fields, with unknown keys inside them`, () => {
+			// Catches: a schema without the fields (the route strips unknown keys and answers 200) and a field-by-field shape
+			// that strips a key R2 adds later (the probe in the spec did exactly that).
+			const player = {
+				stats: { mined: 5, made: ['glass'], futureKey: { deep: 1 } },
+				stickers: ['pick_1', 'pick_2'],
+				quests: { done: ['ob_dig'], pinned: null, futureKey: 1 },
+				earn: { v: 1, futureKey: true },
+			};
+			const r = schema.safeParse(make(player));
+			expect(r.success).toBe(true);
+			if (!r.success) return;
+			for (const f of FIELDS) expect(r.data.player[f], f).toEqual(player[f]);
+		});
+
+		it(`${name}: a body without the fields is valid and gains none`, () => {
+			// Catches: making a field required (every save from an old bundle would 400), or a default value.
+			const r = schema.safeParse(make({}));
+			expect(r.success).toBe(true);
+			if (r.success) for (const f of FIELDS) expect(f in r.data.player, f).toBe(false);
+		});
+
+		it(`${name}: a field of exactly 32768 bytes is valid and 32769 is refused`, () => {
+			// Catches: a cap one byte under the client's (a 400 the client would retry for ever), no cap, or counting characters.
+			for (const f of FIELDS) {
+				expect(schema.safeParse(make({ [f]: recordOfBytes(32768) })).success, `${f} at the cap`).toBe(true);
+				expect(schema.safeParse(make({ [f]: recordOfBytes(32769) })).success, `${f} over the cap`).toBe(false);
+			}
+		});
+
+		it(`${name}: the cap counts bytes, not characters`, () => {
+			// 20000 two-byte letters are 20000 characters and about 40000 bytes.
+			expect(schema.safeParse(make({ stats: { a: 'é'.repeat(20000) } })).success).toBe(false);
+		});
+
+		it(`${name}: a value that is not an object or a list is refused`, () => {
+			// Catches: z.any() (a string or a number would be stored and break the client resolve).
+			for (const f of FIELDS) for (const bad of ['text', 3, true, null]) expect(schema.safeParse(make({ [f]: bad })).success, `${f}=${String(bad)}`).toBe(false);
+		});
+
+		it(`${name}: an unknown key at player level is still stripped`, () => {
+			// Catches: switching `player` to passthrough, which would let any client write any key.
+			const r = schema.safeParse(make({ bogus: 1 }));
+			expect(r.success).toBe(true);
+			if (r.success) expect('bogus' in r.data.player).toBe(false);
+		});
+
+		it(`${name}: a __proto__ key inside a field does not pollute Object.prototype`, () => {
+			// Catches (Review Focus 4): a parse that assigns the key onto a plain object.
+			const raw = JSON.parse('{"stats":{"__proto__":{"polluted":1},"mined":1}}') as object;
+			const r = schema.safeParse(make(raw));
+			expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+			expect(r.success).toBe(true);
+			if (r.success) {
+				const s = r.data.player.stats as Record<string, unknown>;
+				expect(Object.getPrototypeOf(s)).toBe(Object.prototype);
+				expect(s.polluted).toBeUndefined();
+			}
+		});
+	}
+});

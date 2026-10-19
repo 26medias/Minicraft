@@ -53,6 +53,17 @@ export const researchSchema = z.array(z.string().max(MAX_RESEARCH_ID_LENGTH)).ma
 /** Where the solo treasure stands: an xyz, or null for granted-but-not-placed. Absent (undefined) = never granted. */
 export const treasureSchema = z.object({ x: int, y: int, z: int }).nullable();
 
+/**
+ * Earn fields (earn-every-block spec §5). LOOSE on purpose: a record or a list of anything, at most 32 KiB of JSON. R0 must not freeze
+ * the shape of `stats`, `stickers`, `quests` or `earn`: with a field-by-field schema an unknown key inside `stats` was stripped in the
+ * review probe. Raising the cap later needs an API deploy.
+ */
+export const EARN_FIELD_MAX_BYTES = 32768;
+export const EARN_PLAYER_FIELDS = ['stats', 'stickers', 'quests', 'earn'] as const;
+export const earnFieldSchema = z
+	.union([z.record(z.string(), z.unknown()), z.array(z.unknown())])
+	.refine((v) => storageBytes(v) <= EARN_FIELD_MAX_BYTES, { message: `an earn field is over ${EARN_FIELD_MAX_BYTES} bytes` });
+
 export const modsSchema = z.object({
 	enabled: z.array(packName).max(MAX_MOD_PACKS),
 	storage: z
@@ -89,6 +100,11 @@ const baseShape = {
 		// Optional: a bundle from before the mod system sends neither.
 		research: researchSchema.optional(),
 		treasure: treasureSchema.optional(),
+		// Optional: a bundle from before the earn rule sends none of them. Loose shapes (see earnFieldSchema).
+		stats: earnFieldSchema.optional(),
+		stickers: earnFieldSchema.optional(),
+		quests: earnFieldSchema.optional(),
+		earn: earnFieldSchema.optional(),
 	}),
 	chunks: z
 		.array(

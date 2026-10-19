@@ -5,6 +5,7 @@ import type { LoadedAtlas } from '../engine/render/atlas';
 import { ACTIVE_PACKS, mpActivePacks, packByName, packRecipes } from '../mods/registry';
 import { Inventory } from './inventory';
 import { CRAFT_TAB_DEFS, worldCraftTabs } from './craft-model';
+import { earnCraftSet } from './craft-view';
 import { FakeEl, installFakeDom } from './fake-dom.test-utils';
 
 // Mod system spec §5: the Craft screen's tabs, locked cards and Inventory.setPacks, driven through a fake DOM.
@@ -72,14 +73,43 @@ describe('Inventory: Craft tabs (spec §5)', () => {
 		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'build']);
 	});
 
-	it('a tab with more cards than fit scrolls: a pack tab gets a scrolling grid, a core tab is untouched', () => {
+	it('every tab scrolls through the CSS class: no inline height or overflow is set (a pack tab and a core tab alike)', () => {
+		// Updated on purpose (earn Plan 2, Task 2): this test pinned the inline style of a pack tab; the CSS scrolls every tab now.
 		const h = build();
 		h.inv.setTab('craft');
-		h.inv.setCraftTab('probe:defence');
-		expect(h.grid().style.overflowY).toBe('auto');
+		for (const tab of ['probe:defence', 'boom']) {
+			h.inv.setCraftTab(tab);
+			expect(h.grid().style.overflowY ?? '', tab).toBe('');
+			expect(h.grid().style.maxHeight ?? '', tab).toBe('');
+		}
+	});
+
+	it('the scroll position resets on a tab switch only, not on a re-render caused by a craft', () => {
+		// Catches: a reset on every render (the grid would jump to the top after each craft).
+		const h = build();
+		h.inv.open();
+		h.inv.setTab('craft');
+		h.inv.setCraftTab('pickaxes');
+		h.grid().scrollTop = 120;
+		h.inv.setState({ ...state({ stone: 1 }) });
+		expect(h.grid().scrollTop).toBe(120);
 		h.inv.setCraftTab('boom');
-		expect(h.grid().style.overflowY ?? '').toBe('');
-		expect(h.grid().style.maxHeight ?? '').toBe('');
+		expect(h.grid().scrollTop).toBe(0);
+	});
+
+	it('the name line shows the active Craft tab: a core tab and a branch tab', () => {
+		// Catches: 17 icon tabs that look alike and no name for the active one.
+		const earn = earnCraftSet('earn');
+		const h = build([...ALL, ...earn.recipes], worldCraftTabs(ACTIVE_PACKS, earn.tabs));
+		h.inv.open();
+		h.inv.setTab('craft');
+		const name = () => h.q('inventory-name')[0].textContent;
+		h.inv.setCraftTab('boom');
+		expect(name()).toBe('Boom');
+		h.inv.setCraftTab('earn:stone');
+		expect(name()).toBe('Stone');
+		h.inv.setCraftTab('earn:ice');
+		expect(name()).toBe('Ice and Glass');
 	});
 
 	it('setPacks while a pack tab is active falls back to the first tab, hides the pack\'s buttons and shows the first tab\'s cards', () => {

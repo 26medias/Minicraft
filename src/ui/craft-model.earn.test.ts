@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CORE_TAB_DEFS, craftTabViews, visibleCraftTabs, worldCraftTabs } from './craft-model';
+import { CORE_TAB_DEFS, craftTabViews, tabRowCount, visibleCraftTabs, worldCraftTabs } from './craft-model';
 import { earnCraftSet } from './craft-view';
 import { EARN_BRANCHES, EARN_TAB_DEFS, earnTab } from '../data/earn/branches.data';
 import { EARN_RECIPES } from '../data/earn/earn';
@@ -46,5 +46,24 @@ describe('earnCraftSet (Review Focus 1)', () => {
 		expect(s.recipes.slice(0, 54)).toEqual(EARN_RESEARCH_RECIPES);
 		expect(s.recipes.slice(54)).toEqual(EARN_RECIPES);
 		expect(s.tabs).toEqual(EARN_TAB_DEFS);
+	});
+});
+
+describe('tabRowCount (17 tabs on a small screen)', () => {
+	it('17 tabs need two rows at 942 px and one row at 1130 px', () => {
+		expect(tabRowCount(17, 942)).toBe(2);
+		expect(tabRowCount(17, 1130)).toBe(1);
+	});
+	it('a button counts only when the whole button fits (16 buttons need 1016 px)', () => {
+		// Catches: Math.ceil for Math.floor in the buttons-per-row step (the plan's first numbers did not: gate-2 numbers 942 and 1130 give the same rows either way).
+		expect(tabRowCount(16, 1015)).toBe(2);
+		expect(tabRowCount(16, 1016)).toBe(1);
+	});
+	it('6 tabs (today) are one row at any width of 400 px or more', () => {
+		expect(tabRowCount(6, 400)).toBe(1);
+	});
+	it('a width below one button still gives one tab per row, never zero rows or a division by zero', () => {
+		expect(tabRowCount(3, 10)).toBe(3);
+		expect(tabRowCount(0, 500)).toBe(0);
 	});
 });

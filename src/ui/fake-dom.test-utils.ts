@@ -15,6 +15,7 @@ export class FakeEl {
 	value = '';
 	disabled = false;
 	offsetWidth = 0;
+	scrollTop = 0;
 	dataset: Record<string, string> = {};
 	style: Record<string, string> = {};
 	private classes = new Set<string>();

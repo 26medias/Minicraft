@@ -34,6 +34,8 @@ export class Inventory {
 	private craftTabsEl: HTMLDivElement;
 	private craftTabButtons = new Map<string, HTMLButtonElement>();
 	private craftTab = 'pickaxes';
+	/** The tab the grid shows now: a render of another tab scrolls to the top. */
+	private renderedCraftTab = '';
 	/** The research card to frame after a locked card sent him to the Research tab; cleared when he picks a tab himself. */
 	private highlight: string | null = null;
 	private tabDefs: readonly CraftTabDef[];
@@ -416,11 +418,14 @@ export class Inventory {
 		const { inv, tools } = this.state;
 		const research = this.state.research ?? NO_RESEARCH;
 		this.updateTabButtons();
-		// A pack tab may hold more cards than fit: it scrolls (no paging). Core tabs keep today's layout (the 10-card cap).
-		const scrolls = this.craftTab.includes(':');
-		this.craftGrid.style.maxHeight = scrolls ? 'calc(100vh - 280px)' : '';
-		this.craftGrid.style.overflowY = scrolls ? 'auto' : '';
+		// Every tab scrolls through the CSS (.craft-grid). A tab switch goes back to the top; a re-render after a craft keeps the place.
 		this.craftGrid.replaceChildren();
+		if (this.renderedCraftTab !== this.craftTab) {
+			this.craftGrid.scrollTop = 0;
+			this.renderedCraftTab = this.craftTab;
+		}
+		// The name line says which tab is open: the branch tabs are icons that look alike.
+		this.nameEl.textContent = this.tabDefs.find((t) => t.id === this.craftTab)?.title ?? ' ';
 		this.cardEls.clear();
 		for (const c of craftCards(tabRecipes(this.recipes, this.craftTab), inv, tools, research)) {
 			const el = this.buildCard(c);

@@ -214,6 +214,9 @@
 	border-radius: 8px;
 	padding: 12px;
 	max-width: 92vw;
+	/* Leaves a 12 px margin at the top and the bottom; border-box so the padding does not push the card to the screen edges. */
+	max-height: calc(100vh - 24px);
+	box-sizing: border-box;
 	box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6);
 	display: flex;
 	flex-direction: column;
@@ -366,18 +369,24 @@
 	grid-template-columns: repeat(5, 1fr);
 	gap: 8px;
 	width: min(88vw, 1300px);
+	/* Every tab scrolls (an earn world has tabs of 60 cards or more); the panel gives it the height that is left. */
+	overflow-y: auto;
+	min-height: 0;
 }
 /* Craft icon tabs (toys spec §5): Pickaxes / Boom / Toys, a green dot for "something new". */
 .craft-panel {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
+	min-height: 0;
+	flex: 1;
 }
 .craft-panel.hidden {
 	display: none;
 }
 .craft-tabs {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 8px;
 }
 .craft-tab {

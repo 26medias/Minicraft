@@ -140,6 +140,13 @@ export function worldCraftTabs(packs: readonly PackDef[], extra: readonly CraftT
 	return [...CORE_TAB_DEFS, ...extra, ...packTabs(packs)];
 }
 
+/** How many rows the Craft tab strip needs at this width: as many buttons per row as fit (a button is 56 px, the gap 8 px), at least one per row. */
+export function tabRowCount(tabCount: number, availableWidthPx: number, buttonPx = 56, gapPx = 8): number {
+	if (tabCount <= 0) return 0;
+	const perRow = Math.max(1, Math.floor((availableWidthPx + gapPx) / (buttonPx + gapPx)));
+	return Math.ceil(tabCount / perRow);
+}
+
 /** Every tab of the COMPILED packs (all on): the default of the Craft screen until a world's switches are known. */
 export const CRAFT_TAB_DEFS: readonly CraftTabDef[] = Object.freeze(worldCraftTabs(ACTIVE_PACKS));
 

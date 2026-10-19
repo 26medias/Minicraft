@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { LoadedAtlas } from '../engine/render/atlas';
 import { EARN_ACHIEVEMENT_GROUPS, EARN_ACHIEVEMENT_ROWS } from '../data/earn/achievements.earn.data';
+import { setArtLookupForTests } from './earn-art';
 import { FakeEl, installFakeDom } from './fake-dom.test-utils';
 import { stickerView } from './sticker-model';
 import { StickerScreen } from './sticker-screen';
@@ -64,10 +65,17 @@ describe('StickerScreen', () => {
 		expect(h.q('ss-heading').map((e) => e.textContent)).toEqual(EARN_ACHIEVEMENT_GROUPS.map((g) => g.label));
 		expect(h.q('ss-blurb').map((e) => e.textContent)).toEqual(EARN_ACHIEVEMENT_GROUPS.map((g) => g.blurb));
 	});
-	it('every card has a picture', () => {
+	it('every card has a picture: the badge, or the block icon of the atlas when the badge is missing', () => {
 		const h = build();
 		h.screen.setView(view());
-		for (const c of h.q('ss-card')) expect(c.find((e) => e.has('ss-pic'))[0].style.backgroundImage, c.dataset.sticker).toContain('atlas.png');
+		for (const c of h.q('ss-card')) expect(c.find((e) => e.has('ss-pic'))[0].style.backgroundImage, c.dataset.sticker).toMatch(/^url\(.+\.webp\)$/);
+		setArtLookupForTests({ sticker: () => undefined, research: () => undefined });
+		try {
+			h.screen.setView(view(['pick_1']));
+			for (const c of h.q('ss-card')) expect(c.find((e) => e.has('ss-pic'))[0].style.backgroundImage, c.dataset.sticker).toContain('atlas.png');
+		} finally {
+			setArtLookupForTests(null);
+		}
 	});
 	it('a view that is unchanged does not rebuild the DOM; a changed one does', () => {
 		const h = build();

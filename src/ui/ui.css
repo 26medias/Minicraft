@@ -1481,3 +1481,8 @@
 		height: 40px;
 	}
 }
+
+/* Generated art (earn-art.ts) is smooth. Every class above that draws block icons is pixelated; this rule stays last so it wins over them (same specificity). */
+.earn-art {
+	image-rendering: auto;
+}

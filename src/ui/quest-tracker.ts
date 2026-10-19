@@ -1,6 +1,7 @@
 import type { LoadedAtlas } from '../engine/render/atlas';
+import { artOrIcon, paintArt, researchArtUrl } from './earn-art';
 import { paintPicture } from './picture-paint';
-import type { TrackerView } from './quest-model';
+import { trackerTarget, type TrackerView } from './quest-model';
 
 /** The key that remembers a hidden tracker. Wrapped in try/catch everywhere: a private window or blocked site data throws. */
 export const TRACKER_HIDDEN_KEY = 'minicraft:tracker-hidden';
@@ -97,7 +98,11 @@ export class QuestTracker {
 		head.className = 'qt-head';
 		const pic = document.createElement('div');
 		pic.className = 'qt-pic';
-		paintPicture(pic, this.atlas, view.picture, PIC_PX);
+		// A pinned card and a learn quest show the emblem of the card (`trackerTarget` names it); every other item keeps its block icon.
+		const target = trackerTarget(view);
+		const art = artOrIcon(target?.tab === 'research' ? researchArtUrl(target.id) : undefined);
+		if (art.kind === 'art') paintArt(pic, art.url);
+		else paintPicture(pic, this.atlas, view.picture, PIC_PX);
 		const text = document.createElement('div');
 		text.className = 'qt-text';
 		const label = document.createElement('div');

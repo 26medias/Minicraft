@@ -12,6 +12,7 @@ import { BookScreen } from './book-screen';
 import { bookView } from './book-model';
 import { QuestBoard } from './quest-board';
 import type { BoardPanelView } from './quest-model';
+import { artOrIcon, paintArt, researchArtUrl } from './earn-art';
 import { ResearchTree } from './research-tree';
 import { stickerView } from './sticker-model';
 import { StickerScreen } from './sticker-screen';
@@ -19,6 +20,11 @@ import { StickerScreen } from './sticker-screen';
 const TILE_PX = 48;
 
 const NO_RESEARCH: ReadonlySet<string> = new Set();
+
+/** The research id of a card whose recipe makes a research (`outputKey` is `research:<id>`, see craftCards), else undefined. */
+export function researchIdOfCard(c: Pick<CraftCardView, 'outputKey'>): string | undefined {
+	return c.outputKey.startsWith('research:') ? c.outputKey.slice('research:'.length) : undefined;
+}
 
 /** What the I screen shows counts and cards from; pushed by main.ts on every change. `research` (mod system spec §5) opens the locked cards. */
 export type InventoryState = { inv: Counts; tools: PlayerTools; mustMine: CountMode; research?: ReadonlySet<string> };
@@ -345,6 +351,17 @@ export class Inventory {
 		else this.paintRect(el, this.atlas.tileRectByName(p.name), px);
 	}
 
+	/**
+	 * The main picture of a card. When `researchId` is set (the recipe makes a research) and an emblem exists, the emblem is drawn (smooth,
+	 * `earn-art`); else the picture is painted as before. A recipe that makes a block or a pickaxe never passes a research id, and the small
+	 * icon of the research that a locked card needs stays a block icon.
+	 */
+	private paintCardPicture(el: HTMLElement, p: Picture, px: number, researchId?: string): void {
+		const art = researchId === undefined ? ({ kind: 'icon' } as const) : artOrIcon(researchArtUrl(researchId));
+		if (art.kind === 'art') paintArt(el, art.url);
+		else this.paintPicture(el, p, px);
+	}
+
 	/** Blocks tab open: focus goes back to the search box (spec §5, J1). */
 	private keepSearchFocus(): void {
 		if (this.isOpen && this.tab === 'blocks') this.search.focus();
@@ -579,7 +596,7 @@ export class Inventory {
 		if (this.state.mustMine === 'earn') {
 			// An earn world: the dim OUTPUT block (what is locked), the small research icon (what opens it) and the lock.
 			pic.className = 'craft-pic craft-silhouette';
-			this.paintPicture(pic, locked.silhouette, 40);
+			this.paintCardPicture(pic, locked.silhouette, 40, researchIdOfCard(c));
 			const research = document.createElement('div');
 			research.className = 'craft-pic craft-research-icon';
 			this.paintPicture(research, locked.picture, 24);
@@ -614,7 +631,7 @@ export class Inventory {
 		head.className = 'craft-head';
 		const pic = document.createElement('div');
 		pic.className = 'craft-pic';
-		this.paintPicture(pic, c.picture, 40);
+		this.paintCardPicture(pic, c.picture, 40, researchIdOfCard(c));
 		const title = document.createElement('div');
 		title.className = 'craft-title';
 		title.textContent = c.countLabel ? `${c.title} ${c.countLabel}` : c.title;

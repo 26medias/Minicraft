@@ -2,6 +2,7 @@ import { AIR, BLOCK_BY_NAME, type BlockId } from '../data/blocks.data';
 import type { Inventory, PlayerTools } from '../data/crafting.data';
 import type { LoadedAtlas } from '../engine/render/atlas';
 import type { Picture } from './craft-model';
+import { artOrIcon, paintArt, researchArtUrl } from './earn-art';
 import {
 	BRANCH_DIMS, MAP_DIMS, TREE_BRANCHES, layoutBranch, layoutMap, treeCard, treeRows,
 	type TreeCardView, type TreeNode, type TreeRow,
@@ -247,6 +248,16 @@ export class ResearchTree {
 		return el;
 	}
 
+	/** The picture of a research card: its emblem, or the block icon when the emblem is missing. `id` is the card id. */
+	private cardPic(id: string, icon: string, px: number): HTMLDivElement {
+		const art = artOrIcon(researchArtUrl(id));
+		if (art.kind === 'icon') return this.pic('rt-pic', icon, px);
+		const el = document.createElement('div');
+		el.className = 'rt-pic';
+		paintArt(el, art.url);
+		return el;
+	}
+
 	private pick(id: string): void {
 		if (this.suppressClick) return;
 		this.pickedId = id;
@@ -319,7 +330,7 @@ export class ResearchTree {
 			e.stopPropagation();
 			this.pick(view.id);
 		});
-		el.appendChild(this.pic('rt-pic', view.icon, 40));
+		el.appendChild(this.cardPic(view.id, view.icon, 40));
 		if (inMap) return el;
 
 		const name = document.createElement('div');
@@ -378,7 +389,7 @@ export class ResearchTree {
 		const name = document.createElement('div');
 		name.className = 'rt-detail-name';
 		name.textContent = view.label;
-		head.append(this.pic('rt-pic', view.icon, 40), name);
+		head.append(this.cardPic(view.id, view.icon, 40), name);
 
 		const line = document.createElement('div');
 		line.className = 'rt-line';

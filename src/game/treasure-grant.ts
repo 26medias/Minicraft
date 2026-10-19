@@ -63,7 +63,7 @@ export function grantMpTreasure(player: MpGrantPlayer, store: KingdomStore, owns
 	const changed = countOf(player.inventory, TREASURE) !== g.count;
 	if (changed) player.inventory = { ...player.inventory, [TREASURE]: g.count };
 	if (g.granted) {
-		const slot = craftedBlockSlot(player.hotbar, player.selected, TREASURE_ID, player.inventory, mustMine);
+		const slot = craftedBlockSlot(player.hotbar, player.selected, TREASURE_ID, player.inventory, mustMine, true);
 		player.hotbar = player.hotbar.map((b, i) => (i === slot ? TREASURE_ID : b));
 	}
 	return { changed, hint: g.hint };

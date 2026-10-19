@@ -67,7 +67,7 @@ import { resolveMods } from './mods/resolve-mods';
 import { RECIPES, type Recipe } from './data/recipes.data';
 import { CORE_RESEARCH_RECIPES } from './data/research.data';
 import { MpLink } from './game/mp-link';
-import { applyCraft, applyModGive } from './game/craft-apply';
+import { applyCraft, applyModGive, BAG_TOAST } from './game/craft-apply';
 import { learnedToast } from './game/research';
 import { hotbarBadges, keycapLabel, worldCraftTabs } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
@@ -714,7 +714,8 @@ async function main() {
 			modHost?.notifyCraft(0, recipeId, out.kind); // mod system spec §7.4: the packs on hear every craft
 			if (!EARN_RECIPE_IDS.has(recipeId)) mpModLink?.sendCraft(recipeId, out.kind); // multiplayer: the host hears it too (pack recipes only)
 			playCraft();
-			syncHotbar(out.kind === 'block' ? out.slot : undefined);
+			syncHotbar(out.kind === 'block' && out.slot >= 0 ? out.slot : undefined);
+			if (out.kind === 'block' && out.slot < 0) toasts.show(BAG_TOAST, CHEAT_TOAST_COLOR); // an earn world: no free slot, the count is in Blocks (not the 'cheat' kind: it replaces the previous toast)
 			return true;
 		};
 		// Cheat codes (spec §5, §7): applyCheat makes the grant path's only markDirty call.

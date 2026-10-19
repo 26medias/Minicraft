@@ -48,3 +48,11 @@ describe('main.ts wiring of the craft quantity (spec §4.2)', () => {
 		expect(main).toMatch(/const EARN_RECIPE_IDS = new Set\(\[\.\.\.EARN_RECIPES, \.\.\.EARN_RESEARCH_RECIPES\]\.map\(\(r\) => r\.id\)\);/);
 	});
 });
+
+describe('main.ts wiring of a craft with no free slot (spec §4.1)', () => {
+	it('syncs the bar only for a real slot, and shows the bag toast for slot -1', () => {
+		// Catches: a flash on slot -1, or a silent craft whose block the child cannot find.
+		expect(main).toMatch(/syncHotbar\(out\.kind === 'block' && out\.slot >= 0 \? out\.slot : undefined\);/);
+		expect(main).toMatch(/if \(out\.kind === 'block' && out\.slot < 0\) toasts\.show\(BAG_TOAST, CHEAT_TOAST_COLOR\);/);
+	});
+});

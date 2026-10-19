@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { AIR, BLOCK_BY_NAME, type BlockId } from '../data/blocks.data';
 import type { Inventory, PlayerTools } from '../data/crafting.data';
 import { RECIPES, type Recipe } from '../data/recipes.data';
-import { applyCraft, craftedBlockSlot } from './craft-apply';
+import { applyCraft, craftedBlockSlot, BAG_TOAST } from './craft-apply';
+import { lintKidString } from '../ui/kid-strings';
 import { playerSave } from './player-extras';
 import { EARN_RECIPES } from '../data/earn/earn';
 
@@ -117,5 +118,43 @@ describe('applyCraft with a quantity (spec §4.2)', () => {
 		expect(applyCraft(p, planksRecipe, true, () => {})).toMatchObject({ ok: true, kind: 'block' });
 		expect(p.inventory.oak_planks).toBe(4);
 		expect(p.inventory.oak_log).toBe(4);
+	});
+});
+
+describe('craftedBlockSlot in an earn world (spec §4.1, Review Focus 3)', () => {
+	const names = ['stone', 'dirt', 'sand', 'oak_planks', 'glass', 'oak_log', 'cobblestone', 'bricks', 'lamp'];
+	const full = names.map(id);
+	const held: Inventory = Object.fromEntries(names.map((n) => [n, 5]));
+	const iron = id('iron_block');
+
+	it('returns -1 and keeps the held block when the bar is full and no slot is greyed', () => {
+		// Catches: the selected-slot fallback (the block in his hand would be replaced on the first craft of each block).
+		expect(craftedBlockSlot(full, 2, iron, held, 'earn')).toBe(-1);
+	});
+	it('still takes the slot that holds it, an empty slot, then a greyed slot', () => {
+		expect(craftedBlockSlot(full, 2, id('cobblestone'), held, 'earn')).toBe(6);
+		expect(craftedBlockSlot([full[0], AIR, ...full.slice(2)], 0, iron, held, 'earn')).toBe(1);
+		expect(craftedBlockSlot(full, 0, iron, { ...held, bricks: 0 }, 'earn')).toBe(7);
+	});
+	it('the old modes keep the selected-slot fallback (unlimited and the old must-mine rule)', () => {
+		expect(craftedBlockSlot(full, 2, iron, {}, false)).toBe(2);
+		expect(craftedBlockSlot(full, 2, iron, held, true)).toBe(2);
+	});
+	it('keepSelectedFallback = true forces the old behaviour in an earn world (the treasure block)', () => {
+		expect(craftedBlockSlot(full, 2, iron, held, 'earn', true)).toBe(2);
+	});
+	it('applyCraft with slot -1 leaves the bar alone and the count in the inventory', () => {
+		const recipe = EARN_RECIPES.find((r) => r.output.kind === 'block' && r.output.name === 'iron_block')!;
+		const p = { ...player({ hotbar: [...full], selected: 2, inventory: { ...held, ...enough(recipe) } }), research: new Set(recipe.requires) };
+		const before = [...p.hotbar];
+		const bar = p.hotbar;
+		const out = applyCraft(p, recipe, 'earn', () => {});
+		expect(out).toEqual({ ok: true, kind: 'block', slot: -1 });
+		expect(p.hotbar).toEqual(before);
+		expect(p.hotbar).toBe(bar); // the same array: nothing was rewritten (a slot of -1 is not a slot)
+		expect(p.inventory.iron_block).toBe((recipe.output as { count: number }).count);
+	});
+	it('the toast is plain words that pass the kid-text lint', () => {
+		expect(lintKidString(BAG_TOAST)).toEqual([]);
 	});
 });

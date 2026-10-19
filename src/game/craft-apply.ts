@@ -11,20 +11,33 @@ import { countOf, needsCount, type CountMode } from './inventory';
  * first other slot whose block needs a count and is at 0 (a greyed slot), else the selected slot. In a
  * must-mine world the bar starts full of greyed blocks, so without the third step every craft would
  * replace the block in his hand (gate-2 playtest; parent's decision).
+ * In an earn world (spec §4.1) the last step is dropped: the result is -1, the count stays in the inventory (the Blocks tab lists it) and
+ * the block in his hand stays. `keepSelectedFallback` brings the last step back (the treasure block must reach the bar).
  */
-export function craftedBlockSlot(hotbar: BlockId[], selected: number, id: BlockId, inv: Inventory, mustMine: CountMode): number {
+export function craftedBlockSlot(
+	hotbar: BlockId[],
+	selected: number,
+	id: BlockId,
+	inv: Inventory,
+	mustMine: CountMode,
+	keepSelectedFallback: boolean = mustMine !== 'earn',
+): number {
 	const holding = hotbar.indexOf(id);
 	if (holding >= 0) return holding;
 	const empty = hotbar.indexOf(AIR);
 	if (empty >= 0) return empty;
 	const greyed = hotbar.findIndex((b, i) => i !== selected && needsCount(b, mustMine) && countOf(inv, itemNameOf(b)) === 0);
-	return greyed >= 0 ? greyed : selected;
+	if (greyed >= 0) return greyed;
+	return keepSelectedFallback ? selected : -1;
 }
+
+/** The toast when a crafted block has no slot on the bar (earn worlds): the count is in the bag. */
+export const BAG_TOAST = 'Made it! Find it in Blocks.';
 
 export type CraftOutcome =
 	| { ok: false }
 	| { ok: true; kind: 'pickaxe'; tier: number }
-	| { ok: true; kind: 'block'; slot: number }
+	| { ok: true; kind: 'block'; slot: number } // slot is -1 when the block is in the bag and not on the bar (earn worlds)
 	| { ok: true; kind: 'research'; id: string; label: string };
 
 /**
@@ -59,7 +72,7 @@ export function applyCraft(
 		player.tools = out.tools;
 		const id = BLOCK_BY_NAME[recipe.output.name].id;
 		const slot = craftedBlockSlot(player.hotbar, player.selected, id, player.inventory, mustMine);
-		player.hotbar = player.hotbar.map((b, i) => (i === slot ? id : b));
+		if (slot >= 0) player.hotbar = player.hotbar.map((b, i) => (i === slot ? id : b));
 		result = { ok: true, kind: 'block', slot };
 	}
 	markDirty();

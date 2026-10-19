@@ -100,6 +100,16 @@ describe('grantMpTreasure: a call twice leaves exactly one block', () => {
 		expect(blocksOnBar(p)).toBe(1);
 		expect(countOf(p.inventory, TREASURE)).toBe(1);
 	});
+	it('in an earn world with a full bar and every block counted, the block still takes the selected slot (the treasure keeps the old fallback)', () => {
+		// Catches: the earn rule (slot -1) reaching the treasure grant: the block would never reach the bar. Every slot holds a count above 0, so no slot is greyed
+		// and only keepSelectedFallback decides (with an empty inventory the first slot would be "greyed" and win).
+		const names = ['stone', 'dirt', 'sand', 'oak_planks', 'glass', 'oak_log', 'cobblestone', 'bricks', 'lamp'];
+		const inventory: Inventory = { [TREASURE]: 0, ...Object.fromEntries(names.map((n) => [n, 5])) };
+		const p: MpGrantPlayer = { inventory, hotbar: names.map((n) => BLOCK_BY_NAME[n].id), selected: 3 };
+		grantMpTreasure(p, store([], 'noah'), false, 'earn');
+		expect(p.hotbar.indexOf(TREASURE_ID)).toBe(3);
+		expect(countOf(p.inventory, TREASURE)).toBe(1);
+	});
 	it('a store that is off never touches the player', () => {
 		const p = placedPlayer();
 		expect(grantMpTreasure(p, store(undefined, undefined), false, false)).toEqual({ changed: false, hint: false });

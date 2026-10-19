@@ -20,6 +20,12 @@ export function earnCountedFrom(blocks: readonly (BlockDef | undefined)[], itemO
 		.map((b) => b.name);
 }
 
+/**
+ * The four names worldgen lists but never writes (pinned in coverage.test.ts). A cost chip never leads with one of them:
+ * a child who sees only `redstone_ore` on a card cannot find it in any world.
+ */
+export const EARN_NEVER_GENERATED: readonly string[] = Object.freeze(['redstone_ore', 'diamond_ore', 'deepslate_coal_ore', 'deepslate_emerald_ore']);
+
 /** The names counted in an earn world, from the real catalog. */
 export function earnCountedNames(): string[] {
 	return earnCountedFrom(BLOCKS, isItemOnly);

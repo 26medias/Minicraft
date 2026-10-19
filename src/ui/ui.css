@@ -432,6 +432,21 @@
 .craft-card.ready {
 	border-color: #5fd35f;
 }
+.craft-card.locked {
+	opacity: 0.75;
+	cursor: pointer;
+}
+/* A locked card of an earn world: the output block, dim and grey, so the child can tell WHAT is locked (293 of 322 outputs are opaque squares, a black silhouette would look the same for all). */
+.craft-silhouette {
+	filter: grayscale(1) brightness(0.35);
+}
+.craft-pic.craft-research-icon {
+	position: absolute;
+	right: 6px;
+	bottom: 6px;
+	width: 24px;
+	height: 24px;
+}
 .craft-head {
 	display: flex;
 	align-items: center;
@@ -461,6 +476,16 @@
 	height: 24px;
 	background-repeat: no-repeat;
 	image-rendering: pixelated;
+}
+.craft-ing.chip {
+	grid-template-columns: 56px 1fr;
+}
+.craft-ing-icons {
+	grid-row: 1 / 3;
+	display: flex;
+}
+.craft-ing-icon + .craft-ing-icon {
+	margin-left: -8px;
 }
 .craft-bar {
 	background: #444;

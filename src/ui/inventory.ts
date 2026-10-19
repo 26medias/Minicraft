@@ -446,13 +446,21 @@ export class Inventory {
 		card.className = 'craft-card locked';
 		card.dataset.recipe = c.recipeId;
 		card.dataset.output = c.outputKey;
-		card.style.cursor = 'pointer';
-		card.style.opacity = '0.75';
 		const head = document.createElement('div');
 		head.className = 'craft-head';
 		const pic = document.createElement('div');
-		pic.className = 'craft-pic';
-		this.paintPicture(pic, locked.picture, 40);
+		if (this.state.mustMine === 'earn') {
+			// An earn world: the dim OUTPUT block (what is locked), the small research icon (what opens it) and the lock.
+			pic.className = 'craft-pic craft-silhouette';
+			this.paintPicture(pic, locked.silhouette, 40);
+			const research = document.createElement('div');
+			research.className = 'craft-pic craft-research-icon';
+			this.paintPicture(research, locked.picture, 24);
+			card.appendChild(research);
+		} else {
+			pic.className = 'craft-pic';
+			this.paintPicture(pic, locked.picture, 40);
+		}
 		const lock = document.createElement('div');
 		lock.className = 'craft-lock';
 		lock.textContent = '🔒';
@@ -491,9 +499,21 @@ export class Inventory {
 			row.className = 'craft-ing';
 			row.classList.toggle('short', i.short);
 			row.title = i.title;
-			const icon = document.createElement('div');
-			icon.className = 'craft-ing-icon';
-			this.paintPicture(icon, i.picture, 24);
+			// An earn world draws up to 3 accepted blocks; every other world keeps the one picture it always drew (a core pickaxe has an any-of need).
+			const earnChip = this.state.mustMine === 'earn';
+			const icons = (earnChip ? i.pictures : [i.picture]).map((p) => {
+				const icon = document.createElement('div');
+				icon.className = 'craft-ing-icon';
+				this.paintPicture(icon, p, 24);
+				return icon;
+			});
+			let iconCell: HTMLElement = icons[0];
+			if (earnChip) {
+				iconCell = document.createElement('div');
+				iconCell.className = 'craft-ing-icons';
+				iconCell.append(...icons);
+				row.classList.add('chip');
+			}
 			const text = document.createElement('div');
 			text.className = 'craft-ing-text';
 			text.textContent = `${i.have} / ${i.need}`;
@@ -503,7 +523,7 @@ export class Inventory {
 			fill.className = 'craft-bar-fill';
 			fill.style.width = `${Math.round(i.fill * 100)}%`;
 			bar.appendChild(fill);
-			row.append(icon, text, bar);
+			row.append(iconCell, text, bar);
 			card.appendChild(row);
 		}
 

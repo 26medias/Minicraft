@@ -10,6 +10,7 @@ import { normalizeCode } from '../game/cheats';
 import { ACTIVE_PACKS, packOf, packTabs } from '../mods/registry';
 import type { PackDef } from '../mods/types';
 import { isItemOnly, itemNameOf } from '../mods/variants';
+import { EARN_NEVER_GENERATED } from '../data/earn/rule';
 
 export type InventoryTab = 'blocks' | 'craft';
 
@@ -45,6 +46,8 @@ export type IngredientView = {
 	/** 0..1, width of the fill bar. */
 	fill: number;
 	short: boolean;
+	/** Up to 3 accepted blocks for the chip (never-generated names last); `picture` stays the first name of the need. */
+	pictures: Picture[];
 };
 
 export type CraftCardView = {
@@ -61,8 +64,11 @@ export type CraftCardView = {
 	 * locked (mod system spec §5): a research it needs is not owned yet: a lock and `locked`, no ingredient rows, no button.
 	 */
 	state: 'ready' | 'short' | 'owned' | 'locked';
-	/** Only on a locked card: the FIRST unmet research, its picture, and the Craft tab it sits on ('' when no compiled pack has it). */
-	locked?: { researchId: string; picture: Picture; tab: string };
+	/**
+	 * Only on a locked card: the FIRST unmet research, its picture, and the Craft tab it sits on ('' when no compiled pack has it).
+	 * `silhouette` is the OUTPUT picture: an earn world paints it dim, so the child sees WHAT is locked.
+	 */
+	locked?: { researchId: string; picture: Picture; tab: string; silhouette: Picture };
 };
 
 const NO_RESEARCH: ReadonlySet<string> = new Set();
@@ -74,6 +80,18 @@ function researchPicture(id: string): Picture {
 	const name = found.def.iconBlock ?? found.pack?.blocks[0]?.name;
 	const block = name === undefined ? undefined : BLOCK_BY_NAME[name];
 	return { kind: 'block', id: block?.id ?? AIR };
+}
+
+/** The pictures of a cost chip: up to 3 of the accepted blocks. A name worldgen never writes goes last (the sort is stable). A name with no block is skipped. */
+export function chipPictures(anyOf: readonly string[]): Picture[] {
+	const sorted = [...anyOf].sort((a, b) => Number(EARN_NEVER_GENERATED.includes(a)) - Number(EARN_NEVER_GENERATED.includes(b)));
+	const pictures: Picture[] = [];
+	for (const name of sorted) {
+		const block = BLOCK_BY_NAME[name];
+		if (block !== undefined) pictures.push({ kind: 'block', id: block.id });
+		if (pictures.length === 3) break;
+	}
+	return pictures;
 }
 
 export function badgeText(n: number): string {
@@ -104,6 +122,7 @@ export function craftCards(recipes: readonly Recipe[], inv: Inventory, tools: Pl
 				need: n.count,
 				fill: Math.min(1, have / n.count),
 				short: have < n.count,
+				pictures: chipPictures(n.anyOf),
 			};
 		});
 		const out = recipe.output;
@@ -121,7 +140,7 @@ export function craftCards(recipes: readonly Recipe[], inv: Inventory, tools: Pl
 		if (state === 'locked') {
 			const researchId = missingResearch(recipe, research)[0];
 			const found = researchDef(researchId);
-			card.locked = { researchId, picture: researchPicture(researchId), tab: found ? researchTabOf(found) : '' };
+			card.locked = { researchId, picture: researchPicture(researchId), tab: found ? researchTabOf(found) : '', silhouette: outputPicture(recipe) };
 		}
 		return card;
 	});

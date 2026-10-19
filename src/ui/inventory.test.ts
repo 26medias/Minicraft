@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { BLOCKS } from '../data/blocks.data';
-import { RECIPES, type Recipe } from '../data/recipes.data';
+import { EARN_RECIPES } from '../data/earn/earn';
+import { RECIPES, type CraftTabDef, type Recipe } from '../data/recipes.data';
 import type { LoadedAtlas } from '../engine/render/atlas';
 import { ACTIVE_PACKS, mpActivePacks, packByName, packRecipes } from '../mods/registry';
 import { Inventory } from './inventory';
-import { CRAFT_TAB_DEFS, worldCraftTabs } from './craft-model';
+import { CRAFT_TAB_DEFS, chipPictures, craftCards, worldCraftTabs } from './craft-model';
 import { earnCraftSet } from './craft-view';
 import { FakeEl, installFakeDom } from './fake-dom.test-utils';
 
@@ -264,5 +265,85 @@ describe('Inventory.setPacks follows the world list in multiplayer', () => {
 		h.inv.setPacks(BLOCKS, ALL, on.tabs, on.isPackOn);
 		expect(h.tiles()).toContain('probe_shooter');
 		expect(h.shownTabs()).toEqual(['pickaxes', 'boom', 'toys', 'build', 'probe:research', 'probe:defence']);
+	});
+});
+
+describe('Inventory: locked earn cards and cost chips (spec §3 rule 6, §4.2)', () => {
+	// An atlas whose rectangle tells the block: u = id * 16, so a painted element names the block it shows.
+	const idAtlas = {
+		pngUrl: 'atlas.png', size: 4096, tileSize: 16,
+		tileRect: (id: number) => ({ u: id * 16, v: 0, w: 16, h: 16 }), tileRectByName: () => ({ u: 0, v: 0, w: 16, h: 16 }),
+	} as unknown as LoadedAtlas;
+	const bg = (id: number, px: number): string => `-${id * 16 * (px / 16)}px -0px`;
+	const earn = earnCraftSet('earn');
+	const earnState = (research: string[] = [], inv: Record<string, number> = {}, mustMine: boolean | 'earn' = 'earn') => ({ inv, tools: HAND, mustMine, research: new Set(research) });
+	function rig(recipes: readonly Recipe[], tabs: readonly CraftTabDef[] = worldCraftTabs(ACTIVE_PACKS, earn.tabs)) {
+		const container = new FakeEl('div');
+		const inv = new Inventory(container as unknown as HTMLElement, idAtlas, BLOCKS, recipes, tabs);
+		const root = container.children[0];
+		inv.open();
+		inv.setTab('craft');
+		return { inv, card: (id: string) => root.find((e) => e.has('craft-card')).find((c) => c.dataset.recipe === id)! };
+	}
+
+	it('in an earn world a locked card has the dim OUTPUT picture, the research icon and the lock', () => {
+		// Catches: the research picture in the silhouette layer (the child cannot see WHAT is locked), or a missing layer.
+		// A recipe whose output block is not the icon of its research, so the two layers can be told apart by the block.
+		const recipe = EARN_RECIPES.find((r) => {
+			const l = craftCards([r], {}, HAND, new Set())[0].locked;
+			return l !== undefined && l.picture.kind === 'block' && l.silhouette.kind === 'block' && l.picture.id !== l.silhouette.id;
+		})!;
+		const view = craftCards([recipe], {}, HAND, new Set())[0].locked!;
+		const outId = (view.silhouette as { id: number }).id;
+		const researchId = (view.picture as { id: number }).id;
+		const h = rig([...RECIPES, ...earn.recipes]);
+		h.inv.setState(earnState());
+		h.inv.setCraftTab(recipe.tab);
+		const c = h.card(recipe.id);
+		expect(c.has('locked')).toBe(true);
+		const sil = c.find((e) => e.has('craft-silhouette'));
+		const icon = c.find((e) => e.has('craft-research-icon'));
+		expect(sil.length).toBe(1);
+		expect(icon.length).toBe(1);
+		expect(sil[0].style.backgroundPosition).toBe(bg(outId, 40));
+		expect(icon[0].style.backgroundPosition).toBe(bg(researchId, 24));
+		expect(c.find((e) => e.has('craft-lock')).length).toBe(1);
+	});
+
+	it('a world that is not an earn world keeps the old locked card: one picture, no silhouette, no research icon (Review Focus 1)', () => {
+		const h = rig(ALL, CRAFT_TAB_DEFS);
+		h.inv.setState(earnState([], { probe_ingredient: 8, dirt: 4 }, true));
+		h.inv.setCraftTab('probe:defence');
+		const c = h.card('probe_shooter');
+		expect(c.has('locked')).toBe(true);
+		expect(c.find((e) => e.has('craft-silhouette'))).toEqual([]);
+		expect(c.find((e) => e.has('craft-research-icon'))).toEqual([]);
+		expect(c.find((e) => e.has('craft-pic')).length).toBe(1);
+	});
+
+	it('a cost row draws one icon per accepted block, up to 3, and never only the first', () => {
+		const recipe = EARN_RECIPES.find((r) => r.needs.some((n) => n.anyOf.length > 1) && (r.requires?.length ?? 0) > 0)!;
+		const h = rig([...RECIPES, ...earn.recipes]);
+		h.inv.setState(earnState(recipe.requires ?? []));
+		h.inv.setCraftTab(recipe.tab);
+		const rows = h.card(recipe.id).find((e) => e.has('craft-ing'));
+		expect(rows.length).toBe(recipe.needs.length);
+		recipe.needs.forEach((n, i) => {
+			const want = chipPictures(n.anyOf).length;
+			expect(rows[i].find((e) => e.has('craft-ing-icon')).length, `${recipe.id} need ${i}`).toBe(want);
+		});
+		expect(recipe.needs.some((n) => chipPictures(n.anyOf).length >= 2)).toBe(true);
+	});
+
+	it('a world that is not an earn world draws one icon per cost row, as it always did (a core pickaxe has an any-of need)', () => {
+		// Catches: the 3-icon chip drawn in every world (the pickaxe cards of every old world would change).
+		const pick = RECIPES.find((r) => r.id === 'wood_pickaxe' || r.needs.some((n) => n.anyOf.length > 1))!;
+		const h = rig(RECIPES, CRAFT_TAB_DEFS);
+		h.inv.setState(earnState([], {}, true));
+		h.inv.setCraftTab(pick.tab);
+		const rows = h.card(pick.id).find((e) => e.has('craft-ing'));
+		expect(rows.length).toBeGreaterThan(0);
+		for (const r of rows) expect(r.find((e) => e.has('craft-ing-icon')).length).toBe(1);
+		expect(pick.needs.some((n) => chipPictures(n.anyOf).length >= 2)).toBe(true);
 	});
 });

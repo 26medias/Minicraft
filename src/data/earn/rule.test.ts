@@ -3,7 +3,7 @@ import { BLOCKS, type BlockDef } from '../blocks.data';
 import { WORLDGEN_BLOCKS } from '../crafting.data';
 import { isCoreCounted } from '../../game/inventory';
 import { SHIPPED_RANGE } from '../../mods/check';
-import { CORE_ID_LIMIT, EARN_EXCLUDED, earnCounted, earnCountedFrom, earnCountedNames } from './rule';
+import { CORE_ID_LIMIT, EARN_EXCLUDED, EARN_NEVER_GENERATED, earnCounted, earnCountedFrom, earnCountedNames } from './rule';
 
 describe('earnCounted (earn-every-block spec §2)', () => {
 	it('counts 380 core blocks', () => {
@@ -49,5 +49,13 @@ describe('earnCounted (earn-every-block spec §2)', () => {
 
 	it('every worldgen block is counted', () => {
 		for (const n of WORLDGEN_BLOCKS) expect(earnCounted(n), n).toBe(true);
+	});
+});
+
+describe('EARN_NEVER_GENERATED (a cost chip never leads with one of these)', () => {
+	it('is the four names worldgen lists but never writes, and each is a counted core block', () => {
+		// The coverage test pins that they are never generated; this pins that the list a chip reads is the same four.
+		expect([...EARN_NEVER_GENERATED].sort()).toEqual(['deepslate_coal_ore', 'deepslate_emerald_ore', 'diamond_ore', 'redstone_ore']);
+		for (const n of EARN_NEVER_GENERATED) expect(earnCounted(n), n).toBe(true);
 	});
 });

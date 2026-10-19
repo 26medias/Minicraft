@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CORE_TAB_DEFS, craftTabViews, tabRowCount, visibleCraftTabs, worldCraftTabs } from './craft-model';
+import { CORE_TAB_DEFS, chipPictures, craftCards, craftTabViews, tabRowCount, visibleCraftTabs, worldCraftTabs } from './craft-model';
 import { earnCraftSet } from './craft-view';
 import { EARN_BRANCHES, EARN_TAB_DEFS, earnTab } from '../data/earn/branches.data';
 import { EARN_RECIPES } from '../data/earn/earn';
@@ -7,6 +7,7 @@ import { EARN_RESEARCH_RECIPES } from '../data/earn/earn-research';
 import { ACTIVE_PACKS } from '../mods/registry';
 import { RECIPES } from '../data/recipes.data';
 import { CORE_RESEARCH_RECIPES } from '../data/research.data';
+import { BLOCK_BY_NAME } from '../data/blocks.data';
 
 describe('Craft tabs of an earn world (spec §4.2)', () => {
 	it('EARN_TAB_DEFS is one tab per branch, with the branch icon', () => {
@@ -65,5 +66,36 @@ describe('tabRowCount (17 tabs on a small screen)', () => {
 	it('a width below one button still gives one tab per row, never zero rows or a division by zero', () => {
 		expect(tabRowCount(3, 10)).toBe(3);
 		expect(tabRowCount(0, 500)).toBe(0);
+	});
+});
+
+describe('chip pictures (spec §3 rule 6, Review Focus 6)', () => {
+	it('shows up to 3 names, and a never-generated name goes last', () => {
+		const pics = chipPictures(['redstone_ore', 'deepslate_redstone_ore', 'granite', 'red_sand']);
+		expect(pics.length).toBe(3);
+		expect(pics[0]).toEqual({ kind: 'block', id: BLOCK_BY_NAME['deepslate_redstone_ore'].id });
+		expect(pics.some((p) => p.kind === 'block' && p.id === BLOCK_BY_NAME['redstone_ore'].id)).toBe(false);
+	});
+	it('a need of one block has one picture; a need of only never-generated names still shows them', () => {
+		expect(chipPictures(['stone']).length).toBe(1);
+		expect(chipPictures(['diamond_ore']).length).toBe(1);
+	});
+	it('IngredientView carries the pictures and keeps the first as `picture`', () => {
+		const recipe = EARN_RECIPES.find((r) => r.needs.some((n) => n.anyOf.length > 1))!;
+		const card = craftCards([recipe], {}, { owned: [0], equipped: 0 }, new Set(recipe.requires))[0];
+		for (const i of card.ingredients) expect(i.pictures.length).toBeGreaterThanOrEqual(1);
+		expect(card.ingredients[0].picture).toEqual({ kind: 'block', id: BLOCK_BY_NAME[recipe.needs[0].anyOf[0]].id });
+	});
+});
+
+describe('locked earn cards (spec §4.2)', () => {
+	it('a locked earn recipe carries the output picture as `silhouette`, and its card tab', () => {
+		// Catches: a locked card that shows only the lock (the child cannot see WHAT is locked) or the wrong research.
+		const recipe = EARN_RECIPES.find((r) => r.id === 'e_polished_granite')!;
+		const [card] = craftCards([recipe], {}, { owned: [0], equipped: 0 }, new Set());
+		expect(card.state).toBe('locked');
+		expect(card.locked?.silhouette).toEqual({ kind: 'block', id: BLOCK_BY_NAME['polished_granite'].id });
+		expect(card.locked?.researchId).toBe('stone_polish');
+		expect(card.locked?.tab).toBe(earnTab('stone'));
 	});
 });

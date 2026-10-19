@@ -253,7 +253,7 @@ describe('pack cards: research, locked and block (spec §5)', () => {
 		const c = card(shooter, inv);
 		expect(c.state).toBe('locked');
 		expect(c.ingredients).toEqual([]);
-		expect(c.locked).toEqual({ researchId: 'probe_research', picture: pic('probe_ingredient'), tab: 'probe:research' });
+		expect(c.locked).toEqual({ researchId: 'probe_research', picture: pic('probe_ingredient'), tab: 'probe:research', silhouette: pic('probe_shooter') });
 		expect(c.title).toBe('Probe Shooter'); // kept for the tooltip; the card draws no text
 		expect(card(shooter, {}).state).toBe('locked');
 	});
@@ -275,7 +275,7 @@ describe('pack cards: research, locked and block (spec §5)', () => {
 		const second = card(two, {}, OWNED);
 		expect(second.state).toBe('locked');
 		// A research no compiled pack defines (a pack not in this build): still locked, a blank picture, no tab to jump to.
-		expect(second.locked).toEqual({ researchId: 'unknown_pack_research', picture: { kind: 'block', id: AIR }, tab: '' });
+		expect(second.locked).toEqual({ researchId: 'unknown_pack_research', picture: { kind: 'block', id: AIR }, tab: '', silhouette: pic('probe_shooter') });
 	});
 
 	it('core cards are unchanged by research: a core recipe is never locked', () => {

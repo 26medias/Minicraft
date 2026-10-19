@@ -9,6 +9,7 @@ import { Inventory } from './inventory';
 import { CRAFT_TAB_DEFS, chipPictures, craftCards, readyRecipeIds, worldCraftTabs } from './craft-model';
 import { earnCraftSet } from './craft-view';
 import { FakeEl, installFakeDom } from './fake-dom.test-utils';
+import { lintKidString } from './kid-strings';
 
 // Mod system spec §5: the Craft screen's tabs, locked cards and Inventory.setPacks, driven through a fake DOM.
 // Two packs are compiled in (the test pack and the pending siege). The world these tests draw has the test pack's recipes only, so the siege's
@@ -466,5 +467,199 @@ describe('Inventory: dots at session start (spec §4.2, Review Focus 1)', () => 
 		h.inv.setCraftTab(lastRecipe.tab);
 		h.inv.setState({ ...earnState(), mustMine: true });
 		expect(seen(h)).toEqual(['earn:ice', ...CARD_TABS, 'pickaxes']);
+	});
+});
+
+describe('Inventory: the Research tab (earn plan 3, Task 3)', () => {
+	const earn = earnCraftSet('earn');
+	const ALL_EARN = [...RECIPES, ...earn.recipes];
+	const earnState = (research: string[] = [], inv: Record<string, number> = {}) => ({ inv, tools: HAND, mustMine: 'earn' as const, research: new Set(research) });
+	function rig() {
+		const container = new FakeEl('div');
+		const inv = new Inventory(container as unknown as HTMLElement, atlas, BLOCKS, ALL_EARN, worldCraftTabs(ACTIVE_PACKS, earn.tabs));
+		const root = container.children[0];
+		const tabButtons = () => root.find((e) => e.has('inventory-tab'));
+		return {
+			inv, root,
+			/** The tab buttons that are drawn (the others are display:none). */
+			shown: () => tabButtons().filter((b) => b.style.display !== 'none').map((b) => b.dataset.tab),
+			button: (tab: string) => tabButtons().find((b) => b.dataset.tab === tab)!,
+			/** The panels that are drawn. */
+			panels: () => root.find((e) => e.has('inventory-panel') && !e.has('hidden')),
+			rtCards: () => root.find((e) => e.has('rt-card')),
+			rtCard: (id: string) => root.find((e) => e.has('rt-card')).find((c) => c.dataset.card === id),
+			pin: () => root.find((e) => e.has('rt-pin'))[0],
+			learn: () => root.find((e) => e.has('rt-learn'))[0],
+		};
+	}
+
+	it('by default the tab strip has two buttons, Blocks and Craft: no Research, no Quests (Review Focus 4)', () => {
+		// Catches: the Research tab in a world that is not an earn world.
+		const h = rig();
+		expect(h.shown()).toEqual(['blocks', 'craft']);
+	});
+
+	it('enableTabs shows the Research button, then the Quests button, in that order', () => {
+		const h = rig();
+		h.inv.enableTabs({ research: true });
+		expect(h.shown()).toEqual(['blocks', 'craft', 'research']);
+		h.inv.enableTabs({ research: true, quests: true });
+		expect(h.shown()).toEqual(['blocks', 'craft', 'research', 'quests']);
+		h.inv.enableTabs({});
+		expect(h.shown()).toEqual(['blocks', 'craft']);
+	});
+
+	it('setTab(research) while the tab is off leaves Blocks active, and the Research panel never draws', () => {
+		const h = rig();
+		h.inv.setTab('research');
+		expect(h.inv.activeTab).toBe('blocks');
+		expect(h.button('blocks').has('active')).toBe(true);
+		expect(h.button('research').has('active')).toBe(false);
+		expect(h.panels().some((p) => p.find((e) => e.has('rt-root')).length > 0)).toBe(false);
+		h.inv.setTab('quests');
+		expect(h.inv.activeTab).toBe('blocks');
+	});
+
+	it('turning the tab off while it is on screen falls back to Blocks', () => {
+		const h = rig();
+		h.inv.enableTabs({ research: true });
+		h.inv.setTab('research');
+		expect(h.inv.activeTab).toBe('research');
+		h.inv.enableTabs({});
+		expect(h.inv.activeTab).toBe('blocks');
+	});
+
+	it('the Research tab shows only the tree panel, and the tree has cards', () => {
+		const h = rig();
+		h.inv.enableTabs({ research: true });
+		h.inv.setState(earnState());
+		h.inv.open();
+		h.inv.setTab('research');
+		expect(h.inv.activeTab).toBe('research');
+		expect(h.button('research').has('active')).toBe(true);
+		const panels = h.panels();
+		expect(panels.length).toBe(1);
+		expect(panels[0].find((e) => e.has('rt-root')).length).toBe(1);
+		expect(panels[0].has('craft-panel')).toBe(true); // a flex column, or the tree's flex layout does not work
+		expect(h.rtCards().length).toBeGreaterThan(0);
+		h.inv.setTab('craft');
+		expect(h.panels().some((p) => p.find((e) => e.has('rt-root')).length > 0)).toBe(false);
+	});
+
+	it('pointAt(research) shows the tab and selects the card, in its own branch', () => {
+		const h = rig();
+		h.inv.enableTabs({ research: true });
+		h.inv.setState(earnState());
+		h.inv.open();
+		h.inv.pointAt({ tab: 'research', id: 'stone_polish' });
+		expect(h.inv.activeTab).toBe('research');
+		expect(h.rtCard('stone_polish')?.has('selected')).toBe(true);
+		expect(h.rtCard('wood_bark')).toBeUndefined(); // the stone branch is shown, not the wood branch
+	});
+
+	it('pointAt(research) while the tab is off does nothing', () => {
+		const h = rig();
+		h.inv.pointAt({ tab: 'research', id: 'stone_polish' });
+		expect(h.inv.activeTab).toBe('blocks');
+		// Nothing leaked into the tree: when the tab is turned on later, no card is selected and the default branch shows.
+		h.inv.enableTabs({ research: true });
+		h.inv.setState(earnState());
+		h.inv.open();
+		h.inv.setTab('research');
+		expect(h.rtCards().some((c) => c.has('selected'))).toBe(false);
+	});
+
+	it('pointAt(craft) switches to the tab of that recipe and frames its card', () => {
+		const recipe = EARN_RECIPES[EARN_RECIPES.length - 1];
+		const h = rig();
+		h.inv.setState(earnState());
+		h.inv.open();
+		h.inv.enableTabs({ research: true });
+		h.inv.setTab('research');
+		h.inv.pointAt({ tab: 'craft', id: recipe.id });
+		expect(h.inv.activeTab).toBe('craft');
+		expect(h.inv.activeCraftTab).toBe(recipe.tab);
+		const card = h.root.find((e) => e.has('craft-card')).find((c) => c.dataset.recipe === recipe.id)!;
+		expect(card.has('highlight')).toBe(true);
+	});
+
+	it('pointAt(craft) with an id no recipe has does nothing', () => {
+		const h = rig();
+		h.inv.setState(earnState());
+		h.inv.open();
+		const before = h.inv.activeCraftTab;
+		h.inv.pointAt({ tab: 'craft', id: 'no_such_recipe' });
+		expect(h.inv.activeTab).toBe('blocks');
+		expect(h.inv.activeCraftTab).toBe(before);
+	});
+
+	it('a Pin tap on the tree calls onPinCard with the card id (F)', () => {
+		const h = rig();
+		const pinned: string[] = [];
+		h.inv.onPinCard = (id) => pinned.push(id);
+		h.inv.enableTabs({ research: true });
+		h.inv.setState(earnState());
+		h.inv.open();
+		h.inv.pointAt({ tab: 'research', id: 'stone_polish' });
+		h.pin().fire('click');
+		expect(pinned).toEqual(['stone_polish']);
+	});
+
+	it('a Learn tap on the tree calls onLearn with the recipe id, and the tree draws what onLearn changed', () => {
+		const h = rig();
+		const learned: string[] = [];
+		const research = new Set<string>();
+		h.inv.onLearn = (id) => {
+			learned.push(id);
+			research.add(id);
+			h.inv.setState({ ...earnState(), research });
+			return true;
+		};
+		h.inv.enableTabs({ research: true });
+		h.inv.setState(earnState());
+		h.inv.open();
+		h.inv.pointAt({ tab: 'research', id: 'stone_cut' }); // a free root card: ready from the start
+		expect(h.learn().disabled).toBe(false);
+		h.learn().fire('click');
+		expect(learned).toEqual(['stone_cut']);
+		expect(h.rtCard('stone_cut')?.has('learned')).toBe(true);
+	});
+
+	it('a closed I screen and a closed Research tab draw no tree (setVisible), and open draws it again', () => {
+		// Catches: a tree that re-renders 58 cards on every hotbar sync while the screen is shut or another tab is on screen.
+		const h = rig();
+		const polishCost = { crafting_table: 1, granite: 6, diorite: 6, andesite: 6 };
+		h.inv.enableTabs({ research: true });
+		h.inv.setState(earnState());
+		h.inv.open();
+		h.inv.pointAt({ tab: 'research', id: 'stone_cut' }); // the stone branch
+		expect(h.rtCard('stone_cut')?.has('ready')).toBe(true);
+		h.inv.close();
+		h.inv.setState(earnState(['stone_cut']));
+		expect(h.rtCard('stone_cut')?.has('ready')).toBe(true); // stale: nothing was drawn while shut
+		h.inv.open();
+		expect(h.rtCard('stone_cut')?.has('learned')).toBe(true);
+		h.inv.setTab('craft');
+		h.inv.setState(earnState(['stone_cut'], polishCost));
+		expect(h.rtCard('stone_polish')?.has('ready')).toBe(false); // stale: the Craft tab is on screen
+		h.inv.setTab('research');
+		expect(h.rtCard('stone_polish')?.has('ready')).toBe(true);
+	});
+
+	it('the Research tab keeps the branch he chose when it opens again (show() with no argument)', () => {
+		const h = rig();
+		h.inv.enableTabs({ research: true });
+		h.inv.setState(earnState());
+		h.inv.open();
+		h.inv.pointAt({ tab: 'research', id: 'stone_polish' });
+		h.inv.setTab('craft');
+		h.inv.setTab('research');
+		expect(h.rtCard('stone_polish')).toBeDefined();
+	});
+
+	it('the tab buttons pass the kid-string lint', () => {
+		const h = rig();
+		h.inv.enableTabs({ research: true, quests: true });
+		for (const t of ['blocks', 'craft', 'research', 'quests']) expect(lintKidString(h.button(t).textContent)).toEqual([]);
 	});
 });

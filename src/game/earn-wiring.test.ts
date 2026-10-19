@@ -56,3 +56,12 @@ describe('main.ts wiring of a craft with no free slot (spec §4.1)', () => {
 		expect(main).toMatch(/if \(out\.kind === 'block' && out\.slot < 0\) toasts\.show\(BAG_TOAST, CHEAT_TOAST_COLOR\);/);
 	});
 });
+
+describe('main.ts wiring of the Research tab (earn plan 3, Task 3)', () => {
+	it('enables the tab from the earn craft set, and wires onLearn to the craft path with a quantity of 1', () => {
+		// Catches: the tab on in every world (Review Focus 4), or a Learn button that goes nowhere.
+		expect(main).toMatch(/inventory\.enableTabs\(\{ research: earn\.recipes\.length > 0 \}\);/);
+		expect(main).toMatch(/inventory\.onLearn = \(id\) => inventory\.onCraft\?\.\(id, 1\) \?\? false;/);
+		expect(main).toMatch(/inventory\.onPinCard = /);
+	});
+});

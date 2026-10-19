@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { AIR } from '../data/blocks.data';
 import type { LoadedAtlas } from '../engine/render/atlas';
 import { FakeEl, installFakeDom } from './fake-dom.test-utils';
+import { lintKidString } from './kid-strings';
 import { DRAG_PX, ResearchTree, cardClass, defaultBranch, iconBlockId, isDrag, lineCurve, wheelAction } from './research-tree';
 import { TREE_BRANCHES, treeCard, treeRows, type TreeCardState, type TreeNode } from './research-tree-model';
 
@@ -483,5 +484,30 @@ describe('ResearchTree: drag and scroll', () => {
 		h.scroll().fire('wheel', { deltaY: 120, preventDefault: () => { prevented = true; } });
 		expect(h.scroll().scrollLeft).toBe(0);
 		expect(prevented).toBe(false);
+	});
+});
+
+describe('ResearchTree: kid strings (earn plan 3, Task 3)', () => {
+	// The tree's own strings (Map, Learn, Pin, Tap a card., Learned, Also needs) were not linted in Task 2. Every text and every title the DOM draws
+	// is linted ONE element at a time (the lint counts the words of a sentence). The card labels and lines come from the data and are linted there.
+	// A cost chip's title is the hover text `IngredientView.title` of the Craft cards ("Oak Log or Birch Log or ...", 14 words for 5 accepted blocks); it is shared with the Craft screen and is not the tree's own string.
+	const strings = (e: FakeEl): string[] => [e.textContent, e.has('rt-chip') ? '' : e.title, ...e.children.flatMap(strings)].filter((t) => t !== '');
+	it('every text and title of every card, in every state, passes lintKidString', () => {
+		const seen = new Set<string>();
+		const allRows = treeRows();
+		for (const research of [new Set<string>(), new Set(allRows.map((r) => r.id))]) {
+			const h = build();
+			h.tree.setState({ inv: {}, tools: HAND, research });
+			h.tree.show(null);
+			for (const t of strings(h.root)) seen.add(t); // nothing selected: the hint
+			for (const r of allRows) {
+				h.tree.select(r.id);
+				for (const t of strings(h.root)) seen.add(t);
+			}
+		}
+		for (const word of ['Map', 'Learn', 'Pin', 'Tap a card.', '✔ Learned']) expect([...seen]).toContain(word);
+		expect([...seen].some((t) => t.startsWith('Also needs: '))).toBe(true);
+		const bad = [...seen].flatMap((t) => lintKidString(t));
+		expect(bad).toEqual([]);
 	});
 });

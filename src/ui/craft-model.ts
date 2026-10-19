@@ -12,7 +12,17 @@ import type { PackDef } from '../mods/types';
 import { isItemOnly, itemNameOf } from '../mods/variants';
 import { EARN_NEVER_GENERATED } from '../data/earn/rule';
 
-export type InventoryTab = 'blocks' | 'craft';
+export type InventoryTab = 'blocks' | 'craft' | 'research' | 'quests';
+
+/** Which of the two extra tabs of the I screen are on (an earn world turns them on; every other world has Blocks and Craft only). */
+export type ExtraTabs = { research: boolean; quests: boolean };
+
+/** The tab the I screen can show: an extra tab that is off resolves to Blocks. Blocks and Craft are always on. */
+export function resolveInventoryTab(tab: InventoryTab, enabled: ExtraTabs): InventoryTab {
+	if (tab === 'research' && !enabled.research) return 'blocks';
+	if (tab === 'quests' && !enabled.quests) return 'blocks';
+	return tab;
+}
 
 /** Blocks-tab search: does a block's label contain the query? Case-insensitive, anywhere in the name; blank matches all. */
 export function matchesSearch(label: string, query: string): boolean {

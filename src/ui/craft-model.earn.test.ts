@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CORE_TAB_DEFS, chipPictures, craftCards, craftTabViews, initialDots, stepDots, tabRowCount, visibleCraftTabs, worldCraftTabs } from './craft-model';
+import { CORE_TAB_DEFS, chipPictures, resolveInventoryTab, craftCards, craftTabViews, initialDots, stepDots, tabRowCount, visibleCraftTabs, worldCraftTabs } from './craft-model';
 import { earnCraftSet } from './craft-view';
 import { EARN_BRANCHES, EARN_TAB_DEFS, earnTab } from '../data/earn/branches.data';
 import { EARN_RECIPES } from '../data/earn/earn';
@@ -145,5 +145,23 @@ describe('initialDots (spec §4.2)', () => {
 		const d = initialDots(recipes, new Set([woodRecipe.id]), 'earn:stone');
 		expect([...d.dotted]).toEqual([]);
 		expect([...stepDots(d, recipes, new Set([woodRecipe.id]), null).dotted]).toEqual([]);
+	});
+});
+
+describe('resolveInventoryTab (earn plan 3, Task 3)', () => {
+	const tabs = ['blocks', 'craft', 'research', 'quests'] as const;
+	it('every tab resolves to itself when its tab is on', () => {
+		for (const t of tabs) expect(resolveInventoryTab(t, { research: true, quests: true })).toBe(t);
+	});
+	it('a tab that is off resolves to blocks; Blocks and Craft are always on', () => {
+		expect(resolveInventoryTab('research', { research: false, quests: true })).toBe('blocks');
+		expect(resolveInventoryTab('quests', { research: true, quests: false })).toBe('blocks');
+		expect(resolveInventoryTab('blocks', { research: false, quests: false })).toBe('blocks');
+		expect(resolveInventoryTab('craft', { research: false, quests: false })).toBe('craft');
+	});
+	it('one tab being on does not turn the other on', () => {
+		// Catches: a resolver that reads one flag for both extra tabs.
+		expect(resolveInventoryTab('research', { research: false, quests: true })).toBe('blocks');
+		expect(resolveInventoryTab('quests', { research: true, quests: false })).toBe('blocks');
 	});
 });

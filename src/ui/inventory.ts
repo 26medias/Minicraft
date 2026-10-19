@@ -4,9 +4,10 @@ import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import type { LoadedAtlas, TileRect } from '../engine/render/atlas';
 import type { CountMode } from '../game/inventory';
 import {
-	CRAFT_TAB_DEFS, NO_DOTS, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, stepDots, tabRecipes, visibleCraftTabs,
-	type CraftCardView, type CraftDots, type HotbarBadge, type InventoryTab, type Picture,
+	CRAFT_TAB_DEFS, NO_DOTS, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, resolveInventoryTab, stepDots, tabRecipes, visibleCraftTabs,
+	type CraftCardView, type CraftDots, type ExtraTabs, type HotbarBadge, type InventoryTab, type Picture,
 } from './craft-model';
+import { ResearchTree } from './research-tree';
 
 const TILE_PX = 48;
 
@@ -16,7 +17,8 @@ const NO_RESEARCH: ReadonlySet<string> = new Set();
 export type InventoryState = { inv: Counts; tools: PlayerTools; mustMine: CountMode; research?: ReadonlySet<string> };
 
 /**
- * Full-screen I screen with two tabs (spec §9). Blocks: the pickaxe row (click to
+ * Full-screen I screen with two tabs (spec §9), and two more in an earn world: Research (the research tree, earn plan 3) and Quests (plan 4;
+ * the panel is empty until then). A world that is not an earn world has the two tabs it always had (`enableTabs`). Blocks: the pickaxe row (click to
  * equip) over today's block grid, with count badges, must-mine dimming and
  * crafted-only blocks hidden at 0. Craft: three icon tabs (toys spec §5), each
  * showing its recipes' cards, with a green dot for "something new is craftable".
@@ -30,6 +32,13 @@ export class Inventory {
 	private tabButtons = new Map<InventoryTab, HTMLButtonElement>();
 	private blocksPanel: HTMLDivElement;
 	private craftPanel: HTMLDivElement;
+	/** Holds the research tree (earn worlds). */
+	private researchPanel: HTMLDivElement;
+	/** Empty until plan 4. */
+	private questsPanel: HTMLDivElement;
+	private tree: ResearchTree;
+	/** Which of the two extra tabs are on: both off until main.ts calls `enableTabs`. */
+	private enabled: ExtraTabs = { research: false, quests: false };
 	private craftGrid: HTMLDivElement;
 	private craftTabsEl: HTMLDivElement;
 	private craftTabButtons = new Map<string, HTMLButtonElement>();
@@ -62,6 +71,10 @@ export class Inventory {
 	/** Returns true when the craft happened (main.ts re-checks canCraft). */
 	onCraft: ((recipeId: string, qty: number) => boolean) | null = null;
 	onEquip: ((tier: number) => void) | null = null;
+	/** The Learn button of the research tree: returns true when the learn happened (main.ts sends it down the Craft path with a quantity of 1). */
+	onLearn: ((recipeId: string) => boolean) | null = null;
+	/** The Pin button of the research tree (the tracker is plan 4). */
+	onPinCard: ((id: string) => void) | null = null;
 	/** Enter over a code-shaped query (cheat codes spec §5). True: a code was granted, and the box is emptied. */
 	onSearchEnter: ((text: string) => boolean) | null = null;
 
@@ -80,12 +93,13 @@ export class Inventory {
 
 		const tabs = document.createElement('div');
 		tabs.className = 'inventory-tabs';
-		for (const [tab, text] of [['blocks', 'Blocks'], ['craft', 'Craft']] as const) {
+		for (const [tab, text] of [['blocks', 'Blocks'], ['craft', 'Craft'], ['research', 'Research'], ['quests', 'Quests']] as const) {
 			const b = document.createElement('button');
 			b.className = 'inventory-tab';
 			b.dataset.tab = tab;
 			b.textContent = text;
 			b.tabIndex = -1;
+			if (tab === 'research' || tab === 'quests') b.style.display = 'none'; // off until enableTabs
 			b.addEventListener('click', (e) => {
 				e.stopPropagation();
 				b.blur();
@@ -160,6 +174,17 @@ export class Inventory {
 		this.craftGrid.className = 'craft-grid';
 		this.craftPanel.append(this.craftTabsEl, this.craftGrid);
 		card.appendChild(this.craftPanel);
+
+		// The Research panel is a flex column like the Craft panel (`craft-panel`): the tree's own flex layout keeps the hotbar strip on screen.
+		this.researchPanel = document.createElement('div');
+		this.researchPanel.className = 'inventory-panel craft-panel';
+		this.tree = new ResearchTree(this.researchPanel, atlas);
+		this.tree.onLearn = (id) => this.onLearn?.(id) ?? false;
+		this.tree.onPin = (id) => this.onPinCard?.(id);
+		card.appendChild(this.researchPanel);
+		this.questsPanel = document.createElement('div');
+		this.questsPanel.className = 'inventory-panel craft-panel';
+		card.appendChild(this.questsPanel);
 
 		this.nameEl = document.createElement('div');
 		this.nameEl.className = 'inventory-name';
@@ -308,6 +333,7 @@ export class Inventory {
 
 	open(): void {
 		this.root.classList.remove('hidden');
+		this.tree.setVisible(this.tab === 'research');
 		this.refreshDots();
 		this.render();
 		this.keepSearchFocus(); // after .hidden is gone: a hidden input cannot take focus
@@ -315,19 +341,52 @@ export class Inventory {
 
 	close(): void {
 		this.root.classList.add('hidden');
+		this.tree.setVisible(false);
 		this.search.blur();
 	}
 
-	setTab(tab: InventoryTab): void {
+	setTab(wanted: InventoryTab): void {
+		const tab = resolveInventoryTab(wanted, this.enabled); // a tab that is off is Blocks
 		this.tab = tab;
 		for (const [t, b] of this.tabButtons) b.classList.toggle('active', t === tab);
 		this.blocksPanel.classList.toggle('hidden', tab !== 'blocks');
 		this.craftPanel.classList.toggle('hidden', tab !== 'craft');
+		this.researchPanel.classList.toggle('hidden', tab !== 'research');
+		this.questsPanel.classList.toggle('hidden', tab !== 'quests');
+		this.tree.setVisible(this.isOpen && tab === 'research'); // the tree draws only while it is on screen
 		this.refreshDots();
 		this.render();
 		// Also runs from the constructor while the screen is hidden: keepSearchFocus checks isOpen.
 		if (tab === 'blocks') this.keepSearchFocus();
 		else this.search.blur();
+	}
+
+	/** An earn world turns the Research and Quests tabs on (main.ts, once). A tab that is turned off while it is on screen falls back to Blocks. */
+	enableTabs(tabs: { research?: boolean; quests?: boolean }): void {
+		this.enabled = { research: tabs.research === true, quests: tabs.quests === true };
+		for (const [t, b] of this.tabButtons) {
+			if (t === 'research' || t === 'quests') b.style.display = this.enabled[t] ? '' : 'none';
+		}
+		if (resolveInventoryTab(this.tab, this.enabled) !== this.tab) this.setTab('blocks');
+	}
+
+	/**
+	 * Shows a card (the tracker, a locked Craft card): the tab and the card. It does not open the I screen (main.ts does).
+	 * `research` selects the card of the tree in its own branch and does nothing while the Research tab is off;
+	 * `craft` goes to the tab of that recipe and frames its card, and does nothing for an id no recipe has.
+	 */
+	pointAt(target: { tab: 'craft' | 'research'; id: string }): void {
+		if (target.tab === 'research') {
+			if (!this.enabled.research) return;
+			this.setTab('research');
+			this.tree.select(target.id);
+			return;
+		}
+		const recipe = this.recipes.find((r) => r.id === target.id);
+		if (recipe === undefined) return;
+		this.highlight = recipe.id; // setTab keeps it; renderCraft frames the card and scrolls to it
+		this.setTab('craft');
+		this.showCraftTab(recipe.tab);
 	}
 
 	/** He picked a tab: the highlight of a locked card's jump goes. */
@@ -345,6 +404,7 @@ export class Inventory {
 	/** New counts/tools/mode. Steps the dot rule always (it must see every change); re-renders only while open. */
 	setState(state: InventoryState): void {
 		this.state = state;
+		this.tree.setState({ inv: state.inv, tools: state.tools, research: state.research ?? NO_RESEARCH }); // draws only while shown
 		if (state.mustMine === 'earn' && !this.dotsSeeded) this.seedDots();
 		else this.refreshDots();
 		if (this.isOpen) this.render();
@@ -375,7 +435,8 @@ export class Inventory {
 
 	private render(): void {
 		if (this.tab === 'blocks') this.renderBlocks();
-		else this.renderCraft();
+		else if (this.tab === 'craft') this.renderCraft();
+		else this.nameEl.textContent = ' '; // Research and Quests draw themselves
 	}
 
 	private renderBlocks(): void {

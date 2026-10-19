@@ -766,6 +766,10 @@ async function main() {
 			autosave.markDirty();
 		};
 		inventory.onEquip = equipPickaxe; // the pickaxe row goes through the one equip path (C10)
+		// The Research tab (earn plan 3): only an earn world has it. Learning a card is a craft of its research recipe, so applyCraft, the toast and the sound are reused.
+		inventory.enableTabs({ research: earn.recipes.length > 0 }); // plan 4 adds `quests`
+		inventory.onLearn = (id) => inventory.onCraft?.(id, 1) ?? false;
+		inventory.onPinCard = () => {}; // plan 4 wires the tracker
 
 		const onKey = (down: boolean) => (e: KeyboardEvent) => {
 			const a = actionForKey(e.code, e.key, keyToAction);

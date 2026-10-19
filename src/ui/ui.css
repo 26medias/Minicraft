@@ -334,6 +334,12 @@
 	border-radius: 6px;
 	cursor: pointer;
 }
+/* Six tabs (an R2 world) end under the top-right toast at 1024 px wide, so a sticker toast covered the Book tab: tighter tabs there. */
+@media (max-width: 1100px) {
+	.inventory-tab {
+		padding: 6px 14px;
+	}
+}
 .inventory-tab.active {
 	color: #fff;
 	border-color: #fff;

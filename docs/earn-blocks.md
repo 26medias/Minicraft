@@ -171,7 +171,8 @@ So R2 needs `CLIENT_VERSION` 5 and `MC_MIN_CLIENT` 5, and a bot rebuild (spec §
 ## Smoke tests
 
 All run a local dev server with the network blocked, headless, muted. None touches the live site.
-`npm run smoke:crafting`, `smoke:craft-layout`, `smoke:earn-first-hour`, `smoke:earn-reload`, `smoke:cheats`. They write screenshots to `smoke-out/`; never stage that folder.
+`npm run smoke:crafting`, `smoke:craft-layout`, `smoke:earn-first-hour`, `smoke:earn-reload`, `smoke:earn-r2`, `smoke:cheats`. They write screenshots to `smoke-out/`; never stage that folder.
+`smoke:earn-r2` (default port 5189) turns R2 on with the dev override `minicraft:earn2` in one world and leaves it off in another. In the R2 world it mines 3 blocks and places 2 with real clicks, crafts planks and the Wood Pickaxe in the Craft tab, checks the counters, the stickers, the toast, the Stickers tab (58 cards) and the Book (376 tiles) at 1280x720 and 1024x600, and reloads. In the other world it checks that no R2 data and no extra tab exist. `SMOKE_MUTATE=r2off` skips the override: the R2 checks must then fail.
 
 ## How to tune
 
@@ -186,7 +187,7 @@ the gift, the tracker, the Quests board (the 25 R1 quests), the id pins, the che
 
 NOT built yet, and off (later plans):
 - **R2 is built but OFF** (plan 6, tasks 1 to 6): the counters, the 58 stickers, the sticker toast queue, the Stickers tab, the Block Book and the 13 `R2` quests. See "R2" above. It needs the release steps there.
-- **Built from plan 6, task 7:** the week-one numbers in the play log (client and API; `docs/play-log.md`). The API change is NOT deployed. **Not built yet from plan 6:** the R2 smoke script (task 8) and the phase gate (task 9).
+- **Built from plan 6, task 7:** the week-one numbers in the play log (client and API; `docs/play-log.md`). The API change is NOT deployed. The R2 browser smoke is built (`smoke:earn-r2`, task 8). **Not built yet from plan 6:** the phase gate report (task 9).
 - **R3** (plan 7): the generated art.
 - `RESEARCH_COST_SCALE`: the cost knob was not built.
 

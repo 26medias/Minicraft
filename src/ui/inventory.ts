@@ -4,7 +4,7 @@ import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import type { LoadedAtlas, TileRect } from '../engine/render/atlas';
 import type { CountMode } from '../game/inventory';
 import {
-	CRAFT_TAB_DEFS, NO_DOTS, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, stepDots, tabRecipes, visibleCraftTabs,
+	CRAFT_TAB_DEFS, NO_DOTS, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, stepDots, tabRecipes, visibleCraftTabs,
 	type CraftCardView, type CraftDots, type HotbarBadge, type InventoryTab, type Picture,
 } from './craft-model';
 
@@ -34,6 +34,8 @@ export class Inventory {
 	private craftTabsEl: HTMLDivElement;
 	private craftTabButtons = new Map<string, HTMLButtonElement>();
 	private craftTab = 'pickaxes';
+	/** Earn worlds: the start dots are seeded on the first setState (the constructor sees an empty state). */
+	private dotsSeeded = false;
 	/** The tab the grid shows now: a render of another tab scrolls to the top. */
 	private renderedCraftTab = '';
 	/** The research card to frame after a locked card sent him to the Research tab; cleared when he picks a tab himself. */
@@ -260,7 +262,8 @@ export class Inventory {
 		this.dots = NO_DOTS;
 		this.highlight = null;
 		this.craftTab = resolveCraftTab(this.craftTab, visibleCraftTabs(recipes, tabs)); // before the dot step, which clears the tab being viewed
-		this.refreshDots();
+		if (this.state.mustMine === 'earn') this.seedDots(); // main.ts calls setState before setPacks: the state is already the world's
+		else this.refreshDots();
 		this.updateTabButtons(); // also while the Craft tab is not on screen: the active tab and the hidden buttons are right when it opens
 		this.render();
 	}
@@ -342,8 +345,17 @@ export class Inventory {
 	/** New counts/tools/mode. Steps the dot rule always (it must see every change); re-renders only while open. */
 	setState(state: InventoryState): void {
 		this.state = state;
-		this.refreshDots();
+		if (state.mustMine === 'earn' && !this.dotsSeeded) this.seedDots();
+		else this.refreshDots();
 		if (this.isOpen) this.render();
+	}
+
+	/** Earn worlds: the start dots (spec 4.2). Runs once, on the first state that is an earn world's, and again after setPacks. */
+	private seedDots(): void {
+		this.dotsSeeded = true;
+		const { inv, tools, research } = this.state;
+		this.dots = initialDots(this.recipes, readyRecipeIds(this.recipes, inv, tools, research ?? NO_RESEARCH), this.craftTab);
+		this.updateTabButtons();
 	}
 
 	/** One step of the dot rule (toys spec §5): the craft tab counts as viewed only while it is on screen. */

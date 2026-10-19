@@ -233,6 +233,16 @@ export function stepDots(prev: CraftDots, recipes: readonly Recipe[], ready: Rea
 	return { lastReady: new Set(ready), dotted };
 }
 
+/**
+ * Earn worlds, session start (spec 4.2): the first step would dot every tab that holds a craftable recipe. Seed it instead:
+ * `lastReady` is `ready` (nothing is new), and only the recipes of `lastTab` and the research cards carry a dot.
+ */
+export function initialDots(recipes: readonly Recipe[], ready: ReadonlySet<string>, lastTab: string): CraftDots {
+	const dotted = new Set<string>();
+	for (const r of recipes) if (ready.has(r.id) && (r.tab === lastTab || r.output.kind === 'research')) dotted.add(r.id);
+	return { lastReady: ready, dotted };
+}
+
 export type CraftTabView = { tab: string; title: string; picture: Picture; active: boolean; dot: boolean };
 
 /** The icon buttons: which one is active, which ones carry a dot. Only the tabs that are drawn (see visibleCraftTabs). */

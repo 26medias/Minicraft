@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CORE_TAB_DEFS, chipPictures, craftCards, craftTabViews, tabRowCount, visibleCraftTabs, worldCraftTabs } from './craft-model';
+import { CORE_TAB_DEFS, chipPictures, craftCards, craftTabViews, initialDots, stepDots, tabRowCount, visibleCraftTabs, worldCraftTabs } from './craft-model';
 import { earnCraftSet } from './craft-view';
 import { EARN_BRANCHES, EARN_TAB_DEFS, earnTab } from '../data/earn/branches.data';
 import { EARN_RECIPES } from '../data/earn/earn';
@@ -119,5 +119,31 @@ describe('maxQty and outputCount on a card (spec §4.2)', () => {
 		expect(craftCards([planks], {}, HAND, new Set())[0].outputCount).toBe(4);
 		const wood = RECIPES.find((r) => r.output.kind === 'pickaxe')!;
 		expect(craftCards([wood], {}, HAND, new Set())[0].outputCount).toBe(1);
+	});
+});
+
+describe('initialDots (spec §4.2)', () => {
+	const stoneRecipe = EARN_RECIPES.find((r) => r.id === 'e_cobblestone')!; // tab earn:stone
+	const woodRecipe = EARN_RECIPES.find((r) => r.id === 'e_oak_planks')!; // tab earn:wood
+	const card = EARN_RESEARCH_RECIPES.find((r) => r.id === 'wood_bark')!; // a research card, tab earn:wood
+	const recipes = [stoneRecipe, woodRecipe, card];
+
+	it('dots only the last used tab and the research cards; everything else is "already seen"', () => {
+		// Catches: no seed (every ready recipe dots), a seed without the research cards, a seed that dots every tab.
+		const ready = new Set([stoneRecipe.id, woodRecipe.id, card.id]);
+		const d = initialDots(recipes, ready, 'earn:stone');
+		expect([...d.dotted].sort()).toEqual([card.id, stoneRecipe.id].sort());
+		expect(d.lastReady).toBe(ready);
+	});
+	it('a later step dots only what turns craftable after the start', () => {
+		const d = initialDots(recipes, new Set([stoneRecipe.id]), 'earn:stone');
+		const next = stepDots(d, recipes, new Set([stoneRecipe.id, woodRecipe.id]), null);
+		expect([...next.dotted].sort()).toEqual([stoneRecipe.id, woodRecipe.id].sort());
+	});
+	it('what was ready at the start and is on another tab stays undotted at the next step (lastReady is the seed)', () => {
+		// Catches: a lastReady that is empty (the first step after the start would dot every ready recipe).
+		const d = initialDots(recipes, new Set([woodRecipe.id]), 'earn:stone');
+		expect([...d.dotted]).toEqual([]);
+		expect([...stepDots(d, recipes, new Set([woodRecipe.id]), null).dotted]).toEqual([]);
 	});
 });

@@ -10,6 +10,7 @@
 //   (d) the Blocks tab: it types "table" in the search box and taps the dim Crafting Table tile;
 //   (e) the I key after "Make 8 Planks" is done: the screen opens on the card he needs.
 //   (f) a far card: at 1024x600 a tap on "Make 4 Glass" scrolls the Craft grid to the card and frames it.
+//   (g) the info bubble (hover and tap): see `bubbleChecks` below.
 // Each path ends with a Crafting Table in the bag. The script prints the number of actions of each path (one key press, one click, one typed
 // word, one wheel turn is one action) and fails when a path takes more than its budget. It also checks that the Start tab is the first tab and
 // is open on the first Craft view, at two sizes, with no overlap.
@@ -35,6 +36,8 @@ const SEED = 3;
 const OUT = `smoke-out/${Date.now()}`;
 const MARGIN = 8;
 const SIZES = [{ w: 1280, h: 720 }, { w: 1024, h: 600 }];
+/** The sizes of the info bubble check; 480 x 800 is a narrow window like the owner's (about 470 px). */
+const BUBBLE_SIZES = [{ w: 1280, h: 720 }, { w: 1024, h: 600 }, { w: 480, h: 800 }];
 
 let stopDev: (() => void) | null = null;
 let blockedApiCalls = 0;
@@ -371,6 +374,142 @@ async function main(browser: Awaited<ReturnType<typeof chromium.launch>>) {
 		}
 	} catch (e) {
 		check(false, `layout: ${(e as Error).message.split('\n')[0]}`);
+	} finally {
+		await ctx.close();
+	}
+	await bubbleChecks(browser);
+}
+
+/** What the visible info bubble says and where it is (null when none shows). */
+type BubbleRead = { name: string; lines: string[]; box: Box; side: string } | null;
+const readBubble = (page: Page) => page.evaluate(() => {
+	const b = [...document.querySelectorAll('.info-bubble')].find((e) => getComputedStyle(e).display !== 'none') as HTMLElement | undefined;
+	if (!b) return null;
+	const r = b.getBoundingClientRect();
+	return {
+		name: b.querySelector('.ib-name')?.textContent ?? '',
+		lines: [...b.querySelectorAll('.ib-line')].map((l) => l.textContent ?? ''),
+		box: { top: r.top, left: r.left, bottom: r.bottom, right: r.right },
+		side: b.dataset.side ?? '',
+	};
+}) as Promise<BubbleRead>;
+
+/** The bubble sits inside the window with the margin, is at most 280 px wide, and does not cover the thing it describes. */
+async function checkBubble(page: Page, tag: string, anchorSel: string, size: { w: number; h: number }, want: { name: string; lines?: string[]; has?: string[] }) {
+	const b = await readBubble(page);
+	check(b !== null, `${tag}: a bubble is shown`);
+	if (b === null) return;
+	check(b.name === want.name, `${tag}: the bubble names "${want.name}" (${b.name})`);
+	if (want.lines !== undefined) check(JSON.stringify(b.lines) === JSON.stringify(want.lines), `${tag}: the bubble says ${JSON.stringify(want.lines)} (${JSON.stringify(b.lines)})`);
+	for (const t of want.has ?? []) check(b.lines.includes(t), `${tag}: the bubble has the line "${t}" (${JSON.stringify(b.lines)})`);
+	const inside = b.box.left >= MARGIN - 0.5 && b.box.top >= MARGIN - 0.5 && b.box.right <= size.w - MARGIN + 0.5 && b.box.bottom <= size.h - MARGIN + 0.5;
+	check(inside, `${tag}: the bubble is inside the ${size.w}x${size.h} window (${Math.round(b.box.left)},${Math.round(b.box.top)} to ${Math.round(b.box.right)},${Math.round(b.box.bottom)})`);
+	check(b.box.right - b.box.left <= 280.5, `${tag}: the bubble is at most 280 px wide (${Math.round(b.box.right - b.box.left)})`);
+	const a = await boxOf(page, anchorSel);
+	check(a !== null && !overlap(a, b.box), `${tag}: the bubble does not cover what it describes`);
+	const clipped = await page.evaluate(() => {
+		const el = [...document.querySelectorAll('.info-bubble')].find((e) => getComputedStyle(e).display !== 'none') as HTMLElement | undefined;
+		return el ? el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1 : false;
+	});
+	check(!clipped, `${tag}: the bubble text is not clipped`);
+}
+
+/**
+ * (g) The info bubble, in a NEW earn world, at three sizes (the last is a narrow window like the owner's). Hover: the three granite-family chips of Shiny Stone,
+ * an ingredient chip of the Craft card, a tile of the Blocks tab; tap: a tap on the granite chip keeps the bubble open for 4 seconds. A bubble must stay in the window and not cover its anchor.
+ */
+async function bubbleChecks(browser: Awaited<ReturnType<typeof chromium.launch>>) {
+	console.log('=== g-info-bubble');
+	const ctx = await browser.newContext({ viewport: { width: BUBBLE_SIZES[0].w, height: BUBBLE_SIZES[0].h } });
+	const page = await ctx.newPage();
+	try {
+		await guard(page);
+		page.setDefaultTimeout(45_000);
+		page.on('pageerror', (e) => { console.error(`pageerror: ${e.message}`); check(false, `g: no page error (${e.message})`); });
+		await page.addInitScript('window.__name = (f) => f;');
+		await page.goto(`http://localhost:${PORT}/`);
+		await newWorld(page);
+		page.setDefaultTimeout(8000);
+		await mc(page, (m) => { m.player.quests = { ...(m.player.quests ?? { done: [] }), pinned: 'none' }; m.syncHotbar(); });
+		await page.keyboard.press('KeyI');
+		check(await invOpen(page), 'g: the I key opens the screen');
+		await page.click('.inventory-tab[data-tab="research"]');
+		await page.click('.rt-branch[data-branch="stone"]');
+		await page.click('.rt-card[data-card="stone_polish"]');
+		const chipSel = (label: string) => `.rt-chip[aria-label="${label}"]`;
+		for (const size of BUBBLE_SIZES) {
+			const at = `g ${size.w}x${size.h}`;
+			await page.setViewportSize({ width: size.w, height: size.h });
+			await page.waitForTimeout(300);
+			// Research: Shiny Stone's three granite-family chips.
+			for (const kind of ['Granite', 'Diorite', 'Andesite']) {
+				await page.hover(chipSel(kind));
+				await page.waitForTimeout(80);
+				await checkBubble(page, `${at} research chip ${kind}`, chipSel(kind), size, { name: kind, lines: ['You have none.', 'Mine it.', 'Deep underground.'] });
+				if (kind === 'Granite') await page.screenshot({ path: `${OUT}/g-bubble-granite-${size.w}x${size.h}.png` });
+			}
+			await page.mouse.move(2, 2);
+			await page.waitForTimeout(80);
+			check((await readBubble(page)) === null, `${at}: the bubble goes when the mouse leaves`);
+			// Research: the card picture shows the block of the card.
+			await page.hover('.rt-detail-head .rt-pic');
+			await page.waitForTimeout(80);
+			await checkBubble(page, `${at} research detail picture`, '.rt-detail-head .rt-pic', size, { name: 'Polished Granite', has: ['Make it.', 'Learn Shiny Stone to make it.'] });
+			await page.mouse.move(2, 2);
+			// Craft: the planks chip of the Crafting Table card, and the card picture.
+			await page.click('.inventory-tab[data-tab="craft"]');
+			await page.fill('.craft-search', 'table'); // fill, not type: the box keeps its text when the tab changes, and the next size would type it twice
+			const tableChip = '.craft-card[data-output="block:crafting_table"] .craft-ing';
+			await page.hover(tableChip);
+			await page.waitForTimeout(80);
+			await checkBubble(page, `${at} craft chip`, tableChip, size, { name: 'Oak Planks', has: ['Make it.'] });
+			await page.screenshot({ path: `${OUT}/g-bubble-craft-${size.w}x${size.h}.png` });
+			await page.hover('.craft-card[data-output="block:crafting_table"] .craft-title');
+			await page.waitForTimeout(80);
+			await checkBubble(page, `${at} craft title`, '.craft-card[data-output="block:crafting_table"] .craft-title', size, { name: 'Crafting Table', has: ['Make it.', 'Missing: 4 Oak Planks.'] });
+			await page.mouse.move(2, 2);
+			// Blocks: a tile.
+			await page.click('.inventory-tab[data-tab="blocks"]');
+			await page.hover('.inventory-tile[data-block="granite"]');
+			await page.waitForTimeout(80);
+			await checkBubble(page, `${at} blocks tile`, '.inventory-tile[data-block="granite"]', size, { name: 'Granite', lines: ['You have none.', 'Mine it.', 'Deep underground.'] });
+			check((await page.locator('.inventory-tile[data-block="granite"]').getAttribute('title')) === '', `${at}: a tile has no title (one tooltip)`);
+			await page.mouse.move(2, 2);
+			// Back to the Research tab for the next size.
+			await page.click('.inventory-tab[data-tab="research"]');
+			await page.click('.rt-branch[data-branch="stone"]');
+			await page.click('.rt-card[data-card="stone_polish"]');
+		}
+		// A tap on the granite chip keeps the bubble open for 4 seconds, at the narrow size (the owner's question: "how do I get granite?").
+		await page.setViewportSize({ width: BUBBLE_SIZES[2].w, height: BUBBLE_SIZES[2].h });
+		await page.waitForTimeout(300);
+		await page.mouse.move(2, 2);
+		await page.click(chipSel('Granite')); // the mouse moves onto the chip (the hover bubble) and the click holds it
+		await page.waitForTimeout(200);
+		await checkBubble(page, 'g tap granite chip', chipSel('Granite'), BUBBLE_SIZES[2], { name: 'Granite', lines: ['You have none.', 'Mine it.', 'Deep underground.'] });
+		check((await activeTab(page)) === 'research', 'g tap: a tap on a mined block keeps the Research tab');
+		await page.screenshot({ path: `${OUT}/g-bubble-tap-480x800.png` });
+		// The screenshot took time: tap again and time the 4 seconds from this tap.
+		await page.mouse.move(2, 2);
+		await page.click(chipSel('Granite'));
+		const t0 = Date.now();
+		await page.waitForTimeout(3300);
+		check(Date.now() - t0 < 3900 && (await readBubble(page)) !== null, `g tap: the bubble is still open ${Date.now() - t0} ms after the tap`);
+		await page.waitForTimeout(Math.max(0, 4400 - (Date.now() - t0)));
+		check((await readBubble(page)) === null, `g tap: the bubble closes by itself after 4 s (${Date.now() - t0} ms; the mouse never left the chip)`);
+		// A tap on the planks chip of a Craft card opens the planks recipe; a tap on a locked block's chip opens its research card.
+		await page.click('.inventory-tab[data-tab="craft"]');
+		await page.fill('.craft-search', 'table');
+		await page.click('.craft-card[data-output="block:crafting_table"] .craft-ing');
+		check(await page.locator('.craft-card.highlight[data-output="block:oak_planks"]').count() === 1, 'g tap: a tap on the planks chip frames the Oak Planks card');
+		await page.click('.inventory-tab[data-tab="research"]');
+		await page.click('.rt-branch[data-branch="wood"]');
+		await page.click('.rt-card[data-card="wood_rare"]');
+		await page.click(chipSel('Jungle Log'));
+		check((await page.locator('.rt-card.selected').first().getAttribute('data-card')) === 'wood_graft', 'g tap: a tap on the Jungle Log chip (its recipe is locked) selects the card that unlocks it');
+	} catch (e) {
+		check(false, `g: ${(e as Error).message.split('\n')[0]}`);
+		await page.screenshot({ path: `${OUT}/g-failed.png` }).catch(() => undefined);
 	} finally {
 		await ctx.close();
 	}

@@ -9,6 +9,7 @@ import { craftState, haveOf, missingResearch } from '../game/crafting';
 import { countOf } from '../game/inventory';
 import { researchDef } from '../game/research';
 import { KID_MAX_WORDS } from './kid-strings';
+import type { PointTarget } from './craft-model';
 
 /**
  * The model of the info bubble (earn world): what a child reads about one block. Pure: no DOM. The data comes from the real tables
@@ -105,6 +106,18 @@ export function blockInfo(name: string, ctx: InfoCtx): BlockInfo {
 		info.craft = craft;
 	}
 	return info;
+}
+
+/**
+ * Where a tap on a chip of this block goes (an earn world). A block with a main recipe: that recipe in the Craft tab, or the research card that
+ * unlocks it when the recipe is locked. A block that is only mined (or that only a backup row makes, or nobody can get): null, and the bubble stays open with its hint.
+ */
+export function chipTarget(name: string, ctx: InfoCtx): PointTarget | null {
+	if (!earnCounted(name)) return null;
+	const recipe = mainRecipeOf(name);
+	if (recipe === undefined) return null;
+	const missing = missingResearch(recipe, ctx.research)[0];
+	return missing === undefined ? { tab: 'craft', id: recipe.id } : { tab: 'research', id: missing };
 }
 
 const words = (s: string): number => s.split(/\s+/).filter(Boolean).length;

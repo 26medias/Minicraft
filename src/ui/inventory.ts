@@ -16,8 +16,8 @@ import { QuestBoard } from './quest-board';
 import { questTarget, type BoardPanelView } from './quest-model';
 import { artOrIcon, paintArt, researchArtUrl } from './earn-art';
 import { ResearchTree } from './research-tree';
-import { blockInfo } from './block-info';
-import { InfoBubble } from './info-bubble';
+import { blockInfo, chipTarget } from './block-info';
+import { BUBBLE_HOLD_MS, InfoBubble } from './info-bubble';
 import { itemNameOf } from '../mods/variants';
 import { stickerView } from './sticker-model';
 import { StickerScreen } from './sticker-screen';
@@ -224,6 +224,7 @@ export class Inventory {
 		this.tree.onLearn = (id) => this.onLearn?.(id) ?? false;
 		this.tree.onPin = (id) => this.onPinCard?.(id);
 		this.tree.onInfo = (name, el) => this.hoverInfo(name, el);
+		this.tree.onChipTap = (name, el) => this.tapChip(name, el);
 		card.appendChild(this.researchPanel);
 		this.questsPanel = document.createElement('div');
 		this.questsPanel.className = 'inventory-panel craft-panel';
@@ -457,6 +458,21 @@ export class Inventory {
 
 	hideInfo(): void {
 		this.bubble?.hide();
+	}
+
+	/**
+	 * A tap on a chip (a cost of a Craft card or a Research card): the block with a recipe he can use opens it in the Craft tab, a block whose recipe is locked opens
+	 * the card that unlocks it, and a block that is only mined opens the bubble with its hint for 4 seconds (any later show, hide or tab change ends it early).
+	 */
+	private tapChip(name: string, el: HTMLElement): void {
+		if (!this.earn) return;
+		const target = chipTarget(name, { inv: this.state.inv, tools: this.state.tools, research: this.state.research ?? NO_RESEARCH });
+		if (target === null) {
+			this.showInfo(name, el, BUBBLE_HOLD_MS);
+			return;
+		}
+		this.hideInfo();
+		this.pointAt(target);
 	}
 
 	/** The one callback of a hover: a name shows the bubble, null hides it. */
@@ -820,8 +836,13 @@ export class Inventory {
 			row.className = 'craft-ing';
 			row.classList.toggle('short', i.short);
 			// One tooltip: an earn world has the bubble (the first accepted block), every other world keeps the 'A or B or C' title.
-			if (earnChip) this.hookInfo(row, () => i.name);
-			else row.title = i.title;
+			if (earnChip) {
+				this.hookInfo(row, () => i.name);
+				row.addEventListener('click', (e) => {
+					e.stopPropagation();
+					this.tapChip(i.name, row);
+				});
+			} else row.title = i.title;
 			// An earn world draws up to 3 accepted blocks; every other world keeps the one picture it always drew (a core pickaxe has an any-of need).
 			const icons = (earnChip ? i.pictures : [i.picture]).map((p) => {
 				const icon = document.createElement('div');

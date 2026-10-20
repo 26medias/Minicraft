@@ -72,6 +72,8 @@ export class ResearchTree {
 	onPin: ((id: string) => void) | null = null;
 	/** A hover over a block picture (a cost chip, a card picture): the block name and the element; the name is null when the mouse leaves. The I screen shows the info bubble. */
 	onInfo: ((name: string | null, el: HTMLElement) => void) | null = null;
+	/** A tap on a cost chip: the block name and the chip. The I screen opens the recipe, the card that unlocks it, or the info bubble. */
+	onChipTap: ((name: string, el: HTMLElement) => void) | null = null;
 
 	private state: TreeState = { inv: {}, tools: { owned: [0], equipped: 0 }, research: new Set() };
 	private shownBranch: string | null = null;
@@ -415,6 +417,10 @@ export class ResearchTree {
 			chip.classList.toggle('short', c.short);
 			chip.setAttribute('aria-label', c.title); // no `title`: the info bubble is the one tooltip
 			this.hookInfo(chip, c.name);
+			chip.addEventListener('click', (e) => {
+				e.stopPropagation();
+				this.onChipTap?.(c.name, chip);
+			});
 			const icons = document.createElement('div');
 			icons.className = 'rt-chip-icons';
 			for (const p of c.pictures) {

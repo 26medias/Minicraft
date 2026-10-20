@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { BLOCK_BY_NAME } from '../data/blocks.data';
 import { QUESTS, type QuestState, type Release } from '../game/quests';
 import { lintKidString } from './kid-strings';
-import { boardView, questTarget, trackerPin, trackerTarget, trackerView } from './quest-model';
+import { boardView, openPointing, pointKey, questTarget, trackerPin, trackerTarget, trackerView } from './quest-model';
 import { EARN_START_TAB } from '../data/earn/branches.data';
 import { EARN_RESEARCH_IDS } from '../data/earn/earn-research';
 import { RECIPES } from '../data/recipes.data';
@@ -224,5 +224,48 @@ describe('ids', () => {
 	it('no quest id equals a research card id (the pin kind tells them apart, but a clash would still be a trap)', () => {
 		const cards = new Set(treeRows().map((r) => r.id));
 		expect(QUESTS.filter((q) => cards.has(q.id)).map((q) => q.id)).toEqual([]);
+	});
+});
+
+describe('openPointing (the I key opens on what he needs)', () => {
+	const START = { tab: 'craft-tab', id: EARN_START_TAB } as const;
+
+	it('the first open points at the tracked target, and a second open with the same target does not', () => {
+		// Catches: no pointing at all (the owner pressed I and found no recipe), or a pointing at EVERY open (he could never leave the card).
+		const first = openPointing('', quest('ob_dig'));
+		expect(first.target).toEqual(START);
+		expect(first.key).toBe(pointKey(START));
+		expect(openPointing(first.key, quest('ob_dig'))).toEqual({ target: null, key: first.key });
+	});
+
+	it('a target that CHANGED is pointed at once: planks, then the table, then the wood pickaxe', () => {
+		// The real chain: Dig is done, so the tracker asks for planks; with 8 planks it asks for the table; with the table, the wood pickaxe.
+		const view = (inv: Record<string, number>, doneIds: string[]) => trackerView(trackerPin(undefined, QUESTS, new Set(doneIds), new Set(), R1), state(inv), new Set(doneIds));
+		let key = '';
+		const seen: unknown[] = [];
+		for (const [inv, doneIds] of [[{ stone: 10 }, ['ob_dig']], [{ stone: 10 }, ['ob_dig']], [{ stone: 10, oak_planks: 8 }, ['ob_dig', 'ob_planks']], [{ stone: 10, oak_planks: 8, crafting_table: 1 }, ['ob_dig', 'ob_planks', 'ob_bench']]] as const) {
+			const plan = openPointing(key, view(inv, [...doneIds]));
+			key = plan.key;
+			seen.push(plan.target);
+		}
+		expect(seen).toEqual([
+			{ tab: 'craft', id: 'e_oak_planks' },
+			null, // the same target again: no pointing
+			{ tab: 'craft', id: 'e_crafting_table' },
+			{ tab: 'craft', id: 'wood_pickaxe' },
+		]);
+	});
+
+	it('no tracked item: nothing to point at, and the key it had stays', () => {
+		expect(openPointing('craft:e_oak_planks', null)).toEqual({ target: null, key: 'craft:e_oak_planks' });
+	});
+
+	it('a pinned card points at its Research card', () => {
+		const view = trackerView({ kind: 'card', id: 'wood_graft' }, state(), none)!;
+		expect(openPointing('craft:e_oak_planks', view).target).toEqual({ tab: 'research', id: 'wood_graft' });
+	});
+
+	it('the key tells the tabs apart: the same id on another tab is another target', () => {
+		expect(pointKey({ tab: 'craft', id: 'x' })).not.toBe(pointKey({ tab: 'research', id: 'x' }));
 	});
 });

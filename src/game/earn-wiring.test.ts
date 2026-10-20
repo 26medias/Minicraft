@@ -135,7 +135,9 @@ describe('main.ts wiring of the tracker and the board (earn plan 4, Task 5)', ()
 		const start = at('const refreshQuestUi = ');
 		const body = main.slice(start, main.indexOf('\n\t\t};', start));
 		expect(body).toMatch(/trackerPin\(player\.quests\?\.pinned, QUESTS, done, player\.research, questReleases\)/);
-		expect(body).toMatch(/tracker\.setView\(trackerView\(pin,/);
+		// Changed on purpose (U4): the view is kept in `trackedView` for the I key, then drawn.
+		expect(body).toMatch(/trackedView = trackerView\(pin,/);
+		expect(body).toMatch(/tracker\.setView\(trackedView\)/);
 		expect(body).toMatch(/inventory\.setQuests\(boardView\(done, questReleases, pin\)\)/);
 		expect(main).not.toMatch(/resolvePin\(/); // main never calls the raw resolver: it accepts any card
 	});
@@ -314,3 +316,31 @@ describe('main.ts wiring of the count-0 hint: once for each block name (a source
 		expect(main).toMatch(/shouldHintNoCount\(noCountHinted, BLOCKS\[placing\]\.name\)/);
 	});
 });
+
+describe('main.ts wiring of the I key pointing (U4)', () => {
+	const at = (s: string): number => {
+		const i = main.indexOf(s);
+		expect(i, `main.ts holds: ${s}`).toBeGreaterThan(-1);
+		return i;
+	};
+	it('openInventory points at the tracked target BEFORE the screen opens, and remembers the key', () => {
+		// Catches: a pointing after open (one frame of the old tab), a missing key update (it would point at every open), or no pointing at all.
+		const open = at('const openInventory = () => {');
+		const close = at('const closeInventory = () => {');
+		const body = main.slice(open, close);
+		expect(body).toMatch(/const plan = openPointing\(lastPointedKey, trackedView\);/);
+		expect(body).toMatch(/if \(plan\.target !== null\) inventory\.pointAt\(plan\.target\);/);
+		expect(body).toMatch(/lastPointedKey = plan\.key;/);
+		expect(body.indexOf('openPointing(')).toBeLessThan(body.indexOf('inventory.open();'));
+		expect(body).toMatch(/if \(tracker !== null\) \{/); // an earn world only: no tracker, no pointing
+	});
+	it('the view of the tracker is kept for it, and a tap on the tracker records its target as the last pointed one', () => {
+		expect(main).toMatch(/let lastPointedKey = '';/);
+		expect(main).toMatch(/trackedView = trackerView\(pin, /);
+		expect(main).toMatch(/tracker\.setView\(trackedView\);/);
+		const tap = main.slice(at('tracker.onOpen = (view) => {'), at('const onKey = '));
+		expect(tap).toMatch(/lastPointedKey = pointKey\(target\);/);
+		expect(tap).toMatch(/inventory\.pointAt\(target\);/);
+	});
+});
+

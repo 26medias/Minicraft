@@ -131,6 +131,21 @@ export function trackerTarget(view: TrackerView): PointTarget | null {
 	return view.kind === 'card' ? { tab: 'research', id: view.id } : questTarget(view.id);
 }
 
+/** The text that tells two targets apart: `tab:id`. */
+export const pointKey = (t: PointTarget): string => `${t.tab}:${t.id}`;
+
+/**
+ * The I key opens on what he needs (the tracker cannot be tapped while the mouse is locked). `lastPointedKey` is the key of the target the screen was
+ * last pointed at ('' before the first time). When the tracked item names a target that is NOT that one, the screen points at it now, once; the same target
+ * at the next open leaves the screen where he left it. No tracked item, or one with no target: no pointing, and the key it had stays. Pure.
+ */
+export function openPointing(lastPointedKey: string, view: TrackerView | null): { target: PointTarget | null; key: string } {
+	const target = view === null ? null : trackerTarget(view);
+	if (target === null) return { target: null, key: lastPointedKey };
+	const key = pointKey(target);
+	return key === lastPointedKey ? { target: null, key } : { target, key };
+}
+
 /** One quest on the board. `pin` is the value the Pin button writes. */
 export type BoardItem = { id: string; label: string; line: string; picture: Picture; pin: string; pinned: boolean };
 export type BoardPanelView = {

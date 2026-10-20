@@ -76,7 +76,7 @@ import { scanPlacedBlocks } from './game/earn-gift';
 import { QUESTS, questToastText } from './game/quests';
 import { STICKERS, createStickerStep } from './game/progress';
 import { planStickerToast } from './game/sticker-toast';
-import { boardView, trackerPin, trackerTarget, trackerView } from './ui/quest-model';
+import { boardView, openPointing, pointKey, trackerPin, trackerTarget, trackerView, type TrackerView } from './ui/quest-model';
 import { QuestTracker, type TrackerStorage } from './ui/quest-tracker';
 import { hotbarBadges, keycapLabel, worldCraftTabs } from './ui/craft-model';
 import { playCraft, playNope } from './ui/sfx';
@@ -636,12 +636,16 @@ async function main() {
 		/** The quest tracker (earn plan 4, Task 5): only an earn world has one. It is hidden for good by its x button (localStorage, may throw). */
 		const trackerStorage = (): TrackerStorage | null => { try { return window.localStorage; } catch { return null; } };
 		const tracker = earnOn ? new QuestTracker(app, atlas, trackerStorage()) : null;
+		/** What the tracker shows now (null: nothing), and the key of the target the I screen was last pointed at ('' before the first time): see openPointing. */
+		let trackedView: TrackerView | null = null;
+		let lastPointedKey = '';
 		/** Redraws the quest tracker and the board from the player. Call after ANY change to the counts, the research, the tools, the done list or the pin. */
 		const refreshQuestUi = (): void => {
 			if (tracker === null) return;
 			const done = new Set(player.quests?.done ?? []);
 			const pin = trackerPin(player.quests?.pinned, QUESTS, done, player.research, questReleases);
-			tracker.setView(trackerView(pin, { inv: player.inventory, research: player.research, tools: player.tools, stats: player.stats }, done));
+			trackedView = trackerView(pin, { inv: player.inventory, research: player.research, tools: player.tools, stats: player.stats }, done);
+			tracker.setView(trackedView);
 			inventory.setQuests(boardView(done, questReleases, pin));
 		};
 		/** Every HUD + I-screen view of hotbar, counts and tools. Call after ANY change to them. */
@@ -678,6 +682,13 @@ async function main() {
 			hud.setMiningProgress(0);
 			if (document.pointerLockElement) document.exitPointerLock();
 			syncHotbar();
+			// An earn world: the I key opens on what he needs. The tracker cannot be tapped while the mouse is locked, so when the tracked target
+			// changed since the screen was last pointed at it, point at it now (once; the same target at the next open leaves the screen as he left it).
+			if (tracker !== null) {
+				const plan = openPointing(lastPointedKey, trackedView);
+				if (plan.target !== null) inventory.pointAt(plan.target);
+				lastPointedKey = plan.key;
+			}
 			inventory.open();
 		};
 		const closeInventory = () => {
@@ -859,7 +870,10 @@ async function main() {
 		if (tracker !== null) {
 			tracker.onOpen = (view) => {
 				const target = trackerTarget(view);
-				if (target !== null) inventory.pointAt(target);
+				if (target !== null) {
+					inventory.pointAt(target);
+					lastPointedKey = pointKey(target); // pointed at by hand: the next I does not point at it again
+				}
 				openInventory();
 			};
 		}

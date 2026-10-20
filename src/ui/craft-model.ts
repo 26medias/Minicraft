@@ -11,6 +11,7 @@ import { ACTIVE_PACKS, packOf, packTabs } from '../mods/registry';
 import type { PackDef } from '../mods/types';
 import { isItemOnly, itemNameOf } from '../mods/variants';
 import { EARN_NEVER_GENERATED } from '../data/earn/rule';
+import { EARN_RESEARCH_ROWS } from '../data/earn/research.earn.data';
 
 export type InventoryTab = 'blocks' | 'craft' | 'research' | 'quests' | 'stickers' | 'book';
 
@@ -170,6 +171,28 @@ export function craftCards(recipes: readonly Recipe[], inv: Inventory, tools: Pl
 		}
 		return card;
 	});
+}
+
+const EARN_PARENTS: ReadonlyMap<string, readonly string[]> = new Map(EARN_RESEARCH_ROWS.map((r) => [r.id, r.requires]));
+
+/**
+ * An earn world only (the caller decides): the Craft grid does not draw a wall of padlocks (playtest: the Colors tab had 104 cards, 103 locked).
+ * Every card that is not locked stays. A locked card stays when the research card it waits for (`locked.researchId`, the first one he has not
+ * learned) can be learned NOW, because every parent of that card is learned. That is one step ahead: a locked block card behind a card he can
+ * learn, or a locked research card whose missing parent he can learn. All other locked cards are hidden and counted.
+ * (A locked research card cannot have "all its own parents learned": it is locked because one is missing. So its gate is its first missing parent.)
+ * `keepId` is a recipe id that stays whatever its state (the card the tracker points at). A card whose gate is not an earn card stays.
+ */
+export function collapseLocked(cards: readonly CraftCardView[], research: ReadonlySet<string>, keepId: string | null = null): { shown: CraftCardView[]; hidden: number } {
+	const shown: CraftCardView[] = [];
+	let hidden = 0;
+	for (const c of cards) {
+		if (c.state !== 'locked' || c.locked === undefined || c.recipeId === keepId) { shown.push(c); continue; }
+		const parents = EARN_PARENTS.get(c.locked.researchId);
+		if (parents === undefined || parents.every((p) => research.has(p))) shown.push(c);
+		else hidden++;
+	}
+	return { shown, hidden };
 }
 
 /** The core Craft tabs (toys spec §5), in display order. A pack's tabs follow as `<pack>:<id>` (CraftTabDef). */

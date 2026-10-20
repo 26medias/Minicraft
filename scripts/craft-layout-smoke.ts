@@ -26,7 +26,7 @@ import { CORE_RESEARCH_RECIPES } from '../src/data/research.data';
 import { EARN_TAB_DEFS } from '../src/data/earn/branches.data';
 import { ACTIVE_PACKS, packRecipes } from '../src/mods/registry';
 import { earnCraftSet } from '../src/ui/craft-view';
-import { tabRecipes, tabRowCount, visibleCraftTabs, worldCraftTabs } from '../src/ui/craft-model';
+import { collapseLocked, craftCards, tabRecipes, tabRowCount, visibleCraftTabs, worldCraftTabs } from '../src/ui/craft-model';
 import { TREE_BRANCHES, treeRows } from '../src/ui/research-tree-model';
 import { buildNormalAtlas } from './lib/atlas';
 
@@ -336,9 +336,12 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 
 			// 5. Every branch tab.
 			let scrolling = 0;
+			// The grid collapses the far padlocks into one "+N later" tile (inventory.ts renderCraft): the card count is the SHOWN count, from the same model function.
+			const learned = new Set(await page.evaluate(() => [...(window as unknown as { __mc: Mc }).__mc.player.research]));
 			for (const def of EARN_TAB_DEFS) {
 				await page.click(`.craft-tab[data-craft-tab="${def.id}"]`);
 				const want = tabRecipes(allRecipes, def.id);
+				const collapsed = collapseLocked(craftCards(want, {}, { owned: [0], equipped: 0 }, learned), learned);
 				const info = await page.evaluate(() => {
 					const grid = document.querySelector('.craft-grid') as HTMLElement;
 					const g = grid.getBoundingClientRect();
@@ -347,6 +350,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 					const rect = (r: DOMRect) => ({ top: r.top, left: r.left, bottom: r.bottom, right: r.right });
 					return {
 						count: cards.length,
+						later: (grid.querySelector('.craft-more') as HTMLElement | null)?.textContent ?? null,
 						grid: rect(g),
 						first: first ? rect(first) : null,
 						firstOutputs: cards.slice(0, 3).map((c) => c.dataset.output ?? ''),
@@ -359,14 +363,16 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 				});
 				const inCard = card !== null && info.grid.top >= card.top && info.grid.bottom <= card.bottom + 0.5 && info.grid.left >= card.left && info.grid.right <= card.right + 0.5;
 				const tag2 = `${tag} ${def.id}`;
-				check(info.count === want.length && want.length > 0, `${tag2}: ${info.count} cards (model: ${want.length})`);
-				check(info.first !== null && info.first.top >= info.grid.top - 0.5 && info.first.bottom <= info.grid.bottom + 0.5 && info.first.right <= info.grid.right + 0.5, `${tag2}: the first card is in view inside the grid`);
+				// Changed for the collapse: this counted every card of the tab (locked ones too). It counts the SHOWN cards now and checks the "+N later" tile.
+				check(info.count === collapsed.shown.length && want.length > 0, `${tag2}: ${info.count} cards shown (model: ${collapsed.shown.length} of ${want.length}, ${collapsed.hidden} later)`);
+				check(info.later === (collapsed.hidden > 0 ? `+${collapsed.hidden} later` : null), `${tag2}: the tile says ${JSON.stringify(info.later)} (model: ${collapsed.hidden} later)`);
+				check(info.first === null || (info.first.top >= info.grid.top - 0.5 && info.first.bottom <= info.grid.bottom + 0.5 && info.first.right <= info.grid.right + 0.5), `${tag2}: the first card is in view inside the grid`);
 				check(inCard, `${tag2}: the grid is inside the card (grid ${round(info.grid.top)}..${round(info.grid.bottom)}, card ${round(card?.top ?? -1)}..${round(card?.bottom ?? -1)})`);
 				const overflows = info.scrollHeight > info.clientHeight;
 				if (overflows) scrolling++;
 				check(!overflows || info.overflowY === 'auto' || info.overflowY === 'scroll', `${tag2}: ${overflows ? `scrolls (${info.scrollHeight} > ${info.clientHeight})` : `fits (${info.scrollHeight} <= ${info.clientHeight})`} and overflow-y is ${info.overflowY}`);
 				check(info.wider === 0 && info.scrollWidth <= info.clientWidth + 1, `${tag2}: no card is wider than the grid`);
-				const hasCard = want.some((r) => r.output.kind === 'research');
+				const hasCard = collapsed.shown.some((c) => c.outputKey.startsWith('research:'));
 				check(!hasCard || info.firstOutputs[0].startsWith('research:'), `${tag2}: the research cards come first (first: ${info.firstOutputs[0]})`);
 				check(info.name === def.title, `${tag2}: the name line says "${info.name}"`);
 				check(info.scrollTop === 0, `${tag2}: a tab switch starts at the top`);

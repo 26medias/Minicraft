@@ -4,9 +4,10 @@ import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import type { LoadedAtlas, TileRect } from '../engine/render/atlas';
 import type { CountMode } from '../game/inventory';
 import {
-	CRAFT_TAB_DEFS, NO_DOTS, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, resolveInventoryTab, stepDots, tabRecipes, visibleCraftTabs,
+	CRAFT_TAB_DEFS, NO_DOTS, collapseLocked, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, resolveInventoryTab, stepDots, tabRecipes, visibleCraftTabs,
 	type CraftCardView, type CraftDots, type ExtraTabs, type HotbarBadge, type InventoryTab, type Picture,
 } from './craft-model';
+import { EARN_TAB_PREFIX } from '../data/earn/branches.data';
 import { EARN_ACHIEVEMENT_GROUPS, EARN_ACHIEVEMENT_ROWS } from '../data/earn/achievements.earn.data';
 import { BookScreen } from './book-screen';
 import { bookView } from './book-model';
@@ -571,7 +572,11 @@ export class Inventory {
 		// The name line says which tab is open: the branch tabs are icons that look alike.
 		this.nameEl.textContent = this.tabDefs.find((t) => t.id === this.craftTab)?.title ?? ' ';
 		this.cardEls.clear();
-		for (const c of craftCards(tabRecipes(this.recipes, this.craftTab), inv, tools, research)) {
+		let cards = craftCards(tabRecipes(this.recipes, this.craftTab), inv, tools, research);
+		// An earn branch tab does not draw a wall of padlocks: the far ones are counted in one "+N later" tile (the dots and the tab list use all recipes).
+		let hidden = 0;
+		if (this.state.mustMine === 'earn' && this.craftTab.startsWith(EARN_TAB_PREFIX)) ({ shown: cards, hidden } = collapseLocked(cards, research, this.highlight));
+		for (const c of cards) {
 			const el = this.buildCard(c);
 			if (c.recipeId === this.highlight) {
 				el.classList.add('highlight');
@@ -579,6 +584,12 @@ export class Inventory {
 			}
 			this.cardEls.set(c.recipeId, el);
 			this.craftGrid.appendChild(el);
+		}
+		if (hidden > 0) {
+			const more = document.createElement('div');
+			more.className = 'craft-more';
+			more.textContent = `+${hidden} later`;
+			this.craftGrid.appendChild(more);
 		}
 		const lit = this.highlight === null ? undefined : this.cardEls.get(this.highlight);
 		lit?.scrollIntoView?.({ block: 'nearest' });

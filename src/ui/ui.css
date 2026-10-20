@@ -442,6 +442,18 @@
 	opacity: 0.75;
 	cursor: pointer;
 }
+/* The end of an earn tab (inventory.ts): the padlocks that are far ahead, counted in one plain tile. No lock, no picture. */
+.craft-more {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 60px;
+	background: #1b1b1b;
+	border: 2px dashed rgba(255, 255, 255, 0.25);
+	border-radius: 8px;
+	color: rgba(255, 255, 255, 0.75);
+	font: bold 18px system-ui, sans-serif;
+}
 /* A locked card of an earn world: the output block, dim and grey, so the child can tell WHAT is locked (293 of 322 outputs are opaque squares, a black silhouette would look the same for all). */
 .craft-silhouette {
 	filter: grayscale(1) brightness(0.5);

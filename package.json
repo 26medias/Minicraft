@@ -17,6 +17,7 @@
 		"gen-catalog": "tsx scripts/gen-catalog.ts",
 		"import-textures": "tsx scripts/import-textures.ts",
 		"earn-art": "tsx scripts/earn-art-process.ts",
+		"earn-where": "tsx scripts/earn-where.ts",
 		"audit-textures": "tsx scripts/audit-textures.ts",
 		"gen-server-catalog": "tsx scripts/gen-server-catalog.ts",
 		"capture:golden": "MC_NO_SHIPPED=1 tsx scripts/capture-nopack-golden.ts",

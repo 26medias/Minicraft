@@ -23,7 +23,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { RECIPES } from '../src/data/recipes.data';
 import { CORE_RESEARCH_RECIPES } from '../src/data/research.data';
-import { EARN_TAB_DEFS } from '../src/data/earn/branches.data';
+import { EARN_START_TAB_DEF, EARN_TAB_DEFS } from '../src/data/earn/branches.data';
 import { ACTIVE_PACKS, packRecipes } from '../src/mods/registry';
 import { earnCraftSet } from '../src/ui/craft-view';
 import { collapseLocked, craftCards, tabRecipes, tabRowCount, visibleCraftTabs, worldCraftTabs } from '../src/ui/craft-model';
@@ -339,7 +339,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 			let scrolling = 0;
 			// The grid collapses the far padlocks into one "+N later" tile (inventory.ts renderCraft): the card count is the SHOWN count, from the same model function.
 			const learned = new Set(await page.evaluate(() => [...(window as unknown as { __mc: Mc }).__mc.player.research]));
-			for (const def of EARN_TAB_DEFS) {
+			for (const def of [EARN_START_TAB_DEF, ...EARN_TAB_DEFS]) { // the Start tab and the 11 branch tabs
 				await page.click(`.craft-tab[data-craft-tab="${def.id}"]`);
 				const want = tabRecipes(allRecipes, def.id);
 				const collapsed = collapseLocked(craftCards(want, {}, { owned: [0], equipped: 0 }, learned), learned);
@@ -378,9 +378,11 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 				check(info.name === def.title, `${tag2}: the name line says "${info.name}"`);
 				check(info.scrollTop === 0, `${tag2}: a tab switch starts at the top`);
 			}
-			check(scrolling > 0, `${tag}: at least one branch tab needs the scroll (${scrolling} of ${EARN_TAB_DEFS.length})`);
+			check(scrolling > 0, `${tag}: at least one branch tab needs the scroll (${scrolling} of ${EARN_TAB_DEFS.length + 1})`);
 
 			// 6. Screenshots: the wood tab (cards, Make max), a tab with a 3-block cost chip, and a locked card.
+			await page.click('.craft-tab[data-craft-tab="earn:start"]');
+			await page.screenshot({ path: `${OUT}/craft-${tag}-start.png` });
 			await page.click('.craft-tab[data-craft-tab="earn:wood"]');
 			await page.screenshot({ path: `${OUT}/craft-${tag}-wood.png` });
 			const chipTab = earn.recipes.find((r) => r.needs.some((n) => n.anyOf.length >= 3) && r.output.kind === 'block');
@@ -399,9 +401,9 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 		}
 
 		// 7. Make max: the stone pickaxe is seeded, so a card with stock for 2 or more shows the button.
-		await page.click('.craft-tab[data-craft-tab="earn:wood"]');
+		await page.click('.craft-tab[data-craft-tab="earn:start"]'); // the planks recipe is known at the start: it sits on the Start tab
 		const maxButtons = await page.locator('.craft-max').count();
-		check(maxButtons > 0, `Make max shows after the stone pickaxe (${maxButtons} on the wood tab)`);
+		check(maxButtons > 0, `Make max shows after the stone pickaxe (${maxButtons} on the Start tab)`);
 
 		// 8. Learn a card in the real game, at the first size.
 		await page.setViewportSize({ width: SIZES[0].w, height: SIZES[0].h });

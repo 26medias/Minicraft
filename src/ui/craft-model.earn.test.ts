@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { CORE_TAB_DEFS, chipPictures, resolveInventoryTab, craftCards, craftTabViews, initialDots, stepDots, tabRowCount, visibleCraftTabs, worldCraftTabs } from './craft-model';
 import { earnCraftSet } from './craft-view';
-import { EARN_BRANCHES, EARN_TAB_DEFS, earnTab } from '../data/earn/branches.data';
+import { EARN_BRANCHES, EARN_START_TAB, EARN_START_TAB_DEF, EARN_TAB_DEFS, earnTab } from '../data/earn/branches.data';
 import { EARN_RECIPES } from '../data/earn/earn';
 import { EARN_RESEARCH_RECIPES } from '../data/earn/earn-research';
 import { ACTIVE_PACKS } from '../mods/registry';
@@ -27,12 +27,33 @@ describe('Craft tabs of an earn world (spec §4.2)', () => {
 		expect(ids.length).toBe(15 + ACTIVE_PACKS.flatMap((p) => p.craftTabs ?? []).length);
 	});
 
+	it('the Start tab is FIRST, before Pickaxes, and the other tabs keep their order (an earn world)', () => {
+		// Catches: the Start tab appended after the core tabs (a child would see Pickaxes first), or the pack tabs moved.
+		const ids = worldCraftTabs(ACTIVE_PACKS, earnCraftSet('earn').tabs).map((t) => t.id);
+		expect(ids[0]).toBe(EARN_START_TAB);
+		expect(ids.slice(1, 5)).toEqual(['pickaxes', 'boom', 'toys', 'build']);
+		expect(ids.slice(5, 16)).toEqual(EARN_TAB_DEFS.map((t) => t.id));
+		expect(ids.length).toBe(16 + ACTIVE_PACKS.flatMap((p) => p.craftTabs ?? []).length);
+	});
+
+	it('the Start tab is drawn, has the crafting table icon and can carry a dot', () => {
+		// Catches: a Start tab with no recipe on it (hidden), or a dot rule that skips it.
+		const all = [...RECIPES, ...CORE_RESEARCH_RECIPES, ...earnCraftSet('earn').recipes];
+		const tabs = worldCraftTabs([], earnCraftSet('earn').tabs);
+		const views = craftTabViews(all, { lastReady: new Set(), dotted: new Set(['e_crafting_table']) }, EARN_START_TAB, tabs);
+		expect(views[0]).toMatchObject({ tab: EARN_START_TAB, title: 'Start', active: true, dot: true });
+		expect(views[0].picture).toEqual({ kind: 'block', id: BLOCK_BY_NAME.crafting_table.id });
+		expect(views.length).toBe(16);
+		expect(views.slice(1).every((v) => !v.dot && !v.active)).toBe(true);
+	});
+
 	it('every branch tab has cards, so none is hidden', () => {
 		// Catches: a branch with no recipe or card (visibleCraftTabs hides an empty non-core tab).
 		const all = [...RECIPES, ...CORE_RESEARCH_RECIPES, ...earnCraftSet('earn').recipes];
 		const visible = visibleCraftTabs(all, worldCraftTabs([], EARN_TAB_DEFS)).map((t) => t.id);
 		for (const t of EARN_TAB_DEFS) expect(visible, t.id).toContain(t.id);
 		expect(craftTabViews(all, { lastReady: new Set(), dotted: new Set() }, 'pickaxes', worldCraftTabs([], EARN_TAB_DEFS)).length).toBe(15);
+		expect(craftTabViews(all, { lastReady: new Set(), dotted: new Set() }, 'pickaxes', worldCraftTabs([], earnCraftSet('earn').tabs)).length).toBe(16);
 	});
 });
 
@@ -41,12 +62,12 @@ describe('earnCraftSet (Review Focus 1)', () => {
 		// Catches: `earnOn = true` (every world would show 376 new cards).
 		for (const m of [false, true] as const) expect(earnCraftSet(m)).toEqual({ recipes: [], tabs: [] });
 	});
-	it('in an earn world: 54 cards first, then the 322 recipes, and the 11 branch tabs', () => {
+	it('in an earn world: 54 cards first, then the 322 recipes, and the Start tab and the 11 branch tabs', () => {
 		const s = earnCraftSet('earn');
 		expect(s.recipes.length).toBe(376);
 		expect(s.recipes.slice(0, 54)).toEqual(EARN_RESEARCH_RECIPES);
 		expect(s.recipes.slice(54)).toEqual(EARN_RECIPES);
-		expect(s.tabs).toEqual(EARN_TAB_DEFS);
+		expect(s.tabs).toEqual([EARN_START_TAB_DEF, ...EARN_TAB_DEFS]);
 	});
 });
 
@@ -123,8 +144,8 @@ describe('maxQty and outputCount on a card (spec §4.2)', () => {
 });
 
 describe('initialDots (spec §4.2)', () => {
-	const stoneRecipe = EARN_RECIPES.find((r) => r.id === 'e_cobblestone')!; // tab earn:stone
-	const woodRecipe = EARN_RECIPES.find((r) => r.id === 'e_oak_planks')!; // tab earn:wood
+	const stoneRecipe = EARN_RECIPES.find((r) => r.id === 'e_polished_granite')!; // tab earn:stone
+	const woodRecipe = EARN_RECIPES.find((r) => r.id === 'e_oak_wood')!; // tab earn:wood
 	const card = EARN_RESEARCH_RECIPES.find((r) => r.id === 'wood_bark')!; // a research card, tab earn:wood
 	const recipes = [stoneRecipe, woodRecipe, card];
 

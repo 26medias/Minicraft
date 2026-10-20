@@ -9,7 +9,7 @@ import { worldCraftTabs } from './craft-model';
 import type { CountMode } from '../game/inventory';
 import { EARN_RECIPES } from '../data/earn/earn';
 import { EARN_RESEARCH_RECIPES } from '../data/earn/earn-research';
-import { EARN_TAB_DEFS } from '../data/earn/branches.data';
+import { EARN_START_TAB_DEF, EARN_TAB_DEFS } from '../data/earn/branches.data';
 
 /** What `Inventory.setPacks` takes, for the packs running now. */
 export type CraftSet = { recipes: readonly Recipe[]; tabs: CraftTabDef[]; isPackOn: (pack: string) => boolean };
@@ -36,5 +36,5 @@ export function createCraftView(core: readonly Recipe[], packs: readonly PackDef
 
 /** What an earn world adds to the Craft screen. Research cards come FIRST (the way forward must not sit at the bottom of a 100-card tab); a world that is not an earn world adds nothing. */
 export function earnCraftSet(mustMine: CountMode): { recipes: readonly Recipe[]; tabs: readonly CraftTabDef[] } {
-	return mustMine === 'earn' ? { recipes: [...EARN_RESEARCH_RECIPES, ...EARN_RECIPES], tabs: EARN_TAB_DEFS } : { recipes: [], tabs: [] };
+	return mustMine === 'earn' ? { recipes: [...EARN_RESEARCH_RECIPES, ...EARN_RECIPES], tabs: [EARN_START_TAB_DEF, ...EARN_TAB_DEFS] } : { recipes: [], tabs: [] };
 }

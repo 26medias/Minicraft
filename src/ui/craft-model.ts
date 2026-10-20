@@ -12,6 +12,7 @@ import type { PackDef } from '../mods/types';
 import { isItemOnly, itemNameOf } from '../mods/variants';
 import { EARN_NEVER_GENERATED } from '../data/earn/rule';
 import { EARN_RESEARCH_ROWS } from '../data/earn/research.earn.data';
+import { EARN_START_TAB } from '../data/earn/branches.data';
 
 export type InventoryTab = 'blocks' | 'craft' | 'research' | 'quests' | 'stickers' | 'book';
 
@@ -203,9 +204,12 @@ export const CORE_TAB_DEFS: readonly CraftTabDef[] = Object.freeze([
 	{ id: BUILD_TAB, title: 'Build', iconBlock: 'bricks' },
 ]);
 
-/** The tab list of a world: the core tabs, then `extra` (the branch tabs of an earn world), then the tabs of these packs (the packs that are on in the world). */
+/**
+ * The tab list of a world: the core tabs, then `extra` (the branch tabs of an earn world), then the tabs of these packs (the packs that are on in the world).
+ * The Start tab of an earn world is the one `extra` entry that goes FIRST, before the core tabs.
+ */
 export function worldCraftTabs(packs: readonly PackDef[], extra: readonly CraftTabDef[] = []): CraftTabDef[] {
-	return [...CORE_TAB_DEFS, ...extra, ...packTabs(packs)];
+	return [...extra.filter((t) => t.id === EARN_START_TAB), ...CORE_TAB_DEFS, ...extra.filter((t) => t.id !== EARN_START_TAB), ...packTabs(packs)];
 }
 
 /** How many rows the Craft tab strip needs at this width: as many buttons per row as fit (a button is 56 px, the gap 8 px), at least one per row. */

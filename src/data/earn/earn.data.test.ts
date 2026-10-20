@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { EARN_RECIPES } from './earn';
 import { EARN_RESEARCH, EARN_RESEARCH_RECIPES, EARN_RESEARCH_IDS, EARN_ROOT_IDS } from './earn-research';
-import { EARN_BRANCHES, earnTab } from './branches.data';
+import { EARN_BRANCHES, EARN_START_TAB, EARN_START_TAB_DEF, earnTab } from './branches.data';
 import { EARN_RECIPE_ROWS } from './recipes.earn.data';
 import { EARN_RESEARCH_ROWS } from './research.earn.data';
 import { EARN_ACHIEVEMENT_GROUPS, EARN_ACHIEVEMENT_ROWS } from './achievements.earn.data';
@@ -33,12 +33,38 @@ describe('earn data counts (spec §3)', () => {
 		expect(known.length).toBe(27);
 	});
 
-	it('every recipe and card sits on a branch tab, and a recipe sits on the tab of the card that unlocks it', () => {
-		// Catches (gate 2): a recipe moved to another branch than its card. A start recipe (no card) has no tab to compare.
-		const tabs = new Set(EARN_BRANCHES.map((b) => earnTab(b.id)));
+	it('every recipe and card sits on a branch tab or the Start tab, and a recipe sits on the tab of the card that unlocks it', () => {
+		// Catches (gate 2): a recipe moved to another branch than its card. A start recipe (no card) and a recipe of a free root card sit on the Start tab.
+		const tabs = new Set([...EARN_BRANCHES.map((b) => earnTab(b.id)), EARN_START_TAB]);
 		for (const r of [...EARN_RECIPES, ...EARN_RESEARCH_RECIPES]) expect(tabs.has(r.tab), r.id).toBe(true);
 		const cardTab = new Map(EARN_RESEARCH_ROWS.map((c) => [c.id, earnTab(c.branch)]));
-		for (const r of EARN_RECIPE_ROWS) if (r.research !== null) expect(earnTab(r.branch), r.id).toBe(cardTab.get(r.research));
+		for (const r of EARN_RECIPE_ROWS) {
+			const known = r.research === null || EARN_ROOT_IDS.includes(r.research);
+			const tab = EARN_RECIPES.find((x) => x.id === r.id)!.tab;
+			if (known) expect(tab, r.id).toBe(EARN_START_TAB);
+			else expect(tab, r.id).toBe(cardTab.get(r.research!));
+		}
+	});
+
+	it('the Start tab holds the 27 recipes known at the start, and no research card (the cards stay on their branch)', () => {
+		// Catches: the Start tab built from `research === null` alone (10 recipes: the stripped logs and the stone bricks of the free cards would be missing), or a root card moved onto it.
+		const onStart = EARN_RECIPES.filter((r) => r.tab === EARN_START_TAB);
+		expect(onStart.length).toBe(27);
+		expect(EARN_RESEARCH_RECIPES.filter((r) => r.tab === EARN_START_TAB)).toEqual([]);
+		for (const id of EARN_ROOT_IDS) expect(EARN_RESEARCH_RECIPES.find((r) => r.id === id)!.tab, id).toBe(earnTab(EARN_RESEARCH_ROWS.find((c) => c.id === id)!.branch));
+		expect(onStart.some((r) => r.id === 'e_crafting_table')).toBe(true);
+		expect(EARN_START_TAB_DEF).toEqual({ id: 'earn:start', title: 'Start', iconBlock: 'crafting_table' });
+		expect(lintKidString(EARN_START_TAB_DEF.title)).toEqual([]);
+	});
+
+	it('the Start tab lists the recipes of the first-hour blocks first, in quest order, so the crafting table is on the first screen', () => {
+		// Catches: the data order on the Start tab (cobblestone, five planks, then the table: it sat below the fold at 1024x600).
+		const onStart = EARN_RECIPES.filter((r) => r.tab === EARN_START_TAB).map((r) => (r.output.kind === 'block' ? r.output.name : ''));
+		expect(onStart.slice(0, 6)).toEqual(['oak_planks', 'crafting_table', 'cobblestone', 'furnace', 'stone_bricks', 'glass']);
+		expect(onStart.indexOf('crafting_table')).toBeLessThan(4);
+		// The other tabs keep the order of the rows.
+		const rowOrder = EARN_RECIPE_ROWS.filter((r) => r.research !== null && !EARN_ROOT_IDS.includes(r.research)).map((r) => r.id);
+		expect(EARN_RECIPES.filter((r) => r.tab !== EARN_START_TAB).map((r) => r.id)).toEqual(rowOrder);
 	});
 
 	it('every word a child reads passes the kid-text lint (src/ui/kid-strings.ts)', () => {

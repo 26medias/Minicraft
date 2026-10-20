@@ -7,7 +7,7 @@ import {
 	CRAFT_TAB_DEFS, NO_DOTS, collapseLocked, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, resolveInventoryTab, stepDots, tabRecipes, visibleCraftTabs,
 	type CraftCardView, type CraftDots, type ExtraTabs, type HotbarBadge, type InventoryTab, type Picture,
 } from './craft-model';
-import { EARN_TAB_PREFIX } from '../data/earn/branches.data';
+import { EARN_START_TAB, EARN_TAB_PREFIX } from '../data/earn/branches.data';
 import { EARN_RESEARCH_IDS } from '../data/earn/earn-research';
 import { EARN_ACHIEVEMENT_GROUPS, EARN_ACHIEVEMENT_ROWS } from '../data/earn/achievements.earn.data';
 import { BookScreen } from './book-screen';
@@ -480,6 +480,8 @@ export class Inventory {
 
 	/** Earn worlds: the start dots (spec 4.2). Runs once, on the first state that is an earn world's, and again after setPacks. */
 	private seedDots(): void {
+		// The first earn state: the Craft screen opens on the Start tab (every recipe he knows is there). Later seeds (setPacks) keep the tab he is on.
+		if (!this.dotsSeeded && this.tabDefs.some((t) => t.id === EARN_START_TAB)) this.craftTab = EARN_START_TAB;
 		this.dotsSeeded = true;
 		const { inv, tools, research } = this.state;
 		this.dots = initialDots(this.recipes, readyRecipeIds(this.recipes, inv, tools, research ?? NO_RESEARCH), this.craftTab);

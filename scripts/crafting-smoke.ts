@@ -184,11 +184,11 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 		await page.keyboard.press('KeyI');
 		await page.click('.inventory-tab[data-tab="craft"]');
 		const tabs = await page.locator('.craft-tab').evaluateAll((els) => els.filter((e) => (e as HTMLElement).style.display !== 'none').map((e) => (e as HTMLElement).dataset.craftTab));
-		// The list comes from the model (an earn world: the 4 core tabs, the 11 branch tabs, then the tabs of the packs that have cards).
+		// The list comes from the model (an earn world: the Start tab, the 4 core tabs, the 11 branch tabs, then the tabs of the packs that have cards).
 		const earn = earnCraftSet('earn');
 		const wantTabs = visibleCraftTabs([...RECIPES, ...earn.recipes, ...CORE_RESEARCH_RECIPES, ...packRecipes(ACTIVE_PACKS)], worldCraftTabs(ACTIVE_PACKS, earn.tabs)).map((t) => t.id);
 		check(JSON.stringify(tabs) === JSON.stringify(wantTabs), `craft tabs in order (want ${JSON.stringify(wantTabs)}, got ${JSON.stringify(tabs)})`);
-		check(await page.locator('.craft-tab.active[data-craft-tab="pickaxes"]').count() === 1, 'the Craft tab opens on Pickaxes');
+		check(await page.locator('.craft-tab.active[data-craft-tab="earn:start"]').count() === 1, 'the Craft tab opens on the Start tab (an earn world)');
 		check(await page.locator('.craft-tab.dot').count() === 0, 'no dot: nothing is craftable with one coal ore');
 		for (const tab of ['pickaxes', 'boom', 'toys'] as const) {
 			await page.click(`.craft-tab[data-craft-tab="${tab}"]`);

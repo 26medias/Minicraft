@@ -116,6 +116,24 @@ describe('Inventory: Craft tabs (spec §5)', () => {
 		expect(name()).toBe('Ice and Glass');
 	});
 
+	it('an earn world draws Start as the first Craft button and opens the Craft screen on it; every other world opens on Pickaxes', () => {
+		// Catches: the Start tab last in the strip (he would scan 15 icons), or a Craft screen that opens on Pickaxes in an earn world.
+		const earn = earnCraftSet('earn');
+		const h = build([...ALL, ...earn.recipes], worldCraftTabs(ACTIVE_PACKS, earn.tabs));
+		h.inv.setState({ inv: {}, tools: HAND, mustMine: 'earn', research: new Set<string>() });
+		h.inv.open();
+		h.inv.setTab('craft');
+		expect(h.inv.activeCraftTab).toBe('earn:start');
+		expect(h.shownTabs()[0]).toBe('earn:start');
+		expect(h.tabButtons()[0].has('active')).toBe(true);
+		expect(h.cards().length).toBe(27);
+		const plain = build();
+		plain.inv.setState(state());
+		plain.inv.open();
+		plain.inv.setTab('craft');
+		expect(plain.inv.activeCraftTab).toBe('pickaxes');
+	});
+
 	it('setPacks while a pack tab is active falls back to the first tab, hides the pack\'s buttons and shows the first tab\'s cards', () => {
 		// Catches an active tab that points at a tab nobody draws: the screen would show an empty grid and no highlighted button.
 		const h = build();
@@ -360,7 +378,7 @@ describe('Inventory: Make 1 and Make max (spec §4.2, Review Focus 1 and 4)', ()
 		const h = build([...RECIPES, ...earn.recipes], worldCraftTabs(ACTIVE_PACKS, earn.tabs));
 		h.inv.setState({ inv: { oak_log: logs }, tools, mustMine, research: new Set<string>() });
 		h.inv.setTab('craft');
-		h.inv.setCraftTab('earn:wood');
+		h.inv.setCraftTab('earn:start'); // the planks recipe is known at the start: it sits on the Start tab
 		const buttons = () => h.card(planks.id)!.find((e) => e.tag === 'button');
 		return { h, buttons, max: () => buttons().filter((b) => b.has('craft-max')), one: () => buttons().filter((b) => !b.has('craft-max')) };
 	}
@@ -411,9 +429,9 @@ describe('Inventory: dots at session start (spec §4.2, Review Focus 1)', () => 
 	const earn = earnCraftSet('earn');
 	const EARN_ALL = [...RECIPES, ...earn.recipes];
 	const needsOf = (r: Recipe): Record<string, number> => Object.fromEntries(r.needs.map((n) => [n.anyOf[0], n.count]));
-	const lastRecipe = EARN_RECIPES.find((r) => r.id === 'e_glass')!; // earn:ice, the tab he used last
+	const lastRecipe = EARN_RECIPES.find((r) => r.id === 'e_glass')!; // earn:start, the tab he used last
 	const card = EARN_RESEARCH_RECIPES.find((r) => r.id === 'wood_bark')!; // a research card, earn:wood
-	const later = EARN_RECIPES.find((r) => r.id === 'e_lamp')!; // earn:light, ready only in the later step
+	const later = EARN_RESEARCH_RECIPES.find((r) => r.id === 'garden_grow')!; // a research card on earn:garden, ready only in the later step (its parent wood_strip is learned)
 	const research = ['wood_strip'];
 	const inv = { ...needsOf(lastRecipe), ...needsOf(card) };
 	const earnState = (extra: Record<string, number> = {}) => ({ inv: { ...inv, ...extra }, tools: HAND, mustMine: 'earn' as const, research: new Set(research) });
@@ -445,29 +463,29 @@ describe('Inventory: dots at session start (spec §4.2, Review Focus 1)', () => 
 		// Catches: no seed (the pickaxes tab would dot), a seed without the research cards, a seed in the constructor (it sees an empty state).
 		const h = fresh();
 		h.inv.setState(earnState());
-		expect(dotted(h)).toEqual(['earn:ice', ...CARD_TABS]); // painted at once, while the screen is closed
-		expect(seen(h)).toEqual(['earn:ice', ...CARD_TABS]); // and still so when he opens it
+		expect(dotted(h)).toEqual(['earn:start', ...CARD_TABS]); // painted at once, while the screen is closed
+		expect(seen(h)).toEqual(['earn:start', ...CARD_TABS]); // and still so when he opens it
 		expect(seen(h)).not.toContain('pickaxes');
 	});
 	it('a later setState that makes one more recipe ready dots its tab', () => {
 		const h = fresh();
 		h.inv.setState(earnState());
 		h.inv.setState(earnState(needsOf(later)));
-		expect(seen(h)).toEqual(['earn:ice', 'earn:light', ...CARD_TABS]);
+		expect(seen(h)).toEqual(['earn:garden', 'earn:start', ...CARD_TABS]);
 	});
 	it('setPacks after the first setState keeps the seeded dots (the real load order: syncHotbar, then refreshPacks)', () => {
 		// Catches: setPacks wiping the seed (every ready tab would dot until the next count change).
 		const h = fresh();
 		h.inv.setState(earnState());
 		h.inv.setPacks(BLOCKS, EARN_ALL, worldCraftTabs(ACTIVE_PACKS, earn.tabs));
-		expect(dotted(h)).toEqual(['earn:ice', ...CARD_TABS]);
+		expect(dotted(h)).toEqual(['earn:start', ...CARD_TABS]);
 	});
 	it('a world that is not an earn world dots every ready tab at the first setState, as before', () => {
 		// Catches: the seed running for every world (Review Focus 1).
 		const h = build(EARN_ALL, worldCraftTabs(ACTIVE_PACKS, earn.tabs));
 		h.inv.setCraftTab(lastRecipe.tab);
 		h.inv.setState({ ...earnState(), mustMine: true });
-		expect(seen(h)).toEqual(['earn:ice', ...CARD_TABS, 'pickaxes']);
+		expect(seen(h)).toEqual(['earn:start', ...CARD_TABS, 'pickaxes']);
 	});
 });
 

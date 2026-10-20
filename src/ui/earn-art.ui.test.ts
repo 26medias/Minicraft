@@ -132,7 +132,9 @@ describe('the Craft tab', () => {
 	const state = (research: string[] = [], inv: Record<string, number> = {}) => ({ inv, tools: HAND, mustMine: 'earn' as const, research: new Set(research) });
 	const headPic = (c: FakeEl) => c.find((e) => e.has('craft-pic'))[0];
 
-	function showWood(h: ReturnType<typeof rig>, st = state()) {
+	// The three free root cards are learned at birth; the block recipes behind them sit on the Start tab, so the wood tab shows block cards only behind the next cards.
+	const ROOTS = ['wood_strip', 'stone_cut', 'work_tools'];
+	function showWood(h: ReturnType<typeof rig>, st = state(ROOTS)) {
 		h.inv.setState(st);
 		h.inv.setCraftTab('earn:wood');
 	}

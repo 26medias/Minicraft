@@ -56,6 +56,8 @@ Hand edited (the source of truth since the one-time export; `README.md` in that 
 | `achievements.earn.data.ts` | the 58 stickers (5 groups). Not shown yet (see "What is not built") |
 | `quests.earn.data.ts` | the 38 quests, the birth kit, the order the chains open in |
 
+One more file is NOT hand edited: `where.data.ts` is written by `npm run earn-where` (see "The info bubble").
+
 Code that reads them: `earn.ts` and `earn-research.ts` (rows to `Recipe`; `earn.ts` puts a recipe known at the start on the Start tab and lists the first-hour blocks first), `rule.ts` (the 380), `flag.ts` (the switch), `earn-check.ts` (the checker), `types.ts`.
 The earn lists are NOT part of `RECIPES` or `CORE_RESEARCH`: the bots read `RECIPES`, and a row added there would change the old rule.
 Recipe ids start with `e_` (a backup row ends with `_b<i>`). Research ids are plain.
@@ -120,6 +122,41 @@ An earn mark is a record with a `v` (`isEarnMarked`): `earn: {}` is NOT a mark, 
   With only the 3 roots the Colors tab draws 9 of its 104 cards and `+95 later`. Core tabs, pack tabs and worlds that are not earn worlds do not change. The dots, the ready list and the tab list use all recipes.
 - **A tap on a locked card** opens the Research tab with the card that unlocks it selected (earn world). A locked card of a pack keeps the old jump to the Craft tab of its research.
 - **Count 0.** The first refused place of each block name in a session shows the toast `Make it first. Press I.` (earn world only, `src/game/place-hint.ts`; not the `cheat` toast kind).
+
+## The info bubble
+
+A player could not tell how to get a block (playtest, 2026-10-20: the Shiny Stone card asks for 6 granite, 6 diorite and 6 andesite, and nothing said whether to mine them or craft them).
+In an earn world the mouse over a block picture opens an **info bubble**: a small card with the picture and the name of the block, then these lines (every text passes `lintKidString`):
+- `You have 12.` or `You have none.`
+- How he gets it: `Mine it.` (worldgen writes it), `Make it.` (a recipe), `Mine it or make it.` (both: red sand and the terracotta kinds), or, for the four blocks that worldgen never writes,
+  `You cannot find this one. Look for <the deepslate or the plain kind>.` (`redstone_ore` points to Deepslate Redstone Ore, `diamond_ore` to Deepslate Diamond Ore, `deepslate_coal_ore` to Coal Ore, `deepslate_emerald_ore` to Emerald Ore).
+- Where: `Near the surface.`, `Under the ground.`, `Deep underground.` or `From trees.` (a name that ends in `_log` or `_leaves`), and `Rare.` after it for a rare block. It comes from the where table below.
+- When a recipe makes it: `You can make it now.`, or `Missing: 3 Granite, 2 Sand.` (the shortfall only, the first accepted block of each need; a list over 12 words is cut and ends with `and more.`),
+  or `Learn <card label> to make it.` when the recipe is locked.
+- Water and lava: `Free: place it any time.` Any other block that is not counted (bedrock, a pack block) gets no bubble.
+
+For granite, diorite and andesite the bubble says `You have none.`, `Mine it.`, `Deep underground.` For polished granite at the start it says `Make it.` and `Learn Shiny Stone to make it.`
+For the crafting table it says `Make it.` and `Missing: 4 Oak Planks.` (or `You can make it now.` with 4 planks).
+
+**Where it shows.** Mouse enter shows it, mouse leave hides it; a tab switch, Esc, closing the screen, a new count and opening the screen hide it too. The hooks (all in an earn world only; no other world builds the bubble):
+the Blocks tiles; on a Craft card the output picture, the title and each ingredient chip (the bubble names the FIRST accepted block of the chip: Oak Planks for the five kinds); the dim picture of a locked card;
+the Research cost chips and the card pictures (the block of the card icon); the quest tracker rows; the hotbar slots of the I screen. In an earn world these elements have no `title`, so the browser draws no second tooltip (they keep an `aria-label`).
+Every other world keeps its `title` tooltips and builds no bubble. The tracker is under the I screen and the pointer lock hides it in play, so it only shows a bubble while the mouse is free.
+
+**Where it sits.** One element, `.info-bubble`, a child of the page container (not of the I screen root, so the tracker can use it). `position: fixed`, `pointer-events: none`, `z-index: 22`.
+`placeBubble` (`src/ui/info-bubble.ts`, pure) puts it below the anchor when it fits, else above, centred and then moved 8 px inside the window; it is at most 280 px wide and never wider than the window minus 16 px (the owner's window is about 470 px wide).
+When neither side has room it may cover the anchor. It can cover the text next to the anchor (the card name over a Research chip): the smoke checks that it does not cover the anchor itself.
+
+**A tap on a chip** (`chipTarget` in `src/ui/block-info.ts`). A block with a main recipe (a main earn row, or an old core recipe such as TNT) that is not locked: `pointAt` that recipe in the Craft tab. A block whose recipe is locked: `pointAt` the research card
+that unlocks it. A block that is only mined, one that only a backup row makes, one nobody can get: no target, so the bubble opens and stays 4 seconds (`BUBBLE_HOLD_MS`); any later hover, hide or tab change ends it early.
+
+**The where table** (`src/data/earn/where.data.ts`). It is written by `npm run earn-where` (`scripts/earn-where.ts`), never by hand. The script generates worldgen 3 chunks for 3 seeds and 24 x 24 chunks each (the sample of `coverage.test.ts`),
+and for every block of the 380 that worldgen writes it measures the depth below the local surface (the surface of a column is its highest cell that is not air and not water; a tree top is the surface).
+`classifyWhere` (`src/data/earn/where.ts`) makes the word: `surface` when at least 50 percent of the cells are within 3 of the surface, else `under` when the median depth is 30 or less, else `deep`; `rare` when there are fewer than 2 cells per chunk.
+The table has **52 rows** (the counted blocks that worldgen writes): 16 `surface`, 12 `under`, 24 `deep`, and 10 of them `rare`. Examples from the run of 2026-10-20: `grass_block` surface (83 percent near the surface), `oak_log` surface (60 percent), `granite`, `diorite`, `andesite` and `stone` deep
+(median depth 69, 71, 71 and 45), `coal_ore` under (median 30, the edge of the band), `dirt` under, `deepslate_diamond_ore` deep (median 115). The script prints every block with its numbers; run it again after any worldgen change.
+`where.data.test.ts` checks that the rows are exactly the counted blocks that worldgen writes, spot checks, and that a small fresh sample (one seed, 8 x 8 chunks) still classifies the common blocks as the table does (a stale table fails it).
+`where-measure.ts` imports the engine: nothing in the game bundle or the mod host imports it or the table's script.
 
 ## The tracker and the board
 
@@ -230,7 +267,7 @@ So R2 needs `CLIENT_VERSION` 5 and `MC_MIN_CLIENT` 5, and a bot rebuild (spec §
 All run a local dev server with the network blocked, headless, muted. None touches the live site.
 `npm run smoke:crafting`, `smoke:craft-layout`, `smoke:earn-first-hour`, `smoke:earn-discover`, `smoke:earn-reload`, `smoke:earn-r2`, `smoke:cheats`. They write screenshots to `smoke-out/`; never stage that folder. They wait up to 60 s for the home screen before the first click (cold starts timed out).
 `smoke:earn-discover` (default port 5201) is the "stuck player" test: in a NEW world it finds and crafts a Crafting Table through each path with real clicks and no id (the Craft tabs, the search box, a tap on "A Workbench", the dim tile of the Blocks tab, the I key after the planks, a far card at 1024x600),
-prints the number of actions of each path and fails over a budget (3, 4, 5, 6, 8 and 7 actions). It also checks that the Start tab is first and open, with no overlap, at 1280x720 and 1024x600. Before the Start tab the Craft-tab path took 17 actions and the other paths did not exist.
+prints the number of actions of each path and fails over a budget (3, 4, 5, 6, 8 and 7 actions). Its path g checks the info bubble in a new earn world at 1280x720, 1024x600 and 480x800: the three granite-family chips of Shiny Stone, a Craft chip, a Craft title and a Blocks tile (the exact text, inside the window with an 8 px margin, at most 280 px wide, not clipped, not over the anchor), and the 4 second tap on the granite chip. It also checks that the Start tab is first and open, with no overlap, at 1280x720 and 1024x600. Before the Start tab the Craft-tab path took 17 actions and the other paths did not exist.
 `smoke:craft-layout` counts the SHOWN cards of a branch tab and checks the `+N later` tile (the collapse), not every card of the tab.
 `smoke:earn-r2` (default port 5189) turns R2 on with the dev override `minicraft:earn2` in one world and leaves it off in another. In the R2 world it mines 3 blocks and places 2 with real clicks, crafts planks and the Wood Pickaxe in the Craft tab, checks the counters, the stickers, the toast, the Stickers tab (58 cards) and the Book (376 tiles) at 1280x720 and 1024x600, and reloads. In the other world it checks that no R2 data and no extra tab exist. `SMOKE_MUTATE=r2off` skips the override: the R2 checks must then fail.
 

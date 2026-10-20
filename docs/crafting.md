@@ -167,6 +167,10 @@ quest changed) all open the Craft screen on the recipe they name, framed. The co
 `searchCraftCards`, `blockTileTarget` and `worldCraftTabs` in `src/ui/craft-model.ts`
 and `Inventory.pointAt` in `src/ui/inventory.ts`.
 
+In an earn world the mouse over a block picture opens the **info bubble** (the Blocks tiles, a Craft card's picture, title and ingredient chips, the Research cost chips and card pictures, the tracker rows and the hotbar strip).
+It says how many he has, how he gets the block (mine it, make it, or both), where to mine it, and what is missing or which card to learn. A tap on an ingredient chip of a Craft card or a Research card goes to the recipe of that block,
+or to the card that unlocks it, or (for a block that is only mined) keeps the bubble open for 4 seconds. The model is `blockInfo` and `chipTarget` in `src/ui/block-info.ts`; see "The info bubble" in `docs/earn-blocks.md`.
+
 A tab shows a **green dot** when one of its recipes has *become* craftable since
 he last looked at that tab. Looking clears it until something new becomes
 craftable, so Boom is not green all day. At the start of a session nothing

@@ -108,6 +108,17 @@ describe('the Craft search box on a fake DOM', () => {
 		}
 	});
 
+	it('the box is the last item of the tab strip, also after the strip is rebuilt (a pack list change)', () => {
+		// Catches: a box between the strip and the grid (it takes a row of its own at 1024x600 and clips the first row of cards), or a box lost when setPacks rebuilds the buttons.
+		const h = rig('earn');
+		const strip = () => h.q('craft-tabs')[0];
+		expect(strip().children[strip().children.length - 1]).toBe(h.box());
+		expect(strip().children.filter((c) => c.has('craft-tab')).length).toBe(worldCraftTabs(ACTIVE_PACKS, earn.tabs).length);
+		h.screen.setPacks(BLOCKS, ALL, worldCraftTabs(ACTIVE_PACKS, earn.tabs));
+		expect(h.q('craft-search')).toHaveLength(1);
+		expect(strip().children[strip().children.length - 1]).toBe(h.box());
+	});
+
 	it('typing "table" shows the matching cards, Crafting Table first, and the strip shows no active tab; "stone" shows cards of every tab', () => {
 		// Catches: a search that only filters the open tab, or a tab button that stays lit while the grid shows other tabs.
 		const h = rig('earn', ROOTS, { oak_planks: 8 });

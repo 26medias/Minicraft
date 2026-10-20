@@ -160,7 +160,7 @@ the session.
 An **earn world** (`docs/earn-blocks.md`) has 18 tabs: the **Start** tab (crafting table
 icon, FIRST, the 27 recipes known at the start), those four, the 11 branch tabs and the
 2 tabs of the siege pack. The Craft screen opens on Start. It also has a **search box**
-above the grid (the hint `Search`): the text matches the card titles on ALL tabs, and
+at the end of the tab strip (the hint `Search`): the text matches the card titles on ALL tabs, and
 `Nothing found.` shows when no card matches. In an earn world a tap on a step of the
 Quests board, a tap on a grey block of the Blocks tab, and the I key (when the tracked
 quest changed) all open the Craft screen on the recipe they name, framed. The code is

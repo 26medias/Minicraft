@@ -442,11 +442,13 @@
 	opacity: 0.75;
 	cursor: pointer;
 }
-/* The search box of the Craft panel (an earn world): between the tab strip and the grid, as wide as the grid. */
+/* The search box of the Craft panel (an earn world): the last item of the tab strip, which wraps. In a wide window it takes a row of its own; at 1024x600 it sits
+   on the second row of tab buttons, next to the 4 buttons that wrapped, so the grid keeps its height (the first row of cards must fit it). */
 .craft-search {
-	display: block;
-	flex: none;
-	width: min(88vw, 1300px);
+	flex: 1 1 260px;
+	min-width: 200px;
+	align-self: center;
+	height: 40px;
 	box-sizing: border-box;
 	padding: 6px 10px;
 	font: inherit;

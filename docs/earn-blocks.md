@@ -100,7 +100,7 @@ An earn mark is a record with a `v` (`isEarnMarked`): `earn: {}` is NOT a mark, 
   Its icon is the crafting table. It holds the **27 recipes known at the start**: no research card, or a card of the three free roots. A recipe of the first-hour blocks comes first, in quest order
   (Oak Planks, Crafting Table, Cobblestone, Furnace, Stone Bricks, Glass), so the table is on the first screen at 1280x720 and at 1024x600. No research card is on it.
   `worldCraftTabs` in `src/ui/craft-model.ts` puts the Start tab first; the other worlds keep their list. The Start tab can carry a green dot like any tab.
-- **The search box.** An earn world has a text box above the card grid, with the hint `Search`. While it has text, the grid shows every recipe and research card whose TITLE has the text (`searchCraftCards`,
+- **The search box.** An earn world has a text box, the last item of the tab strip (a row of its own at 1280x720; at 1024x600 it fills the free part of the second row of tab buttons, so the grid keeps its height), with the hint `Search`. While it has text, the grid shows every recipe and research card whose TITLE has the text (`searchCraftCards`,
   the same `matchesSearch` as the Blocks tab), from ALL tabs, in list order. No tab button is lit. A locked card still shows locked and a tap still opens its research. No match shows `Nothing found.`
   A tab tap, a pointed card, and closing the screen clear the text. Keys typed in the box never reach the game (the Blocks box rules: a held letter does not repeat, an IME composition only types);
   Esc clears the text, then closes the screen; Enter does nothing (cheat codes are for the Blocks box only). The box does not take the focus when the Craft tab opens: a tap on it does.

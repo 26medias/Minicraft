@@ -314,12 +314,28 @@ async function main(browser: Awaited<ReturnType<typeof chromium.launch>>) {
 			check(await page.locator('.craft-search').count() === 1, `layout ${s.w}x${s.h}: the search box is there`);
 			check(await tableOnScreen(page), `layout ${s.w}x${s.h}: the Crafting Table card is on the first screen of the Start tab`);
 			const m = {
-				card: await boxOf(page, '.inventory-card'), tabs: await boxOf(page, '.craft-tabs'), search: await boxOf(page, '.craft-search'),
+				card: await boxOf(page, '.inventory-card'), search: await boxOf(page, '.craft-search'),
+				// The search box is an item of the tab strip: it must not overlap any tab BUTTON (the strip box holds it).
+				tabs: await page.evaluate(() => {
+					const r = [...document.querySelectorAll('.craft-tab')].filter((b) => getComputedStyle(b).display !== 'none').map((b) => b.getBoundingClientRect());
+					return { top: Math.min(...r.map((x) => x.top)), left: Math.min(...r.map((x) => x.left)), bottom: Math.max(...r.map((x) => x.bottom)), right: Math.max(...r.map((x) => x.right)) };
+				}),
 				grid: await boxOf(page, '.craft-grid'), strip: await boxOf(page, '.inventory-strip'),
 			};
 			const inside = m.card !== null && m.card.top >= MARGIN && m.card.left >= MARGIN && m.card.bottom <= s.h - MARGIN && m.card.right <= s.w - MARGIN;
 			check(inside, `layout ${s.w}x${s.h}: the I card is inside the viewport with ${MARGIN} px of margin`);
-			const parts: Array<[string, Box | null]> = [['tabs', m.tabs], ['search', m.search], ['grid', m.grid], ['strip', m.strip]];
+			// The search box sits in the tab strip (on the free part of its last row): no tab BUTTON may overlap it.
+			const hit = await page.evaluate(() => {
+				const box = document.querySelector('.craft-search')?.getBoundingClientRect();
+				if (!box) return -1;
+				return [...document.querySelectorAll('.craft-tab')].filter((b) => getComputedStyle(b).display !== 'none').filter((b) => {
+					const r = b.getBoundingClientRect();
+					return Math.min(r.right, box.right) - Math.max(r.left, box.left) > 0.5 && Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top) > 0.5;
+				}).length;
+			});
+			check(hit === 0, `layout ${s.w}x${s.h}: no tab button overlaps the search box (${hit})`);
+			const parts: Array<[string, Box | null]> = [['tabs', m.tabs], ['grid', m.grid], ['strip', m.strip]];
+			check(m.search !== null && m.grid !== null && m.search.bottom <= m.grid.top + 0.5, `layout ${s.w}x${s.h}: the search box is above the grid`);
 			for (let i = 0; i < parts.length; i++) {
 				for (let j = i + 1; j < parts.length; j++) {
 					const a = parts[i][1], b = parts[j][1];

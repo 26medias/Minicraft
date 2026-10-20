@@ -322,6 +322,7 @@ export class Inventory {
 			this.craftTabsEl.appendChild(b);
 			this.craftTabButtons.set(t.tab, b);
 		}
+		if (this.craftSearch !== null) this.craftTabsEl.appendChild(this.craftSearch); // the strip was rebuilt (setPacks): the box stays its last item
 	}
 
 	/**
@@ -386,7 +387,7 @@ export class Inventory {
 	}
 
 	/**
-	 * The Craft search box (an earn world only): built once, between the tab strip and the grid. Keys typed in it never reach the game (the same
+	 * The Craft search box (an earn world only): built once, the last item of the tab strip. Keys typed in it never reach the game (the same
 	 * rules as the Blocks box: stopPropagation, a held letter does not repeat, an IME composition only types); Esc clears the text, then closes the screen.
 	 * It does not take the focus when the Craft tab opens (a tap on it does), and Enter does nothing: cheat codes are for the Blocks box only.
 	 */
@@ -422,7 +423,8 @@ export class Inventory {
 			}
 		});
 		this.craftSearch = box;
-		this.craftPanel.replaceChildren(this.craftTabsEl, box, this.craftGrid);
+		// The box is the LAST item of the tab strip, which wraps: at 1024x600 it fills the free half of the second row of tab buttons (a row of its own would push the grid down by 48 px and clip the first row of cards).
+		this.craftTabsEl.appendChild(box);
 	}
 
 	/** Blocks tab open: focus goes back to the search box (spec §5, J1). */

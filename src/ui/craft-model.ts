@@ -1,6 +1,6 @@
 import { AIR, BLOCK_BY_NAME, BLOCKS, type BlockDef, type BlockId } from '../data/blocks.data';
 import { PICKAXES, type Inventory, type PlayerTools } from '../data/crafting.data';
-import type { CraftTabDef, Recipe } from '../data/recipes.data';
+import { RECIPES, type CraftTabDef, type Recipe } from '../data/recipes.data';
 import { pickaxeIconName } from '../data/atlas-derive';
 import { BUILD_TAB } from '../data/research.data';
 import { countOf, isCraftedOnly, needsCount, needsCountName, type CountMode } from '../game/inventory';
@@ -13,6 +13,8 @@ import { isItemOnly, itemNameOf } from '../mods/variants';
 import { EARN_NEVER_GENERATED } from '../data/earn/rule';
 import { EARN_RESEARCH_ROWS } from '../data/earn/research.earn.data';
 import { EARN_START_TAB } from '../data/earn/branches.data';
+import { EARN_RECIPES } from '../data/earn/earn';
+import { EARN_RECIPE_ROWS } from '../data/earn/recipes.earn.data';
 
 /**
  * Where `Inventory.pointAt` sends him: the Craft card of a recipe (its tab, framed), the Research card of the tree, or a Craft tab as it is (`craft-tab`,
@@ -336,6 +338,20 @@ export function blockTileView(def: BlockDef, inv: Inventory, mustMine: CountMode
 		badge: n > 0 ? badgeText(n) : null,
 		dimmed: n === 0 && needsCountName(item, mustMine),
 	};
+}
+
+/**
+ * An earn world, a tap on a block tile of the Blocks tab: a block he does not hold (count 0) that can be made opens its recipe in the Craft tab, or
+ * the Research card when the recipe is locked (the first card he has not learned). A block he holds, and a block with no recipe (stone), give null: the tile
+ * assigns to the bar as it always did. The recipe is the main one of the earn tree (not a backup row), else an old core recipe that makes the block.
+ */
+export function blockTileTarget(name: string, inv: Inventory, research: ReadonlySet<string>): PointTarget | null {
+	if (countOf(inv, name) > 0) return null;
+	const mainId = EARN_RECIPE_ROWS.find((r) => r.out === name && r.alt !== true)?.id;
+	const recipe = (mainId === undefined ? undefined : EARN_RECIPES.find((r) => r.id === mainId)) ?? RECIPES.find((r) => r.output.kind === 'block' && r.output.name === name);
+	if (recipe === undefined) return null;
+	const missing = missingResearch(recipe, research)[0];
+	return missing === undefined ? { tab: 'craft', id: recipe.id } : { tab: 'research', id: missing };
 }
 
 export type HotbarBadge = { text: string; grey: boolean };

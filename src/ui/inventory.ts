@@ -4,7 +4,7 @@ import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import type { LoadedAtlas, TileRect } from '../engine/render/atlas';
 import type { CountMode } from '../game/inventory';
 import {
-	CRAFT_TAB_DEFS, NO_DOTS, collapseLocked, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchCraftCards, searchKey, readyRecipeIds, resolveCraftTab, resolveInventoryTab, stepDots, tabRecipes, visibleCraftTabs,
+	CRAFT_TAB_DEFS, NO_DOTS, collapseLocked, initialDots, blockTileTarget, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchCraftCards, searchKey, readyRecipeIds, resolveCraftTab, resolveInventoryTab, stepDots, tabRecipes, visibleCraftTabs,
 	type CraftCardView, type CraftDots, type ExtraTabs, type HotbarBadge, type InventoryTab, type Picture, type PointTarget,
 } from './craft-model';
 import { EARN_START_TAB, EARN_TAB_PREFIX } from '../data/earn/branches.data';
@@ -280,6 +280,12 @@ export class Inventory {
 				tile.addEventListener('mouseenter', () => { this.nameEl.textContent = b.label; });
 				tile.addEventListener('click', (e) => {
 					e.stopPropagation();
+					// An earn world: a grey block (count 0) that can be made opens its recipe, or its research card. Every other tap assigns, as it always did.
+					const target = this.state.mustMine === 'earn' ? blockTileTarget(b.variantOf ?? b.name, this.state.inv, this.state.research ?? NO_RESEARCH) : null;
+					if (target !== null) {
+						this.pointAt(target);
+						return;
+					}
 					this.keepSearchFocus();
 					this.onPick?.(b.id);
 				});

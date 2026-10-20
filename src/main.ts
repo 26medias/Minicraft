@@ -69,6 +69,7 @@ import { RECIPES, type Recipe } from './data/recipes.data';
 import { CORE_RESEARCH_RECIPES } from './data/research.data';
 import { MpLink } from './game/mp-link';
 import { applyCraft, applyModGive, BAG_TOAST } from './game/craft-apply';
+import { NO_COUNT_HINT, shouldHintNoCount } from './game/place-hint';
 import { learnedToast } from './game/research';
 import { QUEST_RELEASES, ensureStats, runEarnLoad, questStep } from './game/earn-flow';
 import { scanPlacedBlocks } from './game/earn-gift';
@@ -815,6 +816,8 @@ async function main() {
 		// The placing tool (the T and R keys): its shapes come from the research the player owns, in solo and in multiplayer.
 		const buildTool = new BuildTool(() => player.research);
 		const keyToAction: Record<string, Action> = buildKeyToAction(opts.keybindings, ROTATE_KEY_LIVE);
+		/** The count-0 hint (place-hint.ts): the block names whose hint was shown in this session. */
+		const noCountHinted = new Set<string>();
 		/** The "Press R to turn it." toast shows once per game start (a per-world flag would need a save field). */
 		let rotateHintShown = false;
 		/** Multiplayer: sends one cosmetic `fx` (set below once the session is wired). null in solo. */
@@ -2002,7 +2005,11 @@ async function main() {
 						toasts.show('Press R to turn it.', CHEAT_TOAST_COLOR, 'cheat');
 					}
 				} // a place that needed a count spent one; markDirty comes from onWorldMutated
-				else if (placed.reason === 'no-count' || placed.reason === 'kingdom') playNope(); // spec §3's soft "nope"; kingdoms spec §6.2.1
+				else if (placed.reason === 'no-count' || placed.reason === 'kingdom') {
+					playNope(); // spec §3's soft "nope"; kingdoms spec §6.2.1
+					// Earn world, count 0: say why, once for each block name in a session (playtest: only a grey slot). Not the 'cheat' kind: it replaces the toast before it.
+					if (placed.reason === 'no-count' && mustMine === 'earn' && placing !== undefined && shouldHintNoCount(noCountHinted, BLOCKS[placing].name)) toasts.show(NO_COUNT_HINT, CHEAT_TOAST_COLOR);
+				}
 			}
 		});
 

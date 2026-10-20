@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { BLOCKS } from '../data/blocks.data';
-import { RECIPES, type Recipe } from '../data/recipes.data';
+import { RECIPES, type CraftTabDef, type Recipe } from '../data/recipes.data';
 import type { LoadedAtlas } from '../engine/render/atlas';
 import { ACTIVE_PACKS, packByName, packRecipes } from '../mods/registry';
 import { Inventory } from './inventory';
@@ -22,7 +22,7 @@ let undo: () => void;
 beforeEach(() => { undo = installFakeDom(); });
 afterEach(() => undo());
 
-function rig(recipes = [...RECIPES, ...earn.recipes], tabs = worldCraftTabs(ACTIVE_PACKS, earn.tabs)) {
+function rig(recipes = [...RECIPES, ...earn.recipes], tabs: CraftTabDef[] = worldCraftTabs(ACTIVE_PACKS, earn.tabs)) {
 	const container = new FakeEl('div');
 	const inv = new Inventory(container as unknown as HTMLElement, atlas, BLOCKS, recipes, tabs);
 	const root = container.children[0];
@@ -113,7 +113,7 @@ describe('every other tab and world is unchanged', () => {
 	});
 	it('a pack tab of an earn world is not collapsed (a locked pack card is drawn, with no tile)', () => {
 		const all = [...RECIPES, ...packRecipes([packByName('probe')])];
-		const h = rig(all, CRAFT_TAB_DEFS);
+		const h = rig(all, [...CRAFT_TAB_DEFS]);
 		h.inv.setState(stateOf([]));
 		h.inv.setCraftTab('probe:defence');
 		const locked = h.cards().filter((c) => c.has('locked'));
@@ -123,7 +123,7 @@ describe('every other tab and world is unchanged', () => {
 	it('a pack tab card that waits for a DEEP earn card is still drawn: the rule keys on the tab', () => {
 		// Catches: collapsing in every tab of an earn world. The fake card sits on a pack tab and waits for Color Kiln, which is not learnable at birth.
 		const fake: Recipe = { id: 'zz_pack_card', output: { kind: 'block', name: 'stone', count: 1 }, needs: [{ anyOf: ['stone'], count: 1 }], tab: 'probe:defence', requires: ['color_kiln'] };
-		const h = rig([...RECIPES, ...packRecipes([packByName('probe')]), fake], CRAFT_TAB_DEFS);
+		const h = rig([...RECIPES, ...packRecipes([packByName('probe')]), fake], [...CRAFT_TAB_DEFS]);
 		h.inv.setState(stateOf(ROOTS));
 		h.inv.setCraftTab('probe:defence');
 		expect(h.cards().some((c) => c.dataset.recipe === 'zz_pack_card')).toBe(true);

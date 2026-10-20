@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { BLOCKS } from '../data/blocks.data';
-import { RECIPES } from '../data/recipes.data';
+import { RECIPES, type CraftTabDef } from '../data/recipes.data';
 import type { LoadedAtlas } from '../engine/render/atlas';
 import { ACTIVE_PACKS, packByName, packRecipes } from '../mods/registry';
 import { Inventory } from './inventory';
@@ -21,7 +21,7 @@ let undo: () => void;
 beforeEach(() => { undo = installFakeDom(); });
 afterEach(() => undo());
 
-function rig(recipes = [...RECIPES, ...earn.recipes], tabs = worldCraftTabs(ACTIVE_PACKS, earn.tabs)) {
+function rig(recipes = [...RECIPES, ...earn.recipes], tabs: CraftTabDef[] = worldCraftTabs(ACTIVE_PACKS, earn.tabs)) {
 	const container = new FakeEl('div');
 	const inv = new Inventory(container as unknown as HTMLElement, atlas, BLOCKS, recipes, tabs);
 	const root = container.children[0];
@@ -60,7 +60,7 @@ describe('a tap on a locked card in an earn world', () => {
 describe('a tap on a locked card of a pack keeps the old behaviour', () => {
 	it('it stays on the Craft screen and goes to the Craft tab of the research', () => {
 		const all = [...RECIPES, ...packRecipes([packByName('probe')])];
-		const h = rig(all, CRAFT_TAB_DEFS);
+		const h = rig(all, [...CRAFT_TAB_DEFS]);
 		h.inv.setState({ inv: {}, tools: HAND, mustMine: true, research: new Set<string>() });
 		h.inv.setCraftTab('probe:defence');
 		const locked = h.q('craft-card').find((c) => c.has('locked'))!;
@@ -70,7 +70,7 @@ describe('a tap on a locked card of a pack keeps the old behaviour', () => {
 	});
 	it('a pack locked card in an earn world (research tab on) does not jump to the tree', () => {
 		const all = [...RECIPES, ...packRecipes([packByName('probe')])];
-		const h = rig(all, CRAFT_TAB_DEFS);
+		const h = rig(all, [...CRAFT_TAB_DEFS]);
 		h.inv.setState(earnState([]));
 		h.inv.setCraftTab('probe:defence');
 		const locked = h.q('craft-card').find((c) => c.has('locked'))!;

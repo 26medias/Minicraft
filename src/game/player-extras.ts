@@ -30,10 +30,37 @@ function resolveEarnObject(raw: unknown): Record<string, unknown> | undefined {
 	return isPlainObject(raw) && withinCap(raw) ? structuredClone(raw) : undefined;
 }
 
+/** Strings only, once each. */
+const stringsOnce = (raw: unknown[]): string[] => [...new Set(raw.filter((s): s is string => typeof s === 'string'))];
+
+/**
+ * `quests` with its two known keys checked: `done` stays only as a list of strings (once each), `pinned` only as a string or null. A bad key is dropped and
+ * the rest is kept (unknown keys too). Engine review: `pinned: 123` or `done: 5` used to survive and then threw inside syncHotbar, so the world could not open.
+ */
+function resolveQuests(raw: unknown): EarnQuests | undefined {
+	const q = resolveEarnObject(raw);
+	if (q === undefined) return undefined;
+	if ('done' in q) { if (Array.isArray(q.done)) q.done = stringsOnce(q.done); else delete q.done; }
+	if ('pinned' in q && q.pinned !== null && typeof q.pinned !== 'string') delete q.pinned;
+	return q as EarnQuests;
+}
+
+/**
+ * `stats` with its known keys checked: `mined`, `placed` and `crafted` stay only as finite numbers; `made` only as a list of strings (once each).
+ * A bad key is dropped and the rest is kept (unknown keys too).
+ */
+function resolveStats(raw: unknown): EarnStats | undefined {
+	const st = resolveEarnObject(raw);
+	if (st === undefined) return undefined;
+	for (const k of ['mined', 'placed', 'crafted']) if (k in st && !(typeof st[k] === 'number' && Number.isFinite(st[k]))) delete st[k];
+	if ('made' in st) { if (Array.isArray(st.made)) st.made = stringsOnce(st.made); else delete st.made; }
+	return st as EarnStats;
+}
+
 /** Strings only, once each, within the cap. An empty list is a value. */
 function resolveStickers(raw: unknown): string[] | undefined {
 	if (!Array.isArray(raw)) return undefined;
-	const out = [...new Set(raw.filter((s): s is string => typeof s === 'string'))];
+	const out = stringsOnce(raw);
 	return withinCap(out) ? out : undefined;
 }
 
@@ -115,12 +142,12 @@ export function resolvePlayerExtras(
 	if (research) extras.research = research;
 	const treasure = resolveTreasure(player?.treasure);
 	if (treasure !== undefined) extras.treasure = treasure;
-	const stats = resolveEarnObject(player?.stats);
-	if (stats) extras.stats = stats as EarnStats;
+	const stats = resolveStats(player?.stats);
+	if (stats) extras.stats = stats;
 	const stickers = resolveStickers(player?.stickers);
 	if (stickers) extras.stickers = stickers;
-	const quests = resolveEarnObject(player?.quests);
-	if (quests) extras.quests = quests as EarnQuests;
+	const quests = resolveQuests(player?.quests);
+	if (quests) extras.quests = quests;
 	const earn = resolveEarnObject(player?.earn);
 	if (earn) extras.earn = earn as EarnMark;
 	return extras;

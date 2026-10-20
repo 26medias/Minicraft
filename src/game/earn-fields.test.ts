@@ -2,7 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { EARN_FIELD_MAX_BYTES, EARN_PLAYER_FIELDS, playerSave, resolvePlayerExtras } from './player-extras';
 import { Player } from './player';
-import type { PlayerSave } from '../persistence/adapter';
+import type { EarnQuests, PlayerSave } from '../persistence/adapter';
+import { QUEST_RELEASES, questStep } from './earn-flow';
+import { QUESTS } from './quests';
+import { trackerPin } from '../ui/quest-model';
 
 const BASE: PlayerSave = { x: 0, y: 60, z: 0, yaw: 0, pitch: 0, hotbar: [1], selected: 0 };
 const VALUE = {
@@ -17,6 +20,7 @@ const junk = (extra: Record<string, unknown>) => ({ ...BASE, ...extra }) as unkn
 const recordOfBytes = (bytes: number) => ({ a: 'x'.repeat(bytes - 8) });
 /** A list of strings whose JSON text is exactly `bytes` long (`["..."]` is 4 bytes of frame). */
 const stickersOfBytes = (bytes: number) => ['y'.repeat(bytes - 4)];
+const bad2 = () => ['a', 7, 'a', null, 'b'];
 const OVER = (f: (typeof EARN_PLAYER_FIELDS)[number], bytes: number) => (f === 'stickers' ? stickersOfBytes(bytes) : recordOfBytes(bytes));
 
 describe('resolvePlayerExtras keeps the earn fields', () => {
@@ -57,6 +61,64 @@ describe('resolvePlayerExtras keeps the earn fields', () => {
 
 	it('keeps only strings in stickers, once each', () => {
 		expect(resolvePlayerExtras(junk({ stickers: ['a', 'a', 3, 'b', null] }), true).stickers).toEqual(['a', 'b']);
+	});
+
+	describe('a corrupt value inside quests or stats is dropped, and the rest is kept (engine review: `pinned: 123` and `done: 5` threw in syncHotbar)', () => {
+		const quests = (q: Record<string, unknown>) => resolvePlayerExtras(junk({ quests: q }), true).quests as Record<string, unknown>;
+		const stats = (st: Record<string, unknown>) => resolvePlayerExtras(junk({ stats: st }), true).stats as Record<string, unknown>;
+		it('quests.pinned is kept only as a string or null', () => {
+			expect('pinned' in quests({ pinned: 123, done: ['a'] })).toBe(false);
+			expect(quests({ pinned: 123, done: ['a'] }).done).toEqual(['a']);
+			expect(quests({ pinned: 'quest:ob_dig' }).pinned).toBe('quest:ob_dig');
+			expect(quests({ pinned: null }).pinned).toBeNull();
+			expect(quests({ pinned: '' }).pinned).toBe('');
+			for (const bad of [123, {}, [], true, ['quest:a']]) expect('pinned' in quests({ pinned: bad, done: [] }), String(JSON.stringify(bad))).toBe(false);
+		});
+		it('quests.done is kept only as an array of strings, once each', () => {
+			for (const bad of [5, {}, true, 'ob_dig', null]) expect('done' in quests({ done: bad, pinned: null }), JSON.stringify(bad)).toBe(false);
+			expect(quests({ done: bad2(), pinned: 'none' })).toEqual({ done: ['a', 'b'], pinned: 'none' });
+			expect(quests({ done: [] }).done).toEqual([]);
+		});
+		it('a bad key goes and the other keys stay, including keys this build does not know', () => {
+			expect(quests({ done: 5, pinned: 123, futureKey: { deep: 1 } })).toEqual({ futureKey: { deep: 1 } });
+			expect(quests({ done: 5, pinned: 'card:x' })).toEqual({ pinned: 'card:x' });
+		});
+		it('the reviewer values do not reach syncHotbar: done is iterable and pinned is a string or null', () => {
+			for (const bad of [{ pinned: 123 }, { done: 5 }, { done: {} }, { done: true }]) {
+				const q = quests(bad);
+				expect(q.done === undefined || Array.isArray(q.done)).toBe(true);
+				expect(q.pinned === undefined || q.pinned === null || typeof q.pinned === 'string').toBe(true);
+				expect(() => new Set((q.done as string[] | undefined) ?? [])).not.toThrow();
+			}
+		});
+		it('the path that main.ts runs on load (the quest step, the pin, the tracker view) does not throw on any of the reviewer values', () => {
+			// Catches: a resolve that keeps `done: 5` (new Set(5) throws in questStep) or `pinned: 123` (123.startsWith throws in trackerPin).
+			for (const bad of [{ pinned: 123 }, { done: 5 }, { done: {} }, { done: true }, { done: 5, pinned: 123 }]) {
+				const p = new Player([0, 60, 0]);
+				p.quests = quests(bad) as EarnQuests;
+				const releases = QUEST_RELEASES(false);
+				expect(() => questStep(p, releases), JSON.stringify(bad)).not.toThrow();
+				expect(() => trackerPin(p.quests?.pinned, QUESTS, new Set(p.quests?.done ?? []), p.research, releases), JSON.stringify(bad)).not.toThrow();
+			}
+		});
+		it('stats.mined, placed and crafted are kept only as finite numbers', () => {
+			expect('mined' in stats({ mined: 'a', placed: 2 })).toBe(false);
+			expect(stats({ mined: 'a', placed: 2 }).placed).toBe(2);
+			for (const k of ['mined', 'placed', 'crafted']) {
+				for (const bad of ['a', '5', {}, [], true, null, NaN]) expect(k in stats({ [k]: bad }), `${k}=${String(bad)}`).toBe(false);
+				expect(stats({ [k]: 0 })[k]).toBe(0);
+				expect(stats({ [k]: 12 })[k]).toBe(12);
+			}
+		});
+		it('stats.made is kept only as an array of strings, once each', () => {
+			for (const bad of ['x', 5, {}, true, null]) expect('made' in stats({ made: bad, mined: 1 }), JSON.stringify(bad)).toBe(false);
+			expect(stats({ made: ['glass', 3, 'glass', null, 'dirt'] }).made).toEqual(['glass', 'dirt']);
+			expect(stats({ made: 'x', mined: 3, futureKey: 1 })).toEqual({ mined: 3, futureKey: 1 });
+		});
+		it('a good value is unchanged', () => {
+			expect(stats({ mined: 12, placed: 3, crafted: 4, made: ['glass'], futureKey: { deep: 1 } })).toEqual({ mined: 12, placed: 3, crafted: 4, made: ['glass'], futureKey: { deep: 1 } });
+			expect(quests({ done: ['ob_dig'], pinned: null, futureKey: 1 })).toEqual({ done: ['ob_dig'], pinned: null, futureKey: 1 });
+		});
 	});
 
 	it('a __proto__ key inside stats stays a plain data key and does not pollute Object.prototype', () => {

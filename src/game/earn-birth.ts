@@ -17,11 +17,19 @@ export function birthState(): BirthState {
 	return { inventory: { ...EARN_BIRTH_KIT }, research: [...EARN_ROOT_IDS], hotbar, selected: 0, earn: { v: 1 } };
 }
 
+/**
+ * Does this `earn` value mark a world? Only a record with a `v`: `{}` is not a mark (the API keeps an empty record that a client sent), so a save with
+ * `earn: {}` gets the birth or the gift like a save with none (engine review). `null` and other types are not marks.
+ */
+export function isEarnMarked(earn: unknown): boolean {
+	return typeof earn === 'object' && earn !== null && (earn as EarnMark).v !== undefined;
+}
+
 /** Is this a NEW earn world? Solo: no save and no multiplayer. Multiplayer: his extras have no hotbar, no inventory and no earn. */
 export function isNewEarnWorld(a: { mp: boolean; hasSave: boolean; extras?: { hotbar?: unknown; inventory?: unknown; earn?: unknown } }): boolean {
 	if (!a.mp) return !a.hasSave;
 	const e = a.extras;
-	return e === undefined || (e.hotbar === undefined && e.inventory === undefined && e.earn === undefined);
+	return e === undefined || (e.hotbar === undefined && e.inventory === undefined && !isEarnMarked(e.earn));
 }
 
 /** Writes the birth state onto a player (inventory, research, hotbar, selected, earn). Never called for a world that already has an `earn` mark. */

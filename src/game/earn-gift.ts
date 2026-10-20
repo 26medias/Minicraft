@@ -3,6 +3,7 @@ import { WORLDGEN_BLOCKS, type Inventory } from '../data/crafting.data';
 import { EARN_ROOT_IDS } from '../data/earn/earn-research';
 import { CORE_ID_LIMIT, earnCounted } from '../data/earn/rule';
 import { isItemOnly, itemNameOf } from '../mods/variants';
+import { isEarnMarked } from './earn-birth';
 import type { Player } from './player';
 
 /** The most of one block the one-time gift gives (spec §5). */
@@ -61,11 +62,11 @@ export function giftFor(inv: Inventory, found: ReadonlyMap<string, number>, hotb
 }
 
 /**
- * Runs the gift on a player once: no-op when `player.earn` is set. Gives the free roots, sets `earn = { v: 1 }`. `found` is null in
+ * Runs the gift on a player once: no-op when `player.earn` is a mark (a record with a `v`; `{}` is not one). Gives the free roots, sets `earn = { v: 1 }`. `found` is null in
  * multiplayer (no scan): only the hotbar blocks are given (the inventory blocks already have keys). Returns true when it ran.
  */
 export function applyGift(player: Pick<Player, 'inventory' | 'research' | 'hotbar' | 'earn'>, found: ReadonlyMap<string, number> | null): boolean {
-	if (player.earn !== undefined) return false;
+	if (isEarnMarked(player.earn)) return false;
 	const hotbarNames = player.hotbar.filter((b) => b !== AIR).map((b) => itemNameOf(b)).filter((n) => n !== '');
 	player.inventory = giftFor(player.inventory, found ?? new Map<string, number>(), hotbarNames);
 	player.research = new Set([...player.research, ...EARN_ROOT_IDS]);

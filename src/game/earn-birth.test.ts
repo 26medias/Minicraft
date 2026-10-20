@@ -59,6 +59,9 @@ describe('isNewEarnWorld (spec §4.1, Review Focus 3)', () => {
 		expect(isNewEarnWorld({ mp: true, hasSave: false, extras: { hotbar: [1] } })).toBe(false);
 		expect(isNewEarnWorld({ mp: true, hasSave: false, extras: { inventory: {} } })).toBe(false);
 		expect(isNewEarnWorld({ mp: true, hasSave: false, extras: { earn: { v: 1 } } })).toBe(false);
+		expect(isNewEarnWorld({ mp: true, hasSave: false, extras: { earn: {} } })).toBe(true); // `{}` is no mark (engine review)
+		expect(isNewEarnWorld({ mp: true, hasSave: false, extras: { earn: { v: 0 } } })).toBe(false);
+		expect(isNewEarnWorld({ mp: true, hasSave: false, extras: { earn: {}, hotbar: [1] } })).toBe(false);
 	});
 	it('multiplayer ignores hasSave (a join has none; the second family member must still get the kit)', () => {
 		// Catches: `!save` alone (every multiplayer join has no save), and the spawn mode (the second member joins as "near").

@@ -81,6 +81,23 @@ describe('runEarnLoad: what happens at world load', () => {
 		expect(earnLoadAction(load({ hasSave: true }), { v: 1 })).toBe('none');
 		expect(earnLoadAction(load(), undefined)).toBe('birth');
 	});
+	it('an empty mark `{}` is no mark: an old world gets the gift, a new multiplayer member gets the birth (engine review)', () => {
+		// Catches: `earn === undefined` for `earn?.v === undefined`.
+		expect(earnLoadAction(load({ hasSave: true }), {})).toBe('gift');
+		expect(earnLoadAction(load({ hasSave: true }), { futureKey: 1 })).toBe('gift');
+		expect(earnLoadAction(load({ hasSave: true }), { v: 0 })).toBe('none');
+		expect(earnLoadAction(load({ hasSave: true }), { v: 1 })).toBe('none');
+		expect(earnLoadAction(load({ hasSave: true }), null)).toBe('gift');
+		expect(earnLoadAction(load({ hasSave: true }), 7)).toBe('gift');
+		const p = oldPlayer();
+		p.earn = {};
+		expect(runEarnLoad(p, load({ hasSave: true, scan: null }))).toBe('gift');
+		expect(p.earn).toEqual({ v: 1 });
+		const q = new Player([0, 0, 0]);
+		q.earn = {};
+		expect(runEarnLoad(q, load({ mp: true, mpExtrasShape: { earn: {} } }))).toBe('birth');
+		expect(q.earn).toEqual({ v: 1 });
+	});
 	it('worldgen 1 and 2 are not earn worlds, so the load does nothing (Review Focus 4)', () => {
 		// Catches: `earnOn` computed from the saved flag alone.
 		for (const gen of [1, 2]) {

@@ -1,4 +1,4 @@
-import { applyBirth, isNewEarnWorld } from './earn-birth';
+import { applyBirth, isEarnMarked, isNewEarnWorld } from './earn-birth';
 import { applyGift } from './earn-gift';
 import type { Player } from './player';
 import { QUESTS, mergeDone, settle, type Release } from './quests';
@@ -18,11 +18,11 @@ export type EarnLoad = {
 	scan: (() => ReadonlyMap<string, number>) | null;
 };
 
-/** What to do at world load. 'birth': a NEW earn world. 'gift': an old earn world with no mark. 'none': not an earn world, or already marked (`earn` is the player's `earn` field). */
+/** What to do at world load. 'birth': a NEW earn world. 'gift': an old earn world with no mark. 'none': not an earn world, or already marked (`earn` is the player's `earn` field; `{}` is no mark: it needs a `v`). */
 export function earnLoadAction(l: EarnLoad, earn: unknown): 'birth' | 'gift' | 'none' {
 	if (!l.earnOn) return 'none';
 	if (isNewEarnWorld({ mp: l.mp, hasSave: l.hasSave, extras: l.mpExtrasShape })) return 'birth';
-	return earn === undefined ? 'gift' : 'none';
+	return isEarnMarked(earn) ? 'none' : 'gift';
 }
 
 /** Runs the action on the player. Returns what ran. */

@@ -129,13 +129,32 @@ describe('applyGift', () => {
 		expect(applyGift(p, new Map([['bricks', 3]]))).toBe(false); // guard: the mark is set
 		expect(p.inventory).toEqual(before);
 	});
-	it('does nothing to a player that has an earn mark, whatever the mark holds', () => {
-		// Catches: a guard that tests the version (`v`) and not the presence of the mark.
+	it('does nothing to a player whose earn mark has a version', () => {
+		// Catches: a guard that tests the presence of the object and not `v` (`earn: {}` is "not marked": engine review).
+		for (const mark of [{ v: 1 }, { v: 0 }, { v: 2, futureKey: true }]) {
+			const p = make();
+			p.earn = mark;
+			expect(applyGift(p, new Map([['bricks', 3]])), JSON.stringify(mark)).toBe(false);
+			expect(p.inventory).toEqual({});
+			expect(p.research.size).toBe(0);
+			expect(p.earn).toBe(mark);
+		}
+	});
+	it('an empty earn mark `{}` is NOT a mark: the gift runs and sets { v: 1 }', () => {
+		// Catches: `earn !== undefined` for `earn?.v !== undefined`. A save with `earn: {}` (the API keeps an empty record) was never gifted and never marked.
 		const p = make();
 		p.earn = {};
-		expect(applyGift(p, new Map([['bricks', 3]]))).toBe(false);
-		expect(p.inventory).toEqual({});
-		expect(p.research.size).toBe(0);
+		expect(applyGift(p, new Map([['bricks', 3]]))).toBe(true);
+		expect(p.inventory.bricks).toBe(3);
+		expect(p.inventory.cobblestone).toBe(GIFT_MAX);
+		expect(p.research.size).toBe(3);
+		expect(p.earn).toEqual({ v: 1 });
+	});
+	it('a mark with other keys but no `v` is not a mark either', () => {
+		const p = make();
+		p.earn = { futureKey: true };
+		expect(applyGift(p, null)).toBe(true);
+		expect(p.earn).toEqual({ v: 1 });
 	});
 	it('does not give a hotbar block that already has a key (stone, mined before)', () => {
 		const p = make();

@@ -21,6 +21,7 @@ A player gets a count in two ways:
 2. He crafts it. **322 recipes** make blocks: **314 main recipes**, one for each counted block that is not in the worldgen list and has no old core recipe,
    and **8 backup recipes** (`alt`) for blocks that only some biomes write (red sand and seven terracotta kinds).
    A recipe is hidden behind a research card, except 10 start recipes that need no card.
+   **27 recipes are known at the start**: the 10 start recipes and the 17 recipes of the three free root cards (5 of Axe Work, 7 of Stone Cutting, 5 of Workshop Tools). They sit on the Start tab of the Craft screen (see "The Craft screen").
 
 The other 66 counted blocks have no earn recipe: 56 are in the worldgen list (`WORLDGEN_BLOCKS`) and 10 are made by the old core recipes
 (`tnt`, `big_tnt`, `mega_tnt`, `slime_pad`, `launch_pad`, `fireworks`, `tunnel_tnt`, `block_bomb`, `flatten_tnt`, `lake_tnt`).
@@ -33,7 +34,8 @@ Nothing in the design needs them. They stay unobtainable in an earn world, and n
 **54 research cards** in **11 branches** (Wood, Stone, Colors, Ice and Glass, Metal, Nether, The End, Light, Garden, Ocean, Workshop).
 **3 cards are free roots** (`wood_strip`, `stone_cut`, `work_tools`): a world learns them when it is born or gifted. The other **51 cards cost blocks**.
 A card may need other cards first (`requires`). Learning a card is a craft of its research recipe, so the craft code, the toast and the sound are reused.
-Each branch is a Craft tab `earn:<branch>`. The Research tab of the I screen shows the cards as a tree.
+Each branch is a Craft tab `earn:<branch>`. The 54 cards, the three roots too, stay on the tab of their branch. The recipes known at the start are on the Start tab, not on a branch tab.
+The Research tab of the I screen shows the cards as a tree.
 
 **A research card does not spend a station.** 42 cards name a station in their cost: `crafting_table`, `furnace`, `loom` or `smithing_table` (`EARN_STATION_BLOCKS` in `rule.ts`, count 1 each).
 The player must HOLD the station (`canCraft` is unchanged), but `craft()` does not take it when the output is a research card. A block recipe or a pickaxe recipe that names a station (`e_smoker`, `e_blast_furnace`, `e_crafter`) still spends it.
@@ -48,13 +50,13 @@ Hand edited (the source of truth since the one-time export; `README.md` in that 
 
 | File | Holds |
 |---|---|
-| `branches.data.ts` | the 11 branches and their tab definitions |
+| `branches.data.ts` | the 11 branches and their tab definitions, and the Start tab (`EARN_START_TAB`, `EARN_START_TAB_DEF`) |
 | `recipes.earn.data.ts` | the 322 block recipes |
 | `research.earn.data.ts` | the 54 research cards, their parents, their costs, the sentence a child reads |
 | `achievements.earn.data.ts` | the 58 stickers (5 groups). Not shown yet (see "What is not built") |
 | `quests.earn.data.ts` | the 38 quests, the birth kit, the order the chains open in |
 
-Code that reads them: `earn.ts` and `earn-research.ts` (rows to `Recipe`), `rule.ts` (the 380), `flag.ts` (the switch), `earn-check.ts` (the checker), `types.ts`.
+Code that reads them: `earn.ts` and `earn-research.ts` (rows to `Recipe`; `earn.ts` puts a recipe known at the start on the Start tab and lists the first-hour blocks first), `rule.ts` (the 380), `flag.ts` (the switch), `earn-check.ts` (the checker), `types.ts`.
 The earn lists are NOT part of `RECIPES` or `CORE_RESEARCH`: the bots read `RECIPES`, and a row added there would change the old rule.
 Recipe ids start with `e_` (a backup row ends with `_b<i>`). Research ids are plain.
 
@@ -94,6 +96,22 @@ An earn mark is a record with a `v` (`isEarnMarked`): `earn: {}` is NOT a mark, 
 
 ## The Craft screen
 
+- **The Start tab.** The Craft strip of an earn world has **18 tabs**: Start, the 4 core tabs, the 11 branch tabs and the 2 tabs of the siege pack. Start is FIRST (before Pickaxes) and the Craft screen opens on it.
+  Its icon is the crafting table. It holds the **27 recipes known at the start**: no research card, or a card of the three free roots. A recipe of the first-hour blocks comes first, in quest order
+  (Oak Planks, Crafting Table, Cobblestone, Furnace, Stone Bricks, Glass), so the table is on the first screen at 1280x720 and at 1024x600. No research card is on it.
+  `worldCraftTabs` in `src/ui/craft-model.ts` puts the Start tab first; the other worlds keep their list. The Start tab can carry a green dot like any tab.
+- **The search box.** An earn world has a text box above the card grid, with the hint `Search`. While it has text, the grid shows every recipe and research card whose TITLE has the text (`searchCraftCards`,
+  the same `matchesSearch` as the Blocks tab), from ALL tabs, in list order. No tab button is lit. A locked card still shows locked and a tap still opens its research. No match shows `Nothing found.`
+  A tab tap, a pointed card, and closing the screen clear the text. Keys typed in the box never reach the game (the Blocks box rules: a held letter does not repeat, an IME composition only types);
+  Esc clears the text, then closes the screen; Enter does nothing (cheat codes are for the Blocks box only). The box does not take the focus when the Craft tab opens: a tap on it does.
+  The box does not exist in a world that is not an earn world.
+- **Where a tap goes (`pointAt`).** One method of `Inventory` shows a place: a recipe (`craft`: its tab, the search cleared, the card scrolled into view and framed), a research card, or a Craft tab as it is (`craft-tab`).
+  A step of the Quests board, the tracker, a grey tile of the Blocks tab and the I key all use it (see below).
+- **The I key points at what he needs.** The tracker cannot be tapped while the mouse is locked. So `openInventory` in `main.ts` asks `openPointing(lastPointedKey, trackedView)` (`quest-model.ts`):
+  when the tracked target (the pin, or the next quest) is NOT the one the screen was last pointed at, the screen points at it once. The first I of a new world opens the Craft tab on Start (the first quest, Dig, has no recipe);
+  after Dig it shows the planks, then the Crafting Table card. The same target at the next open leaves the screen as he left it. A tap on the tracker records its target too.
+- **A grey block tile.** In the Blocks tab of an earn world, a tile at count 0 that can be made opens its recipe in the Craft tab, or the Research card when the recipe is locked (`blockTileTarget` in `craft-model.ts`).
+  A tile with a count goes to the bar, and a block with no recipe (stone) goes to the bar, as before.
 - **Make 1 and Make max.** A block card has Make 1. After the stone pickaxe it has Make max too, when he can make 2 or more. Make max stops at **16 crafts** (`MAX_QTY` in `src/game/crafting.ts`),
   so a bag of logs is not all burned at once (playtest: 30 logs became 124 planks and 0 logs). The button label is the total blocks (`×(qty × outputCount)`).
 - **Far padlocks collapse.** In an earn world a branch tab (`earn:<branch>`) draws the cards that are not locked, and the locked cards that are one step away. It counts all other locked cards in one plain tile at the end, `+N later`.
@@ -105,10 +123,12 @@ An earn mark is a record with a `v` (`isEarnMarked`): `earn: {}` is NOT a mark, 
 
 ## The tracker and the board
 
-- The **quest tracker** is one pinned item at the left edge of the screen (`quest-tracker.ts`). A tap opens the I screen on the card or recipe it names.
+- The **quest tracker** is one pinned item at the left edge of the screen (`quest-tracker.ts`). A tap opens the I screen on the card or recipe it names (`questTarget` in `quest-model.ts`; for a quest with no recipe, Dig, the Craft screen on the Start tab).
   The x button hides it. The choice is kept in `localStorage['minicraft:tracker-hidden']`, which may throw in a private window, so every access is in try/catch.
 - The **Quests tab** of the I screen is the board (`quest-board.ts`). It shows the next quest of at most 3 chains, and the long goals after 8 other quests are done.
-  A quest or a card can be pinned. The pin is saved in `player.quests.pinned`.
+  Every first-hour step (done or not) and every chain card is one tap target (`role="button"`): a tap opens the thing to do through `questTarget`, the same function the tracker uses
+  (a `have` or `made` quest opens the recipe of its block, a `pickaxe` quest the pickaxe, a `learn` quest the Research card, a quest with no recipe the Start tab). A test checks it for all 25 R1 quests.
+  A quest or a card can be pinned, with the small Pin button, which does not trigger the tap. The pin is saved in `player.quests.pinned`.
 - A `have` goal with a count of 1 (A Workbench, A Furnace) is also met when the inventory has a KEY for one of its names: he held it once and then placed it. The tracker row reads the same number (`haveProgress` in `quests.ts`).
 - The long goal with the id `big_house` is the **Iron Pickaxe** quest (`Craft the Iron Pickaxe.`, goal: pickaxe tier 4). It was "A Big Palette" (hold 100 stone bricks), which rewarded hoarding. The id is historical and stays, because ids are save data.
 - A toast says "Quest done: <label>!" when quests complete. The quest step runs after every change of the counts, the research or the tools.
@@ -208,7 +228,9 @@ So R2 needs `CLIENT_VERSION` 5 and `MC_MIN_CLIENT` 5, and a bot rebuild (spec §
 ## Smoke tests
 
 All run a local dev server with the network blocked, headless, muted. None touches the live site.
-`npm run smoke:crafting`, `smoke:craft-layout`, `smoke:earn-first-hour`, `smoke:earn-reload`, `smoke:earn-r2`, `smoke:cheats`. They write screenshots to `smoke-out/`; never stage that folder. They wait up to 60 s for the home screen before the first click (cold starts timed out).
+`npm run smoke:crafting`, `smoke:craft-layout`, `smoke:earn-first-hour`, `smoke:earn-discover`, `smoke:earn-reload`, `smoke:earn-r2`, `smoke:cheats`. They write screenshots to `smoke-out/`; never stage that folder. They wait up to 60 s for the home screen before the first click (cold starts timed out).
+`smoke:earn-discover` (default port 5201) is the "stuck player" test: in a NEW world it finds and crafts a Crafting Table through each path with real clicks and no id (the Craft tabs, the search box, a tap on "A Workbench", the dim tile of the Blocks tab, the I key after the planks, a far card at 1024x600),
+prints the number of actions of each path and fails over a budget (3, 4, 5, 6, 8 and 7 actions). It also checks that the Start tab is first and open, with no overlap, at 1280x720 and 1024x600. Before the Start tab the Craft-tab path took 17 actions and the other paths did not exist.
 `smoke:craft-layout` counts the SHOWN cards of a branch tab and checks the `+N later` tile (the collapse), not every card of the tab.
 `smoke:earn-r2` (default port 5189) turns R2 on with the dev override `minicraft:earn2` in one world and leaves it off in another. In the R2 world it mines 3 blocks and places 2 with real clicks, crafts planks and the Wood Pickaxe in the Craft tab, checks the counters, the stickers, the toast, the Stickers tab (58 cards) and the Book (376 tiles) at 1280x720 and 1024x600, and reloads. In the other world it checks that no R2 data and no extra tab exist. `SMOKE_MUTATE=r2off` skips the override: the R2 checks must then fail.
 
@@ -220,7 +242,7 @@ Do not edit the old `RECIPES` or `CORE_RESEARCH` for this.
 
 ## What is built, and what is not
 
-Built and on (R1, `QUEST_RELEASES(false)` = `{'R1'}` in every earn world): the rule (380 blocks), the 322 recipes, the 54 research cards, the Research tab, the Craft branch tabs, Make 1 and Make max, the birth kit,
+Built and on (R1, `QUEST_RELEASES(false)` = `{'R1'}` in every earn world): the rule (380 blocks), the 322 recipes, the 54 research cards, the Research tab, the Start tab and the Craft branch tabs, the Craft search box, the tappable quest steps, the I key pointing, the tap on a grey block, Make 1 and Make max, the birth kit,
 the gift, the tracker, the Quests board (the 25 R1 quests), the id pins, the checker with 64 mutants, the collapse of far padlocks, the count-0 hint.
 
 NOT built yet, and off (later plans):

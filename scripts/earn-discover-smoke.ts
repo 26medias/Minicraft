@@ -134,20 +134,32 @@ async function craftTable(h: Hands, tag: string) {
 	check(have >= 1, `${tag}: the Crafting Table is in the bag (${have})`);
 }
 
-async function newWorld(page: Page) {
-	await page.waitForSelector('#home-single', { timeout: 60_000 }); // a cold start can take longer than the default 30 s
+async function newWorldOnce(page: Page, first: boolean) {
+	if (!first) await page.goto(`http://localhost:${PORT}/`);
+	await page.waitForSelector('#home-single', { timeout: 30_000 });
 	await page.click('#home-single');
 	await page.click('#single-new');
 	await page.fill('#w-seed', String(SEED));
 	await page.check('#w-must-mine');
 	await page.click('#w-create');
 	await page.click('#single-play');
-	await page.waitForFunction(() => (window as unknown as { __mc?: unknown }).__mc !== undefined, null, { timeout: 60_000 });
+	await page.waitForFunction(() => (window as unknown as { __mc?: { loop?: unknown } }).__mc?.loop !== undefined, null, { timeout: 60_000 });
 	await page.waitForFunction(() => {
 		const m = (window as unknown as { __mc: { loop: { stats: { streamQueue: number; mounted: number } } } }).__mc;
 		return m.loop.stats.streamQueue === 0 && m.loop.stats.mounted >= 81;
 	}, null, { timeout: 60_000 });
 	await page.waitForTimeout(300);
+}
+
+/** A cold start of the dev server can hang a page load (the dependency cache is shared with other dev servers): the world is tried up to 3 times, on a fresh page load each time. */
+async function newWorld(page: Page) {
+	for (let attempt = 0; ; attempt++) {
+		try { await newWorldOnce(page, attempt === 0); return; }
+		catch (e) {
+			if (attempt >= 2) throw e;
+			console.log(`note: the world did not load (${(e as Error).message.split('\n')[0]}); trying again`);
+		}
+	}
 }
 
 const report: Array<{ path: string; actions: number | string; note: string }> = [];

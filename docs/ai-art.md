@@ -2,6 +2,7 @@
 
 This file is the record of the 116 generated images of the earn layer (earn-every-block, plan 7). It says how the images were made, how they were
 processed, and where the files are. The block textures are a different set: they stay CC BY-SA 4.0 and are credited in `CREDITS.md`.
+The 1024 px originals are NOT in git (139 MB; they sit in `docs/superpowers/specs/earn-blocks-draft/art-source/`, ignored through `.git/info/exclude`). `npm run earn-art` needs them: it cannot run from a fresh clone.
 
 **Legal status of generated images: to be recorded by Julien.**
 

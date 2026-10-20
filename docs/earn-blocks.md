@@ -1,7 +1,7 @@
 # Earn every block
 
 In an earn world a player must mine or craft every block before he can place it. Research cards unlock the recipes.
-Design: `docs/superpowers/specs/2026-10-18-earn-every-block-design.md`. Plans: `docs/superpowers/plans/` (plans 1 to 5 are built; plan 6, the R2 layer, is built in part and ships dark).
+Design: `docs/superpowers/specs/2026-10-18-earn-every-block-design.md`. Plans: `docs/superpowers/plans/` (plans 1 to 7 are built; the R2 layer of plan 6 ships dark).
 The crafting basics are in `docs/crafting.md`. The save fields are in `docs/persistence.md`.
 
 Every number in this file was computed from the data on 2026-10-19 (a node script over `src/data/earn/`), not typed from memory.
@@ -131,6 +131,8 @@ R1 writes `quests` and `earn`. `stats` and `stickers` are written only in an R2 
 The multiplayer `extras` carry the same four fields (`ExtrasData` in `src/net/protocol.ts`). The server stores extras as opaque JSON.
 The earn recipes and cards are applied on the player's own side and are not sent to the mod host (`main.ts`: the host takes 4 craft frames a second and a frame has no quantity).
 
+**A stale tab in multiplayer.** The server replaces a player's extras whole, and an old bundle sends a fixed list of fields. A returning player on such a tab loses `earn` and `quests` from his extras. In R1 this is cosmetic: the gift runs again for the hotbar blocks that have no key, and `quests.done` is rebuilt from the state (R1 quests read only saved state). The R2 fields would be lost for good: that is why R2 needs the version bump.
+
 **The old-client guard.** `keepStoredExtras` in `api/src/handlers.ts` carries a stored earn field over when a save omits it. An `{}` or `[]` that is sent replaces the stored value.
 
 **ORDER RULE (the one that loses data if broken): the API must report `earnField 1` BEFORE a site with `EARN_ALL = true` is deployed.**
@@ -141,14 +143,30 @@ An API without the fields answers 200 and strips them. `DualAdapter` then adopts
 Research ids, recipe ids, quest ids and sticker ids become save data (`player.research`, `quests`, `stats.made`). `ids.golden.test.ts` pins them: 54 research, 322 recipe, 38 quest, 58 sticker ids.
 It is a subset check: a new id passes, and a missing id fails with "An id is saved in players' worlds. Do not rename or remove it."
 
-## Release steps (for Julien; an agent does not run these)
+## Release steps for R1 (for Julien; an agent does not run these)
 
-1. Merge `earn-blocks` into `staging` (only Julien merges). `CLIENT_VERSION` and `MC_MIN_CLIENT` do not change for R1.
-2. **API first**, from a clean worktree of the commit you ship: `./deploy.sh`, then `./deploy.sh --verify`. It must print `ok: .../health -> earnField 1` and no `FAIL`.
-   The R0 API commits are `b3115cd` and `73e5513`; `api/` has no later change. `gcloud` must be logged in with the account that owns `qs-trading`.
-   Status on 2026-10-19: the agent could NOT deploy (the credentials of the usable accounts were missing or expired) and the live `/health` still had no `earnField`. Check it again.
-3. Build the site in a clean worktree and upload it by hand (`docs/siege.md` steps 3 to 5, and `docs/persistence.md`): assets, then `atlas.png` and `atlas.json`, then `index.html`, then purge `/minicraft/` at once.
-4. Open the live site once on Noah's laptop. Watch him play before you tune any cost.
+The API is already live (see step 2). R1 changes no server, no bot and no version: `CLIENT_VERSION` and `MC_MIN_CLIENT` stay as they are, and `git diff main...earn-blocks -- server bots packages` is empty. The merge is a fast-forward: `main` has not moved since `earn-blocks` branched from it (198b67c).
+
+1. **Merge.** In the main checkout on `main` with a clean tree: `git tag pre-earn 198b67c`, then `git merge --ff-only earn-blocks`, then the same for `staging` (it equals `main`). Push nothing: `origin/main` is 355 commits behind and a push publishes them. `.claude/worktrees/menu-design` has uncommitted edits to `src/ui/ui.css` and `menu.test.ts`: rebase it after the merge.
+2. **API.** DONE on 2026-10-19, from a clean worktree of `73e5513` (revision `minicraft-api-00012-siz`, `./deploy.sh --verify` printed `earnField 1`, `playLog 1`, `geo 1`). Check it again before the site: `curl -s https://minicraft-api-uv67ojrpvq-uc.a.run.app/health` must show `"earnField":1`. **Do not run `./deploy.sh` for R1.** The later change in `api/src/sessions.ts` (the play-log `earn` field, commit `48c348d`) is only used when R2 is on: deploy it with R2. Never roll the API back: an older API strips the earn fields.
+3. **Decide the art line.** The release ships 116 AI-made images. `docs/ai-art.md` says the legal status is to be recorded by Julien.
+4. **Build the site** in a clean worktree of the commit you ship (`git worktree add /tmp/mc-ship <commit>`, then `npm ci`) with the `set -e` subshell of `server/README.md`, "Geotags rollout and housekeeping", step 3. It passes `VITE_MINICRAFT_API_URL`, the multiplayer URL and the token on the command line, and ends with two `grep` checks. **Do not build with a plain `npm run build`:** without the API URL the site ships local-only (no cloud saves) and `check-dist` still prints `ok`. The build runs `check-dist --site-only` by itself.
+5. **Save the live page before you replace it** (this is your rollback): `export CLOUDSDK_CORE_ACCOUNT=julien@leap-forward.ca; gcloud storage cp gs://noah.leap-forward.ca/minicraft/index.html ~/index.html.pre-earn`.
+6. **Upload** exactly as in `server/README.md`, "Kingdoms rollout", step 1: the assets with `public, max-age=31536000, immutable`, then `atlas.png` and `atlas.json` with `no-cache, must-revalidate` (this release does not change the atlas: the files are identical), then `index.html` last with `no-cache, must-revalidate`. **Purge `/minicraft/` in Cloudflare at once after `index.html`.**
+7. **Verify:** `curl -s https://noah.leap-forward.ca/minicraft/ | grep -o 'index-[A-Za-z0-9_]*\.js'` must show the new bundle hash. Then open the site once on Noah's laptop and watch him play before you tune any cost. Do not test on the live site in any other way.
+
+**What he will see (D2, by design).** Every existing must-mine world on worldgen 3 or newer becomes an earn world on its first load: 314 blocks that were free now need a count, and a one-time gift gives 16 of each hotbar block and up to 16 of each block he placed. Worlds on worldgen 1 or 2 and every unlimited world do not change.
+
+**Do NOT:** run `./deploy.sh` or roll the API back; bump `CLIENT_VERSION` or `MC_MIN_CLIENT`; set `EARN_R2 = true`; test on the live site; use a dev build with the dev override (it writes to the production API).
+
+### Rollback of R1
+
+The R1 rollback needs no API step and no server step.
+1. Put the saved `index.html` back: `gcloud storage cp ~/index.html.pre-earn gs://noah.leap-forward.ca/minicraft/index.html --cache-control="no-cache, must-revalidate"`, then purge `/minicraft/` at once. The new assets stay in the bucket. The atlas is identical, so no atlas step.
+2. A faster alternative: set `EARN_ALL = false`, rebuild and upload as above. The earn fields stay in the saves: `player-extras.ts` does not read the flag.
+3. What the old bundle does with an earn world (tested with the real old code): it opens it without a crash, keeps the 380 inventory keys, applies the OLD rule (only 66 blocks counted: the other 314 are free again), and its next save drops `earn`, `quests`, `stats` and `stickers` from the browser copy. The cloud copy keeps them (the API guard `keepStoredExtras`). A world with no cloud copy loses them for good: the effect is cosmetic (the gift would give nothing, because every key exists, and quests recompute).
+4. In multiplayer, the old bundle sends only the first 16 research ids that are not in its core list, and the earn ids fill those 16 places: a siege research id behind them is not sent to the mod host until the new bundle comes back.
+5. The R2 rollback (a different order) is in the R2 section below.
 
 ## R2: counters, stickers and the Block Book (built, dark)
 
@@ -162,7 +180,7 @@ It is a subset check: a new id passes, and a missing id fails with "An id is sav
   A sticker is cosmetic. It gives no block, no count and no card. A friend cannot see his stickers (extras reach the owner only).
 - **The sticker toast** (`src/game/sticker-toast.ts`, kind `'sticker'`): one sticker at a time, `Sticker: <label>!`. When 3 or more wait at once (an old world loads, a cheat code) they merge into one toast, `<n> new stickers!`.
 - **The Stickers tab** (`sticker-screen.ts`): the count `n / 58`, the 5 groups, an earned card has a check. **The Book tab** (`book-screen.ts`): the count `n / 376`. The Book lists the 380 counted blocks minus the 4 that worldgen never writes (`EARN_NEVER_GENERATED`), so 100 percent is reachable.
-  A block he never held is a dark cube with no name, title or data attribute. A block is "held" once its key is in the inventory, even at a count of 0. Both tabs draw only while on screen. Their pictures are block icons of the existing atlas (the generated art is plan 7).
+  A block he never held is a dark cube with no name, title or data attribute. A block is "held" once its key is in the inventory, even at a count of 0. Both tabs draw only while on screen. The Stickers tab draws the generated badges (plan 7); the Book draws block textures from the atlas.
 - **Quests**: the 13 `R2` quests turn on.
 - **Size**: a late-game `stats` (380 `made` names and three counters of 999999) is 6791 bytes of JSON; 58 sticker ids are 753 bytes. Both are far under the 32768 byte cap. A test pins `stats` under 8000 bytes.
 
@@ -207,7 +225,7 @@ the gift, the tracker, the Quests board (the 25 R1 quests), the id pins, the che
 
 NOT built yet, and off (later plans):
 - **R2 is built but OFF** (plan 6, tasks 1 to 6): the counters, the 58 stickers, the sticker toast queue, the Stickers tab, the Block Book and the 13 `R2` quests. See "R2" above. It needs the release steps there.
-- **Built from plan 6, task 7:** the week-one numbers in the play log (client and API; `docs/play-log.md`). The API change is NOT deployed. The R2 browser smoke is built (`smoke:earn-r2`, task 8). **Not built yet from plan 6:** the phase gate report (task 9).
+- **Built from plan 6, task 7:** the week-one numbers in the play log (client and API; `docs/play-log.md`). The API change is NOT deployed (R1 does not need it: the client sends no `earn` while R2 is off). The R2 browser smoke is built (`smoke:earn-r2`, task 8).
 - **R3** (plan 7) is built: 58 sticker badges and 58 research emblems, 128 px WebP files in `src/assets/earn/`, loaded by `src/ui/earn-art.ts` (the only glob; data holds names only). Model, prompts, processing, file list and the open legal line: `docs/ai-art.md`. The block textures stay CC BY-SA 4.0 under `CREDITS.md`.
 - `RESEARCH_COST_SCALE`: the cost knob was not built.
 

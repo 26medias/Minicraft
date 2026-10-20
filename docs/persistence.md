@@ -176,6 +176,9 @@ Four more optional fields in `player` (earn-every-block spec §5; the system is 
 
 Each is a record or a list of at most 32768 bytes of JSON (`EARN_FIELD_MAX_BYTES` in `src/game/player-extras.ts` and in `api/src/schema.ts`; a test keeps them equal).
 A field over the cap is dropped on load and left out of a save, and the API keeps its stored copy, so a save never gets a 400.
+On load, a bad value inside a field is dropped and the rest is kept: `quests.done` stays only as a list of strings, `quests.pinned` only as a string or null,
+`stats.mined`, `placed` and `crafted` only as numbers, and `stats.made` only as a list of strings (`resolvePlayerExtras`). Without this, `done: 5` threw in the quest step and the world could not open.
+`earn: {}` is not a mark: the mark needs a `v` (`isEarnMarked` in `src/game/earn-birth.ts`), so a save with `earn: {}` gets the birth or the gift like a save with none.
 The omit rule is the same as for the mod fields: a key is written once it has a value, and only `undefined` means "never set". `{}` and `[]` are values.
 The API schema is loose on purpose (`earnFieldSchema`): a record or a list of anything, so a later release can add keys inside `stats` without a new API.
 **Old cached client:** `keepStoredExtras` carries a stored earn field over when a save omits it. The order rule is in the "Order for a release" section above:

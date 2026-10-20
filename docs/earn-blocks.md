@@ -35,6 +35,10 @@ Nothing in the design needs them. They stay unobtainable in an earn world, and n
 A card may need other cards first (`requires`). Learning a card is a craft of its research recipe, so the craft code, the toast and the sound are reused.
 Each branch is a Craft tab `earn:<branch>`. The Research tab of the I screen shows the cards as a tree.
 
+**A research card does not spend a station.** 42 cards name a station in their cost: `crafting_table`, `furnace`, `loom` or `smithing_table` (`EARN_STATION_BLOCKS` in `rule.ts`, count 1 each).
+The player must HOLD the station (`canCraft` is unchanged), but `craft()` does not take it when the output is a research card. A block recipe or a pickaxe recipe that names a station (`e_smoker`, `e_blast_furnace`, `e_crafter`) still spends it.
+Playtest: learning Shiny Stone took his crafting table from 1 to 0.
+
 The cost knob was not built: `RESEARCH_COST_SCALE` does not exist in `src/`. To scale the costs, edit the `needs` lists in `research.earn.data.ts` and `recipes.earn.data.ts` by hand
 (see "How to tune"). Julien wants to watch Noah play before he tunes anything.
 
@@ -63,6 +67,7 @@ Recipe ids start with `e_` (a backup row ends with `_b<i>`). Research ids are pl
 4. `earn-check.test.ts` also pins the counts of the spec table (322, 314, 8, 54, 51, 58, 38 and the cost-shape counts). A new row changes them. Update that test on purpose, in the same commit.
 5. Words a child reads must pass `lintKidString` (`earn.data.test.ts`).
 6. Run the Craft smoke scripts if the change touches the screens (see "Smoke tests").
+7. A test that scans the text of `main.ts` (`earn-wiring.test.ts`, `place-hint.test.ts`) blanks the comments first (`stripComments` in `src/game/strip-comments.test-utils.ts`), so a commented-out line cannot satisfy it.
 
 The checker is a port of the design source in `docs/superpowers/specs/earn-blocks-draft/`. That folder is history: its own checker can pass while the data has drifted. Use `earn-check.ts`.
 
@@ -77,7 +82,8 @@ Warning: a dev build still writes to the production save API. Use the override o
 
 **A new earn world (the birth kit, `earn-birth.ts`).** The inventory is 16 `oak_log` and 2 `coal_ore`. The three free root cards are learned. The hotbar is
 `grass_block`, `dirt`, `stone`, `sand`, `oak_log` in slots 1 to 5, then four empty slots. The world gets `earn = { v: 1 }`.
-In multiplayer a world is "new" for a player when his stored extras have no hotbar, no inventory and no `earn`. A key that exists keeps its count (the treasure block).
+In multiplayer a world is "new" for a player when his stored extras have no hotbar, no inventory and no earn mark. A key that exists keeps its count (the treasure block).
+An earn mark is a record with a `v` (`isEarnMarked`): `earn: {}` is NOT a mark, so it gets the birth or the gift like no mark.
 
 **An old earn world (the gift, `earn-gift.ts`).** A must-mine world on worldgen 3 or newer that was made before the flip has no `earn` mark. On the first load it gets one gift, once:
 - Solo: a scan of the saved chunks counts the blocks that worldgen never writes. For each counted name that has no key in the inventory the player gets `min(16, found)`.
@@ -86,12 +92,25 @@ In multiplayer a world is "new" for a player when his stored extras have no hotb
 - The three free roots are learned, and `earn = { v: 1 }` is saved. The mark stops a second gift.
 - Multiplayer: no scan. Only the hotbar blocks are given. The gift is weak there on purpose.
 
+## The Craft screen
+
+- **Make 1 and Make max.** A block card has Make 1. After the stone pickaxe it has Make max too, when he can make 2 or more. Make max stops at **16 crafts** (`MAX_QTY` in `src/game/crafting.ts`),
+  so a bag of logs is not all burned at once (playtest: 30 logs became 124 planks and 0 logs). The button label is the total blocks (`×(qty × outputCount)`).
+- **Far padlocks collapse.** In an earn world a branch tab (`earn:<branch>`) draws the cards that are not locked, and the locked cards that are one step away. It counts all other locked cards in one plain tile at the end, `+N later`.
+  `collapseLocked` in `src/ui/craft-model.ts` decides: a locked card stays when the research card it waits for (the first one he has not learned) can be learned now, because all its parents are learned.
+  This holds for a locked block card and for a locked research card (a research card is locked because a parent is missing, so its gate is that parent). The card the tracker points at is always drawn.
+  With only the 3 roots the Colors tab draws 9 of its 104 cards and `+95 later`. Core tabs, pack tabs and worlds that are not earn worlds do not change. The dots, the ready list and the tab list use all recipes.
+- **A tap on a locked card** opens the Research tab with the card that unlocks it selected (earn world). A locked card of a pack keeps the old jump to the Craft tab of its research.
+- **Count 0.** The first refused place of each block name in a session shows the toast `Make it first. Press I.` (earn world only, `src/game/place-hint.ts`; not the `cheat` toast kind).
+
 ## The tracker and the board
 
 - The **quest tracker** is one pinned item at the left edge of the screen (`quest-tracker.ts`). A tap opens the I screen on the card or recipe it names.
   The x button hides it. The choice is kept in `localStorage['minicraft:tracker-hidden']`, which may throw in a private window, so every access is in try/catch.
 - The **Quests tab** of the I screen is the board (`quest-board.ts`). It shows the next quest of at most 3 chains, and the long goals after 8 other quests are done.
   A quest or a card can be pinned. The pin is saved in `player.quests.pinned`.
+- A `have` goal with a count of 1 (A Workbench, A Furnace) is also met when the inventory has a KEY for one of its names: he held it once and then placed it. The tracker row reads the same number (`haveProgress` in `quests.ts`).
+- The long goal with the id `big_house` is the **Iron Pickaxe** quest (`Craft the Iron Pickaxe.`, goal: pickaxe tier 4). It was "A Big Palette" (hold 100 stone bricks), which rewarded hoarding. The id is historical and stays, because ids are save data.
 - A toast says "Quest done: <label>!" when quests complete. The quest step runs after every change of the counts, the research or the tools.
 - Of the 38 quests, 25 are `R1` (they read only saved state: counts, research, pickaxes) and 13 are `R2` (the 12 "make one" quests and Big Dig; they need the counters).
   `R1` is on in every earn world. `R2` is on only in an R2 world (`QUEST_RELEASES(earnR2On)` in `earn-flow.ts`, called from `main.ts`). With R2 off, no R2 quest is on the board.
@@ -171,7 +190,8 @@ So R2 needs `CLIENT_VERSION` 5 and `MC_MIN_CLIENT` 5, and a bot rebuild (spec §
 ## Smoke tests
 
 All run a local dev server with the network blocked, headless, muted. None touches the live site.
-`npm run smoke:crafting`, `smoke:craft-layout`, `smoke:earn-first-hour`, `smoke:earn-reload`, `smoke:earn-r2`, `smoke:cheats`. They write screenshots to `smoke-out/`; never stage that folder.
+`npm run smoke:crafting`, `smoke:craft-layout`, `smoke:earn-first-hour`, `smoke:earn-reload`, `smoke:earn-r2`, `smoke:cheats`. They write screenshots to `smoke-out/`; never stage that folder. They wait up to 60 s for the home screen before the first click (cold starts timed out).
+`smoke:craft-layout` counts the SHOWN cards of a branch tab and checks the `+N later` tile (the collapse), not every card of the tab.
 `smoke:earn-r2` (default port 5189) turns R2 on with the dev override `minicraft:earn2` in one world and leaves it off in another. In the R2 world it mines 3 blocks and places 2 with real clicks, crafts planks and the Wood Pickaxe in the Craft tab, checks the counters, the stickers, the toast, the Stickers tab (58 cards) and the Book (376 tiles) at 1280x720 and 1024x600, and reloads. In the other world it checks that no R2 data and no extra tab exist. `SMOKE_MUTATE=r2off` skips the override: the R2 checks must then fail.
 
 ## How to tune
@@ -183,7 +203,7 @@ Do not edit the old `RECIPES` or `CORE_RESEARCH` for this.
 ## What is built, and what is not
 
 Built and on (R1, `QUEST_RELEASES(false)` = `{'R1'}` in every earn world): the rule (380 blocks), the 322 recipes, the 54 research cards, the Research tab, the Craft branch tabs, Make 1 and Make max, the birth kit,
-the gift, the tracker, the Quests board (the 25 R1 quests), the id pins, the checker with 64 mutants.
+the gift, the tracker, the Quests board (the 25 R1 quests), the id pins, the checker with 64 mutants, the collapse of far padlocks, the count-0 hint.
 
 NOT built yet, and off (later plans):
 - **R2 is built but OFF** (plan 6, tasks 1 to 6): the counters, the 58 stickers, the sticker toast queue, the Stickers tab, the Block Book and the 13 `R2` quests. See "R2" above. It needs the release steps there.

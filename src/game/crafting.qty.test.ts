@@ -17,8 +17,16 @@ describe('craft quantity (spec §4.2)', () => {
 	it('an any-of need adds the counts of its names', () => {
 		expect(maxCraftQty(planks, { oak_log: 3, birch_log: 2 }, HAND)).toBe(5);
 	});
-	it('is at most 99', () => {
-		expect(maxCraftQty(planks, { oak_log: 5000 }, HAND)).toBe(99);
+	it('is at most 16 (Make max must not burn every log: 30 logs became 124 planks in the playtest)', () => {
+		expect(maxCraftQty(planks, { oak_log: 5000 }, HAND)).toBe(16);
+		expect(maxCraftQty(planks, { oak_log: 30 }, HAND)).toBe(16);
+		expect(maxCraftQty(planks, { oak_log: 16 }, HAND)).toBe(16);
+		expect(maxCraftQty(planks, { oak_log: 15 }, HAND)).toBe(15);
+	});
+	it('a qty of 17 crafts nothing and leaves the logs', () => {
+		const out = craft(planks, { oak_log: 30 }, HAND, 0, new Set(), 17);
+		expect(out.inv.oak_log).toBe(30);
+		expect(out.inv.oak_planks).toBeUndefined();
 	});
 	it('crafting qty 5 takes 5 logs and adds 20 planks (Review Focus 4: never negative)', () => {
 		const out = craft(planks, { oak_log: 3, birch_log: 2 }, HAND, 0, new Set(), 5);

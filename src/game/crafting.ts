@@ -45,9 +45,10 @@ export function canCraft(recipe: Recipe, inv: Inventory, tools: PlayerTools, sta
 	return craftState(recipe, inv, tools, research, start) === 'ready';
 }
 
-const MAX_QTY = 99;
+/** Make max stops at 16 crafts, so a bag of logs is not all burned at once (playtest: 30 logs became 124 planks and 0 logs). */
+export const MAX_QTY = 16;
 
-/** How many times a recipe can be crafted at once: the smallest floor(have / need) over its needs, at most 99. 0 when it is not ready; 1 for a pickaxe or a research. */
+/** How many times a recipe can be crafted at once: the smallest floor(have / need) over its needs, at most `MAX_QTY` (16). 0 when it is not ready; 1 for a pickaxe or a research. */
 export function maxCraftQty(
 	recipe: Recipe,
 	inv: Inventory,

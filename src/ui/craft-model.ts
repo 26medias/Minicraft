@@ -75,7 +75,7 @@ export type CraftCardView = {
 	countLabel: string | null;
 	/** The blocks one craft makes (1 for a pickaxe or a research). */
 	outputCount: number;
-	/** How many times it can be crafted now (0 unless `ready`; 1 for a pickaxe or a research; at most 99). */
+	/** How many times it can be crafted now (0 unless `ready`; 1 for a pickaxe or a research; at most 16: `MAX_QTY`). */
 	maxQty: number;
 	ingredients: IngredientView[];
 	/**

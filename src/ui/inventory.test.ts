@@ -376,13 +376,13 @@ describe('Inventory: Make 1 and Make max (spec §4.2, Review Focus 1 and 4)', ()
 		t.max()[0].fire('click');
 		expect(got).toEqual([[planks.id, 1], [planks.id, 7]]);
 	});
-	it('the quantity is capped at 99 in the click and in the label', () => {
+	it('the quantity is capped at 16 in the click and in the label', () => {
 		const t = open('earn', STONE, 500);
 		const got: number[] = [];
 		t.h.inv.onCraft = (_id, qty) => { got.push(qty); return true; };
 		t.max()[0].fire('click');
-		expect(got).toEqual([99]);
-		expect(t.max()[0].find((e) => e.textContent.startsWith('×')).map((e) => e.textContent)).toEqual(['×396']);
+		expect(got).toEqual([16]);
+		expect(t.max()[0].find((e) => e.textContent.startsWith('×')).map((e) => e.textContent)).toEqual(['×64']);
 	});
 	it('no Make max button when only 1 can be made', () => {
 		expect(open('earn', STONE, 1).max()).toEqual([]);

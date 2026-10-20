@@ -695,7 +695,7 @@ export class Inventory {
 			card.appendChild(btn);
 			// Make max (spec §4.2): an earn world only, and only after the stone pickaxe (in the first hour it would turn the start logs into planks).
 			if (c.state === 'ready' && this.state.mustMine === 'earn' && this.state.tools.owned.includes(2) && c.maxQty >= 2) {
-				const qty = c.maxQty; // the model already caps it at 99
+				const qty = c.maxQty; // the model already caps it at 16 (`MAX_QTY`)
 				const max = document.createElement('button');
 				max.className = 'craft-button craft-max';
 				max.tabIndex = -1;

@@ -390,6 +390,9 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 			}
 			await page.click('.craft-tab[data-craft-tab="earn:stone"]');
 			await page.screenshot({ path: `${OUT}/craft-${tag}-stone.png` });
+			// The Colors tab holds 104 cards; at birth almost all are far padlocks, so it shows the "+N later" tile.
+			await page.click('.craft-tab[data-craft-tab="earn:color"]');
+			await page.screenshot({ path: `${OUT}/craft-${tag}-colors.png` });
 
 			// 6b. The Research tab at this size.
 			await researchChecks(page, w, h, tag);

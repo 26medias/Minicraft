@@ -8,6 +8,7 @@ import {
 	type CraftCardView, type CraftDots, type ExtraTabs, type HotbarBadge, type InventoryTab, type Picture,
 } from './craft-model';
 import { EARN_TAB_PREFIX } from '../data/earn/branches.data';
+import { EARN_RESEARCH_IDS } from '../data/earn/earn-research';
 import { EARN_ACHIEVEMENT_GROUPS, EARN_ACHIEVEMENT_ROWS } from '../data/earn/achievements.earn.data';
 import { BookScreen } from './book-screen';
 import { bookView } from './book-model';
@@ -624,6 +625,11 @@ export class Inventory {
 		card.appendChild(head);
 		card.addEventListener('click', (e) => {
 			e.stopPropagation();
+			// An earn world: the tap opens the Research tab on the card that unlocks this one (playtest: the old jump did nothing he could see). A pack's research keeps the old jump.
+			if (this.state.mustMine === 'earn' && this.enabled.research && EARN_RESEARCH_IDS.has(locked.researchId)) {
+				this.pointAt({ tab: 'research', id: locked.researchId });
+				return;
+			}
 			if (locked.tab === '') return; // a research no pack in this build has: nowhere to go
 			this.highlight = locked.researchId;
 			this.showCraftTab(locked.tab);

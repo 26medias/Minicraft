@@ -65,7 +65,8 @@ describe('StickerScreen', () => {
 		expect(h.q('ss-heading').map((e) => e.textContent)).toEqual(EARN_ACHIEVEMENT_GROUPS.map((g) => g.label));
 		expect(h.q('ss-blurb').map((e) => e.textContent)).toEqual(EARN_ACHIEVEMENT_GROUPS.map((g) => g.blurb));
 	});
-	it('every card has a picture: the badge, or the block icon of the atlas when the badge is missing', () => {
+	it('every card has a picture', () => {
+		// The badge; or the block icon of the atlas when the badge is missing.
 		const h = build();
 		h.screen.setView(view());
 		for (const c of h.q('ss-card')) expect(c.find((e) => e.has('ss-pic'))[0].style.backgroundImage, c.dataset.sticker).toMatch(/^url\(.+\.webp\)$/);

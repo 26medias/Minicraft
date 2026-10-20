@@ -1323,6 +1323,14 @@
 	/* The whole row is one tap target: it opens the recipe, the research card or the Start tab (inventory.ts, questTarget). The small Pin button keeps its own tap. */
 	cursor: pointer;
 }
+.qb-step::after,
+.qb-card::after {
+	content: '\203A'; /* a chevron: the row opens something */
+	flex: none;
+	color: rgba(255, 255, 255, 0.55);
+	font: bold 28px/1 system-ui, sans-serif;
+	margin-left: 2px;
+}
 .qb-step:hover,
 .qb-card:hover {
 	background: #383838;

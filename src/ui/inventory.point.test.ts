@@ -99,4 +99,14 @@ describe('a tap on a step of the Quests board', () => {
 		expect(scrolled).toContain('e_glass');
 		expect(h.framed()).toEqual(['e_glass']);
 	});
+
+	it('the Blocks tab does not keep the title of the Craft tab on its name line', () => {
+		// Catches: "Start" under the block tiles after the I key opened the Craft tab first (the screenshot of the discover smoke showed it).
+		const h = rig();
+		h.inv.setTab('craft');
+		const name = () => h.q('inventory-name')[0].textContent;
+		expect(name()).toBe('Start');
+		h.inv.setTab('blocks');
+		expect(name().trim()).toBe('');
+	});
 });

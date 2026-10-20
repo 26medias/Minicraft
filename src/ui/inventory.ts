@@ -473,8 +473,10 @@ export class Inventory {
 		this.refreshDots();
 		this.render();
 		// Also runs from the constructor while the screen is hidden: keepSearchFocus checks isOpen.
-		if (tab === 'blocks') this.keepSearchFocus();
-		else this.search.blur();
+		if (tab === 'blocks') {
+			this.nameEl.textContent = ' '; // the Craft tab left its title ("Start") on the name line: the Blocks tab names a tile only while the mouse is over it
+			this.keepSearchFocus();
+		} else this.search.blur();
 		if (tab !== 'craft') this.craftSearch?.blur();
 	}
 

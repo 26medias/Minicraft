@@ -4,7 +4,7 @@ import type { CraftTabDef, Recipe } from '../data/recipes.data';
 import type { LoadedAtlas, TileRect } from '../engine/render/atlas';
 import type { CountMode } from '../game/inventory';
 import {
-	CRAFT_TAB_DEFS, NO_DOTS, collapseLocked, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchKey, readyRecipeIds, resolveCraftTab, resolveInventoryTab, stepDots, tabRecipes, visibleCraftTabs,
+	CRAFT_TAB_DEFS, NO_DOTS, collapseLocked, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchCraftCards, searchKey, readyRecipeIds, resolveCraftTab, resolveInventoryTab, stepDots, tabRecipes, visibleCraftTabs,
 	type CraftCardView, type CraftDots, type ExtraTabs, type HotbarBadge, type InventoryTab, type Picture,
 } from './craft-model';
 import { EARN_START_TAB, EARN_TAB_PREFIX } from '../data/earn/branches.data';
@@ -67,6 +67,8 @@ export class Inventory {
 	private craftGrid: HTMLDivElement;
 	private craftTabsEl: HTMLDivElement;
 	private craftTabButtons = new Map<string, HTMLButtonElement>();
+	/** The search box of the Craft panel: built on the first state of an earn world, so no other world has one. */
+	private craftSearch: HTMLInputElement | null = null;
 	private craftTab = 'pickaxes';
 	/** Earn worlds: the start dots are seeded on the first setState (the constructor sees an empty state). */
 	private dotsSeeded = false;
@@ -116,7 +118,7 @@ export class Inventory {
 		card.className = 'inventory-card';
 		// A click on the card never takes focus out of the search box (spec §5); the box itself still takes clicks.
 		card.addEventListener('mousedown', (e) => {
-			if (e.target !== this.search) e.preventDefault();
+			if (e.target !== this.search && e.target !== this.craftSearch) e.preventDefault();
 		});
 
 		const tabs = document.createElement('div');
@@ -364,6 +366,55 @@ export class Inventory {
 		else this.paintPicture(el, p, px);
 	}
 
+	/** The text of the Craft search box, trimmed ('' in a world that has no box). */
+	private get craftQuery(): string {
+		return this.craftSearch?.value.trim() ?? '';
+	}
+
+	private get craftSearching(): boolean {
+		return this.craftQuery !== '';
+	}
+
+	/**
+	 * The Craft search box (an earn world only): built once, between the tab strip and the grid. Keys typed in it never reach the game (the same
+	 * rules as the Blocks box: stopPropagation, a held letter does not repeat, an IME composition only types); Esc clears the text, then closes the screen.
+	 * It does not take the focus when the Craft tab opens (a tap on it does), and Enter does nothing: cheat codes are for the Blocks box only.
+	 */
+	private ensureCraftSearch(): void {
+		if (this.craftSearch !== null) return;
+		const box = document.createElement('input');
+		box.type = 'text';
+		box.className = 'craft-search';
+		box.placeholder = '🔍 Search';
+		box.autocomplete = 'off';
+		box.spellcheck = false;
+		box.addEventListener('input', () => {
+			this.refreshDots();
+			this.render();
+		});
+		box.addEventListener('keyup', (e) => e.stopPropagation());
+		box.addEventListener('keydown', (e) => {
+			e.stopPropagation();
+			if (e.repeat && e.key.length === 1) {
+				e.preventDefault();
+				return;
+			}
+			const action = searchKey(e.code, box.value, e.isComposing, e.key);
+			if (action === 'type' || action === 'submit') return; // 'submit' is a cheat code: not here
+			e.preventDefault();
+			if (action === 'clear') {
+				box.value = '';
+				this.refreshDots();
+				this.render();
+			} else {
+				box.blur();
+				this.onClose?.();
+			}
+		});
+		this.craftSearch = box;
+		this.craftPanel.replaceChildren(this.craftTabsEl, box, this.craftGrid);
+	}
+
 	/** Blocks tab open: focus goes back to the search box (spec §5, J1). */
 	private keepSearchFocus(): void {
 		if (this.isOpen && this.tab === 'blocks') this.search.focus();
@@ -394,6 +445,7 @@ export class Inventory {
 		this.root.classList.add('hidden');
 		this.tree.setVisible(false);
 		this.search.blur();
+		if (this.craftSearch !== null) { this.craftSearch.value = ''; this.craftSearch.blur(); } // the next open shows the tab, not the old search
 	}
 
 	setTab(wanted: InventoryTab): void {
@@ -413,6 +465,7 @@ export class Inventory {
 		// Also runs from the constructor while the screen is hidden: keepSearchFocus checks isOpen.
 		if (tab === 'blocks') this.keepSearchFocus();
 		else this.search.blur();
+		if (tab !== 'craft') this.craftSearch?.blur();
 	}
 
 	/** What the Quests tab draws (main.ts, after every change). It costs nothing while nothing changed. */
@@ -465,6 +518,7 @@ export class Inventory {
 
 	private showCraftTab(tab: string): void {
 		this.craftTab = tab;
+		if (this.craftSearch !== null) this.craftSearch.value = ''; // a tab, a pointed card and a locked card's jump all leave the search
 		this.refreshDots();
 		this.render();
 	}
@@ -472,6 +526,7 @@ export class Inventory {
 	/** New counts/tools/mode. Steps the dot rule always (it must see every change); re-renders only while open. */
 	setState(state: InventoryState): void {
 		this.state = state;
+		if (state.mustMine === 'earn') this.ensureCraftSearch();
 		this.tree.setState({ inv: state.inv, tools: state.tools, research: state.research ?? NO_RESEARCH }); // draws only while shown
 		if (state.mustMine === 'earn' && !this.dotsSeeded) this.seedDots();
 		else this.refreshDots();
@@ -490,7 +545,7 @@ export class Inventory {
 
 	/** One step of the dot rule (toys spec §5): the craft tab counts as viewed only while it is on screen. */
 	private refreshDots(): void {
-		const viewing = this.isOpen && this.tab === 'craft' ? this.craftTab : null;
+		const viewing = this.isOpen && this.tab === 'craft' && !this.craftSearching ? this.craftTab : null; // while he searches, no tab is being viewed
 		this.dots = stepDots(this.dots, this.recipes, readyRecipeIds(this.recipes, this.state.inv, this.state.tools, this.state.research ?? NO_RESEARCH), viewing);
 	}
 
@@ -555,7 +610,7 @@ export class Inventory {
 		this.craftTab = resolveCraftTab(this.craftTab, visible);
 		const shown = new Set(visible.map((t) => t.id));
 		for (const [tab, b] of this.craftTabButtons) b.style.display = shown.has(tab) ? '' : 'none';
-		for (const v of craftTabViews(this.recipes, this.dots, this.craftTab, this.tabDefs)) {
+		for (const v of craftTabViews(this.recipes, this.dots, this.craftSearching ? '' : this.craftTab, this.tabDefs)) { // a search shows cards of every tab: no button is lit
 			const b = this.craftTabButtons.get(v.tab)!;
 			b.classList.toggle('active', v.active);
 			b.classList.toggle('dot', v.dot);
@@ -568,17 +623,27 @@ export class Inventory {
 		this.updateTabButtons();
 		// Every tab scrolls through the CSS (.craft-grid). A tab switch goes back to the top; a re-render after a craft keeps the place.
 		this.craftGrid.replaceChildren();
-		if (this.renderedCraftTab !== this.craftTab) {
+		const query = this.craftQuery;
+		const searching = query !== '';
+		const view = searching ? `?${query}` : this.craftTab; // a new tab or a new query starts at the top
+		if (this.renderedCraftTab !== view) {
 			this.craftGrid.scrollTop = 0;
-			this.renderedCraftTab = this.craftTab;
+			this.renderedCraftTab = view;
 		}
 		// The name line says which tab is open: the branch tabs are icons that look alike.
-		this.nameEl.textContent = this.tabDefs.find((t) => t.id === this.craftTab)?.title ?? ' ';
+		this.nameEl.textContent = searching ? 'Search' : (this.tabDefs.find((t) => t.id === this.craftTab)?.title ?? ' ');
 		this.cardEls.clear();
-		let cards = craftCards(tabRecipes(this.recipes, this.craftTab), inv, tools, research);
+		// A search shows the matching cards of EVERY tab, locked ones too (a locked card still sends him to its research). Nothing is collapsed.
+		let cards = craftCards(searching ? searchCraftCards(this.recipes, query) : tabRecipes(this.recipes, this.craftTab), inv, tools, research);
 		// An earn branch tab does not draw a wall of padlocks: the far ones are counted in one "+N later" tile (the dots and the tab list use all recipes).
 		let hidden = 0;
-		if (this.state.mustMine === 'earn' && this.craftTab.startsWith(EARN_TAB_PREFIX)) ({ shown: cards, hidden } = collapseLocked(cards, research, this.highlight));
+		if (!searching && this.state.mustMine === 'earn' && this.craftTab.startsWith(EARN_TAB_PREFIX)) ({ shown: cards, hidden } = collapseLocked(cards, research, this.highlight));
+		if (searching && cards.length === 0) {
+			const none = document.createElement('div');
+			none.className = 'craft-empty';
+			none.textContent = 'Nothing found.';
+			this.craftGrid.appendChild(none);
+		}
 		for (const c of cards) {
 			const el = this.buildCard(c);
 			if (c.recipeId === this.highlight) {

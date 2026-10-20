@@ -442,6 +442,31 @@
 	opacity: 0.75;
 	cursor: pointer;
 }
+/* The search box of the Craft panel (an earn world): between the tab strip and the grid, as wide as the grid. */
+.craft-search {
+	display: block;
+	flex: none;
+	width: min(88vw, 1300px);
+	box-sizing: border-box;
+	padding: 6px 10px;
+	font: inherit;
+	font-size: 16px;
+	color: #fff;
+	background: #2a2a2a;
+	border: 2px solid #555;
+	border-radius: 6px;
+	outline: none;
+}
+.craft-search:focus {
+	border-color: #5fd35f;
+}
+/* "Nothing found." in the grid when a search has no card: one plain line over all the columns. */
+.craft-empty {
+	grid-column: 1 / -1;
+	padding: 18px 8px;
+	color: rgba(255, 255, 255, 0.75);
+	font: bold 18px system-ui, sans-serif;
+}
 /* The end of an earn tab (inventory.ts): the padlocks that are far ahead, counted in one plain tile. No lock, no picture. */
 .craft-more {
 	display: flex;

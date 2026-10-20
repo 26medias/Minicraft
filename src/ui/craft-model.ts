@@ -50,6 +50,20 @@ export function searchKey(code: string, query: string, isComposing = false, key 
 	return 'type';
 }
 
+/** The title of a recipe's card: the block label, the research label, or the pickaxe label. */
+export function recipeTitle(recipe: Recipe): string {
+	const out = recipe.output;
+	return out.kind === 'pickaxe' ? PICKAXES[out.tier].label : out.kind === 'research' ? researchLabel(out.id) : BLOCK_BY_NAME[out.name].label;
+}
+
+/**
+ * The Craft search box (an earn world only): the recipes whose card TITLE has the query in it, from the whole list (every tab), in the order of the list.
+ * It matches the title only (not the ingredients, not the lines), with `matchesSearch`. A blank query matches every recipe: the screen shows the tab then and does not call this.
+ */
+export function searchCraftCards(recipes: readonly Recipe[], query: string): Recipe[] {
+	return recipes.filter((r) => matchesSearch(recipeTitle(r), query));
+}
+
 /** What a picture shows: a block's north face, or a named atlas tile (pickaxe icons). */
 export type Picture = { kind: 'block'; id: BlockId } | { kind: 'icon'; name: string };
 
@@ -156,7 +170,7 @@ export function craftCards(recipes: readonly Recipe[], inv: Inventory, tools: Pl
 		const card: CraftCardView = {
 			recipeId: recipe.id,
 			outputKey: out.kind === 'pickaxe' ? `pickaxe:${out.tier}` : out.kind === 'research' ? `research:${out.id}` : `block:${out.name}`,
-			title: out.kind === 'pickaxe' ? PICKAXES[out.tier].label : out.kind === 'research' ? researchLabel(out.id) : BLOCK_BY_NAME[out.name].label,
+			title: recipeTitle(recipe),
 			picture: outputPicture(recipe),
 			countLabel: out.kind === 'block' && out.count > 1 ? `×${out.count}` : null,
 			outputCount: out.kind === 'block' ? out.count : 1,

@@ -16,12 +16,20 @@ import { QuestBoard } from './quest-board';
 import { questTarget, type BoardPanelView } from './quest-model';
 import { artOrIcon, paintArt, researchArtUrl } from './earn-art';
 import { ResearchTree } from './research-tree';
+import { blockInfo } from './block-info';
+import { InfoBubble } from './info-bubble';
+import { itemNameOf } from '../mods/variants';
 import { stickerView } from './sticker-model';
 import { StickerScreen } from './sticker-screen';
 
 const TILE_PX = 48;
 
 const NO_RESEARCH: ReadonlySet<string> = new Set();
+
+/** The block a card makes (`outputKey` is `block:<name>`), else null: a pickaxe and a research card are not blocks. */
+export function outputBlockOf(c: Pick<CraftCardView, 'outputKey'>): string | null {
+	return c.outputKey.startsWith('block:') ? c.outputKey.slice('block:'.length) : null;
+}
 
 /** The research id of a card whose recipe makes a research (`outputKey` is `research:<id>`, see craftCards), else undefined. */
 export function researchIdOfCard(c: Pick<CraftCardView, 'outputKey'>): string | undefined {
@@ -90,6 +98,10 @@ export class Inventory {
 	private slotBadges: HTMLSpanElement[] = [];
 	private labels = new Map<BlockId, string>();
 	private tab: InventoryTab = 'blocks';
+	/** The info bubble (earn worlds): built on the first earn state, so no other world has one. It lives in the container, above the I screen, so the quest tracker can use it too. */
+	private bubble: InfoBubble | null = null;
+	/** The block id of each hotbar slot of the strip (the bubble and the tooltip read it). */
+	private slotIds: BlockId[] = [];
 	private state: InventoryState = { inv: {}, tools: { owned: [0], equipped: 0 }, mustMine: false };
 	private cardEls = new Map<string, HTMLDivElement>();
 	onPick: ((id: BlockId) => void) | null = null;
@@ -107,7 +119,7 @@ export class Inventory {
 	/** Enter over a code-shaped query (cheat codes spec §5). True: a code was granted, and the box is emptied. */
 	onSearchEnter: ((text: string) => boolean) | null = null;
 
-	constructor(container: HTMLElement, private atlas: LoadedAtlas, blocks: BlockDef[], private recipes: readonly Recipe[], tabDefs: readonly CraftTabDef[] = CRAFT_TAB_DEFS) {
+	constructor(private container: HTMLElement, private atlas: LoadedAtlas, blocks: BlockDef[], private recipes: readonly Recipe[], tabDefs: readonly CraftTabDef[] = CRAFT_TAB_DEFS) {
 		this.tabDefs = tabDefs;
 		this.blocks = blocks;
 		this.root = document.createElement('div');
@@ -211,6 +223,7 @@ export class Inventory {
 		this.tree = new ResearchTree(this.researchPanel, atlas);
 		this.tree.onLearn = (id) => this.onLearn?.(id) ?? false;
 		this.tree.onPin = (id) => this.onPinCard?.(id);
+		this.tree.onInfo = (name, el) => this.hoverInfo(name, el);
 		card.appendChild(this.researchPanel);
 		this.questsPanel = document.createElement('div');
 		this.questsPanel.className = 'inventory-panel craft-panel';
@@ -245,6 +258,7 @@ export class Inventory {
 		window.addEventListener('keydown', (e) => {
 			if (!this.isOpen || e.code !== 'Escape') return;
 			e.preventDefault();
+			this.hideInfo();
 			this.onClose?.();
 		});
 		container.appendChild(this.root);
@@ -270,7 +284,7 @@ export class Inventory {
 			for (const b of rows) {
 				const tile = document.createElement('button');
 				tile.className = 'inventory-tile';
-				tile.title = b.label;
+				this.setTitle(tile, b.label);
 				tile.dataset.block = b.name;
 				tile.tabIndex = -1; // a focused tile would re-fire on Space (his jump reflex)
 				this.paintBlock(tile, b.id, TILE_PX);
@@ -278,6 +292,7 @@ export class Inventory {
 				badge.className = 'count-badge';
 				tile.appendChild(badge);
 				tile.addEventListener('mouseenter', () => { this.nameEl.textContent = b.label; });
+				this.hookInfo(tile, () => b.variantOf ?? b.name);
 				tile.addEventListener('click', (e) => {
 					e.stopPropagation();
 					// An earn world: a grey block (count 0) that can be made opens its recipe, or its research card. Every other tap assigns, as it always did.
@@ -427,6 +442,51 @@ export class Inventory {
 		this.craftTabsEl.appendChild(box);
 	}
 
+	/** True in an earn world: the info bubble exists there and nowhere else. */
+	private get earn(): boolean {
+		return this.state.mustMine === 'earn';
+	}
+
+	/** Shows the info bubble for a block next to `el`. Only an earn world has one; a name the bubble has nothing to say about hides it. */
+	showInfo(name: string, el: { getBoundingClientRect(): { left: number; top: number; width: number; height: number } }, holdMs?: number): void {
+		if (!this.earn) return;
+		this.bubble ??= new InfoBubble(this.container, this.atlas);
+		const r = el.getBoundingClientRect();
+		this.bubble.show(blockInfo(name, { inv: this.state.inv, tools: this.state.tools, research: this.state.research ?? NO_RESEARCH }), { left: r.left, top: r.top, width: r.width, height: r.height }, holdMs);
+	}
+
+	hideInfo(): void {
+		this.bubble?.hide();
+	}
+
+	/** The one callback of a hover: a name shows the bubble, null hides it. */
+	private hoverInfo(name: string | null, el: HTMLElement): void {
+		if (name === null) this.hideInfo();
+		else this.showInfo(name, el);
+	}
+
+	/** Mouse enter shows the bubble for the block `name()` names (null: none), mouse leave hides it. The listeners do nothing outside an earn world. */
+	private hookInfo(el: HTMLElement, name: () => string | null): void {
+		el.addEventListener('mouseenter', () => {
+			const n = name();
+			if (n !== null) this.showInfo(n, el);
+		});
+		el.addEventListener('mouseleave', () => this.hideInfo());
+	}
+
+	/** One tooltip: the bubble in an earn world (no `title`, so the browser draws no second one), the old `title` in every other world. */
+	private applyTitles(): void {
+		for (const t of this.tiles) this.setTitle(t.el, t.def.label);
+		for (let i = 0; i < this.slotEls.length; i++) this.setTitle(this.slotEls[i], this.slotIds[i] === undefined || this.slotIds[i] === AIR ? '' : (this.labels.get(this.slotIds[i]) ?? ''));
+	}
+
+	private setTitle(el: HTMLElement, label: string): void {
+		if (this.earn) {
+			el.title = '';
+			if (label !== '') el.setAttribute('aria-label', label);
+		} else el.title = label;
+	}
+
 	/** Blocks tab open: focus goes back to the search box (spec §5, J1). */
 	private keepSearchFocus(): void {
 		if (this.isOpen && this.tab === 'blocks') this.search.focus();
@@ -446,6 +506,7 @@ export class Inventory {
 	}
 
 	open(): void {
+		this.hideInfo(); // a bubble the tracker opened must not stay under the new screen
 		this.root.classList.remove('hidden');
 		this.tree.setVisible(this.tab === 'research');
 		this.refreshDots();
@@ -454,6 +515,7 @@ export class Inventory {
 	}
 
 	close(): void {
+		this.hideInfo();
 		this.root.classList.add('hidden');
 		this.tree.setVisible(false);
 		this.search.blur();
@@ -462,6 +524,7 @@ export class Inventory {
 
 	setTab(wanted: InventoryTab): void {
 		const tab = resolveInventoryTab(wanted, this.enabled); // a tab that is off is Blocks
+		this.hideInfo();
 		this.tab = tab;
 		for (const [t, b] of this.tabButtons) b.classList.toggle('active', t === tab);
 		this.blocksPanel.classList.toggle('hidden', tab !== 'blocks');
@@ -547,7 +610,9 @@ export class Inventory {
 	/** New counts/tools/mode. Steps the dot rule always (it must see every change); re-renders only while open. */
 	setState(state: InventoryState): void {
 		this.state = state;
+		this.hideInfo(); // a count changed: what the bubble says may be old
 		if (state.mustMine === 'earn') this.ensureCraftSearch();
+		this.applyTitles();
 		this.tree.setState({ inv: state.inv, tools: state.tools, research: state.research ?? NO_RESEARCH }); // draws only while shown
 		if (state.mustMine === 'earn' && !this.dotsSeeded) this.seedDots();
 		else this.refreshDots();
@@ -706,6 +771,7 @@ export class Inventory {
 			pic.className = 'craft-pic';
 			this.paintPicture(pic, locked.picture, 40);
 		}
+		if (this.state.mustMine === 'earn') this.hookInfo(pic, () => outputBlockOf(c));
 		const lock = document.createElement('div');
 		lock.className = 'craft-lock';
 		lock.textContent = '🔒';
@@ -743,14 +809,20 @@ export class Inventory {
 		title.textContent = c.countLabel ? `${c.title} ${c.countLabel}` : c.title;
 		head.append(pic, title);
 		card.appendChild(head);
+		const earnChip = this.state.mustMine === 'earn';
+		if (earnChip) {
+			this.hookInfo(pic, () => outputBlockOf(c));
+			this.hookInfo(title, () => outputBlockOf(c));
+		}
 
 		for (const i of c.ingredients) {
 			const row = document.createElement('div');
 			row.className = 'craft-ing';
 			row.classList.toggle('short', i.short);
-			row.title = i.title;
+			// One tooltip: an earn world has the bubble (the first accepted block), every other world keeps the 'A or B or C' title.
+			if (earnChip) this.hookInfo(row, () => i.name);
+			else row.title = i.title;
 			// An earn world draws up to 3 accepted blocks; every other world keeps the one picture it always drew (a core pickaxe has an any-of need).
-			const earnChip = this.state.mustMine === 'earn';
 			const icons = (earnChip ? i.pictures : [i.picture]).map((p) => {
 				const icon = document.createElement('div');
 				icon.className = 'craft-ing-icon';
@@ -834,6 +906,7 @@ export class Inventory {
 				e.stopPropagation();
 				this.onSelectSlot?.(i);
 			});
+			this.hookInfo(el, () => (this.slotIds[i] === undefined || this.slotIds[i] === AIR ? null : itemNameOf(this.slotIds[i])));
 			const badge = document.createElement('span');
 			badge.className = 'count-badge';
 			el.appendChild(badge);
@@ -844,7 +917,8 @@ export class Inventory {
 		for (let i = 0; i < ids.length; i++) {
 			const el = this.slotEls[i];
 			el.classList.toggle('selected', i === selected);
-			el.title = ids[i] === AIR ? '' : (this.labels.get(ids[i]) ?? '');
+			this.slotIds[i] = ids[i];
+			this.setTitle(el, ids[i] === AIR ? '' : (this.labels.get(ids[i]) ?? ''));
 			this.paintBlock(el, ids[i], TILE_PX);
 			const b = badges?.[i] ?? null;
 			this.slotBadges[i].textContent = b ? b.text : '';

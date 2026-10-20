@@ -1536,6 +1536,73 @@
 	}
 }
 
+/* The info bubble (earn world, info-bubble.ts): a small card that says what a block is for him. It never takes the mouse. Above the I screen (15) and the colour picker (20),
+   under the play-time warning (25) and freeze (30). The script sets left, top, max-width and max-height; it is never wider than the window minus 16 px. */
+.info-bubble {
+	position: fixed;
+	z-index: 22;
+	box-sizing: border-box;
+	width: max-content;
+	max-width: 280px;
+	overflow: hidden;
+	padding: 8px 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	pointer-events: none;
+	color: #fff;
+	font: 15px/1.25 system-ui, sans-serif;
+	background: #14141a;
+	border: 2px solid #ffe066;
+	border-radius: 8px;
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
+}
+.ib-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding-bottom: 4px;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+}
+.ib-pic {
+	flex: none;
+	width: 32px;
+	height: 32px;
+	background-repeat: no-repeat;
+	image-rendering: pixelated;
+}
+.ib-name {
+	min-width: 0;
+	font-weight: bold;
+	font-size: 17px;
+	overflow-wrap: anywhere;
+}
+.ib-line {
+	overflow-wrap: anywhere;
+}
+.ib-count {
+	color: #ddd;
+}
+.ib-source {
+	font-weight: bold;
+}
+.ib-where {
+	color: #9ecbff;
+}
+.ib-craft.ib-ok {
+	color: #8fe08f;
+}
+.ib-craft.ib-short {
+	color: #ff9a8a;
+}
+.ib-craft.ib-locked {
+	color: #ffd27a;
+}
+.ib-free {
+	color: #8fe08f;
+	font-weight: bold;
+}
+
 /* Generated art (earn-art.ts) is smooth. Every class above that draws block icons is pixelated; this rule stays last so it wins over them (same specificity). */
 .earn-art {
 	image-rendering: auto;

@@ -15,6 +15,9 @@ export class FakeEl {
 	value = '';
 	disabled = false;
 	offsetWidth = 0;
+	offsetHeight = 0;
+	/** What getBoundingClientRect returns: a test sets it to place an element on the fake screen. */
+	rect = { left: 0, top: 0, width: 0, height: 0 };
 	scrollTop = 0;
 	scrollLeft = 0;
 	clientWidth = 0;
@@ -45,6 +48,10 @@ export class FakeEl {
 	addEventListener(type: string, fn: Handler): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]); }
 	setAttribute(name: string, value: string): void { this.attrs[name] = value; }
 	getAttribute(name: string): string | null { return this.attrs[name] ?? null; }
+	getBoundingClientRect(): { left: number; top: number; width: number; height: number; right: number; bottom: number } {
+		const r = this.rect;
+		return { ...r, right: r.left + r.width, bottom: r.top + r.height };
+	}
 	focus(): void {}
 	blur(): void {}
 	scrollIntoView(): void {}

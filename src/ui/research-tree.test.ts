@@ -288,7 +288,7 @@ describe('ResearchTree: select, detail, learn, pin', () => {
 		expect(d.find((e) => e.has('rt-detail-name'))[0].textContent).toBe('Shiny Stone');
 		const chips = d.find((e) => e.has('rt-chip'));
 		expect(chips.length).toBe(4);
-		const granite = chips.find((c) => c.title.includes('Granite'))!;
+		const granite = chips.find((c) => (c.attrs['aria-label'] ?? '').includes('Granite'))!; // a chip has no title (the info bubble is the one tooltip); its aria-label keeps the old text
 		expect(textOf(granite)).toContain('5 / 6');
 		expect(granite.has('short')).toBe(true);
 		expect(chips.filter((c) => c.has('short')).length).toBe(1);

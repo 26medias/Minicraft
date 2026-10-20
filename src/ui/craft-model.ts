@@ -11,6 +11,7 @@ import { ACTIVE_PACKS, packOf, packTabs } from '../mods/registry';
 import type { PackDef } from '../mods/types';
 import { isItemOnly, itemNameOf } from '../mods/variants';
 import { EARN_NEVER_GENERATED } from '../data/earn/rule';
+import { firstAccepted } from './block-info';
 import { EARN_RESEARCH_ROWS } from '../data/earn/research.earn.data';
 import { EARN_START_TAB } from '../data/earn/branches.data';
 import { EARN_RECIPES } from '../data/earn/earn';
@@ -78,6 +79,8 @@ export type Picture = { kind: 'block'; id: BlockId } | { kind: 'icon'; name: str
 export type IngredientView = {
 	picture: Picture;
 	label: string;
+	/** The block name the info bubble talks about: the first accepted block, a never-written one last (`firstAccepted`). */
+	name: string;
 	/** Every accepted block's label, for the tooltip ("Iron Ore or Deepslate Iron Ore"). */
 	title: string;
 	have: number;
@@ -156,6 +159,7 @@ export function ingredientViews(recipe: Recipe, inv: Inventory): IngredientView[
 		return {
 			picture: { kind: 'block', id: first.id },
 			label: first.label,
+			name: firstAccepted(n.anyOf),
 			title: n.anyOf.map((name) => BLOCK_BY_NAME[name]?.label ?? name).join(' or '),
 			have,
 			need: n.count,

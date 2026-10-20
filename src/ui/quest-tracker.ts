@@ -1,4 +1,5 @@
 import type { LoadedAtlas } from '../engine/render/atlas';
+import { BLOCKS } from '../data/blocks.data';
 import { artOrIcon, paintArt, researchArtUrl } from './earn-art';
 import { paintPicture } from './picture-paint';
 import { trackerTarget, type TrackerView } from './quest-model';
@@ -19,6 +20,8 @@ export class QuestTracker {
 	readonly root: HTMLDivElement;
 	/** A tap on the body (not on the `×`). */
 	onOpen: ((view: TrackerView) => void) | null = null;
+	/** The mouse is over a row of a block (the name), or left it (null). main.ts shows the info bubble. A pickaxe row has no block, so no hover. */
+	onRowHover: ((name: string | null, el: HTMLElement) => void) | null = null;
 	private view: TrackerView | null = null;
 	private hidden: boolean;
 	/** The view that is drawn, as text: an unchanged view costs no DOM work. */
@@ -130,6 +133,11 @@ export class QuestTracker {
 			count.className = 'qt-row-count';
 			count.textContent = `${r.have} / ${r.need}`;
 			row.append(rp, name, count);
+			const block = r.picture.kind === 'block' ? BLOCKS[r.picture.id]?.name : undefined;
+			if (block !== undefined && block !== 'air') {
+				row.addEventListener('mouseenter', () => this.onRowHover?.(block, row));
+				row.addEventListener('mouseleave', () => this.onRowHover?.(null, row));
+			}
 			return row;
 		}));
 	}

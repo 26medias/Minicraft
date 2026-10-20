@@ -129,15 +129,27 @@ export function whereText(w: NonNullable<BlockInfo['where']>): string {
 	return w.rare ? `${WHERE_TEXT[w.kind]} Rare.` : WHERE_TEXT[w.kind];
 }
 
-/** The texts under the name of the bubble, in order: the count, how to get it, where, and what is missing. An `other` block has none. */
-export function blockInfoLines(info: BlockInfo): string[] {
-	if (info.kind === 'free') return ['Free: place it any time.'];
+/** One line of the bubble: its text, and what it is about (the CSS class and the colour come from `kind` and `tone`). */
+export type InfoRow = { kind: 'count' | 'source' | 'where' | 'craft' | 'free'; text: string; tone?: 'ok' | 'short' | 'locked' };
+
+/** The rows under the name of the bubble, in order: the count, how to get it, where, and what is missing. An `other` block has none. */
+export function blockInfoRows(info: BlockInfo): InfoRow[] {
+	if (info.kind === 'free') return [{ kind: 'free', text: 'Free: place it any time.' }];
 	if (info.kind === 'other') return [];
-	const out = [info.count > 0 ? `You have ${info.count}.` : 'You have none.'];
-	if (info.source === 'none') out.push(info.lookFor === undefined ? 'You cannot find this one.' : `You cannot find this one. Look for ${info.lookFor.label}.`);
-	else out.push(info.source === 'mine' ? 'Mine it.' : info.source === 'make' ? 'Make it.' : 'Mine it or make it.');
-	if (info.where !== undefined) out.push(whereText(info.where));
+	const out: InfoRow[] = [{ kind: 'count', text: info.count > 0 ? `You have ${info.count}.` : 'You have none.' }];
+	if (info.source === 'none') out.push({ kind: 'source', text: info.lookFor === undefined ? 'You cannot find this one.' : `You cannot find this one. Look for ${info.lookFor.label}.` });
+	else out.push({ kind: 'source', text: info.source === 'mine' ? 'Mine it.' : info.source === 'make' ? 'Make it.' : 'Mine it or make it.' });
+	if (info.where !== undefined) out.push({ kind: 'where', text: whereText(info.where) });
 	const c = info.craft;
-	if (c !== undefined) out.push(c.state === 'ready' ? 'You can make it now.' : c.state === 'locked' ? `Learn ${c.researchLabel ?? 'the card'} to make it.` : missingText(c.missing));
+	if (c !== undefined) {
+		if (c.state === 'ready') out.push({ kind: 'craft', tone: 'ok', text: 'You can make it now.' });
+		else if (c.state === 'locked') out.push({ kind: 'craft', tone: 'locked', text: `Learn ${c.researchLabel ?? 'the card'} to make it.` });
+		else out.push({ kind: 'craft', tone: 'short', text: missingText(c.missing) });
+	}
 	return out;
+}
+
+/** The texts of `blockInfoRows`, linted by the tests. */
+export function blockInfoLines(info: BlockInfo): string[] {
+	return blockInfoRows(info).map((r) => r.text);
 }

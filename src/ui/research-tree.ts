@@ -70,6 +70,8 @@ export class ResearchTree {
 	onLearn: ((recipeId: string) => boolean) | null = null;
 	/** A callback only: the tracker is a later plan. */
 	onPin: ((id: string) => void) | null = null;
+	/** A hover over a block picture (a cost chip, a card picture): the block name and the element; the name is null when the mouse leaves. The I screen shows the info bubble. */
+	onInfo: ((name: string | null, el: HTMLElement) => void) | null = null;
 
 	private state: TreeState = { inv: {}, tools: { owned: [0], equipped: 0 }, research: new Set() };
 	private shownBranch: string | null = null;
@@ -258,6 +260,12 @@ export class ResearchTree {
 		return el;
 	}
 
+	/** Mouse enter tells `onInfo` the block `name`, mouse leave tells it null. */
+	private hookInfo(el: HTMLElement, name: string): void {
+		el.addEventListener('mouseenter', () => this.onInfo?.(name, el));
+		el.addEventListener('mouseleave', () => this.onInfo?.(null, el));
+	}
+
 	private pick(id: string): void {
 		if (this.suppressClick) return;
 		this.pickedId = id;
@@ -321,7 +329,7 @@ export class ResearchTree {
 		el.classList.toggle('selected', view.id === this.pickedId);
 		el.classList.toggle('map', inMap);
 		el.dataset.card = view.id;
-		el.title = view.label;
+		if (inMap) el.title = view.label; // the map shows pictures only, so the browser tooltip names the card; a branch card prints its name and its picture has the info bubble
 		el.style.left = `${n.x}px`;
 		el.style.top = `${n.y}px`;
 		el.style.width = `${n.w}px`;
@@ -330,7 +338,9 @@ export class ResearchTree {
 			e.stopPropagation();
 			this.pick(view.id);
 		});
-		el.appendChild(this.cardPic(view.id, view.icon, 40));
+		const pic = this.cardPic(view.id, view.icon, 40);
+		if (!inMap) this.hookInfo(pic, view.icon);
+		el.appendChild(pic);
 		if (inMap) return el;
 
 		const name = document.createElement('div');
@@ -389,7 +399,9 @@ export class ResearchTree {
 		const name = document.createElement('div');
 		name.className = 'rt-detail-name';
 		name.textContent = view.label;
-		head.append(this.cardPic(view.id, view.icon, 40), name);
+		const headPic = this.cardPic(view.id, view.icon, 40);
+		this.hookInfo(headPic, view.icon);
+		head.append(headPic, name);
 
 		const line = document.createElement('div');
 		line.className = 'rt-line';
@@ -401,7 +413,8 @@ export class ResearchTree {
 			const chip = document.createElement('div');
 			chip.className = 'rt-chip';
 			chip.classList.toggle('short', c.short);
-			chip.title = c.title;
+			chip.setAttribute('aria-label', c.title); // no `title`: the info bubble is the one tooltip
+			this.hookInfo(chip, c.name);
 			const icons = document.createElement('div');
 			icons.className = 'rt-chip-icons';
 			for (const p of c.pictures) {

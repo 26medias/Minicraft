@@ -252,7 +252,7 @@ async function main(browser: Awaited<ReturnType<typeof chromium.launch>>) {
 		if ((await activeTab(page)) !== 'blocks') await h.click('.inventory-tab[data-tab="blocks"]');
 		await h.type('.inventory-search', 'table');
 		await page.screenshot({ path: `${OUT}/d-blocks-search.png` });
-		await h.clickLocator(page.locator('.inventory-tile[title="Crafting Table"]').first());
+		await h.clickLocator(page.locator('.inventory-tile[data-block="crafting_table"]').first());
 		check((await activeTab(page)) === 'craft', 'd: the tap on the dim tile opens the Craft tab');
 		await page.screenshot({ path: `${OUT}/d-after-tap.png` });
 		await craftTable(h, 'd');

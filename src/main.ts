@@ -876,6 +876,11 @@ async function main() {
 				}
 				openInventory();
 			};
+			// The mouse over a row of the tracker shows the info bubble for that block (only while the mouse is free: the pointer lock hides it in play).
+			tracker.onRowHover = (name, el) => {
+				if (name === null) inventory.hideInfo();
+				else inventory.showInfo(name, el);
+			};
 		}
 
 		const onKey = (down: boolean) => (e: KeyboardEvent) => {

@@ -94,6 +94,26 @@ describe('a "have one" goal is also met by a block he held once and placed (play
 	});
 });
 
+describe('the long goal id big_house is the Iron Pickaxe quest (a hold-100 goal rewarded hoarding, against the core loop)', () => {
+	const q = EARN_QUEST_ROWS.find((x) => x.id === 'big_house')!;
+	it('keeps its id and its place, and asks for the Iron Pickaxe', () => {
+		expect(q).toMatchObject({ label: 'Iron Pickaxe', icon: 'iron_block', line: 'Craft the Iron Pickaxe.', group: 'goals', release: 'R1', after: ['ob_bricks'] });
+		expect(q.goal).toEqual([{ kind: 'pickaxe', tier: 4 }]);
+		expect(lintKidString(q.label)).toEqual([]);
+		expect(lintKidString(q.line)).toEqual([]);
+	});
+	it('holding 100 stone bricks does not complete it; the Iron Pickaxe does; a Copper Pickaxe does not', () => {
+		const s = birth();
+		s.inv = { stone_bricks: 100 };
+		expect(goalMet(q.goal[0], s)).toBe(false);
+		expect(goalMet(q.goal[0], { ...s, tools: { owned: [0, 1, 2, 3], equipped: 3 } })).toBe(false);
+		expect(goalMet(q.goal[0], { ...s, tools: { owned: [0, 4], equipped: 4 } })).toBe(true);
+	});
+	it('no R1 quest asks the player to hold a big stack (a hoard)', () => {
+		for (const x of EARN_QUEST_ROWS) for (const g of x.goal) if (g.kind === 'have') expect(g.n, x.id).toBeLessThanOrEqual(16);
+	});
+});
+
 describe('latching (Review Focus 5)', () => {
 	it('a done quest stays done: settle never returns a quest that is done, and mergeDone never shrinks', () => {
 		const s = birth(); // he has spent everything

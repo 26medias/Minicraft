@@ -52,5 +52,6 @@ export const EARN_QUEST_ROWS: readonly EarnQuestRow[] = [
 	{ id: 'ocean_ocean_reef_learn', label: 'Learn Coral Reef', icon: 'brain_coral_block', group: 'ocean', after: ['color_color_mix_learn'], goal: [{ kind: 'learn', research: 'ocean_reef' }], card: 'ocean_reef', line: 'Five colors of living coral.', release: 'R1' },
 	{ id: 'ocean_make', label: 'Make brain coral block', icon: 'brain_coral_block', group: 'ocean', after: ['ocean_ocean_reef_learn'], goal: [{ kind: 'made', block: 'brain_coral_block' }], line: 'Craft one.', release: 'R2' },
 	{ id: 'big_dig', label: 'Big Dig', icon: 'stone', group: 'goals', after: ['ob_stone_pick'], goal: [{ kind: 'mined', n: 5000 }], line: 'Mine 5,000 blocks.', release: 'R2' },
-	{ id: 'big_house', label: 'A Big Palette', icon: 'bricks', group: 'goals', after: ['ob_bricks'], goal: [{ kind: 'have', any: ['stone_bricks'], n: 100 }], line: 'Hold 100 stone bricks.', release: 'R1' },
+	// The id `big_house` is historical: it was "A Big Palette" (hold 100 stone bricks), which rewarded hoarding. It is the Iron Pickaxe quest now. Ids are save data: never rename it.
+	{ id: 'big_house', label: 'Iron Pickaxe', icon: 'iron_block', group: 'goals', after: ['ob_bricks'], goal: [{ kind: 'pickaxe', tier: 4 }], line: 'Craft the Iron Pickaxe.', release: 'R1' },
 ];

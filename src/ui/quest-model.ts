@@ -4,8 +4,7 @@ import { pickaxeIconName } from '../data/atlas-derive';
 import { RECIPES } from '../data/recipes.data';
 import { EARN_RECIPE_ROWS } from '../data/earn/recipes.earn.data';
 import type { EarnGoal, EarnQuestRow } from '../data/earn/types';
-import { countOf } from '../game/inventory';
-import { QUESTS, QUEST_OPEN_ORDER, board, resolvePin, type QuestState, type Release } from '../game/quests';
+import { QUESTS, QUEST_OPEN_ORDER, board, haveProgress, resolvePin, type QuestState, type Release } from '../game/quests';
 import type { Picture } from './craft-model';
 import { treeCard, treeRows, type TreeRow } from './research-tree-model';
 
@@ -37,7 +36,7 @@ function blockPicture(name: string): Picture {
 function goalRows(g: EarnGoal, s: QuestState): TrackerRow[] {
 	switch (g.kind) {
 		case 'have': {
-			const have = g.any.reduce((sum, name) => sum + countOf(s.inv, name), 0);
+			const have = haveProgress(g, s.inv);
 			const first = BLOCK_BY_NAME[g.any[0]];
 			return [{ picture: blockPicture(g.any[0]), label: first?.label ?? g.any[0], have, need: g.n, short: have < g.n }];
 		}

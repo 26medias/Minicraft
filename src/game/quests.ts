@@ -36,10 +36,19 @@ const GOALS_AFTER = 8;
 /** The board shows the next quest of this many chains at most. */
 const MAX_CHAINS = 3;
 
+/**
+ * How much of a `have` goal he has: the summed count of its names, or 1 when `n` is 1 and an inventory key of one of its names exists
+ * (he held it once, then placed it: a table put down before the quest opened must still count; playtest). The tracker reads this too.
+ */
+export function haveProgress(g: Extract<EarnGoal, { kind: 'have' }>, inv: Inventory): number {
+	const sum = g.any.reduce((total, name) => total + countOf(inv, name), 0);
+	return sum < 1 && g.n === 1 && g.any.some((name) => Object.hasOwn(inv, name)) ? 1 : sum;
+}
+
 /** One goal. `made` reads `stats.made`, `mined` reads `stats.mined`: both false without `stats` (R1 has no counters). */
 export function goalMet(g: EarnGoal, s: QuestState): boolean {
 	switch (g.kind) {
-		case 'have': return g.any.reduce((sum, name) => sum + countOf(s.inv, name), 0) >= g.n;
+		case 'have': return haveProgress(g, s.inv) >= g.n;
 		case 'learn': return s.research.has(g.research);
 		case 'pickaxe': return s.tools.owned.some((t) => t >= g.tier);
 		case 'made': return s.stats?.made?.includes(g.block) === true;

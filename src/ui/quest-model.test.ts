@@ -27,6 +27,12 @@ describe('trackerView', () => {
 		const v = quest('ob_planks', state({ oak_planks: 3, birch_planks: 5 }));
 		expect(v.rows[0]).toMatchObject({ have: 8, need: 8, short: false });
 	});
+	it('a have-one quest reads 1 / 1 when the table was placed (the key is at 0), not 0 / 1 (playtest)', () => {
+		const placed = quest('ob_bench', state({ crafting_table: 0 }));
+		expect(placed.rows[0]).toMatchObject({ have: 1, need: 1, short: false });
+		expect(quest('ob_bench', state({})).rows[0]).toMatchObject({ have: 0, need: 1, short: true });
+		expect(quest('ob_planks', state({ oak_planks: 0 })).rows[0]).toMatchObject({ have: 0, need: 8, short: true });
+	});
 	it('a learn quest shows the cost rows of its card, the same as the tree', () => {
 		// Catches: no rows for a learn quest, the rows of another card, a cost that differs from the tree's.
 		const inv = { crafting_table: 1, granite: 2 };

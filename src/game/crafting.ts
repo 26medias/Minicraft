@@ -1,5 +1,6 @@
 import { STARTING_COUNT, type Inventory, type PlayerTools } from '../data/crafting.data';
 import type { Ingredient, Recipe } from '../data/recipes.data';
+import { EARN_STATION_BLOCKS } from '../data/earn/rule';
 import { countOf } from './inventory';
 
 /** Summed count across an ingredient's `anyOf` (spec §4). */
@@ -65,7 +66,7 @@ export function maxCraftQty(
  * Pure. Takes each ingredient from `anyOf` in listed order (plain before deepslate), never below 0,
  * then adds the output: a block count, a pickaxe that is added to `owned` and equipped, or, for a research, its id in the
  * returned `research` set (a new Set; the inventory gets no key for it). A recipe that canCraft refuses returns the inputs
- * unchanged. Crafting reports no count rise: it never feeds the auto-hotbar (spec §3).
+ * unchanged. A research does not take the station blocks (`EARN_STATION_BLOCKS`) it needs; it only has to hold them. Crafting reports no count rise: it never feeds the auto-hotbar (spec §3).
  * `qty` (spec §4.2) crafts a block recipe that many times at once: an integer, floored and at least 1 (a bad value is 1); a `qty`
  * above `maxCraftQty` crafts nothing. A pickaxe or a research ignores it.
  */
@@ -81,10 +82,13 @@ export function craft(
 	const q = recipe.output.kind === 'block' && Number.isFinite(qty) ? Math.max(1, Math.floor(qty)) : 1;
 	if (q > maxCraftQty(recipe, inv, tools, research, start)) return { inv, tools };
 	const next: Inventory = { ...inv };
+	// A research card needs a station in the bag but does not spend it (playtest: learning Shiny Stone took the table from 1 to 0). A block or a pickaxe recipe spends it as before.
+	const studies = recipe.output.kind === 'research';
 	for (const ing of recipe.needs) {
 		let left = ing.count * q;
 		for (const name of ing.anyOf) {
 			if (left === 0) break;
+			if (studies && EARN_STATION_BLOCKS.includes(name)) continue;
 			const have = countOf(next, name, start);
 			const take = Math.min(have, left);
 			if (take === 0) continue;

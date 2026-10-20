@@ -37,3 +37,9 @@ const EARN_COUNTED: ReadonlySet<string> = new Set(earnCountedNames());
 export function earnCounted(name: string): boolean {
 	return EARN_COUNTED.has(name);
 }
+
+/**
+ * The four station blocks. A research card needs one in the bag but does not spend it (`craft()` in src/game/crafting.ts): learning is studying
+ * at the table, not burning it. A block recipe that names a station still spends it. The checker (`earn-check.ts`) reads this list too.
+ */
+export const EARN_STATION_BLOCKS: readonly string[] = Object.freeze(['crafting_table', 'furnace', 'loom', 'smithing_table']);

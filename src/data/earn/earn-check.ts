@@ -1,5 +1,6 @@
 import type { Ingredient } from '../recipes.data';
 import type { EarnAchievementRow, EarnBranchRow, EarnQuestRow, EarnRecipeRow, EarnResearchRow } from './types';
+import { EARN_STATION_BLOCKS } from './rule';
 
 export type EarnDesign = {
 	recipes: EarnRecipeRow[];
@@ -39,7 +40,7 @@ const KEEP = new Set(['tnt', 'big_tnt', 'mega_tnt', 'slime_pad', 'launch_pad', '
 const EXPECTED_NEVER = ['redstone_ore', 'diamond_ore', 'deepslate_coal_ore', 'deepslate_emerald_ore'];
 const EXPECTED_ROOTS = ['stone_cut', 'work_tools', 'wood_strip'];
 const EXPECTED_OPEN = ['stone', 'wood', 'work', 'garden', 'ice', 'metal'];
-const STUDY = new Set(['crafting_table', 'furnace', 'loom', 'smithing_table']);
+const STUDY: ReadonlySet<string> = new Set(EARN_STATION_BLOCKS);
 const TREASURE = 'treasure_block';
 // A quest chain is a branch id, or one of these (the first hour, the goals chain, and the gold chain that follows the metal one).
 const QUEST_GROUPS_EXTRA = ['start', 'goals', 'gold'];

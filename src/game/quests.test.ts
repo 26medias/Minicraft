@@ -64,6 +64,36 @@ describe('the first hour, step by step', () => {
 	});
 });
 
+describe('a "have one" goal is also met by a block he held once and placed (playtest: A Workbench 0 / 1 after he placed his table)', () => {
+	const bench = EARN_QUEST_ROWS.find((q) => q.id === 'ob_bench')!.goal[0];
+	const furnace = EARN_QUEST_ROWS.find((q) => q.id === 'ob_furnace')!.goal[0];
+	it('the bag holds one: met (unchanged)', () => {
+		expect(goalMet(bench, { ...birth(), inv: { crafting_table: 1 } })).toBe(true);
+	});
+	it('the key exists at 0 (he placed it): met', () => {
+		expect(goalMet(bench, { ...birth(), inv: { crafting_table: 0 } })).toBe(true);
+		expect(goalMet(furnace, { ...birth(), inv: { furnace: 0 } })).toBe(true);
+	});
+	it('no key: not met', () => {
+		expect(goalMet(bench, { ...birth(), inv: {} })).toBe(false);
+		expect(goalMet(bench, { ...birth(), inv: { furnace: 0, oak_planks: 9 } })).toBe(false);
+	});
+	it('a goal with n above 1 is NOT met by a key at 0 (hold 10 stone means hold 10)', () => {
+		const dig = EARN_QUEST_ROWS.find((q) => q.id === 'ob_dig')!.goal[0];
+		expect(goalMet(dig, { ...birth(), inv: { stone: 0 } })).toBe(false);
+		expect(goalMet(dig, { ...birth(), inv: { stone: 9 } })).toBe(false);
+	});
+	it('an any-of goal with n = 1 is met by the key of any of its names', () => {
+		expect(goalMet({ kind: 'have', any: ['oak_planks', 'birch_planks'], n: 1 }, { ...birth(), inv: { birch_planks: 0 } })).toBe(true);
+		expect(goalMet({ kind: 'have', any: ['oak_planks', 'birch_planks'], n: 1 }, { ...birth(), inv: { stone: 0 } })).toBe(false);
+	});
+	it('a table placed before the quest opened still completes A Workbench', () => {
+		const s = birth();
+		s.inv = { ...s.inv, stone: 10, oak_planks: 8, crafting_table: 0 };
+		expect(run(s)).toEqual(['ob_dig', 'ob_planks', 'ob_bench']);
+	});
+});
+
 describe('latching (Review Focus 5)', () => {
 	it('a done quest stays done: settle never returns a quest that is done, and mergeDone never shrinks', () => {
 		const s = birth(); // he has spent everything

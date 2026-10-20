@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { EARN_QUEST_ROWS, EARN_OPEN_ORDER } from '../data/earn/quests.earn.data';
 import { EARN_ROOT_IDS } from '../data/earn/earn-research';
-import { board, goalMet, mergeDone, questLabel, questToastText, resolvePin, settle, type QuestState, type Release } from './quests';
+import { board, goalMet, haveProgress, mergeDone, questLabel, questToastText, resolvePin, settle, type QuestState, type Release } from './quests';
 import { lintKidString } from '../ui/kid-strings';
 import { birthState } from './earn-birth';
 
@@ -209,6 +209,28 @@ describe('resolvePin (D11)', () => {
 	});
 	it('an unknown pinned id falls back to auto', () => {
 		expect(pin('quest:no_such', [])).toEqual({ kind: 'quest', id: 'ob_dig' });
+	});
+});
+
+describe('the key rule of a "have" goal is for n === 1 only, and for any block name (gate review F2)', () => {
+	const have = (any: string[], n: number) => ({ kind: 'have' as const, any, n });
+	it('n = 2: a key at 0 or at 1 does not meet it, a count of 2 does', () => {
+		// Catches: the key rule widened to `n <= 2` (a placed block would then count as two).
+		const two = have(['oak_planks'], 2);
+		expect(goalMet(two, { ...birth(), inv: { oak_planks: 0 } })).toBe(false);
+		expect(goalMet(two, { ...birth(), inv: { oak_planks: 1 } })).toBe(false);
+		expect(goalMet(two, { ...birth(), inv: { oak_planks: 2 } })).toBe(true);
+		// goalMet alone cannot see the widened rule (a key gives progress 1, and 1 < 2): the tracker reads the progress, so pin it.
+		expect(haveProgress(two, { oak_planks: 0 })).toBe(0);
+		expect(haveProgress(two, { oak_planks: 1 })).toBe(1);
+		expect(haveProgress(two, { oak_planks: 2 })).toBe(2);
+	});
+	it('n = 1 on a block that is not a station: a key at 0 meets it, no key does not (the rule is generic, not limited to stations)', () => {
+		const one = have(['glass'], 1);
+		expect(goalMet(one, { ...birth(), inv: { glass: 0 } })).toBe(true);
+		expect(goalMet(one, { ...birth(), inv: {} })).toBe(false);
+		expect(haveProgress(one, { glass: 0 })).toBe(1);
+		expect(haveProgress(one, {})).toBe(0);
 	});
 });
 

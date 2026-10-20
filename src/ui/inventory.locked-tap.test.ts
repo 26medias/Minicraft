@@ -55,6 +55,20 @@ describe('a tap on a locked card in an earn world', () => {
 		expect(h.inv.activeTab).toBe('research');
 		expect(h.rtCard('color_weave')?.has('selected')).toBe(true);
 	});
+	it('the tap returns after pointAt: the Craft tab and the highlight stay as they were', () => {
+		// Catches: a missing `return` after pointAt. The tap would then also set the highlight and switch the Craft tab behind the Research tab.
+		const h = rig();
+		h.inv.setState(earnState(ROOTS));
+		h.inv.setCraftTab('earn:color');
+		const craftTabBefore = h.inv.activeCraftTab;
+		const highlightOf = () => (h.inv as unknown as { highlight: string | null }).highlight;
+		expect(highlightOf()).toBeNull();
+		const recipe = earn.recipes.find((r) => r.requires?.[0] === 'color_weave')!;
+		h.card(recipe.id)!.fire('click');
+		expect(h.inv.activeTab).toBe('research');
+		expect(h.inv.activeCraftTab).toBe(craftTabBefore);
+		expect(highlightOf()).toBeNull();
+	});
 });
 
 describe('a tap on a locked card of a pack keeps the old behaviour', () => {

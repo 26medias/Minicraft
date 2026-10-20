@@ -293,3 +293,24 @@ describe('main.ts wiring of the play log week-one numbers (a source scan)', () =
 		expect(main).toMatch(/\.\.\.browserDeps\(\),\s*(\/\/[^\n]*\n\s*)*getEarn: \(\) => earnReport\(player, earnR2On\),/);
 	});
 });
+
+describe('main.ts wiring of the count-0 hint: once for each block name (a source scan)', () => {
+	const DECL = 'const noCountHinted = new Set<string>();';
+	const lineIndent = (at: number): string => /^[\t ]*/.exec(main.slice(main.lastIndexOf('\n', at) + 1))![0];
+	it('declares the Set once, at the level of the other world-load constants, before the click handler uses it', () => {
+		// Catches (gate review F6): the Set moved into the click handler. It would be new on every click, and the toast would repeat.
+		expect(main.split(DECL).length - 1).toBe(1);
+		const decl = main.indexOf(DECL);
+		const use = main.indexOf("placed.reason === 'no-count'");
+		expect(decl).toBeGreaterThan(-1);
+		expect(decl).toBeLessThan(use); // a declaration inside the handler comes after the first test of the refusal
+		// The handler body is deeper than the world-load constants. Same indentation as `const buildTool` means the same block.
+		const sibling = main.indexOf('const buildTool = new BuildTool(');
+		expect(sibling).toBeGreaterThan(-1);
+		expect(lineIndent(decl)).toBe(lineIndent(sibling));
+		expect(lineIndent(decl).length).toBeLessThan(lineIndent(use).length);
+	});
+	it('asks shouldHintNoCount with that Set', () => {
+		expect(main).toMatch(/shouldHintNoCount\(noCountHinted, BLOCKS\[placing\]\.name\)/);
+	});
+});

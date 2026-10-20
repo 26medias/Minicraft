@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { blockInfo, blockInfoLines, firstAccepted, mainRecipeOf, missingText, type InfoCtx } from './block-info';
+import { blockInfo, blockInfoLines, firstAccepted, mainRecipeOf, missingText, whereText, type InfoCtx } from './block-info';
 import { lintKidString } from './kid-strings';
 import { earnCountedNames, EARN_NEVER_GENERATED } from '../data/earn/rule';
 import { EARN_RECIPES } from '../data/earn/earn';
@@ -16,9 +16,37 @@ describe('blockInfo: what the info bubble says about a block (U2)', () => {
 		const i = blockInfo('granite', ctx());
 		expect(i.source).toBe('mine');
 		expect(i.craft).toBeUndefined();
-		expect(i.where).toEqual({ kind: 'deep', rare: false });
+		expect(i.where).toEqual({ kind: 'deep', rare: false, common: false });
 		expect(WHERE['granite'].where).toBe('deep');
 		expect(lines('granite')).toEqual(['You have none.', 'Mine it.', 'Deep underground.']);
+	});
+
+	it('stone: very common, so it says Easy to find and Dig down, never Deep underground (median depth 45 is true, and misleading)', () => {
+		expect(WHERE['stone']).toEqual({ where: 'deep', rare: false, common: true });
+		expect(blockInfo('stone', ctx()).where).toEqual({ kind: 'deep', rare: false, common: true });
+		const l = lines('stone');
+		expect(l.slice(0, 2)).toEqual(['You have none.', 'Mine it.']);
+		expect(l[2]).toBe('Easy to find. Dig down.');
+		expect(l.join(' ')).not.toMatch(/Deep underground|Under the ground|Rare/);
+	});
+
+	it('deepslate: common and deep, the same words as stone', () => {
+		expect(lines('deepslate').slice(0, 3)).toEqual(['You have none.', 'Mine it.', 'Easy to find. Dig down.']);
+	});
+
+	it('whereText: a common surface block says only Easy to find; under and deep add Dig down; a common tree block is still From trees', () => {
+		expect(whereText({ kind: 'surface', rare: false, common: true })).toBe('Easy to find.');
+		expect(whereText({ kind: 'under', rare: false, common: true })).toBe('Easy to find. Dig down.');
+		expect(whereText({ kind: 'deep', rare: false, common: true })).toBe('Easy to find. Dig down.');
+		expect(whereText({ kind: 'trees', rare: false, common: true })).toBe('From trees.');
+		expect(whereText({ kind: 'deep', rare: false, common: false })).toBe('Deep underground.');
+		expect(whereText({ kind: 'deep', rare: true, common: false })).toBe('Deep underground. Rare.');
+		expect(whereText({ kind: 'surface', rare: false, common: false })).toBe('Near the surface.');
+	});
+
+	it('every common block gives lines that pass the kid lint, and dirt, gravel and granite do not say Easy to find', () => {
+		for (const [n, row] of Object.entries(WHERE)) if (row.common) for (const s of lines(n)) expect(lintKidString(s), `${n}: ${s}`).toEqual([]);
+		for (const n of ['dirt', 'gravel', 'granite', 'tuff']) expect(lines(n).join(' '), n).not.toContain('Easy to find');
 	});
 
 	it('diorite and andesite say the same as granite', () => {
@@ -78,8 +106,13 @@ describe('blockInfo: what the info bubble says about a block (U2)', () => {
 		}
 	});
 
-	it('deepslate diamond ore: mined, deep, not rare', () => {
+	it('deepslate diamond ore: mined, deep, not rare, not common', () => {
 		expect(lines('deepslate_diamond_ore')).toEqual(['You have none.', 'Mine it.', 'Deep underground.']);
+	});
+
+	it('a rare deep ore still says Deep underground. Rare.', () => {
+		expect(WHERE['deepslate_copper_ore']).toEqual({ where: 'deep', rare: true, common: false });
+		expect(lines('deepslate_copper_ore')).toEqual(['You have none.', 'Mine it.', 'Deep underground. Rare.']);
 	});
 
 	it('a block that is both mined and made says so (red sand)', () => {

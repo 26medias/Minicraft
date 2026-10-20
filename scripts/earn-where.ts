@@ -23,8 +23,8 @@ async function main(): Promise<void> {
 		const s = stats.get(name);
 		if (s === undefined) continue; // worldgen never writes it
 		const row = classifyWhere(s);
-		console.log(`${name.padEnd(28)} cells ${String(s.cells).padStart(9)}  per chunk ${(s.cells / chunks).toFixed(2).padStart(8)}  near ${(s.near / s.cells * 100).toFixed(0).padStart(3)}%  median ${String(s.median).padStart(3)}  -> ${row.where}${row.rare ? ' rare' : ''}`);
-		rows.push(`\t${name}: { where: '${row.where}', rare: ${row.rare} },`);
+		console.log(`${name.padEnd(28)} cells ${String(s.cells).padStart(9)}  per chunk ${(s.cells / chunks).toFixed(2).padStart(8)}  near ${(s.near / s.cells * 100).toFixed(0).padStart(3)}%  median ${String(s.median).padStart(3)}  -> ${row.where}${row.rare ? ' rare' : ''}${row.common ? ' common' : ''}`);
+		rows.push(`\t${name}: { where: '${row.where}', rare: ${row.rare}, common: ${row.common} },`);
 	}
 
 	const src = [

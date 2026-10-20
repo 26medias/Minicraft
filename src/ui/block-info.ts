@@ -33,7 +33,7 @@ export type BlockInfo = {
 	/** Only for a block worldgen never writes: the block to look for instead (the deepslate kind, or the plain kind). */
 	lookFor?: { name: string; label: string };
 	/** Where it is found; `trees` for a log or a leaf block. */
-	where?: { kind: 'surface' | 'under' | 'deep' | 'trees'; rare: boolean };
+	where?: { kind: 'surface' | 'under' | 'deep' | 'trees'; rare: boolean; common: boolean };
 	/** Only when a recipe makes the block: the recipe the bubble talks about (the main one, else a backup, else an old core one). */
 	craft?: { recipeId: string; state: 'ready' | 'short' | 'locked'; missing: MissingNeed[]; researchId?: string; researchLabel?: string };
 };
@@ -86,7 +86,7 @@ export function blockInfo(name: string, ctx: InfoCtx): BlockInfo {
 	if (EARN_NEVER_GENERATED.includes(name)) info.lookFor = lookFor(name);
 	if (mined) {
 		const row = WHERE[name];
-		info.where = { kind: name.endsWith('_log') || name.endsWith('_leaves') ? 'trees' : row.where, rare: row.rare };
+		info.where = { kind: name.endsWith('_log') || name.endsWith('_leaves') ? 'trees' : row.where, rare: row.rare, common: row.common };
 	}
 	if (recipe !== undefined) {
 		const state = craftState(recipe, ctx.inv, ctx.tools, ctx.research);
@@ -137,8 +137,12 @@ export function missingText(missing: readonly MissingNeed[]): string {
 
 const WHERE_TEXT = { surface: 'Near the surface.', under: 'Under the ground.', deep: 'Deep underground.', trees: 'From trees.' } as const;
 
-/** The where hint as one string: the place, and "Rare." after it when the block is rare. */
+/**
+ * The where hint as one string: the place, and "Rare." after it when the block is rare. A very common block (stone, deepslate) does not say a place:
+ * its median depth is true and misleading, so it says "Easy to find." and, when it is under or deep, "Dig down.". Trees come first: "From trees." always.
+ */
 export function whereText(w: NonNullable<BlockInfo['where']>): string {
+	if (w.common && w.kind !== 'trees') return w.kind === 'surface' ? 'Easy to find.' : 'Easy to find. Dig down.';
 	return w.rare ? `${WHERE_TEXT[w.kind]} Rare.` : WHERE_TEXT[w.kind];
 }
 

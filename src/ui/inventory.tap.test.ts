@@ -106,7 +106,7 @@ describe('a tap on an ingredient chip of a Craft card', () => {
 		const card = h.q('craft-card').find((c) => c.dataset.recipe === 'e_cobblestone')!;
 		card.find((e) => e.has('craft-ing'))[0].fire('click');
 		expect(h.framed()).toEqual(['e_cobblestone']); // the screen did not move
-		expect(h.lines()).toEqual(['You have none.', 'Mine it.', 'Deep underground.']); // stone: median depth 45 in the where table
+		expect(h.lines()).toEqual(['You have none.', 'Mine it.', 'Easy to find. Dig down.']); // stone: very common in the where table, so no place word
 		vi.advanceTimersByTime(4000);
 		expect(h.shown().length).toBe(0);
 	});

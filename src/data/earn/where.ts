@@ -4,7 +4,7 @@
  * Pure: no game imports, so the data file and the bubble model can both use it.
  */
 export type WhereKind = 'surface' | 'under' | 'deep';
-export type WhereRow = { readonly where: WhereKind; readonly rare: boolean };
+export type WhereRow = { readonly where: WhereKind; readonly rare: boolean; readonly common: boolean };
 
 /** A cell is "near the surface" when it is this many cells (or fewer) below the highest cell that is not air and not water. */
 export const SURFACE_NEAR = 3;
@@ -14,13 +14,19 @@ export const SURFACE_SHARE = 0.5;
 export const UNDER_MEDIAN = 30;
 /** A block is rare when it has fewer cells than this per chunk, on average. */
 export const RARE_PER_CHUNK = 2;
+/**
+ * A block is common when it has this many cells per chunk or more, on average. The sample (3 seeds, 24 x 24 chunks) has stone at 18093 and
+ * deepslate at 7855 per chunk, then a gap of 5 times down to tuff at 1422, dirt at 890, granite at 610 and gravel at 514. The line sits in that gap.
+ * A common block is the bulk of the ground: the bubble must not tell a child to dig deep for it.
+ */
+export const COMMON_PER_CHUNK = 3000;
 
 /** What the script measures for one block: its cells, the chunks of the sample, the cells within SURFACE_NEAR of the surface, and the median depth. */
 export type WhereStats = { cells: number; chunks: number; near: number; median: number };
 
 export function classifyWhere(s: WhereStats): WhereRow {
 	const where: WhereKind = s.near >= s.cells * SURFACE_SHARE ? 'surface' : s.median <= UNDER_MEDIAN ? 'under' : 'deep';
-	return { where, rare: s.cells < s.chunks * RARE_PER_CHUNK };
+	return { where, rare: s.cells < s.chunks * RARE_PER_CHUNK, common: s.cells >= s.chunks * COMMON_PER_CHUNK };
 }
 
 /** The median depth of a histogram (index = depth, value = cells): the first depth where the running total reaches half of all cells. 0 when empty. */

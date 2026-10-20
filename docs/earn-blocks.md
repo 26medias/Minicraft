@@ -130,7 +130,7 @@ In an earn world the mouse over a block picture opens an **info bubble**: a smal
 - `You have 12.` or `You have none.`
 - How he gets it: `Mine it.` (worldgen writes it), `Make it.` (a recipe), `Mine it or make it.` (both: red sand and the terracotta kinds), or, for the four blocks that worldgen never writes,
   `You cannot find this one. Look for <the deepslate or the plain kind>.` (`redstone_ore` points to Deepslate Redstone Ore, `diamond_ore` to Deepslate Diamond Ore, `deepslate_coal_ore` to Coal Ore, `deepslate_emerald_ore` to Emerald Ore).
-- Where: `Near the surface.`, `Under the ground.`, `Deep underground.` or `From trees.` (a name that ends in `_log` or `_leaves`), and `Rare.` after it for a rare block. It comes from the where table below.
+- Where: `Near the surface.`, `Under the ground.`, `Deep underground.` or `From trees.` (a name that ends in `_log` or `_leaves`), and `Rare.` after it for a rare block. A very common block (stone, deepslate) says `Easy to find. Dig down.` instead of its place. It comes from the where table below.
 - When a recipe makes it: `You can make it now.`, or `Missing: 3 Granite, 2 Sand.` (the shortfall only, the first accepted block of each need; a list over 12 words is cut and ends with `and more.`),
   or `Learn <card label> to make it.` when the recipe is locked.
 - Water and lava: `Free: place it any time.` Any other block that is not counted (bedrock, a pack block) gets no bubble.
@@ -152,9 +152,9 @@ that unlocks it. A block that is only mined, one that only a backup row makes, o
 
 **The where table** (`src/data/earn/where.data.ts`). It is written by `npm run earn-where` (`scripts/earn-where.ts`), never by hand. The script generates worldgen 3 chunks for 3 seeds and 24 x 24 chunks each (the sample of `coverage.test.ts`),
 and for every block of the 380 that worldgen writes it measures the depth below the local surface (the surface of a column is its highest cell that is not air and not water; a tree top is the surface).
-`classifyWhere` (`src/data/earn/where.ts`) makes the word: `surface` when at least 50 percent of the cells are within 3 of the surface, else `under` when the median depth is 30 or less, else `deep`; `rare` when there are fewer than 2 cells per chunk.
+`classifyWhere` (`src/data/earn/where.ts`) makes the word: `surface` when at least 50 percent of the cells are within 3 of the surface, else `under` when the median depth is 30 or less, else `deep`; `rare` when there are fewer than 2 cells per chunk; `common` when there are 3000 cells per chunk or more (only `stone`, 18093 per chunk, and `deepslate`, 7855; the next is `tuff` at 1422). The bubble says `Easy to find. Dig down.` for a common block (`Easy to find.` when it is `surface`), not its place.
 The table has **52 rows** (the counted blocks that worldgen writes): 16 `surface`, 12 `under`, 24 `deep`, and 10 of them `rare`. Examples from the run of 2026-10-20: `grass_block` surface (83 percent near the surface), `oak_log` surface (60 percent), `granite`, `diorite`, `andesite` and `stone` deep
-(median depth 69, 71, 71 and 45), `coal_ore` under (median 30, the edge of the band), `dirt` under, `deepslate_diamond_ore` deep (median 115). The script prints every block with its numbers; run it again after any worldgen change.
+(median depth 69, 71, 71 and 45; stone is common, so its text is not `Deep underground.`), `coal_ore` under (median 30, the edge of the band), `dirt` under, `deepslate_diamond_ore` deep (median 115). The script prints every block with its numbers; run it again after any worldgen change.
 `where.data.test.ts` checks that the rows are exactly the counted blocks that worldgen writes, spot checks, and that a small fresh sample (one seed, 8 x 8 chunks) still classifies the common blocks as the table does (a stale table fails it).
 `where-measure.ts` imports the engine: nothing in the game bundle or the mod host imports it or the table's script.
 

@@ -103,6 +103,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 		await page.addInitScript('window.__name = (f) => f;');
 		await page.goto(`http://localhost:${PORT}/`);
 		// A new Sandbox world (no must-mine): home → Single Player → New World → Create → Play.
+		await page.waitForSelector('#home-single', { timeout: 60_000 }); // a cold start can take longer than the default 30 s
 		await page.click('#home-single');
 		await page.click('#single-new');
 		await page.fill('#w-seed', '5');
@@ -261,6 +262,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 		// Persistence: wait past AutoSave's 5 s debounce, reload, and continue the same world.
 		await page.waitForTimeout(6_000);
 		await page.reload();
+		await page.waitForSelector('#home-single', { timeout: 60_000 }); // a cold start can take longer than the default 30 s
 		await page.click('#home-single');
 		await page.waitForSelector('#single-worlds .world-row.selected');
 		await page.click('#single-play');

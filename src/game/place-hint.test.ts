@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { NO_COUNT_HINT, shouldHintNoCount } from './place-hint';
 import { lintKidString } from '../ui/kid-strings';
+import { stripComments } from './strip-comments.test-utils';
 
 describe('shouldHintNoCount', () => {
 	it('is true the first time a block name is refused, then false for that name', () => {
@@ -28,7 +29,7 @@ describe('shouldHintNoCount', () => {
 });
 
 describe('main.ts wiring of the count-0 hint (a source scan)', () => {
-	const main = readFileSync('src/main.ts', 'utf8');
+	const main = stripComments(readFileSync('src/main.ts', 'utf8'));
 	it('asks the hint only in an earn world, only for a no-count refusal, with the block name, and never in the cheat kind', () => {
 		// Catches: the hint in every world, in the cheat kind (it would replace the toast before it), for a kingdom refusal, or on every click.
 		expect(main).toMatch(/const noCountHinted = new Set<string>\(\);/);

@@ -102,7 +102,7 @@ details>summary{cursor:pointer}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 `;
 
-const HEAD = (title, key) => `<title>${title}</title>${FONTS}<style>${CSS}</style>`;
+const HEAD = (title, _key) => `<title>${title}</title>${FONTS}<style>${CSS}</style>`;
 const NAV = (cur) => `<p class="muted" style="margin:12px 0 0;font-size:13px">Part of a set of four: ${[['overview', 'Overview'], ['research', 'Research tree'], ['recipes', 'Recipes and crafting tree'], ['stickers', 'Stickers and quests']].map(([k, l]) => (k === cur ? `<b style="color:var(--fg)">${l}</b>` : l)).join(' · ')}</p>`;
 
 const SHARED_JS = `

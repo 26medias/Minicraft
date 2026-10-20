@@ -110,6 +110,7 @@ const boxOf = (page: Page, sel: string) => page.evaluate((s) => {
 const overlap = (a: Box, b: Box) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
 
 async function newWorld(page: Page, mustMine: boolean) {
+	await page.waitForSelector('#home-single', { timeout: 60_000 }); // a cold start can take longer than the default 30 s
 	await page.click('#home-single');
 	await page.click('#single-new');
 	await page.fill('#w-seed', String(SEED));
@@ -129,6 +130,7 @@ async function enterWorld(page: Page) {
 async function reloadWorld(page: Page) {
 	await mc(page, (m) => m.saveNow());
 	await page.reload();
+	await page.waitForSelector('#home-single', { timeout: 60_000 }); // a cold start can take longer than the default 30 s
 	await page.click('#home-single');
 	await page.waitForSelector('#single-worlds .world-row.selected');
 	await page.click('#single-play');
@@ -432,6 +434,7 @@ async function giftScenario(ctx: BrowserContext, tag: string, setup: GiftSetup) 
 	await mc(page, (m) => m.saveNow());
 	await page.evaluate(() => localStorage.removeItem('minicraft:earn')); // no override: the flag alone is on for the next load
 	await page.reload();
+	await page.waitForSelector('#home-single', { timeout: 60_000 }); // a cold start can take longer than the default 30 s
 	await page.click('#home-single');
 	await page.waitForSelector('#single-worlds .world-row.selected');
 	await page.click('#single-play');

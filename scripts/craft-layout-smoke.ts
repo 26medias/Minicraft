@@ -280,6 +280,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 		await page.goto(`http://localhost:${PORT}/`);
 
 		// 1. A new must-mine world (home → Single Player → New World → Create → Play).
+		await page.waitForSelector('#home-single', { timeout: 60_000 }); // a cold start can take longer than the default 30 s
 		await page.click('#home-single');
 		await page.click('#single-new');
 		await page.fill('#w-seed', String(SEED));

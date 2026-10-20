@@ -107,6 +107,7 @@ async function enterWorld(page: Page) {
 }
 /** Home → Single Player → New World → Create → Play. The checkbox is the ONLY thing that picks the rule: no override anywhere. */
 async function newWorld(page: Page, mustMine: boolean) {
+	await page.waitForSelector('#home-single', { timeout: 60_000 }); // a cold start can take longer than the default 30 s
 	await page.click('#home-single');
 	await page.click('#single-new');
 	await page.fill('#w-seed', String(SEED));
@@ -127,6 +128,7 @@ async function reloadWorld(page: Page) {
 		console.error(`reload: the home screen did not show. Visible text: ${(await page.evaluate(() => document.body.innerText)).slice(0, 300)}`);
 		throw e;
 	}
+	await page.waitForSelector('#home-single', { timeout: 60_000 }); // a cold start can take longer than the default 30 s
 	await page.click('#home-single');
 	await page.waitForSelector('#single-worlds .world-row.selected');
 	await page.click('#single-play');

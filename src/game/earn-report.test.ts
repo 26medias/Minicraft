@@ -19,7 +19,8 @@ describe('cleanEarnReport', () => {
 		expect(cleanEarnReport({ ...six, stickers: 1e9 + 1 })).toBeNull();
 		expect(cleanEarnReport({ ...six, pinned: 2 })).toBeNull();
 		expect(cleanEarnReport({ ...six, pinned: -1 })).toBeNull();
-		const { mined: _m, ...missing } = six;
+		const missing: Record<string, unknown> = { ...six };
+		delete missing.mined;
 		expect(cleanEarnReport(missing)).toBeNull();
 	});
 });

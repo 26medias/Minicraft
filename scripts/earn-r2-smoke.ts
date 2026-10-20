@@ -114,6 +114,7 @@ async function enterWorld(page: Page) {
 }
 /** Home → Single Player → New World → Create → Play. The checkbox picks the earn rule. */
 async function newWorld(page: Page) {
+	await page.waitForSelector('#home-single', { timeout: 60_000 }); // a cold start can take longer than the default 30 s
 	await page.click('#home-single');
 	await page.click('#single-new');
 	await page.fill('#w-seed', String(SEED));
@@ -133,6 +134,7 @@ async function reloadWorld(page: Page) {
 			console.error(`reload attempt ${attempt} failed (${(e as Error).message.split('\n')[0]}); trying once more`);
 		}
 	}
+	await page.waitForSelector('#home-single', { timeout: 60_000 }); // a cold start can take longer than the default 30 s
 	await page.click('#home-single');
 	await page.waitForSelector('#single-worlds .world-row.selected');
 	await page.click('#single-play');

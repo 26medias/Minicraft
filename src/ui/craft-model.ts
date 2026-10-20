@@ -14,6 +14,12 @@ import { EARN_NEVER_GENERATED } from '../data/earn/rule';
 import { EARN_RESEARCH_ROWS } from '../data/earn/research.earn.data';
 import { EARN_START_TAB } from '../data/earn/branches.data';
 
+/**
+ * Where `Inventory.pointAt` sends him: the Craft card of a recipe (its tab, framed), the Research card of the tree, or a Craft tab as it is (`craft-tab`,
+ * for a step with no recipe: the Start tab).
+ */
+export type PointTarget = { tab: 'craft' | 'research' | 'craft-tab'; id: string };
+
 export type InventoryTab = 'blocks' | 'craft' | 'research' | 'quests' | 'stickers' | 'book';
 
 /**

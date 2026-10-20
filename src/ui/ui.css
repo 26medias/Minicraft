@@ -1320,6 +1320,13 @@
 	background: #2c2c2c;
 	border: 3px solid rgba(255, 255, 255, 0.18);
 	border-radius: 10px;
+	/* The whole row is one tap target: it opens the recipe, the research card or the Start tab (inventory.ts, questTarget). The small Pin button keeps its own tap. */
+	cursor: pointer;
+}
+.qb-step:hover,
+.qb-card:hover {
+	background: #383838;
+	border-color: rgba(255, 255, 255, 0.4);
 }
 .qb-step {
 	padding: 3px 10px;
@@ -1353,9 +1360,9 @@
 }
 .qb-pin {
 	flex: none;
-	height: 38px;
-	padding: 0 16px;
-	font: bold 16px system-ui, sans-serif;
+	height: 32px;
+	padding: 0 12px;
+	font: bold 14px system-ui, sans-serif;
 	color: #fff;
 	background: #3a3a3a;
 	border: 2px solid rgba(255, 255, 255, 0.3);
@@ -1499,7 +1506,7 @@
 		font-size: 16px;
 	}
 	.qb-pin {
-		height: 30px;
+		height: 26px;
 	}
 	.qb-heading {
 		margin-top: 2px;

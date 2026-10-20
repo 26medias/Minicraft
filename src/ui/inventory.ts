@@ -5,7 +5,7 @@ import type { LoadedAtlas, TileRect } from '../engine/render/atlas';
 import type { CountMode } from '../game/inventory';
 import {
 	CRAFT_TAB_DEFS, NO_DOTS, collapseLocked, initialDots, blockTileView, craftCards, craftTabEntry, craftTabViews, inventoryRows, matchesSearch, pickaxeRow, searchCraftCards, searchKey, readyRecipeIds, resolveCraftTab, resolveInventoryTab, stepDots, tabRecipes, visibleCraftTabs,
-	type CraftCardView, type CraftDots, type ExtraTabs, type HotbarBadge, type InventoryTab, type Picture,
+	type CraftCardView, type CraftDots, type ExtraTabs, type HotbarBadge, type InventoryTab, type Picture, type PointTarget,
 } from './craft-model';
 import { EARN_START_TAB, EARN_TAB_PREFIX } from '../data/earn/branches.data';
 import { EARN_RESEARCH_IDS } from '../data/earn/earn-research';
@@ -13,7 +13,7 @@ import { EARN_ACHIEVEMENT_GROUPS, EARN_ACHIEVEMENT_ROWS } from '../data/earn/ach
 import { BookScreen } from './book-screen';
 import { bookView } from './book-model';
 import { QuestBoard } from './quest-board';
-import type { BoardPanelView } from './quest-model';
+import { questTarget, type BoardPanelView } from './quest-model';
 import { artOrIcon, paintArt, researchArtUrl } from './earn-art';
 import { ResearchTree } from './research-tree';
 import { stickerView } from './sticker-model';
@@ -216,6 +216,10 @@ export class Inventory {
 		this.questsPanel.className = 'inventory-panel craft-panel';
 		this.board = new QuestBoard(this.questsPanel, atlas);
 		this.board.onPin = (pin) => this.onPinQuest?.(pin);
+		this.board.onOpen = (id) => {
+			const target = questTarget(id);
+			if (target !== null) this.pointAt(target);
+		};
 		card.appendChild(this.questsPanel);
 		// The Stickers screen and the Block Book (earn plan 6): two more flex columns that scroll inside the card. They draw only while shown (see render).
 		this.stickersPanel = document.createElement('div');
@@ -494,13 +498,20 @@ export class Inventory {
 	/**
 	 * Shows a card (the tracker, a locked Craft card): the tab and the card. It does not open the I screen (main.ts does).
 	 * `research` selects the card of the tree in its own branch and does nothing while the Research tab is off;
-	 * `craft` goes to the tab of that recipe and frames its card, and does nothing for an id no recipe has.
+	 * `craft` goes to the tab of that recipe, clears the search box, scrolls to its card and frames it, and does nothing for an id no recipe has;
+	 * `craft-tab` opens the Craft screen on that tab as it is (a step with no recipe: the Start tab).
 	 */
-	pointAt(target: { tab: 'craft' | 'research'; id: string }): void {
+	pointAt(target: PointTarget): void {
 		if (target.tab === 'research') {
 			if (!this.enabled.research) return;
 			this.setTab('research');
 			this.tree.select(target.id);
+			return;
+		}
+		if (target.tab === 'craft-tab') {
+			this.highlight = null;
+			this.setTab('craft');
+			this.showCraftTab(target.id);
 			return;
 		}
 		const recipe = this.recipes.find((r) => r.id === target.id);
@@ -649,6 +660,7 @@ export class Inventory {
 			if (c.recipeId === this.highlight) {
 				el.classList.add('highlight');
 				el.style.outline = '4px solid #ffe066';
+				el.style.outlineOffset = '-3px'; // inside the card: the grid scrolls, so an outline outside the card was cut at the edges
 			}
 			this.cardEls.set(c.recipeId, el);
 			this.craftGrid.appendChild(el);

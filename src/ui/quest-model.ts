@@ -5,7 +5,8 @@ import { RECIPES } from '../data/recipes.data';
 import { EARN_RECIPE_ROWS } from '../data/earn/recipes.earn.data';
 import type { EarnGoal, EarnQuestRow } from '../data/earn/types';
 import { QUESTS, QUEST_OPEN_ORDER, board, haveProgress, resolvePin, type QuestState, type Release } from '../game/quests';
-import type { Picture } from './craft-model';
+import { EARN_START_TAB } from '../data/earn/branches.data';
+import type { Picture, PointTarget } from './craft-model';
 import { treeCard, treeRows, type TreeRow } from './research-tree-model';
 
 /**
@@ -95,10 +96,18 @@ export function trackerPin(pinned: string | null | undefined, quests: readonly E
 	return resolvePin(wanted, quests, done, board(quests, done, releases, QUEST_OPEN_ORDER), releases);
 }
 
-/** The Craft or Research card the tracker opens on a tap, or null (only the I screen opens). */
-export function trackerTarget(view: TrackerView): { tab: 'craft' | 'research'; id: string } | null {
-	if (view.kind === 'card') return { tab: 'research', id: view.id };
-	const q = QUESTS.find((x) => x.id === view.id);
+/** The recipe that makes a block: the earn recipe (the main row, not a backup), else an old core recipe that makes it. */
+function recipeIdOfBlock(name: string): string | undefined {
+	return EARN_RECIPE_ROWS.find((r) => r.out === name && r.alt !== true)?.id ?? RECIPES.find((r) => r.output.kind === 'block' && r.output.name === name)?.id;
+}
+
+/**
+ * The place a quest sends him to when he taps its step (the Quests board and the tracker use this one function): a `learn` quest opens the Research card;
+ * a `pickaxe` quest opens the pickaxe recipe; a `have` or `made` quest of a block that can be crafted opens the Craft card of its recipe; every other quest
+ * (mine stone, mine 5,000 blocks) has no recipe, so it opens the Start tab of the Craft screen. null only for a quest id that does not exist.
+ */
+export function questTarget(questId: string): PointTarget | null {
+	const q = QUESTS.find((x) => x.id === questId);
 	if (q === undefined) return null;
 	for (const g of q.goal) {
 		if (g.kind === 'learn') return { tab: 'research', id: g.research };
@@ -108,13 +117,18 @@ export function trackerTarget(view: TrackerView): { tab: 'craft' | 'research'; i
 			const recipe = RECIPES.find((r) => r.output.kind === 'pickaxe' && r.output.tier === g.tier);
 			if (recipe !== undefined) return { tab: 'craft', id: recipe.id };
 		}
-		if (g.kind === 'have') {
-			// A craftable block opens its recipe; a mined block (stone) has none.
-			const recipe = EARN_RECIPE_ROWS.find((r) => r.out === g.any[0] && r.alt !== true);
-			if (recipe !== undefined) return { tab: 'craft', id: recipe.id };
+		const block = g.kind === 'have' ? g.any[0] : g.kind === 'made' ? g.block : undefined;
+		if (block !== undefined) {
+			const id = recipeIdOfBlock(block);
+			if (id !== undefined) return { tab: 'craft', id };
 		}
 	}
-	return null;
+	return { tab: 'craft-tab', id: EARN_START_TAB };
+}
+
+/** The Craft or Research card the tracker opens on a tap (`questTarget` for a quest; a pinned card opens its Research card). */
+export function trackerTarget(view: TrackerView): PointTarget | null {
+	return view.kind === 'card' ? { tab: 'research', id: view.id } : questTarget(view.id);
 }
 
 /** One quest on the board. `pin` is the value the Pin button writes. */

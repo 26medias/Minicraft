@@ -2,7 +2,14 @@ import { describe, it, expect } from 'vitest';
 import { BLOCK_BY_NAME } from '../data/blocks.data';
 import { QUESTS, type QuestState, type Release } from '../game/quests';
 import { lintKidString } from './kid-strings';
-import { boardView, trackerPin, trackerTarget, trackerView } from './quest-model';
+import { boardView, questTarget, trackerPin, trackerTarget, trackerView } from './quest-model';
+import { EARN_START_TAB } from '../data/earn/branches.data';
+import { EARN_RESEARCH_IDS } from '../data/earn/earn-research';
+import { RECIPES } from '../data/recipes.data';
+import { CORE_RESEARCH_RECIPES } from '../data/research.data';
+import { earnCraftSet } from './craft-view';
+import { worldCraftTabs } from './craft-model';
+import { ACTIVE_PACKS } from '../mods/registry';
 import { treeCard, treeRows } from './research-tree-model';
 
 const HAND = { owned: [0], equipped: 0 };
@@ -121,8 +128,66 @@ describe('trackerTarget', () => {
 		expect(trackerTarget(quest('ob_wood_pick'))).toEqual({ tab: 'craft', id: 'wood_pickaxe' });
 		expect(trackerTarget(quest('ob_stone_pick'))).toEqual({ tab: 'craft', id: 'stone_pickaxe' });
 	});
-	it('a mined block has no recipe: no target, only the I screen opens', () => {
-		expect(trackerTarget(quest('ob_dig'))).toBeNull();
+	it('a mined block has no recipe: the target is the Start tab of the Craft screen', () => {
+		expect(trackerTarget(quest('ob_dig'))).toEqual({ tab: 'craft-tab', id: EARN_START_TAB });
+	});
+	it('the tracker and questTarget give the same target for every quest', () => {
+		// Catches: two mappings that drift apart (the board and the tracker must open the same card).
+		for (const q of QUESTS) expect(trackerTarget(quest(q.id)), q.id).toEqual(questTarget(q.id));
+	});
+});
+
+describe('questTarget (every quest step is tappable)', () => {
+	const earn = earnCraftSet('earn');
+	const recipeIds = new Set([...RECIPES, ...earn.recipes, ...CORE_RESEARCH_RECIPES].map((r) => r.id));
+	const tabIds = new Set(worldCraftTabs(ACTIVE_PACKS, earn.tabs).map((t) => t.id));
+	const R1_QUESTS = QUESTS.filter((q) => q.release === 'R1');
+
+	it('there are 25 R1 quests, and each gives a target that exists', () => {
+		// Catches: a quest with no target (a tap that does nothing), a recipe id that no list has, a research card that does not exist, a tab that is not drawn.
+		expect(R1_QUESTS).toHaveLength(25);
+		for (const q of R1_QUESTS) {
+			const t = questTarget(q.id);
+			expect(t, q.id).not.toBeNull();
+			if (t!.tab === 'craft') expect(recipeIds.has(t!.id), `${q.id} -> ${t!.id}`).toBe(true);
+			else if (t!.tab === 'research') expect(EARN_RESEARCH_IDS.has(t!.id), `${q.id} -> ${t!.id}`).toBe(true);
+			else expect(tabIds.has(t!.id), `${q.id} -> ${t!.id}`).toBe(true);
+		}
+	});
+
+	it('every quest of every release gives a target that exists', () => {
+		for (const q of QUESTS) {
+			const t = questTarget(q.id);
+			expect(t, q.id).not.toBeNull();
+			if (t!.tab === 'craft') expect(recipeIds.has(t!.id), `${q.id} -> ${t!.id}`).toBe(true);
+		}
+	});
+
+	it('the first hour: stone has no recipe (the Start tab), the others open their recipe', () => {
+		const want: Record<string, unknown> = {
+			ob_dig: { tab: 'craft-tab', id: EARN_START_TAB },
+			ob_planks: { tab: 'craft', id: 'e_oak_planks' },
+			ob_bench: { tab: 'craft', id: 'e_crafting_table' },
+			ob_wood_pick: { tab: 'craft', id: 'wood_pickaxe' },
+			ob_cobble: { tab: 'craft', id: 'e_cobblestone' },
+			ob_furnace: { tab: 'craft', id: 'e_furnace' },
+			ob_bricks: { tab: 'craft', id: 'e_stone_bricks' },
+			ob_stone_pick: { tab: 'craft', id: 'stone_pickaxe' },
+			ob_glass: { tab: 'craft', id: 'e_glass' },
+		};
+		for (const [id, target] of Object.entries(want)) expect(questTarget(id), id).toEqual(target);
+	});
+
+	it('a learn quest opens the research card, the Iron Pickaxe goal opens the pickaxe, a made quest opens the recipe of the block', () => {
+		expect(questTarget('stone_stone_polish_learn')).toEqual({ tab: 'research', id: 'stone_polish' });
+		expect(questTarget('color_color_mix_learn')).toEqual({ tab: 'research', id: 'color_mix' });
+		expect(questTarget('big_house')).toEqual({ tab: 'craft', id: 'iron_pickaxe' });
+		expect(questTarget('color_make')).toEqual({ tab: 'craft', id: 'e_purple_wool' });
+		expect(questTarget('big_dig')).toEqual({ tab: 'craft-tab', id: EARN_START_TAB });
+	});
+
+	it('a quest id that does not exist gives no target', () => {
+		expect(questTarget('nope')).toBeNull();
 	});
 });
 

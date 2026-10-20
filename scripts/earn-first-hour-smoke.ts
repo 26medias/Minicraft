@@ -239,10 +239,11 @@ async function scenarioA(ctx: BrowserContext) {
 	await page.screenshot({ path: `${OUT}/A-1280x720-start.png` });
 	await trackerClear(page, 'A 1280x720 start');
 
-	// A tap on "Dig!" (a block that is mined, no recipe): only the I screen opens.
+	// A tap on "Dig!" (a block that is mined, no recipe): the I screen opens on the Craft tab, on the Start tab (no card is framed).
 	await page.click('#quest-tracker .qt-head');
 	check(await page.locator('#inventory-root:not(.hidden)').count() === 1, 'A: a tap on the tracker opens the I screen');
-	check(await mc(page, () => (document.querySelector('.inventory-tab.active') as HTMLElement).dataset.tab === 'blocks'), 'A: for "Dig!" (no recipe) the I screen stays on Blocks');
+	check(await mc(page, () => (document.querySelector('.inventory-tab.active') as HTMLElement).dataset.tab === 'craft'), 'A: for "Dig!" (no recipe) the I screen opens on the Craft tab');
+	check(await page.locator('.craft-tab.active[data-craft-tab="earn:start"]').count() === 1 && await page.locator('.craft-card.highlight').count() === 0, 'A: for "Dig!" the Start tab is open and no card is framed');
 	await boardChecks(page, 1280, 720, 'A 1280x720 first hour', 'A-1280x720-board-first-hour');
 	await page.setViewportSize({ width: 1024, height: 600 });
 	await page.waitForTimeout(300);

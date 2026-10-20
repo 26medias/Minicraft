@@ -92,3 +92,42 @@ describe('QuestBoard', () => {
 		expect(h.q('qb-card')[0]).not.toBe(first);
 	});
 });
+
+describe('QuestBoard: every step is tappable', () => {
+	it('a tap on a first-hour row (done or not) and on a chain card calls onOpen with the quest id', () => {
+		// Catches: a row that is not tappable (the owner could not click "A Workbench"), or a tap that sends the label.
+		const h = build();
+		const opened: string[] = [];
+		h.board.onOpen = (id) => opened.push(id);
+		h.board.setView(boardView(new Set(['ob_dig']), R1, null));
+		for (const id of ['ob_dig', 'ob_bench', 'ob_glass']) h.q('qb-step').find((e) => e.dataset.quest === id)!.fire('click');
+		expect(opened).toEqual(['ob_dig', 'ob_bench', 'ob_glass']);
+		const h2 = build();
+		const opened2: string[] = [];
+		h2.board.onOpen = (id) => opened2.push(id);
+		h2.board.setView(boardView(new Set(START), R1, null));
+		for (const c of h2.q('qb-card')) c.fire('click');
+		expect(opened2).toEqual(['stone_stone_polish_learn', 'wood_wood_graft_learn', 'work_work_books_learn', 'big_house']);
+	});
+	it('a row says it is a button, for a screen reader, and the tap stops there (it must not reach the screen behind)', () => {
+		const h = build();
+		h.board.setView(boardView(new Set(), R1, null));
+		const row = h.q('qb-step')[2];
+		expect(row.getAttribute('role')).toBe('button');
+		let stopped = 0;
+		row.fire('click', { stopPropagation: () => { stopped++; } });
+		expect(stopped).toBe(1);
+	});
+	it('the Pin button does not open the step: its click stops, so the row does not get it', () => {
+		// Catches: a Pin tap that also opens the recipe (the pin and the tap are two different things).
+		const h = build();
+		const opened: string[] = [];
+		h.board.onOpen = (id) => opened.push(id);
+		h.board.setView(boardView(new Set(START), R1, null));
+		let stopped = 0;
+		h.q('qb-pin')[0].fire('click', { stopPropagation: () => { stopped++; } });
+		expect(stopped).toBe(1);
+		expect(opened).toEqual([]);
+	});
+});
+

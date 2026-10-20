@@ -13,6 +13,8 @@ export class QuestBoard {
 	readonly root: HTMLDivElement;
 	/** The Pin button: `quest:<id>`, or `none` for the Unpin button of the pinned item. */
 	onPin: ((pin: string) => void) | null = null;
+	/** A tap on a step or a card (anywhere but the Pin button): the quest id. The screen opens the thing to do. */
+	onOpen: ((questId: string) => void) | null = null;
 	private drawn: string | null = null;
 
 	constructor(container: HTMLElement, private readonly atlas: LoadedAtlas) {
@@ -57,6 +59,12 @@ export class QuestBoard {
 		const el = document.createElement('div');
 		el.className = [cls, done ? 'done' : '', cls === 'qb-step' && pinnable ? 'current' : '', q.pinned ? 'pinned' : ''].filter(Boolean).join(' ');
 		el.dataset.quest = q.id;
+		el.setAttribute('role', 'button');
+		el.tabIndex = -1;
+		el.addEventListener('click', (e) => {
+			e.stopPropagation();
+			this.onOpen?.(q.id);
+		});
 		const pic = document.createElement('div');
 		pic.className = 'qb-pic';
 		paintPicture(pic, this.atlas, q.picture, PIC_PX);

@@ -3,6 +3,7 @@ import { LIGHT_PALETTE_COLUMNS } from '../data/light-palette.data';
 export class ColorPicker {
 	private root: HTMLDivElement;
 	private card: HTMLDivElement;
+	onChange?: () => void;
 	onPick: (color: string) => void = () => {};
 
 	constructor(container: HTMLElement, palette: readonly string[]) {
@@ -48,10 +49,12 @@ export class ColorPicker {
 
 	show(): void {
 		this.root.classList.remove('hidden');
+		this.onChange?.();
 		if (document.pointerLockElement) document.exitPointerLock();
 	}
 
 	hide(): void {
 		this.root.classList.add('hidden');
+		this.onChange?.();
 	}
 }

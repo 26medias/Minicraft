@@ -1,5 +1,7 @@
 import { ACTION_LABEL, DEFAULT_KEYBINDINGS, ROTATE_KEY_LIVE, visibleActions, type Options } from '../data/keybindings.data';
 import { loadOptions, saveOptions } from '../persistence/options';
+import { buildControlsPanel } from './controls-panel';
+import type { ControlLine } from './controls-model';
 import { bindingFromEvent } from '../game/input-gate';
 
 export { visibleActions };
@@ -22,14 +24,32 @@ export class OptionsMenu {
 		this.current = loadOptions();
 	}
 
-	show(onClose: () => void) {
+	show(onClose: () => void, touch?: ControlLine[]) {
 		this.onClose = onClose;
 		this.current = loadOptions();
 		this.root.classList.remove('hidden');
-		this.render();
+		this.root.scrollTop = 0;
+		if (!touch) return this.render();
+		const card = document.createElement('div');
+		card.className = 'menu-card';
+		card.innerHTML = '<h1>Touch controls</h1>';
+		buildControlsPanel(card, touch);
+		const keyboard = document.createElement('button');
+		keyboard.textContent = 'Keyboard settings';
+		keyboard.onclick = () => this.render();
+		const back = document.createElement('button');
+		back.className = 'menu-back';
+		back.textContent = 'Back';
+		back.onclick = () => {
+			this.root.classList.add('hidden');
+			onClose();
+		};
+		card.append(keyboard, back);
+		this.root.replaceChildren(card);
 	}
 
 	private render() {
+		this.root.scrollTop = 0;
 		this.root.innerHTML = '';
 		const card = document.createElement('div');
 		card.className = 'menu-card';

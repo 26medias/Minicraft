@@ -20,6 +20,7 @@ import { blockInfo, chipTarget } from './block-info';
 import { BUBBLE_HOLD_MS, InfoBubble } from './info-bubble';
 import { itemNameOf } from '../mods/variants';
 import { stickerView } from './sticker-model';
+import { paintSlot } from './hud';
 import { StickerScreen } from './sticker-screen';
 
 const TILE_PX = 48;
@@ -130,7 +131,7 @@ export class Inventory {
 		card.className = 'inventory-card';
 		// A click on the card never takes focus out of the search box (spec §5); the box itself still takes clicks.
 		card.addEventListener('mousedown', (e) => {
-			if (e.target !== this.search && e.target !== this.craftSearch) e.preventDefault();
+			if (!this.container.classList.contains('touch') && e.target !== this.search && e.target !== this.craftSearch) e.preventDefault();
 		});
 
 		const tabs = document.createElement('div');
@@ -150,7 +151,14 @@ export class Inventory {
 			tabs.appendChild(b);
 			this.tabButtons.set(tab, b);
 		}
-		card.appendChild(tabs);
+		const close = document.createElement('button');
+		close.className = 'inventory-close';
+		close.textContent = 'Done';
+		close.addEventListener('click', () => this.onClose?.());
+		const header = document.createElement('div');
+		header.className = 'inventory-header';
+		header.append(tabs, close);
+		card.appendChild(header);
 
 		this.blocksPanel = document.createElement('div');
 		this.blocksPanel.className = 'inventory-panel';
@@ -195,9 +203,7 @@ export class Inventory {
 		// Tab, Shift+Tab or a backdrop click must not leave the box: the next I would close the
 		// screen and Space would jump (spec §5). One frame later, so Esc/close and the Craft tab win.
 		this.search.addEventListener('blur', () => {
-			requestAnimationFrame(() => {
-				if (this.isOpen && this.tab === 'blocks') this.search.focus();
-			});
+			requestAnimationFrame(() => this.keepSearchFocus());
 		});
 		this.blocksPanel.appendChild(this.search);
 
@@ -505,7 +511,7 @@ export class Inventory {
 
 	/** Blocks tab open: focus goes back to the search box (spec §5, J1). */
 	private keepSearchFocus(): void {
-		if (this.isOpen && this.tab === 'blocks') this.search.focus();
+		if (this.isOpen && this.tab === 'blocks' && !this.container.classList.contains('touch')) this.search.focus();
 	}
 
 	get isOpen(): boolean {
@@ -940,7 +946,7 @@ export class Inventory {
 			el.classList.toggle('selected', i === selected);
 			this.slotIds[i] = ids[i];
 			this.setTitle(el, ids[i] === AIR ? '' : (this.labels.get(ids[i]) ?? ''));
-			this.paintBlock(el, ids[i], TILE_PX);
+			paintSlot(el, this.atlas, ids[i]);
 			const b = badges?.[i] ?? null;
 			this.slotBadges[i].textContent = b ? b.text : '';
 			el.classList.toggle('grey', b?.grey === true);

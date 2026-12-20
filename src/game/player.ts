@@ -18,7 +18,15 @@ const MAX_STEP = 0.4; // max displacement per physics sub-step (blocks)
 const FLY_TIER_MIN = 1;
 const FLY_TIER_MAX = 5;
 
+export type TouchInput = {
+	stick: { x: number; y: number };
+	jump: boolean;
+	jumpPressed: boolean;
+	sneak: boolean;
+};
+
 export type Keys = {
+	touch?: TouchInput;
 	forward: boolean;
 	back: boolean;
 	left: boolean;
@@ -108,54 +116,27 @@ export class Player {
 		const lf = this.launchedFrom;
 		if (lf && (Math.floor(this.position[0]) !== lf[0] || Math.floor(this.position[2]) !== lf[1])) this.launchedFrom = null;
 
-		let ix = 0,
-			iy = 0,
-			iz = 0;
-		if (this.flying || this.swimming) {
-			// Full 3D along cursor forward; strafe horizontal only (right.y is ~0 by construction).
-			if (keys.forward) {
-				ix += forward.x;
-				iy += forward.y;
-				iz += forward.z;
-			}
-			if (keys.back) {
-				ix -= forward.x;
-				iy -= forward.y;
-				iz -= forward.z;
-			}
-			if (keys.left) {
-				ix -= right.x;
-				iz -= right.z;
-			}
-			if (keys.right) {
-				ix += right.x;
-				iz += right.z;
-			}
-		} else {
-			// On-ground walking — unchanged horizontal projection of the look direction.
-			if (keys.forward) {
-				ix += forward.x;
-				iz += forward.z;
-			}
-			if (keys.back) {
-				ix -= forward.x;
-				iz -= forward.z;
-			}
-			if (keys.left) {
-				ix -= right.x;
-				iz -= right.z;
-			}
-			if (keys.right) {
-				ix += right.x;
-				iz += right.z;
-			}
-		}
-
+		// Prefer the keyboard when both devices are active. Keep the stick's partial deflection
+		// after normalizing the direction, including when the camera is pitched down on foot.
+		const touch = keys.touch;
+		const jump = keys.jump || !!touch?.jump || !!touch?.jumpPressed;
+		if (touch) touch.jumpPressed = false; // even a tap between two frames gets one tick
+		const sneak = keys.sneak === true || !!touch?.sneak;
+		const keyboard = keys.forward || keys.back || keys.left || keys.right;
+		const strafe = keyboard ? Number(keys.right) - Number(keys.left) : touch?.stick.x ?? 0;
+		const ahead = keyboard ? Number(keys.forward) - Number(keys.back) : -(touch?.stick.y ?? 0);
+		const amount = Math.min(1, Math.hypot(strafe, ahead));
+		// On foot, project the look direction onto the ground before adding analog strafe.
+		const in3D = this.flying || this.swimming;
+		const flat = !keyboard && !in3D ? Math.hypot(forward.x, forward.z) || 1 : 1;
+		let ix = forward.x / flat * ahead + right.x * strafe;
+		let iy = in3D ? forward.y * ahead : 0;
+		let iz = forward.z / flat * ahead + right.z * strafe;
 		const mag = Math.hypot(ix, iy, iz);
 		if (mag > 0) {
-			ix /= mag;
-			iy /= mag;
-			iz /= mag;
+			ix = ix / mag * amount;
+			iy = iy / mag * amount;
+			iz = iz / mag * amount;
 		}
 
 		let speed: number;
@@ -173,10 +154,10 @@ export class Player {
 			vyStep = this.vy * dt;
 		} else {
 			this.vy -= GRAVITY * dt;
-			if (keys.jump && (this.grounded || feetInLiquid)) this.vy = JUMP_SPEED;
+			if (jump && (this.grounded || feetInLiquid)) this.vy = JUMP_SPEED;
 			// Launch Pad: after the jump line, so a held jump cannot overwrite the launch.
 			if (this.grounded && this.launchedFrom === null && padUnderFeet(world, this.position) === 'launch') {
-				const up = padResponse(0, 'launch', keys.jump, keys.sneak === true);
+				const up = padResponse(0, 'launch', jump, sneak);
 				if (up > 0) {
 					this.vy = up;
 					this.launchedFrom = [Math.floor(this.position[0]), Math.floor(this.position[2])];
@@ -203,7 +184,7 @@ export class Player {
 		// Slime Pad: a real landing bounces. Not grounded, so next frame's jump line cannot overwrite the bounce
 		// (gate 1 measured a 19.7 bounce cut to 8.0). A soft landing, or sneak, leaves him standing.
 		if (!this.flying && !this.swimming && grounded && landingVy < -MIN_BOUNCE_VY && padUnderFeet(world, this.position) === 'slime') {
-			const up = padResponse(landingVy, 'slime', keys.jump, keys.sneak === true);
+			const up = padResponse(landingVy, 'slime', jump, sneak);
 			if (up > 0) {
 				this.vy = up;
 				grounded = false;

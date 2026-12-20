@@ -177,7 +177,7 @@ export class WorldMap {
 
 		const hint = document.createElement('div');
 		hint.className = 'world-map-hint';
-		hint.textContent = 'Drag to move · Scroll to zoom · M to close';
+		hint.textContent = app.classList.contains('touch') ? 'Drag to move · Tap + or − to zoom' : 'Drag to move · Scroll to zoom · M to close';
 
 		this.root.append(this.canvas, head, compass, tools, this.progress, hint);
 		app.appendChild(this.root);

@@ -1,3 +1,4 @@
+import { buildControlsPanel } from './controls-panel';
 import type { ControlLine } from './controls-model';
 import { buildAudioPanel } from './audio-panel';
 import { buildGraphicsPanel } from './graphics-panel';
@@ -83,7 +84,8 @@ export class PauseMenu {
 	showControls(): void {
 		this.view = 'controls';
 		this.render();
-		this.root.querySelector<HTMLButtonElement>('#pause-back')?.focus();
+		this.root.querySelector<HTMLButtonElement>('#pause-back')?.focus({ preventScroll: true });
+		this.root.scrollTop = 0;
 	}
 
 	showAudio(): void {
@@ -135,18 +137,7 @@ export class PauseMenu {
 		card.appendChild(h);
 		if (this.view === 'controls') {
 			h.textContent = 'Controls';
-			for (const r of this.rows()) {
-				const line = document.createElement('div');
-				line.className = 'controls-row';
-				const does = document.createElement('span');
-				does.className = 'controls-does';
-				does.textContent = r.does;
-				const keys = document.createElement('span');
-				keys.className = 'controls-keys';
-				keys.textContent = r.keys;
-				line.append(does, keys);
-				card.appendChild(line);
-			}
+			buildControlsPanel(card, this.rows());
 			this.button(card, 'pause-back', 'Back', () => this.showCard(), 'menu-back');
 		} else if (this.view === 'audio') {
 			h.textContent = 'Audio';

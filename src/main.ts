@@ -1,5 +1,7 @@
 import './ui/ui.css';
 import './ui/menu.css';
+import './ui/touch.css';
+import { TouchControls, touchRows, trackTouch } from './ui/touch-controls';
 import { World } from './engine/world/world';
 import { loadAtlas } from './engine/render/atlas';
 import { Renderer } from './engine/render/renderer';
@@ -47,6 +49,7 @@ import { RENDER_SPACE } from './engine/render/render-space';
 import { LightRegistry } from './engine/render/light-registry';
 import { ColorPicker } from './ui/color-picker';
 import { LIGHT_PALETTE } from './data/light-palette.data';
+import { PICKAXES } from './data/crafting.data';
 import { ROTATE_KEY_LIVE, type Action } from './data/keybindings.data';
 import { worldFromSave, applySave } from './game/apply-save';
 import { spawnV3 } from './engine/world/v3/spawn';
@@ -199,12 +202,14 @@ async function main() {
 	const lights = new LightRegistry(renderer.scene);
 	const colorPicker = new ColorPicker(app, LIGHT_PALETTE);
 
-	setupPointerLock(renderer.gl.domElement, (dx, dy) => cam.applyMouseDelta(dx, dy));
+	let touch: TouchControls | undefined;
+	const usingTouch = trackTouch(app, renderer.gl.domElement, () => touch?.reset());
+	const pointer = setupPointerLock(renderer.gl.domElement, (dx, dy) => cam.applyMouseDelta(dx, dy), usingTouch);
 
 	function onMenuAction(action: MenuAction) {
 		if (action.type === 'options') {
 			menu.hide();   // stops the card's refresh interval while Options is up
-			options.show(() => showMenu());
+			options.show(() => showMenu(), usingTouch() ? touchRows(!!mpUrl) : undefined);
 			return;
 		}
 		// Belt and braces under the menu: never enter startGame (which hides the
@@ -567,6 +572,7 @@ async function main() {
 		hud.setHotbar(player.hotbar, player.selected, hotbarBadges(player.hotbar, player.inventory, mustMine));
 		// The HUD pickaxe shows the cyclePickaxe key; an unbound action ('') hides the keycap.
 		const pickaxeKeycap = keycapLabel(opts.keybindings.cyclePickaxe);
+		const bagLabel = () => usingTouch() ? 'Bag' : inventoryKeyText(opts.keybindings, ROTATE_KEY_LIVE);
 		hud.setPickaxe(player.tools.equipped, pickaxeKeycap);
 
 		const keys: Keys = {
@@ -589,8 +595,11 @@ async function main() {
 		let quitting = false;
 		/** Sound spec: created with the loop below; the pause menu and inventory duck it to half. */
 		let gameAudio: GameAudio | null = null;
+		const syncTouch = () => touch?.setBlocked(loop.paused || colorPicker.isOpen);
+		colorPicker.onChange = syncTouch;
 		const updatePaused = () => {
 			loop.paused = frozen || inventoryOpen || pauseOpen || mapOpen;
+			syncTouch();
 			gameAudio?.setPaused(inventoryOpen || pauseOpen || mapOpen);
 			pushMpAway(); // multiplayer Treasure Siege: the Esc menu, the play-time freeze and a lost connection all pass here
 		};
@@ -675,7 +684,7 @@ async function main() {
 		const openInventory = () => {
 			// pauseOpen here is belt and braces: the I key is already dropped by onKey and #pause-root
 			// covers the HUD pickaxe, so no path can reach this while the pause menu is up.
-			if (inventoryOpen || frozen || colorPicker.isOpen || pauseOpen) return;
+			if (inventoryOpen || frozen || colorPicker.isOpen || pauseOpen || mapOpen) return;
 			inventoryOpen = true;
 			updatePaused();
 			loop.setLeftMouseDown(false);
@@ -746,14 +755,11 @@ async function main() {
 			mapOpen = false;
 			updatePaused();
 			resetKeys();
-			if (relock && !frozen) {
-				const p = renderer.gl.domElement.requestPointerLock() as unknown;
-				if (p instanceof Promise) p.catch(() => {});
-			}
+			if (relock && !frozen) pointer.request();
 		};
 		worldMap.onClose = () => closeMap(true);
 		const canvas = renderer.gl.domElement;
-		const pauseMenu = new PauseMenu(app, () => controlRows(opts.keybindings, layoutLabel, ROTATE_KEY_LIVE));
+		const pauseMenu = new PauseMenu(app, () => usingTouch() ? touchRows(!!mp) : controlRows(opts.keybindings, layoutLabel, ROTATE_KEY_LIVE));
 		const pauseState = (): PauseState => ({
 			locked: document.pointerLockElement === canvas,
 			pauseOpen,
@@ -819,10 +825,11 @@ async function main() {
 			return true;
 		};
 		hud.onPickaxeClick = () => openInventory();
-		inventory.onSelectSlot = (slot) => {
+		const selectSlot = (slot: number) => {
 			player.selected = slot;
 			syncHotbar();
 		};
+		inventory.onSelectSlot = selectSlot;
 		// R turns a facing block (mod system spec §4), or the placing shape when no turnable block is aimed: it is live in every build.
 		// The placing tool (the T and R keys): its shapes come from the research the player owns, in solo and in multiplayer.
 		const buildTool = new BuildTool(() => player.research);
@@ -885,7 +892,9 @@ async function main() {
 
 		const onKey = (down: boolean) => (e: KeyboardEvent) => {
 			const a = actionForKey(e.code, e.key, keyToAction);
-			if (!a) return;
+			if (a) handleAction(a, down, e);
+		};
+		const handleAction = (a: Action, down: boolean, e?: KeyboardEvent) => {
 			if (!shouldHandleKey(down, a, { frozen, inventoryOpen, pickerOpen: colorPicker.isOpen, pauseOpen, mapOpen })) return;
 			switch (a) {
 				case 'forward':
@@ -904,25 +913,25 @@ async function main() {
 					keys.jump = down;
 					break;
 				case 'toggleFly':
-					if (down && !e.repeat) player.toggleFly();
+					if (down && !e?.repeat) player.toggleFly();
 					break;
 				case 'toggleVoice':
-					if (down && !e.repeat) mpToggleVoice?.();
+					if (down && !e?.repeat) mpToggleVoice?.();
 					break;
 				case 'toggleMap':
-					if (down && !e.repeat) {
+					if (down && !e?.repeat) {
 						if (mapOpen) closeMap(true);
 						else openMap();
 					}
 					break;
 				case 'flySpeedUp':
-					if (down && !e.repeat) player.adjustFlySpeed(+1);
+					if (down && !e?.repeat) player.adjustFlySpeed(+1);
 					break;
 				case 'flySpeedDown':
-					if (down && !e.repeat) player.adjustFlySpeed(-1);
+					if (down && !e?.repeat) player.adjustFlySpeed(-1);
 					break;
 				case 'ignite':
-					if (down && !e.repeat) {
+					if (down && !e?.repeat) {
 						const eye = player.eyePosition();
 						const dir = cam.getLookDir();
 						const hit = raycastVoxel(world, eye, [dir.x, dir.y, dir.z], REACH);
@@ -930,7 +939,7 @@ async function main() {
 					}
 					break;
 				case 'pickLightColor':
-					if (down && !e.repeat) {
+					if (down && !e?.repeat) {
 						const eye = player.eyePosition();
 						const dir = cam.getLookDir();
 						const hit = raycastVoxel(world, eye, [dir.x, dir.y, dir.z], REACH);
@@ -953,15 +962,15 @@ async function main() {
 					break;
 				case 'inventory':
 					// The key that opens the I screen must not type into the search box open() focuses (spec §5).
-					if (down) e.preventDefault();
-					if (down && !e.repeat) {
+					if (down) e?.preventDefault();
+					if (down && !e?.repeat) {
 						if (inventoryOpen) closeInventory();
 						else openInventory();
 					}
 					break;
 				case 'rotate':
 					// Turn the aimed facing block; the existing stone-place sound only when it turned (no sound for a no-op).
-					if (down && rotateKeyAction(e, { frozen, inventoryOpen, pickerOpen: colorPicker.isOpen, pauseOpen, mapOpen, hasFacing: ROTATE_KEY_LIVE })) {
+					if (down && (!e || rotateKeyAction(e, { frozen, inventoryOpen, pickerOpen: colorPicker.isOpen, pauseOpen, mapOpen, hasFacing: ROTATE_KEY_LIVE }))) {
 						if (loop.rotateAimed()) gameAudio?.placed(BLOCK_BY_NAME['stone'].id);
 						else {
 							// No turnable block aimed: R turns the placing shape (flat, wall across the view, wall away). Said only when a shape is chosen.
@@ -972,14 +981,14 @@ async function main() {
 					break;
 				case 'cycleShape':
 					// T: the next shape the player has researched; with none learned yet it stays at 1 block.
-					if (down && !e.repeat) {
+					if (down && !e?.repeat) {
 						buildTool.cycle();
 						toasts.show(buildTool.describe(), CHEAT_TOAST_COLOR, 'cheat');
 					}
 					break;
 				case 'cyclePickaxe':
 					// Spec §5: next owned tier, wrapping. shouldHandleKey already dropped it behind any modal.
-					if (down && !e.repeat) equipPickaxe(nextOwnedTier(player.tools));
+					if (down && !e?.repeat) equipPickaxe(nextOwnedTier(player.tools));
 					break;
 				default: {
 					if (down && a.startsWith('slot')) {
@@ -1138,7 +1147,7 @@ async function main() {
 		const soloTreasure = mp ? null : createSoloTreasure({
 			player,
 			enabledPacks: () => modHost?.enabledPacks() ?? [],
-			inventoryKey: () => inventoryKeyText(opts.keybindings, ROTATE_KEY_LIVE),
+			inventoryKey: bagLabel,
 			toast: (text) => toasts.show(text, CHEAT_TOAST_COLOR, 'cheat'),
 			changed: () => {
 				syncHotbar();
@@ -1227,7 +1236,7 @@ async function main() {
 			store: kingdoms,
 			inFlight: treasureInFlight,
 			mustMine,
-			inventoryKey: () => inventoryKeyText(opts.keybindings, ROTATE_KEY_LIVE),
+			inventoryKey: bagLabel,
 			toast: (text) => toasts.show(text, CHEAT_TOAST_COLOR, 'cheat'),
 			changed: () => {
 				syncHotbar();
@@ -1354,7 +1363,10 @@ async function main() {
 		};
 		loop.onWorldMutated = () => autosave.markDirty();
 		loop.onMiningProgress = (p) => hud.setMiningProgress(p);
-		loop.onFlyStateChange = (tier) => hud.setFlySpeed(tier);
+		loop.onFlyStateChange = (tier) => {
+			hud.setFlySpeed(tier);
+			touch?.setFlying(tier !== null);
+		};
 		// Kingdoms spec §6.2.2–3: a mine click or an ignite refused by a kingdom (multiplayer only) gets the soft "nope".
 		loop.onDenied = () => playNope();
 		// --- Play-time limit -------------------------------------------------
@@ -1446,8 +1458,7 @@ async function main() {
 					// Called from the PLAY AGAIN click, a user gesture, so the kid
 					// does not need a second click on the canvas. Chrome returns a
 					// promise that can reject; that is not an error worth surfacing.
-					const p = renderer.gl.domElement.requestPointerLock() as unknown;
-					if (p instanceof Promise) p.catch(() => {});
+					pointer.request();
 				},
 				save: unlimited ? () => {} : saveSession,
 				now: () => Date.now(),
@@ -1542,7 +1553,7 @@ async function main() {
 				}
 				const v = voice;
 				if (!v) {
-					ui.toast('Turn on “Talk to friends” in the menu (Esc) first', skinColor(me.skin));
+					ui.toast(usingTouch() ? 'Turn on “Talk to friends” in Menu first' : 'Turn on “Talk to friends” in the menu (Esc) first', skinColor(me.skin));
 					return;
 				}
 				if (!v.isOn()) {
@@ -1612,8 +1623,7 @@ async function main() {
 				player.position = [s.x, s.y, s.z];
 				player.vy = 0;
 				closePause();
-				const p = canvas.requestPointerLock() as unknown;
-				if (p instanceof Promise) p.catch(() => {});
+				pointer.request();
 			};
 			/**
 			 * Kingdoms spec §6.3, a `deny` (a race): restore the denied cells the player has not written since, to the
@@ -1763,7 +1773,7 @@ async function main() {
 						if (kingdoms.isMine(m.kingdom)) {
 							// With the siege on, the siege hint is part of this one toast (C3b.1).
 							ui.toast(
-								kingdomMadeText(m.kingdom.name, { on: mpActivePacks(mpListed).length > 0, research: player.research, key: inventoryKeyText(opts.keybindings, ROTATE_KEY_LIVE) }),
+								kingdomMadeText(m.kingdom.name, { on: mpActivePacks(mpListed).length > 0, research: player.research, key: bagLabel() }),
 								skinColor(me.skin),
 							);
 							// A welcome built before an old connection's treasure op landed granted one: owning a kingdom means none.
@@ -1908,8 +1918,8 @@ async function main() {
 		// the kid's own Esc, M2) leaves it open and he just clicks again. No pointerlockerror handler
 		// is needed for that reason.
 		pauseMenu.onResume = () => {
-			const p = canvas.requestPointerLock() as unknown;
-			if (p instanceof Promise) p.catch(() => {});
+			if (usingTouch()) closePause();
+			else pointer.request();
 		};
 		const UNLOCK_JUDGE_MS = 150;
 		document.addEventListener('pointerlockchange', () => {
@@ -1920,7 +1930,7 @@ async function main() {
 			// Judged a moment later: the window's blur (PrintScreen's screenshot tool, alt-tab) may
 			// arrive just after the unlock, and a focus-loss unlock opens nothing.
 			setTimeout(() => {
-				if (document.pointerLockElement !== canvas && shouldOpenOnUnlock(pauseState())) openPause();
+				if (!usingTouch() && document.pointerLockElement !== canvas && shouldOpenOnUnlock(pauseState())) openPause();
 			}, UNLOCK_JUDGE_MS);
 		});
 		// Capture phase (spec §5.2): runs before the I screen's and the colour picker's own Esc
@@ -1995,45 +2005,71 @@ async function main() {
 			};
 		}
 
-		window.addEventListener('mousedown', (e) => {
-			if (loop.paused) return;
-			if (document.pointerLockElement !== renderer.gl.domElement) return;
-			if (e.button === 0) {
-				loop.setLeftMouseDown(true);
-				return;
-			}
-			if (e.button === 2) {
-				const eye = player.eyePosition();
-				const dir = cam.getLookDir();
-				const hit = raycastVoxel(world, eye, [dir.x, dir.y, dir.z], REACH);
-				if (!hit) return;
-				// Shift replaces the aimed block instead of building next to it. tryPlace owns the
-				// count refusal, the world write and the count update; the loop's placeBlock /
-				// replaceBlock fire onWorldMutated, which marks the save dirty.
-				const placing = player.hotbar[player.selected];
-				const shaped = !e.shiftKey && buildTool.active() && buildTool.canShape(placing);
-				const placed = shaped
-					? tryPlaceShape({ loop, player, tool: buildTool, hit, mustMine, lampColor: opts.currentLightColor, yaw: cam.yaw })
-					: tryPlace({ loop, world, player, hit, shift: e.shiftKey, mustMine, lampColor: opts.currentLightColor, yaw: cam.yaw });
-				soloTreasure?.settle(); // a shift-replaced treasure came back to the count: it goes on the first empty slot
-				if (placed.ok) {
-					syncHotbar();
-					if (placing !== undefined) gameAudio?.placed(placing);
-					if (placing !== undefined && needsRotateHint(placing, rotateHintShown)) {
-						rotateHintShown = true;
-						toasts.show('Press R to turn it.', CHEAT_TOAST_COLOR, 'cheat');
-					}
-				} // a place that needed a count spent one; markDirty comes from onWorldMutated
-				else if (placed.reason === 'no-count' || placed.reason === 'kingdom') {
-					playNope(); // spec §3's soft "nope"; kingdoms spec §6.2.1
-					// Earn world, count 0: say why, once for each block name in a session (playtest: only a grey slot). Not the 'cheat' kind: it replaces the toast before it.
-					if (placed.reason === 'no-count' && mustMine === 'earn' && placing !== undefined && shouldHintNoCount(noCountHinted, BLOCKS[placing].name)) toasts.show(NO_COUNT_HINT, CHEAT_TOAST_COLOR);
+		const place = (replace: boolean) => {
+			const eye = player.eyePosition();
+			const dir = cam.getLookDir();
+			const hit = raycastVoxel(world, eye, [dir.x, dir.y, dir.z], REACH);
+			if (!hit) return;
+			// Shift replaces the aimed block instead of building next to it. tryPlace owns the
+			// count refusal, the world write and the count update; the loop's placeBlock /
+			// replaceBlock fire onWorldMutated, which marks the save dirty.
+			const placing = player.hotbar[player.selected];
+			const shaped = !replace && buildTool.active() && buildTool.canShape(placing);
+			const placed = shaped
+				? tryPlaceShape({ loop, player, tool: buildTool, hit, mustMine, lampColor: opts.currentLightColor, yaw: cam.yaw })
+				: tryPlace({ loop, world, player, hit, shift: replace, mustMine, lampColor: opts.currentLightColor, yaw: cam.yaw });
+			soloTreasure?.settle(); // a shift-replaced treasure came back to the count: it goes on the first empty slot
+			if (placed.ok) {
+				syncHotbar();
+				if (placing !== undefined) gameAudio?.placed(placing);
+				if (placing !== undefined && needsRotateHint(placing, rotateHintShown)) {
+					rotateHintShown = true;
+					toasts.show(usingTouch() ? 'Tap More, then Turn.' : 'Press R to turn it.', CHEAT_TOAST_COLOR, 'cheat');
+				}
+			} // a place that needed a count spent one; markDirty comes from onWorldMutated
+			else if (placed.reason === 'no-count' || placed.reason === 'kingdom') {
+				playNope(); // spec §3's soft "nope"; kingdoms spec §6.2.1
+				// Earn world, count 0: say why, once for each block name in a session (playtest: only a grey slot). Not the 'cheat' kind: it replaces the toast before it.
+				if (placed.reason === 'no-count' && mustMine === 'earn' && placing !== undefined && shouldHintNoCount(noCountHinted, BLOCKS[placing].name)) {
+					if (usingTouch()) toasts.show('Make it first. Tap Bag.', CHEAT_TOAST_COLOR);
+					else toasts.show(NO_COUNT_HINT, CHEAT_TOAST_COLOR);
 				}
 			}
+		};
+
+		const canTouch = () => usingTouch() && !loop.paused && !colorPicker.isOpen && !quitting;
+		hud.onSelectSlot = (slot) => {
+			if (canTouch()) selectSlot(slot);
+		};
+		touch = new TouchControls(app, canvas, !!mp, (action) => {
+			if (!canTouch()) return;
+			switch (action) {
+				case 'pause': openPause(); break;
+				case 'place': place(false); break;
+				case 'replace': place(true); break;
+				case 'stats': perfOverlay.toggle(); break;
+				case 'cyclePickaxe':
+					handleAction(action, true);
+					toasts.show(PICKAXES[player.tools.equipped].label, CHEAT_TOAST_COLOR, 'cheat');
+					break;
+				default: handleAction(action, true);
+			}
+		}, (down) => {
+			if (!down || canTouch()) loop.setLeftMouseDown(down);
+		}, (dx, dy) => {
+			if (canTouch()) cam.applyMouseDelta(dx * 3, dy * 3);
+		});
+		keys.touch = touch.input;
+		syncTouch();
+
+		window.addEventListener('mousedown', (e) => {
+			if (loop.paused || usingTouch() || document.pointerLockElement !== canvas) return;
+			if (e.button === 0) loop.setLeftMouseDown(true);
+			if (e.button === 2) place(e.shiftKey);
 		});
 
 		window.addEventListener('mouseup', (e) => {
-			if (e.button === 0) loop.setLeftMouseDown(false);
+			if (!usingTouch() && e.button === 0) loop.setLeftMouseDown(false);
 		});
 
 		window.addEventListener('contextmenu', (e) => e.preventDefault());

@@ -10,6 +10,19 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const SLOT_PX = 48;
 const FLY_PIPS = 5;
 
+/** Use the same CSS size for the slot and its atlas coordinates, even after rotation. */
+export function paintSlot(el: HTMLElement, atlas: LoadedAtlas, id: BlockId) {
+	const rect = atlas.tileRect(id, 'nz');
+	if (!rect) {
+		el.style.backgroundImage = '';
+		return;
+	}
+	const scaled = (px: number) => `calc(var(--slot, ${SLOT_PX}px) * ${px / atlas.tileSize})`;
+	el.style.backgroundImage = `url(${atlas.pngUrl})`;
+	el.style.backgroundSize = scaled(atlas.size);
+	el.style.backgroundPosition = `${scaled(-rect.u)} ${scaled(-rect.v)}`;
+}
+
 export class Hud {
 	private root: HTMLElement;
 	private hotbarEl: HTMLDivElement;
@@ -17,6 +30,7 @@ export class Hud {
 	private slotBadges: HTMLSpanElement[] = [];
 	private pickaxeEl: HTMLDivElement;
 	private keycapEl: HTMLSpanElement;
+	onSelectSlot?: (slot: number) => void;
 	/** Click on the HUD pickaxe icon: main.ts opens the I screen (spec §5). */
 	onPickaxeClick: (() => void) | null = null;
 	private miningSvg: SVGSVGElement;
@@ -62,7 +76,7 @@ export class Hud {
 		this.hotbarEl.id = 'hud-hotbar';
 		this.root.appendChild(this.hotbarEl);
 
-		// Left of slot 1, inside the hotbar strip; the only HUD element that takes clicks.
+		// Left of slot 1, inside the hotbar strip; also opens the inventory with a free mouse.
 		this.pickaxeEl = document.createElement('div');
 		this.pickaxeEl.id = 'hud-pickaxe';
 		this.keycapEl = document.createElement('span');
@@ -89,6 +103,10 @@ export class Hud {
 		while (this.slotEls.length < ids.length) {
 			const el = document.createElement('div');
 			el.className = 'hotbar-slot';
+			const slot = this.slotEls.length;
+			el.addEventListener('pointerup', (e) => {
+				if (e.pointerType !== 'mouse' && document.elementFromPoint(e.clientX, e.clientY) === el) this.onSelectSlot?.(slot);
+			});
 			const badge = document.createElement('span');
 			badge.className = 'count-badge';
 			el.appendChild(badge);
@@ -101,8 +119,6 @@ export class Hud {
 			this.slotBadges.pop();
 			el.remove();
 		}
-		const scale = SLOT_PX / this.atlas.tileSize;
-		const bgSize = `${this.atlas.size * scale}px ${this.atlas.size * scale}px`;
 		for (let i = 0; i < ids.length; i++) {
 			const id = ids[i];
 			const def = BLOCKS[id];
@@ -110,14 +126,7 @@ export class Hud {
 			slot.classList.toggle('selected', i === selected);
 			slot.title = def ? def.label : '';
 
-			const rect = this.atlas.tileRect(id, 'nz');
-			if (rect) {
-				slot.style.backgroundImage = `url(${this.atlas.pngUrl})`;
-				slot.style.backgroundSize = bgSize;
-				slot.style.backgroundPosition = `-${rect.u * scale}px -${rect.v * scale}px`;
-			} else {
-				slot.style.backgroundImage = '';
-			}
+			paintSlot(slot, this.atlas, id);
 			const b = badges?.[i] ?? null;
 			this.slotBadges[i].textContent = b ? b.text : '';
 			slot.classList.toggle('grey', b?.grey === true);

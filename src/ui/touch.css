@@ -1,0 +1,328 @@
+/* Only the world and its controls own drags. Keep normal scrolling in menus and lists. */
+#touch-controls, .inventory-close { display: none; }
+#app > canvas:first-child, #touch-controls, .touch #hud-hotbar {
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+}
+.touch {
+	--top: max(8px, env(safe-area-inset-top));
+	--bottom: max(8px, env(safe-area-inset-bottom));
+	--edge: max(14px, env(safe-area-inset-left), env(safe-area-inset-right));
+	--slot: min(44px, (100vw - 82px) / 9);
+	--thumb: clamp(54px, 16vmin, 72px);
+	-webkit-tap-highlight-color: transparent;
+}
+.touch button { touch-action: manipulation; }
+.touch #touch-controls:not([hidden]) {
+	display: block;
+	position: fixed;
+	inset: 0;
+	z-index: 8;
+	pointer-events: none;
+}
+#touch-controls button, #touch-stick, .touch-extras {
+	pointer-events: auto;
+	touch-action: none;
+}
+#touch-controls button {
+	color: var(--mc-cream);
+	font: 16px/1 var(--mc-font-display);
+	letter-spacing: 0.02em;
+	text-shadow: 0 2px 1px #191510;
+	background: rgb(28 23 18 / 76%);
+	border: 2px solid rgb(255 244 220 / 80%);
+	border-radius: 10px;
+	box-shadow: 0 3px 0 #211b16a6, inset 0 -4px 0 #0003;
+	min-width: 48px;
+	min-height: 48px;
+	padding: 4px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 2px;
+}
+#touch-controls button svg {
+	width: 24px;
+	height: 24px;
+	pointer-events: none;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2.4;
+	stroke-linejoin: round;
+	stroke-linecap: round;
+}
+#touch-controls :is(#touch-more, #touch-pause) svg { stroke-width: 4px; }
+.touch-bar {
+	position: absolute;
+	top: var(--top);
+	left: 50%;
+	transform: translateX(-50%);
+	display: flex;
+	gap: 6px;
+}
+#touch-controls .touch-bar button { width: clamp(50px, 14vmin, 64px); font-size: 14px; }
+.touch-actions {
+	position: absolute;
+	bottom: calc(var(--bottom) + 68px);
+	right: var(--edge);
+	display: grid;
+	grid-template-columns: repeat(2, var(--thumb));
+	gap: 10px;
+}
+#touch-controls .touch-actions button {
+	height: var(--thumb);
+	border-radius: 18px;
+	font-size: clamp(15px, 4vmin, 19px);
+}
+#touch-controls .touch-actions svg { width: 48%; height: 48%; }
+#touch-controls #touch-jump { grid-column: 2; }
+#touch-controls.flying #touch-jump,
+#touch-controls:not(.flying) :is(#touch-flySpeedUp, #touch-flySpeedDown) { display: none; }
+#touch-controls #touch-place { background-color: rgb(52 96 21 / 85%); border-color: #cef493; }
+#touch-controls #touch-mine { background-color: rgb(115 60 16 / 85%); border-color: #ffd187; }
+#touch-controls #touch-more.no-bounce::after {
+	content: '';
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	width: 10px;
+	height: 10px;
+	background: #c8f778;
+	border-radius: 50%;
+}
+#touch-controls button[aria-pressed='true'],
+#touch-controls.flying #touch-toggleFly { background-color: #376a17; border-color: #c8f778; }
+#touch-controls button:is(.held, :active) {
+	transform: translateY(3px);
+	box-shadow: inset 0 4px 0 #0004;
+	filter: brightness(1.5);
+}
+#touch-stick {
+	position: absolute;
+	left: var(--edge);
+	bottom: calc(var(--bottom) + 68px);
+	width: calc(2 * var(--thumb) + 10px);
+	aspect-ratio: 1;
+	box-sizing: border-box;
+	border: 3px solid rgb(255 244 220 / 70%);
+	border-radius: 50%;
+	background: rgb(20 16 11 / 40%);
+	box-shadow: 0 2px 0 #211b16a6, inset 0 0 0 5px #0002;
+	display: grid;
+	place-items: center;
+}
+#touch-stick > div {
+	grid-area: 1 / 1;
+	width: 43%;
+	aspect-ratio: 1;
+	background: rgb(255 244 220 / 80%);
+	border: 2px solid #fff4dc;
+	border-radius: 50%;
+	box-shadow: 0 4px 0 #211b16a6, inset 0 -6px 0 #34230e44;
+}
+#touch-stick::before, #touch-stick::after {
+	content: '';
+	grid-area: 1 / 1;
+	width: 9%;
+	height: 84%;
+	color: #fff4dcbb;
+	background: currentColor;
+	clip-path: polygon(50% 0, 100% 8%, 0 8%, 50% 0, 50% 100%, 100% 92%, 0 92%, 50% 100%);
+}
+#touch-stick::after { transform: rotate(90deg); }
+#touch-stick.held { border-color: #fff; }
+.touch-extras:not([hidden]) {
+	position: absolute;
+	inset: 0;
+	background: #110c055e;
+	display: grid;
+	place-items: center;
+}
+.touch-extras > div {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 8px;
+	padding: 10px;
+	width: min(88vw, 350px);
+	background: var(--mc-slab);
+	border-radius: 14px;
+}
+#touch-controls #touch-done, .touch .inventory-close {
+	border-color: #cef493;
+	background: #386a1c;
+}
+#touch-done:last-child:nth-child(3n + 1) { grid-column: 1 / -1; }
+
+/* Fit the same nine slots at the foot of the game and inside the bag. */
+.touch #hud-hotbar, .touch .inventory-strip {
+	gap: 2px;
+	padding: 4px;
+	flex: none;
+}
+.touch #hud-hotbar {
+	pointer-events: auto;
+	bottom: var(--bottom);
+	background: #18130fcc;
+}
+.touch .hotbar-slot {
+	width: var(--slot);
+	height: var(--slot);
+	flex: none;
+	border-color: #ffffff44;
+}
+.touch .hotbar-slot.selected {
+	border-color: #fff;
+	box-shadow: 0 0 0 2px #ffcc47;
+	z-index: 1;
+}
+.touch #hud-pickaxe .keycap { display: none; }
+.touch #hud-fly-speed { bottom: calc(var(--bottom) + 62px); }
+.touch #save-status {
+	top: var(--top);
+	right: var(--edge);
+	z-index: 7;
+}
+.touch #mp-toasts { top: calc(var(--top) + 58px); max-width: 90vw; z-index: 7; }
+.touch .mp-toast { font-size: 15px; }
+.touch #world-name { top: var(--top); left: var(--edge); max-width: calc(50vw - 205px); }
+.touch #quest-tracker { top: calc(var(--top) + 68px); left: var(--edge); padding-right: 40px; }
+.touch .qt-hide { top: 2px; right: 2px; width: 36px; height: 36px; font-size: 18px; }
+.touch #minimap { top: var(--top); right: var(--edge); width: 90px; height: 90px; }
+.touch #player-list { top: calc(var(--top) + 102px); bottom: auto; right: var(--edge); }
+.touch #perf-overlay { top: calc(var(--top) + 60px); font-size: 10px; }
+@media (max-width: 740px) {
+	.touch #world-name, .touch #hud-pickaxe { display: none; }
+	.touch #minimap { top: calc(var(--top) + 64px); width: 68px; height: 68px; }
+	.touch #player-list { top: calc(var(--top) + 144px); min-width: 0; max-width: 42vw; }
+	.touch #mod-hud { top: calc(var(--top) + 58px) !important; }
+	.touch #save-status { top: calc(var(--top) + 56px); max-width: 34vw; }
+	.touch #mp-toasts { top: 30%; }
+	.touch #quest-tracker { max-height: 19vh; overflow: auto; }
+	.touch:has(#mod-hud:not(:empty)) #quest-tracker { top: 152px; }
+}
+@media (max-height: 500px) {
+	.touch #quest-tracker { top: var(--top); padding: 5px 40px 5px 6px; width: calc(50vw - 180px); }
+	.touch #save-status { top: var(--top); max-width: calc(50vw - 190px); }
+	.touch #mp-toasts { top: calc(var(--top) + 57px); right: 50%; transform: translateX(50%); width: 62vw; align-items: center; }
+	.touch .mp-toast { font-size: 13px; padding: 6px 10px; }
+	.touch #quest-tracker .qt-row, .touch #quest-tracker .qt-line, .touch:has(#quest-tracker:not(:empty)) #world-name { display: none; }
+	.touch .qt-label { font-size: 13px; }
+	.touch #minimap { top: var(--top); width: 66px; height: 66px; }
+	.touch #touch-stick, .touch-actions { bottom: calc(var(--bottom) + 62px); }
+}
+@media (max-height: 500px) and (max-width: 610px) {
+	.touch #quest-tracker { top: 68px; width: 138px; }
+	.touch #save-status { max-width: 100px; font-size: 10px; }
+}
+
+/* Inventory tabs and recipe branches scroll sideways, leaving Done and the slots within reach. */
+.touch .inventory-card {
+	width: min(100%, 1320px);
+	max-width: none;
+	height: 100%;
+	max-height: 100%;
+	padding: var(--top) var(--edge) var(--bottom);
+	gap: 5px;
+}
+.touch .inventory-panel:not(.hidden) {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+}
+.touch .inventory-header { display: flex; align-items: flex-start; gap: 5px; }
+.touch .inventory-tabs { flex-wrap: wrap; gap: 5px; }
+.touch .craft-tabs, .touch .rt-branches, .touch .pickaxe-row {
+	flex: none;
+	flex-wrap: nowrap;
+	overflow-x: auto;
+	gap: 5px;
+	scrollbar-width: thin;
+}
+.touch .inventory-tabs > *, .touch .craft-tabs > *, .touch .rt-branches > *, .touch .pickaxe-row > * { flex: none; }
+.touch .inventory-tab, .touch .inventory-close {
+	font: 18px var(--mc-font-display);
+	padding: 4px 12px;
+	min-height: 44px;
+}
+.touch .inventory-close {
+	display: block;
+	align-self: flex-start;
+	color: white;
+	margin-left: auto;
+	border: 2px solid #cef493;
+	border-radius: 6px;
+	box-shadow: -6px 0 0 #2a2a2a;
+}
+.touch .inventory-grid, .touch .craft-grid, .touch .rt-scroll, .touch .quest-board, .touch .sticker-screen, .touch .block-book {
+	width: 100%;
+	box-sizing: border-box;
+}
+.touch .inventory-grid {
+	max-height: none;
+	justify-content: space-evenly;
+}
+.touch .craft-grid { grid-template-columns: repeat(auto-fill, minmax(min(148px, 100%), 1fr)); }
+.touch .craft-tab { width: 48px; height: 48px; padding: 2px; }
+.touch .craft-search { order: -1; min-width: 124px; width: 34vw; max-width: 220px; }
+.touch .craft-dot, .touch .rt-dot { right: 0; top: 0; width: 12px; height: 12px; }
+.touch .rt-detail { max-height: min(28vh, 180px); }
+.touch .inventory-search { margin: 4px 0; }
+.touch .world-map-title { max-width: 62vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.touch .world-map-tools { right: var(--edge); }
+.touch .world-map-hint { bottom: var(--bottom); font-size: 13px; }
+.touch .world-map-progress { bottom: calc(var(--bottom) + 38px); top: auto; white-space: nowrap; }
+.touch .menu-card { flex: none; }
+.touch .duration-value { min-width: 0; flex: 1; }
+.touch .duration-control, .touch .controls-row { gap: 8px; }
+.touch .controls-keys { max-width: 55%; }
+@media (max-width: 520px) {
+	.touch .menu-card { padding: 22px 12px 12px; border-width: 12px; }
+	.touch .duration-value { font-size: 26px; }
+	.touch .menu-card .home-button { font-size: 26px; }
+	.touch .rt-detail { flex-direction: column; }
+	.touch .world-row { gap: 4px; padding: 8px; }
+	.touch .inventory-tab, .touch .inventory-close { padding: 4px 6px; font-size: 16px; }
+	.touch .inventory-tabs { gap: 3px; }
+	.touch .qt-row { margin-right: -30px; }
+	.touch .hotbar-slot {
+		padding-block: max(0px, (40px - var(--slot)) / 2);
+		background-origin: content-box;
+		background-clip: content-box;
+	}
+}
+@media (max-width: 358px) {
+	.touch .inventory-tab, .touch .inventory-close { padding: 4px 3px; font-size: 14px; }
+	.touch .inventory-close { min-width: 45px; }
+}
+@media (max-height: 500px) {
+	.touch #menu-root, .touch #pause-root { padding: 30px var(--edge) 24px; }
+	.touch .menu-logo { width: min(48vw, 270px); }
+	.touch .menu-logo:has(+ .menu-card:not([data-screen='home'])) { display: none; }
+	.touch .menu-card { padding: 18px 16px 10px; border-width: 10px; }
+	.touch .menu-card .home-button, .touch .menu-card .play-big { font-size: 22px; padding: 10px; }
+	.touch .menu-card h1 { font-size: 28px; margin-bottom: 8px; }
+	.touch #pause-root .menu-card:has(#pause-resume) {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		column-gap: 16px;
+	}
+	.touch #pause-title, .touch #pause-resume, .touch #pause-credits { grid-column: 1 / -1; }
+	.touch #pause-root .menu-card:has(#pause-resume) button { margin: 4px 0 12px; padding: 8px; min-height: 44px; }
+	.touch #pause-credits { margin: 6px 0; }
+	.touch .inventory-name { display: none; }
+	.touch .inventory-panel:not(.craft-panel):not(.hidden) {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		grid-template-rows: auto 1fr;
+		gap: 6px;
+	}
+	.touch .pickaxe-row { max-width: 48vw; }
+	.touch .inventory-grid { grid-column: 1 / -1; }
+	.touch .inventory-tab { padding: 4px 8px; font-size: 17px; }
+	.touch .rt-detail { max-height: 18vh; }
+	.touch .world-map-compass { top: 6px; right: var(--edge); }
+}

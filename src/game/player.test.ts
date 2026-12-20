@@ -445,3 +445,32 @@ describe('planet ceiling and vertical boost', () => {
 		expect(sanitizeSpawn([100, 450, 100], 256, { wraps: true })[1]).toBe(312);
 	});
 });
+
+describe('Touch movement', () => {
+	it('walks at half speed on a half deflection, even when looking down', () => {
+		const world = new World(1);
+		const player = new Player([100, 60, 100]);
+		const touch = { stick: { x: 0, y: -0.5 }, jump: false, jumpPressed: false, sneak: false };
+		const down = new THREE.Vector3(0, -0.8, -0.6);
+		player.update(0.1, world, { ...noKeys(), touch }, down, RIGHT);
+		expect(player.position[2]).toBeCloseTo(99.75);
+	});
+
+	it('uses the full look direction for analog flight', () => {
+		const player = new Player([100, 60, 100]);
+		player.toggleFly();
+		const touch = { stick: { x: 0, y: -0.5 }, jump: false, jumpPressed: false, sneak: false };
+		player.update(0.1, new World(1), { ...noKeys(), touch }, new THREE.Vector3(0, 0.8, -0.6), RIGHT);
+		expect(player.position[1]).toBeCloseTo(60.4);
+		expect(player.position[2]).toBeCloseTo(99.7);
+	});
+
+	it('consumes a short tap once even if released before the next frame', () => {
+		const player = new Player([100, 60, 100]);
+		player.grounded = true;
+		const touch = { stick: { x: 0, y: 0 }, jump: false, jumpPressed: true, sneak: false };
+		player.update(0.05, new World(1), { ...noKeys(), touch }, FWD, RIGHT);
+		expect(player.vy).toBeGreaterThan(0);
+		expect(touch.jumpPressed).toBe(false);
+	});
+});

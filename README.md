@@ -1,79 +1,40 @@
 # Minicraft
 
-A deliberately minimal, kid-friendly Minecraft-style voxel sandbox for the browser. Built for Noah (7 years old) who loves Minecraft but doesn't need the mobs, combat, survival, or menus — just mining and building.
+**[Play Noah’s Worlds](https://minicraft.leap-forward.ca/)** · [Touch controls](#touch-controls) · [Keyboard and mouse](#keyboard-and-mouse) · [Run locally](#install)
 
-## What this is
+Minicraft is a kid-friendly voxel sandbox built for Noah. Explore mountains and caves, dig tunnels, or fly above the trees to find a spot for your next build. Play in a browser on a phone, tablet or computer.
 
-Minicraft is a single-player, creative-only voxel sandbox. The whole point is what it *doesn't* do. There are no enemies, no health, no hunger, no day/night mechanics, no networking, no crafting tables, no mods. The entire loop is: walk around, mine blocks, place blocks. The game ships as a static web bundle.
+![Minicraft on a phone in landscape, with a movement stick on the left, building buttons on the right and a row of blocks along the bottom](docs/mobile-controls.png)
 
-Current catalog: 19 hand-written blocks (grass, dirt, stone, cobblestone, sand, oak planks, oak log, glass, 6 wool colors, TNT, lamp, water, lava) plus about 350 solid-cube blocks from Minecraft 1.21.6, picked from an I-key inventory (whole cubes only — no stairs, slabs, doors or flowers). Gameplay toys on top of place/mine: TNT with chain-reaction explosions, coloured lamps that emit point-light illumination, and water/lava with simple block-by-block flow, and a sponge that soaks them back up. New worlds (generator v3) have mountains and overhangs, eight biomes with their own trees, three kinds of caves plus ravines, ore veins in vanilla-style depth bands, geodes, a lava sea, and a hill-with-a-view spawn — all deterministic from the seed.
+## Start a world
 
-## Tech Stack
+1. Choose **Single Player** → **New World**.
+2. Give your world a name or keep the default. Leave **Must mine blocks to build** unchecked for free building. Turn it on to collect materials, craft tools and unlock recipes.
+3. Choose **Create**, set your play time and press **Play**. On a touchscreen, drag the left stick to walk and swipe the landscape to look around.
 
-- **Language:** TypeScript (strict).
-- **Build:** [Vite](https://vitejs.dev/) → static bundle.
-- **Rendering:** [Three.js](https://threejs.org/) on WebGL2. One opaque mesh + one liquid mesh per chunk, shared atlas material. No shadow map — all illumination is baked into per-vertex colors from a voxel light propagation pass.
-- **Lighting:** per-voxel skyLight + RGB blockLight, packed into a 16-bit nibble-array per chunk; BFS flood-fill with filter-based attenuation; smooth per-vertex interpolation with classic ambient occlusion.
-- **PRNG:** [`alea`](https://github.com/davidbau/seedrandom) (seeded, deterministic).
-- **Noise:** [`simplex-noise`](https://github.com/jwagnerr/simplex-noise.js).
-- **Persistence:** `localStorage` via a narrow `PersistenceAdapter` interface (Phase 2 will swap to a remote backend without touching callers). Chunks are RLE + deflate + base64 encoded.
-- **Compression:** [`pako`](https://github.com/nodeca/pako).
-- **Physics:** hand-rolled swept-AABB voxel collision with sub-stepping — no physics library.
-- **Textures:** CC BY-SA 4.0 texture packs (Pixel Perfection CE, REFI, Bauniclonia, Mineclonia; see `CREDITS.md`), imported by `npm run import-textures` and atlased at build time via [`sharp`](https://sharp.pixelplumbing.com/). Grey grass and leaf masks are tinted in the build step.
-- **Tests:** [Vitest](https://vitest.dev/) — unit tests covering the mesher, physics, world generation determinism, block catalog, player state (including fly + swim mode), TNT detonation, the play-time timer, the light registry, voxel lighting propagation (sky + RGB block light, incremental updates, AO), and the liquid scheduler (fall rule, sideways spread, frontier decay, sponge absorption), and persistence (v1/v2 formats, cloud + dual adapters, autosave failure handling, and the worlds API).
-- **Lint / format:** ESLint + Prettier.
+**The live site saves worlds in your browser.** To keep building, open the same link in the same browser on the same device and choose your world under **Single Player**. Clearing site data erases local worlds.
 
-## Prerequisites
-
-- Node 20+ (LTS).
-- A Chromium-based browser for playtesting (the game targets desktop Chrome on WebGL2). Firefox and Safari are untested.
-
-## Install
-
-```bash
-git clone <repo-url>
-cd Minicraft
-npm install
-```
-
-## Run (dev server)
-
-```bash
-npm run dev
-```
-
-Opens a Vite dev server on `http://localhost:5173/` with HMR. Click the canvas to lock the pointer and start playing.
-
-## Build (static production bundle)
-
-```bash
-npm run build
-```
-
-Produces `dist/` with the static files (HTML, JS, CSS, `atlas.png`, `atlas.json`). Serve with any static file host. For quick local preview:
-
-```bash
-npm run preview
-```
-
-The atlas is rebuilt automatically before each production build. If you add a block and want to regenerate the atlas without a full build, run:
-
-```bash
-npm run build-atlas
-```
-
-## Test
-
-```bash
-npm test         # vitest run (one-shot, CI-style)
-npm run lint     # ESLint
-```
+The live site runs from a Google Cloud Storage bucket. The project also supports [cloud saves](docs/persistence.md) and [multiplayer](docs/multiplayer.md) when their services are configured. Both are disabled on the linked site.
 
 ## How to play
 
+### Touch controls
+
+Play in portrait or landscape. Drag the left stick to move. Swipe the world to aim the crosshair. You can use both thumbs at once.
+
+- Hold **Mine** to break a block. Tap a slot along the bottom, then **Place** to build.
+- Tap **Jump** to hop. Tap **Fly** to take off. Look up or down while moving forward to climb or dive. **Slower** and **Faster** change flight speed. Tap **Walk** to land.
+- Tap **Bag** to choose blocks, tools or recipes. Tap a slot and then a block to fill that slot. Tap **Done** to return to the world.
+- Tap **More** to replace or turn a block, switch shape or pickaxe, light TNT, pick a lamp color, stop bouncing, or show performance stats. In multiplayer, **Mic** uses the existing **Talk to friends** setting.
+- Tap **Map** to explore. Drag to pan, tap **+** or **−** to zoom, then **×** to close.
+- Tap **Menu** for controls, sound, graphics or quitting. **Return to Game** resumes play. The touch guide is also available under **Options** on the home screen.
+
+### Keyboard and mouse
+
 Click the canvas first to capture the mouse pointer.
 
-### Movement
+#### Movement
+
 - **W / A / S / D** — walk (on ground) or fly/swim in the direction you're looking (in fly or swim mode).
 - **Space** — jump. Works when grounded, and also while wading (feet in liquid, head above) to clear the shore.
 - **F** — toggle fly mode.
@@ -82,12 +43,16 @@ Click the canvas first to capture the mouse pointer.
 
 In fly or swim mode: pitch the camera up to ascend, down to descend — W moves in the full 3D look direction. Strafe stays horizontal. Space has no effect during fly/swim. Swim mode engages automatically when the eye is inside a liquid voxel; gravity resumes as soon as the head breaks the surface.
 
-### Interaction
+#### Interaction
+
 - **Left click (hold)** — mine the block in the crosshair. Each block has its own hardness; a progress ring around the crosshair shows the mine time. Mining a liquid block (hardness 0) is instant.
 - **Right click** — place the currently selected block on the face you're aiming at. Placing a liquid mid-air lets it fall to the ground; placing it on a surface lets it spread.
 - **Shift + Right click** — replace the block you're aiming at with the selected one (instead of building next to it).
 - The face you're aiming at is highlighted when it's close enough to reach.
-- **1..9** — select a hotbar slot directly.
+- **1–9** — select a hotbar slot directly.
+- **P** — switch between pickaxes you own.
+- **T** — cycle through unlocked building shapes.
+- **R** — turn the block under the crosshair if it can rotate. Otherwise, turn your building shape.
 - **Tab** / **Shift+Tab** — cycle through hotbar slots (not while the inventory's Blocks tab is open).
 - **I** — open the inventory. On its Blocks tab the search box has the keyboard, so I types there and **Esc** clears it, then closes; see `docs/inventory.md`.
 - **E** — ignite TNT in the crosshair. A pulsing red overlay appears during the fuse (~2.5s); other TNT caught in the blast chain-primes with a short delay for satisfying cascades. Mining a primed TNT before it blows cancels the fuse.
@@ -95,14 +60,21 @@ In fly or swim mode: pitch the camera up to ascend, down to descend — W moves 
 - **V** — in multiplayer, talk to your friends (microphone on/off), once **Talk to friends** is on in the game menu; see `docs/voice.md`.
 - **C** — open the light-color picker (20-tile pastel palette). If you're aimed at a lamp block when you press C, selecting a color recolors *that* lamp and sets the default for future placements. If you're not aimed at a lamp, the color becomes the default.
 
-### Menu
+#### Menu
+
 - **Esc** — open the game menu: **Return to Game**, **Controls** (every key, read-only), **Audio**, **Graphics** (switch the small effects and clouds off, or halve the resolution, for a faster game), in multiplayer **Talk to friends** (voice on/off, off by default) and, while you stand in a friend's kingdom, **Leave this kingdom**, and **Quit to Menu** (saves, then back to the main menu). Solo play stops while it is open; in multiplayer your friend's world keeps going. The play timer keeps counting. With the I screen or the color picker open, Esc closes that instead.
-- Back on the main menu you can create new worlds, continue existing ones, delete them, and remap keys via **Options**.
+- Choose **Single Player** to create or continue a world. Use **Options** on the home screen to remap keys.
+
+## More ways to play
+
+- [Crafting](docs/crafting.md) and [earning blocks](docs/earn-blocks.md) cover tools, recipes, quests and research.
+- [Treasure Siege](docs/siege.md) is included with the game. The [mod guide](docs/mods.md) explains how packs add blocks, recipes and rules.
+- [Multiplayer](docs/multiplayer.md), [kingdoms](docs/kingdoms.md) and [voice chat](docs/voice.md) require a multiplayer server.
 
 ## Features
 
-- **Deterministic world generation** from a seed (2D simplex heightmap, flattened to a 10-block amplitude around sea level — 120 in new worlds, 28 in worlds created before v3). Columns below sea level fill with water; their top block is sand. New worlds have an unbreakable bedrock floor at y = 0.
-- **Bounded world:** 32×32 chunks (512×512 blocks), hard walls at the edges. Chunks are 16×256×16 in new worlds (16×64×16 in worlds created before v3).
+- **Seeded terrain.** The same seed and generator version produce the same mountains, biomes, caves and ore veins. Old worlds keep their [generator version](docs/worldgen.md) so unexplored areas still match their surroundings.
+- **Planet worlds.** New worlds measure 512 × 512 blocks and wrap from east to west. Fly high to see the [curved horizon](docs/planet.md). The north and south edges still have walls.
 - **Per-face texture atlas**, built offline and edge-replicated to avoid mipmap bleed.
 - **Build-time texture tinting:** grass top and leaves get plains-biome green, water_still gets plains-biome blue. One line per tint in `scripts/build-atlas.ts`.
 - **Voxel light propagation.** Per-voxel `skyLight` + RGB `blockLight`, packed into a 16-bit per-voxel nibble array. BFS flood-fill attenuates by each block's `lightFilter` value. Sunlight streams down open shafts unattenuated; lamps and lava seed coloured light outward. On every mine/place/TNT edit, an incremental update re-floods only the affected region. Caves go genuinely dark; overlapping lamps of different colours blend per-channel. See [`docs/lighting.md`](docs/lighting.md).
@@ -114,13 +86,88 @@ In fly or swim mode: pitch the camera up to ascend, down to descend — W moves 
 - **Mining state machine:** hardness-driven duration, crosshair progress ring, cancels when you look away.
 - **TNT** with 3-block-radius explosions, chain reactions (short delay between detonations), and a pulsing red "primed" overlay. Safe for the player — no damage, no knockback.
 - **Lamp blocks** emit coloured light that propagates through the voxel light grid. Each lamp stores its own color; colors persist across save/reload.
-- **Color picker** with 20 kid-friendly pastel colors (5×4 grid), keyboard-triggered, click-to-cancel backdrop.
-- **Block inventory** (I): every solid-cube block from Minecraft 1.21.6 (~350), grouped; click to fill the selected hotbar slot. Whole cubes only — no stairs, slabs, doors, flowers. 9-slot hotbar saved per world. See [docs/inventory.md](docs/inventory.md).
+- **Color picker** with 20 pastel colors. Tap **More** → **Color** or press **C** to choose a lamp color.
+- **Block inventory** opens with **Bag** or **I**. Choose a block to fill the selected slot. Each world remembers its nine hotbar slots. See the [inventory guide](docs/inventory.md).
 - **Auto-save** every ~5s and on window blur / tab hide, to `localStorage`. Only modified chunks are persisted; untouched chunks regenerate from the seed. Lights are recomputed from blocks on load (not stored). Primed-TNT fuse state is intentionally not saved (resets to inert on reload).
 - **Rebindable keys** via the in-game Options menu. Unknown / deprecated keybindings in old save files are silently dropped at load time so stale mappings can't shadow current actions.
 - **Play time.** Free play: the kid picks how long before each game (10 min … No limit). A parent can press **Schedule** in Single Player or Multiplayer (behind a 4-digit PIN): pick the world (or let him choose), when it starts and for how long; the menu is then locked onto that one session — "Not yet · play at 7:00 AM", then "25 minutes left", then "All done! · your world is saved" — until a parent ends it (+15 min, Change and End schedule sit behind the PIN on the locked screen). Large `END IN 5 MINUTES` / `END IN 2 MINUTES` warnings. Only visible play counts. Forgot the PIN: `localStorage.removeItem('minicraft:v1:pin')` in the browser console on the game's tab. See [`docs/playtime.md`](docs/playtime.md).
 - **Kingdoms** (multiplayer). Each player gets one Treasure Block, which cannot be crafted. Placing it claims the 31×31×31 area around it: only its owner can mine or place blocks there (friends and bots can walk through). It shows as a faint force field in the owner's colour and as "Kingdom of {name}" on the minimap and the M map. Kingdoms may touch but not overlap (the target turns red); mine your treasure to move your kingdom. See [`docs/kingdoms.md`](docs/kingdoms.md).
 - **Earn every block** (must-mine worlds on worldgen 3 or newer). All 380 core blocks are counted: he mines a block or crafts it before he can place it, and 54 research cards unlock the recipes. A quest tracker suggests the next step. See `docs/earn-blocks.md`.
+
+## Tech Stack
+
+- **Language:** TypeScript (strict).
+- **Build:** [Vite](https://vitejs.dev/) → static bundle.
+- **Rendering:** [Three.js](https://threejs.org/) on WebGL2. One opaque mesh + one liquid mesh per chunk, shared atlas material. No shadow map — all illumination is baked into per-vertex colors from a voxel light propagation pass.
+- **Lighting:** per-voxel skyLight + RGB blockLight, packed into a 16-bit nibble-array per chunk; BFS flood-fill with filter-based attenuation; smooth per-vertex interpolation with classic ambient occlusion.
+- **PRNG:** [`alea`](https://github.com/davidbau/seedrandom) (seeded, deterministic).
+- **Noise:** [`simplex-noise`](https://github.com/jwagnerr/simplex-noise.js).
+- **Persistence** uses `localStorage` by default and can also save to a cloud API. Chunks use run-length encoding, deflate and base64.
+- **Compression:** [`pako`](https://github.com/nodeca/pako).
+- **Physics:** hand-rolled swept-AABB voxel collision with sub-stepping — no physics library.
+- **Textures:** CC BY-SA 4.0 texture packs (Pixel Perfection CE, REFI, Bauniclonia, Mineclonia; see `CREDITS.md`), imported by `npm run import-textures` and atlased at build time via [`sharp`](https://sharp.pixelplumbing.com/). Grey grass and leaf masks are tinted in the build step.
+- **Tests:** [Vitest](https://vitest.dev/) — unit tests covering the mesher, physics, world generation determinism, block catalog, player state (including fly + swim mode), TNT detonation, the play-time timer, the light registry, voxel lighting propagation (sky + RGB block light, incremental updates, AO), and the liquid scheduler (fall rule, sideways spread, frontier decay, sponge absorption), and persistence (v1/v2 formats, cloud + dual adapters, autosave failure handling, and the worlds API).
+- **Lint / format:** ESLint + Prettier.
+
+## Prerequisites
+
+- Node 20+ (LTS).
+- A WebGL2 browser. The automated playtests use Chromium with desktop and emulated touch input.
+
+## Install
+
+```bash
+git clone https://github.com/26medias/Minicraft.git
+cd Minicraft
+npm ci
+```
+
+## Run (dev server)
+
+```bash
+npm run dev
+```
+
+Opens a Vite dev server on `http://localhost:5173/` with HMR. Touch controls appear when you enter a world on a phone or tablet. On desktop, click the canvas to capture the mouse.
+
+## Build (static production bundle)
+
+```bash
+npm run build
+```
+
+Vite writes the game and its assets to `dist/`. To build a standalone version with browser saves even when your local environment has backend settings, run the following from a POSIX shell.
+
+```bash
+VITE_MINICRAFT_API_URL='' VITE_MINICRAFT_MP_URL='' VITE_MINICRAFT_MP_TOKEN='' npm run build
+```
+
+Serve the contents of `dist/` from a static host with `index.html` as the default page. When hosting at a new address, update the canonical and link preview URLs in the deployed `index.html` to match it.
+
+Preview the build locally with Vite.
+
+```bash
+npm run preview
+```
+
+Each production build regenerates the texture atlas. To rebuild just the atlas after adding a block, run the following command.
+
+```bash
+npm run build-atlas
+```
+
+## Test
+
+```bash
+npm ci --prefix api      # Dependencies for the save API tests
+npm test                 # Vitest, including the mod configurations
+npm run typecheck
+npm run lint
+npx playwright install chromium
+npm run smoke:touch      # Local browser worlds with touch and desktop input
+```
+
+The browser test checks simultaneous movement and aiming, mining, building, menus, crafting and saving. It checks phone and tablet layouts in Chromium and verifies that desktop mouse and keyboard controls still work.
 
 ## Project layout
 
@@ -132,7 +179,7 @@ src/
     blocks.catalog.data.ts # generated Minecraft catalog (do not hand-edit)
     blocks.catalog.ids.json # frozen generated ids (never renumbered)
   engine/
-    input/                # pointer-lock + DDA voxel raycast
+    input/                # touch gestures, pointer lock and DDA voxel raycast
     physics/              # swept-AABB voxel collision
     render/               # Three.js renderer, atlas loader, particle system, mining overlay, light registry
     world/                # chunk storage (blocks + lightmap), world generation, mesher, lighting BFS
@@ -140,6 +187,7 @@ src/
   persistence/            # WorldSave shape, localStorage adapter, chunk codec, autosave, options
   ui/                     # HUD, main menu, options menu, color picker
 scripts/
+  touch-smoke.ts          # mobile and desktop playtests in Chromium
   build-atlas.ts          # offline atlas builder (sharp)
   gen-catalog.ts          # reads the Minecraft jar, emits the generated catalog
 docs/
@@ -159,20 +207,6 @@ docs/
 - **Adding a rebindable keybinding** is one entry in each of `Action`, `ACTIONS`, `ACTION_LABEL`, `DEFAULT_KEYBINDINGS` in `src/data/keybindings.data.ts`. The Options UI surfaces it without further changes.
 - **Changing the color palette** is editing `src/data/light-palette.data.ts`.
 - **Tinting a texture at build time** is one row in the `TEXTURE_TINTS` map in `scripts/build-atlas.ts`.
-
-## Non-goals
-
-Explicitly out of scope forever:
-
-- Mobs, combat, health, hunger, damage.
-- Multiplayer / networking gameplay.
-- Survival pressure (day/night, weather, starvation).
-- Redstone, command blocks, automation.
-- Crafting table UI (crafting, if added, resolves directly from inventory).
-- Mod loading / custom resource packs.
-- Achievements, quests, progression systems (apart from the earn-every-block research and quests, `docs/earn-blocks.md`).
-- Touch / iPad / Safari / Firefox support in Phase 1.
-- Water-on-lava → stone / cobblestone conversion; fluid levels / partial fill / pressure; bucket item; underwater fog tint or breathing / drowning mechanics.
 
 ## Assets
 

@@ -132,6 +132,7 @@ dist
 
 # Vite / Node build output
 dist/
+dist-pwa/
 
 # Generated atlas (rebuilt from src/assets/blocks)
 public/atlas.png

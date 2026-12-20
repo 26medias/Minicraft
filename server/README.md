@@ -66,6 +66,25 @@ The kids' clients reconnect on their own and come back where they were.
 
 ### Building and deploying the site for it
 
+Both `https://noah.leap-forward.ca` and `https://minicraft.leap-forward.ca` use this server. The home server's user unit has a [drop-in](systemd/minicraft-origins.conf) that allows both origins for HTTP and WebSockets and keeps the local development origins. To reproduce this on the home installation, run the following from the project root. The restart briefly disconnects players.
+
+```bash
+install -Dm644 server/systemd/minicraft-origins.conf "$HOME/.config/systemd/user/minicraft-server.service.d/minicraft-origins.conf"
+systemctl --user daemon-reload
+systemctl --user restart minicraft-server
+```
+
+For the installable site, build with the existing **player** token. This leaves single-player saves in local storage. The multiplayer list and game connections go directly to the server.
+
+```bash
+VITE_MINICRAFT_MP_URL=https://minicraft-server.leap-forward.ca \
+VITE_MINICRAFT_MP_TOKEN="$(cat "$HOME/minicraft-mp/token")" npm run build:pwa
+```
+
+Deploy `dist-pwa/` to the root of `gs://minicraft.leap-forward.ca`, with fingerprinted assets first and `sw.js` last. Keep the mod token out of browser builds.
+
+#### Original site on noah.leap-forward.ca
+
 Pass the URL and token on the command line. **Do not put them in `.env.local`**: `npm run dev`
 would then talk to the live server, and tests must never do that.
 

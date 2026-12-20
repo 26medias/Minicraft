@@ -1047,3 +1047,37 @@
 	accent-color: var(--mc-moss);
 	cursor: pointer;
 }
+
+/* The offline build shows its download status and Home Screen instructions below Options. */
+.offline-guide {
+	font: 600 14px/1.4 var(--mc-font-body);
+	color: var(--mc-cream);
+}
+.offline-guide summary {
+	padding: 12px 0;
+	text-align: center;
+	cursor: pointer;
+	color: var(--mc-sand);
+}
+.offline-guide[data-state='ready'] summary { color: #c6f593; }
+.offline-guide[data-state='failed'] summary { color: var(--mc-danger); }
+.offline-guide p { margin: 0 0 10px; }
+/* Keep the download status in view on a landscape phone. */
+@media (max-height: 480px) and (min-width: 440px) {
+	.touch #menu-root:has(.offline-guide) { padding-block: var(--top) max(20px, var(--bottom)); }
+	.touch .menu-logo:has(+ .menu-card .offline-guide) { width: min(270px, 62vh); margin-bottom: 0; }
+	.touch .menu-card:has(.offline-guide) .home-buttons {
+		display: grid;
+		grid-template-columns: 3fr 2fr;
+		gap: 12px;
+		margin: 0;
+	}
+	.touch .menu-card:has(.offline-guide) .home-button { margin: 8px 0 10px; }
+	.touch .menu-card:has(.offline-guide) .home-buttons:has(#home-multi) {
+		grid-template-columns: 1.2fr 1.2fr 0.9fr;
+	}
+	.touch .menu-card:has(.offline-guide) .home-buttons:has(#home-multi) .home-button {
+		padding-inline: 4px;
+		font-size: 18px;
+	}
+}

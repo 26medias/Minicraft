@@ -1,6 +1,6 @@
 # Minicraft
 
-**[Play Noah’s Worlds](https://minicraft.leap-forward.ca/)** · [Touch controls](#touch-controls) · [Keyboard and mouse](#keyboard-and-mouse) · [Run locally](#install)
+**[Play Noah’s Worlds](https://minicraft.leap-forward.ca/)** · [Play offline](#play-offline) · [Touch controls](#touch-controls) · [Keyboard and mouse](#keyboard-and-mouse) · [Run locally](#install)
 
 Minicraft is a kid-friendly voxel sandbox built for Noah. Explore mountains and caves, dig tunnels, or fly above the trees to find a spot for your next build. Play in a browser on a phone, tablet or computer.
 
@@ -12,9 +12,20 @@ Minicraft is a kid-friendly voxel sandbox built for Noah. Explore mountains and 
 2. Give your world a name or keep the default. Leave **Must mine blocks to build** unchecked for free building. Turn it on to collect materials, craft tools and unlock recipes.
 3. Choose **Create**, set your play time and press **Play**. On a touchscreen, drag the left stick to walk and swipe the landscape to look around.
 
-**The live site saves worlds in your browser.** To keep building, open the same link in the same browser on the same device and choose your world under **Single Player**. Clearing site data erases local worlds.
+**Single Player** saves worlds in this browser on this device. Clearing site data erases those worlds. The [cloud save API](docs/persistence.md) is disabled on this site.
 
-The live site runs from a Google Cloud Storage bucket. The project also supports [cloud saves](docs/persistence.md) and [multiplayer](docs/multiplayer.md) when their services are configured. Both are disabled on the linked site.
+**Multiplayer** connects to the same server and shared worlds as [Noah’s site](https://noah.leap-forward.ca/minicraft/). Choose your name and character, select **Next**, then choose a world and press **Play**. Use your usual player name to continue in a shared world. Multiplayer requires an internet connection.
+
+## Play offline
+
+Open [Noah’s Worlds](https://minicraft.leap-forward.ca/) while connected to the internet.
+
+- **iPhone or iPad** — In Safari, tap **Share** → **Add to Home Screen**. Leave **Open as Web App** on if shown, then tap **Add**.
+- **Android** — In Chrome, open the **⋮** menu and choose **Add to Home screen** or **Install app**.
+
+Open the new icon while still online. Wait for **Ready for offline play** below the menu buttons, then choose **Single Player**. The first download is about 11 MB. If interrupted, tap **Offline setup incomplete** and then **Retry offline download**.
+
+You can also play offline in the same browser once the message appears. On iOS the Home Screen app may have its own saves, so open the game the same way each time. Before a trip, try reopening your world in airplane mode.
 
 ## How to play
 
@@ -136,19 +147,22 @@ Opens a Vite dev server on `http://localhost:5173/` with HMR. Touch controls app
 npm run build
 ```
 
-Vite writes the game and its assets to `dist/`. To build a standalone version with browser saves even when your local environment has backend settings, run the following from a POSIX shell.
+Vite writes the regular site to `dist/` using your configured backend settings. Preview it with `npm run preview`.
+
+### Offline build
+
+Build and preview the installable game with local saves. Leave the multiplayer variables unset for a single-player-only build.
 
 ```bash
-VITE_MINICRAFT_API_URL='' VITE_MINICRAFT_MP_URL='' VITE_MINICRAFT_MP_TOKEN='' npm run build
+npm run build:pwa
+npm run preview -- --outDir dist-pwa
 ```
 
-Serve the contents of `dist/` from a static host with `index.html` as the default page. When hosting at a new address, update the canonical and link preview URLs in the deployed `index.html` to match it.
+The build writes to `dist-pwa/` and generates `sw.js` from the finished game files. Use HTTPS or localhost for service workers. The game caches its local assets, including audio and world generation workers. World saves and multiplayer traffic stay separate from the asset cache.
 
-Preview the build locally with Vite.
+To include multiplayer, pass both `VITE_MINICRAFT_MP_URL` and `VITE_MINICRAFT_MP_TOKEN` to the build command as described in the [server guide](server/README.md#building-and-deploying-the-site-for-it). The player token is visible in the browser bundle. Keep the mod host token on the server.
 
-```bash
-npm run preview
-```
+For updates, publish the fingerprinted files under `assets/` first, followed by the root files and finally `sw.js`. Keep the previous assets available for open games. Set the root files to revalidate and give fingerprinted assets a long cache lifetime. An update activates once the new download completes and all tabs using the previous version close.
 
 Each production build regenerates the texture atlas. To rebuild just the atlas after adding a block, run the following command.
 
@@ -168,6 +182,14 @@ npm run smoke:touch      # Local browser worlds with touch and desktop input
 ```
 
 The browser test checks simultaneous movement and aiming, mining, building, menus, crafting and saving. It checks phone and tablet layouts in Chromium and verifies that desktop mouse and keyboard controls still work.
+
+After `npm run build:pwa`, the offline tests interrupt the first download, retry it, shut down the preview server and reopen a saved world.
+
+```bash
+npm run smoke:pwa
+npx playwright install webkit
+npm run smoke:pwa -- --webkit
+```
 
 ## Project layout
 

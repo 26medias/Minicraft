@@ -1,4 +1,5 @@
 import { buildAudioPanel } from './audio-panel';
+import { offlineGuide } from './offline-guide';
 import type { PersistenceAdapter, WorldSummary } from '../persistence/adapter';
 import { newWorldId } from '../persistence/uuid';
 import { clearSession, loadSession } from '../persistence/playtime';
@@ -290,6 +291,7 @@ export class MainMenu {
 		this.button(small, 'Options', 'home-options', () => this.onAction?.({ type: 'options' }), 'menu-small');
 		this.button(small, 'Audio', 'home-audio', () => this.renderAudio(), 'menu-small');
 		card.appendChild(small);
+		if (import.meta.env.MODE === 'pwa') card.appendChild(offlineGuide(!!this.mp));
 		// "Play at 7:00 AM" turns into "45 minutes left today" without a reload.
 		this.refresh = setInterval(paintLine, 30_000);
 	}
@@ -699,6 +701,7 @@ export class MainMenu {
 		};
 
 		const showSleeping = () => {
+			sleepText.textContent = import.meta.env.MODE === 'pwa' && navigator.onLine === false ? 'Multiplayer needs an internet connection. You can still play Single Player offline.' : MP_SLEEPING_TEXT;
 			status.classList.add('hidden');
 			worldsBox.classList.add('hidden');
 			sleeping.classList.remove('hidden');
